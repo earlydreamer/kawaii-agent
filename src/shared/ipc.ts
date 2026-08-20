@@ -1,0 +1,30 @@
+import type { HarnessEvent } from "./events";
+import type {
+  ApprovalChoice,
+  ConnectionDraft,
+  ConnectionSummary,
+  StoredSettings,
+} from "./protocol";
+
+export interface AgentClientApi {
+  getSettings(): Promise<StoredSettings>;
+  getRecentEvents(): Promise<HarnessEvent[]>;
+  saveConnection(connection: ConnectionDraft, apiKey?: string): Promise<void>;
+  getConnectionSummary(): Promise<ConnectionSummary>;
+  connect(): Promise<void>;
+  disconnect(): Promise<void>;
+  sendMessage(text: string): Promise<void>;
+  stopActiveRun(): Promise<void>;
+  resolveApproval(choice: ApprovalChoice, resolveAll?: boolean): Promise<void>;
+  openActivityWindow(): Promise<void>;
+  closeCurrentWindow(): Promise<void>;
+  setClickThrough(enabled: boolean): Promise<void>;
+  setAlwaysOnTop(enabled: boolean): Promise<void>;
+  onHarnessEvent(listener: (event: HarnessEvent) => void): () => void;
+}
+
+declare global {
+  interface Window {
+    agentClient: AgentClientApi;
+  }
+}

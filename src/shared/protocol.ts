@@ -1,0 +1,153 @@
+export type ConnectionMode = "local-attach" | "remote";
+
+export type ProfileRouting = "follow-active" | "pinned";
+
+export type ProfileResolutionSource =
+  | "desktop-preference"
+  | "active-profile"
+  | "fallback"
+  | "pinned"
+  | "remote";
+
+export type ApprovalChoice = "once" | "session" | "always" | "deny";
+
+export interface ConnectionProfile {
+  baseUrl: string;
+  mode: ConnectionMode;
+  routing: ProfileRouting;
+  profileId?: string;
+  sessionId?: string;
+  sessionProfileId?: string;
+  sessionBaseUrl?: string;
+}
+
+export interface ConnectionDraft {
+  baseUrl: string;
+  mode: ConnectionMode;
+  routing: ProfileRouting;
+  profileId?: string;
+}
+
+export interface ResolvedConnection {
+  baseUrl: string;
+  profileId?: string;
+  source: ProfileResolutionSource;
+}
+
+export interface HermesCapabilities {
+  object?: string;
+  platform?: string;
+  model?: string;
+  auth?: {
+    type?: string;
+    required?: boolean;
+  };
+  runtime?: {
+    mode?: string;
+    tool_execution?: string;
+    split_runtime?: boolean;
+    description?: string;
+  };
+  features?: Record<string, boolean | string | number | null>;
+  endpoints?: Record<string, { method: string; path: string }>;
+}
+
+export interface HermesSession {
+  id: string;
+  source?: string;
+  model?: string;
+  title?: string | null;
+  [key: string]: unknown;
+}
+
+export interface HermesMessage {
+  role?: string;
+  content?: unknown;
+  [key: string]: unknown;
+}
+
+export interface Usage {
+  input_tokens?: number;
+  output_tokens?: number;
+  total_tokens?: number;
+}
+
+export interface RunHandle {
+  runId: string;
+  status: string;
+}
+
+export interface RunStatus {
+  object?: string;
+  run_id: string;
+  status: string;
+  output?: string;
+  error?: string;
+  usage?: Usage;
+  last_event?: string;
+  created_at?: number;
+  updated_at?: number;
+  session_id?: string;
+  [key: string]: unknown;
+}
+
+export interface HermesRunEventBase {
+  event?: string;
+  run_id?: string;
+  timestamp?: number;
+  [key: string]: unknown;
+}
+
+export type HermesRunEvent = HermesRunEventBase & {
+  event:
+    | "message.delta"
+    | "tool.started"
+    | "tool.completed"
+    | "reasoning.available"
+    | "approval.request"
+    | "approval.responded"
+    | "run.completed"
+    | "run.failed"
+    | "run.cancelled"
+    | string;
+};
+
+export interface ConnectionSummary {
+  state: "disconnected" | "connecting" | "connected" | "reconnecting" | "error";
+  baseUrl?: string;
+  mode?: ConnectionMode;
+  routing?: ProfileRouting;
+  profileId?: string;
+  profileSource?: ProfileResolutionSource;
+  model?: string;
+  executionHost?: string;
+  message?: string;
+}
+
+export interface StoredSettings {
+  connection: ConnectionProfile;
+  alwaysOnTop: boolean;
+  clickThrough: boolean;
+  characterState: string;
+  windowBounds?: {
+    x?: number;
+    y?: number;
+    width: number;
+    height: number;
+  };
+}
+
+export const REQUIRED_HERMES_FEATURES = [
+  "run_submission",
+  "run_status",
+  "run_events_sse",
+  "run_stop",
+  "run_approval_response",
+  "session_resources",
+] as const;
+
+export function hasRequiredHermesFeatures(capabilities: HermesCapabilities): boolean {
+  return REQUIRED_HERMES_FEATURES.every(
+    (feature) => capabilities.features?.[feature] === true,
+  );
+}

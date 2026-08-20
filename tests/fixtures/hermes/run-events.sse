@@ -1,0 +1,13 @@
+: keepalive
+
+data: {"event":"message.delta","run_id":"run_fixture","timestamp":1,"delta":"안녕"}
+
+data: {"event":"tool.started","run_id":"run_fixture","timestamp":2,"tool":"terminal","preview":"checking files"}
+
+data: {"event":"tool.completed","run_id":"run_fixture","timestamp":3,"tool":"terminal","duration":1.2,"error":false}
+
+data: {"event":"approval.request","run_id":"run_fixture","timestamp":4,"command":"git status","choices":["once","session","always","deny"]}
+
+data: {"event":"approval.responded","run_id":"run_fixture","timestamp":5,"choice":"once","resolved":1}
+
+data: {"event":"run.completed","run_id":"run_fixture","timestamp":6,"output":"안녕","usage":{"total_tokens":2}}

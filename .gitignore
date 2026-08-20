@@ -1,0 +1,12 @@
+node_modules/
+.vite/
+out/
+dist/
+coverage/
+*.log
+.env
+.env.*
+!.env.example
+
+# Project-local gstack runtime and generated skill copies.
+.agents/
