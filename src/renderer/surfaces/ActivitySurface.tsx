@@ -29,7 +29,10 @@ export function ActivitySurface({
       <section className="activity-list">
         {activities.length === 0 ? <p className="empty-state">아직 받은 작업 활동이 없어.</p> : null}
         {activities.map((activity) => (
-          <article className={`activity-row activity-${activity.kind}`} key={activity.id}>
+          <article
+            className={`activity-row activity-${activity.kind}${activity.error ? " activity-error" : ""}`}
+            key={activity.id}
+          >
             <span className="activity-mark">
               {activity.error ? "✕" : activity.kind === "started" ? "●" : "✓"}
             </span>
