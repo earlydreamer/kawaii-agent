@@ -1,0 +1,205 @@
+import { useEffect, useState } from "react";
+import type { HarnessEvent } from "../../shared/events";
+import type { ConnectionSummary, StoredSettings } from "../../shared/protocol";
+import type { ActivityItem, ChatMessage, PendingAction } from "../types";
+import { appendAssistantDelta, replaceAssistantFinal, sanitizePreview, toChatMessages } from "../lib/format";
+
+export interface AgentSurfaceState {
+  messages: ChatMessage[];
+  activities: ActivityItem[];
+  pendingAction?: PendingAction;
+  connection: ConnectionSummary;
+  activeRunId?: string;
+  characterState: string;
+  settings?: StoredSettings;
+  error?: string;
+}
+
+export function useAgentEvents(role: "character" | "activity" | "action") {
+  const [state, setState] = useState<AgentSurfaceState>({
+    messages: [],
+    activities: [],
+    connection: { state: "disconnected" },
+    characterState: "idle",
+  });
+
+  useEffect(() => {
+    let mounted = true;
+    void window.agentClient.getSettings().then((value) => {
+      if (mounted) setState((current) => ({ ...current, settings: value }));
+    });
+    void window.agentClient.getConnectionSummary().then((value) => {
+      if (mounted) setState((current) => ({ ...current, connection: value }));
+    });
+
+    const unsubscribe = window.agentClient.onHarnessEvent((event) => {
+      if (!mounted) return;
+      applyEvent(event);
+    });
+    if (role !== "character") {
+      void window.agentClient.getRecentEvents().then((events) => {
+        if (!mounted) return;
+        for (const event of events) applyEvent(event);
+      });
+    }
+    return () => {
+      mounted = false;
+      unsubscribe();
+    };
+
+    function applyEvent(event: HarnessEvent) {
+      switch (event.type) {
+        case "connection.changed":
+          setState((current) => ({
+            ...current,
+            connection: {
+              ...current.connection,
+              state: event.state,
+              baseUrl: event.baseUrl ?? current.connection.baseUrl,
+              routing: event.routing ?? current.connection.routing,
+              profileId: event.profileId ?? current.connection.profileId,
+              profileSource: event.profileSource ?? current.connection.profileSource,
+              message: event.message,
+            },
+            error:
+              event.state === "connected"
+                ? undefined
+                : event.state === "error"
+                  ? event.message
+                  : current.error,
+          }));
+          break;
+        case "session.history":
+          setState((current) => ({ ...current, messages: toChatMessages(event.messages) }));
+          break;
+        case "run.started":
+          setState((current) => ({
+            ...current,
+            activeRunId: event.runId,
+            characterState: "thinking",
+          }));
+          break;
+        case "conversation.user":
+          setState((current) => ({
+            ...current,
+            messages: [
+              ...current.messages,
+              { id: `user-${event.runId}`, role: "user", text: event.text, runId: event.runId },
+            ],
+          }));
+          break;
+        case "conversation.delta":
+          setState((current) => ({
+            ...current,
+            characterState: "speaking",
+            messages: appendAssistantDelta(current.messages, event.runId, event.text),
+          }));
+          break;
+        case "activity.started":
+          setState((current) => ({
+            ...current,
+            characterState: "working",
+            activities: [
+              ...current.activities,
+              {
+                id: `${event.runId}-${current.activities.length}`,
+                kind: "started",
+                tool: event.tool ?? "작업",
+                detail: event.preview ? sanitizePreview(event.preview) : undefined,
+              },
+            ],
+          }));
+          break;
+        case "activity.completed":
+          setState((current) => ({
+            ...current,
+            activities: [
+              ...current.activities,
+              {
+                id: `${event.runId}-${current.activities.length}`,
+                kind: "completed",
+                tool: event.tool ?? "작업",
+                error: event.error,
+                duration: event.duration,
+              },
+            ],
+          }));
+          break;
+        case "action.required":
+          setState((current) => ({
+            ...current,
+            pendingAction: {
+              runId: event.runId,
+              command: event.command,
+              choices: event.choices,
+            },
+            characterState: "awaiting-action",
+          }));
+          break;
+        case "action.resolved":
+          setState((current) => ({
+            ...current,
+            pendingAction: undefined,
+            characterState: "working",
+          }));
+          break;
+        case "run.completed":
+          setState((current) => ({
+            ...current,
+            messages: replaceAssistantFinal(current.messages, event.runId, event.output),
+            activeRunId: undefined,
+            pendingAction: undefined,
+            characterState: "idle",
+          }));
+          break;
+        case "run.failed":
+          setState((current) => ({
+            ...current,
+            messages: [
+              ...current.messages,
+              {
+                id: `error-${event.runId}`,
+                role: "system",
+                text: event.message,
+                runId: event.runId,
+              },
+            ],
+            error: event.message,
+            activeRunId: undefined,
+            pendingAction: undefined,
+            characterState: "error",
+          }));
+          break;
+        case "run.cancelled":
+          setState((current) => ({
+            ...current,
+            messages: [
+              ...current.messages,
+              {
+                id: `cancelled-${event.runId}`,
+                role: "system",
+                text: "실행을 중단했어.",
+                runId: event.runId,
+              },
+            ],
+            activeRunId: undefined,
+            pendingAction: undefined,
+            characterState: "idle",
+          }));
+          break;
+        case "run.connection-gap":
+          setState((current) => ({
+            ...current,
+            error: event.message,
+            characterState: "working",
+          }));
+          break;
+        case "diagnostic":
+        case "session.ready":
+          break;
+      }
+    }
+  }, [role]);
+
+  return state;
+}
