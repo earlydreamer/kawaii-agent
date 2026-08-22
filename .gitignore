@@ -42,3 +42,6 @@ Thumbs.db
 # Project-local gstack runtime and generated skill copies
 .agents/
 .gstack/
+
+# Agent session continuation artifacts
+.omo/
