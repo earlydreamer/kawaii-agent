@@ -1,6 +1,9 @@
+import { useEffect } from "react";
 import { createRoot } from "react-dom/client";
+import "pretendard/dist/web/variable/pretendardvariable.css";
 import { useAgentEvents } from "./state/useAgentEvents";
 import { resolveWindowRole, toErrorMessage } from "./lib/format";
+import { applyTheme, getTheme } from "./theme";
 import { CharacterSurface } from "./surfaces/CharacterSurface";
 import { ActivitySurface } from "./surfaces/ActivitySurface";
 import { ActionSurface } from "./surfaces/ActionSurface";
@@ -9,6 +12,10 @@ import "../renderer.css";
 const role = resolveWindowRole();
 
 function App() {
+  useEffect(() => {
+    applyTheme(getTheme());
+  }, []);
+
   const state = useAgentEvents(role);
 
   if (role === "activity") {
