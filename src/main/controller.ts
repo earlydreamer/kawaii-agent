@@ -38,6 +38,8 @@ export class AgentController {
   private activeRun?: ActiveRun;
   private summary: ConnectionSummary = { state: "disconnected" };
   private autoConnect = false;
+  private retryTimer?: ReturnType<typeof setTimeout>;
+  private retryAttempts = 0;
 
   constructor(private readonly broadcast: Broadcast) {}
 
@@ -132,6 +134,7 @@ export class AgentController {
       return;
     }
     if (this.summary.state === "connected" && this.isSameConnection(resolved)) {
+      this.cancelReconnect();
       return;
     }
     if (this.activeRun) {
@@ -174,6 +177,7 @@ export class AgentController {
         model: capabilities.model,
         executionHost: capabilities.runtime?.tool_execution ?? "server",
       });
+      this.cancelReconnect();
       this.broadcast({ type: "session.ready", sessionId: session.id });
       this.broadcast({ type: "session.history", sessionId: session.id, messages });
     } catch (error) {
@@ -183,11 +187,13 @@ export class AgentController {
         ...this.buildSummary("error", resolved),
         message: toUserError(error),
       });
+      this.scheduleReconnect(error);
       throw error;
     }
   }
 
   async disconnect(): Promise<void> {
+    this.cancelReconnect();
     this.client = undefined;
     this.capabilities = undefined;
     this.setSummary(this.buildSummary("disconnected", this.tryResolveConnection()));
@@ -322,6 +328,31 @@ export class AgentController {
       throw new Error("실행 중에는 활성 프로필을 바꿀 수 없어.");
     }
     await this.connect();
+  }
+
+  private scheduleReconnect(error: unknown): void {
+    if (error instanceof HermesCapabilityError) {
+      return;
+    }
+    if (error instanceof HermesHttpError && [401, 403, 404, 409].includes(error.status)) {
+      return;
+    }
+    this.retryAttempts += 1;
+    if (this.retryAttempts > 6) {
+      return;
+    }
+    const backoff = Math.min(15000, 2000 * this.retryAttempts);
+    this.retryTimer = setTimeout(() => {
+      void this.connect().catch(() => undefined);
+    }, backoff);
+  }
+
+  private cancelReconnect(): void {
+    if (this.retryTimer) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = undefined;
+    }
+    this.retryAttempts = 0;
   }
 
   private async recoverRun(client: HermesClient, runId: string): Promise<void> {
