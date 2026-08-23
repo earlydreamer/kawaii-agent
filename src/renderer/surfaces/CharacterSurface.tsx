@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ConnectionSummary, StoredSettings } from "../../shared/protocol";
 import type { ChatMessage } from "../types";
 import { characterStateLabel, toErrorMessage } from "../lib/format";
@@ -29,6 +29,12 @@ export function CharacterSurface({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [input, setInput] = useState("");
   const [localError, setLocalError] = useState<string>();
+  const conversationRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    const panel = conversationRef.current;
+    if (panel) panel.scrollTop = panel.scrollHeight;
+  }, [messages]);
 
   const connected = connection.state === "connected";
   const connecting = connection.state === "connecting" || connection.state === "reconnecting";
@@ -87,7 +93,7 @@ export function CharacterSurface({
       <section className="hero" aria-label="캐릭터">
         <Avatar state={characterState} />
         <div className="hero-meta">
-          <span className={`state-pill state-${characterState}`}>
+          <span className={`state-pill state-${characterState}`} role="status">
             <i className="state-dot" aria-hidden="true" />
             {characterStateLabel(characterState)}
           </span>
@@ -95,7 +101,7 @@ export function CharacterSurface({
         </div>
       </section>
 
-      <section className="conversation-panel" aria-label="대화">
+      <section className="conversation-panel" ref={conversationRef} role="log" aria-live="polite" aria-label="대화">
         {messages.length === 0 ? (
           <div className="empty-state">
             <span className="empty-spark" aria-hidden="true">✦</span>

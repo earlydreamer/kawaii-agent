@@ -119,7 +119,8 @@ html, body: height:100%; overflow:hidden   ← 페이지 스크롤 절대 금지
 ```
 
 - 캐릭터 카드: `margin:12px; height:calc(100vh - 24px); border-radius:20px; overflow:hidden`.
-- **모든 창**: 표면 `height:100vh; overflow:hidden` (min-height 금지 — body 스크롤 생성 원인) + 스크롤 목록만 `flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain`.
+- **모든 창**: `frame:false, transparent:true` + 12px 마진 카드로 통일 (보조 창의 네이티브 캡션·메뉴바는 이중 캡션/테마 색 충돌을 만들어 제거). 표면 `height:calc(100vh - 24px); overflow:hidden` + 스크롤 목록만 `flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain`.
+- 보조 창 캐시: `isDestroyed()` 가드 + `closed` 핸들로 참조 해제 (네이티브 닫기로 파괴된 뒤 재사용 시 TypeError 방지).
 - activity 창: 헤더+연결 메타 고정, 목록만 내부 스크롤. action 창: 복사+버튼 고정, 명령 프리뷰(flex:1)만 내부 스크롤.
 - 드래그는 헤더 스트립만. 버블 접힌 모서리(4pt) 구분, 유저 `align-self:flex-end`.
 

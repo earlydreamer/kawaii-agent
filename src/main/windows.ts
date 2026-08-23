@@ -53,15 +53,25 @@ export class WindowManager {
   }
 
   async showActivityWindow(): Promise<void> {
-    const window = this.activityWindow ??= this.createAuxiliaryWindow("activity", "Activity");
-    window.show();
-    window.focus();
+    if (!this.activityWindow || this.activityWindow.isDestroyed()) {
+      this.activityWindow = this.createAuxiliaryWindow("activity", "Activity");
+      this.activityWindow.on("closed", () => {
+        this.activityWindow = undefined;
+      });
+    }
+    this.activityWindow.show();
+    this.activityWindow.focus();
   }
 
   showActionWindow(): void {
-    const window = this.actionWindow ??= this.createAuxiliaryWindow("action", "Action Required");
-    window.show();
-    window.focus();
+    if (!this.actionWindow || this.actionWindow.isDestroyed()) {
+      this.actionWindow = this.createAuxiliaryWindow("action", "Action Required");
+      this.actionWindow.on("closed", () => {
+        this.actionWindow = undefined;
+      });
+    }
+    this.actionWindow.show();
+    this.actionWindow.focus();
   }
 
   hideActionWindow(): void {
@@ -132,7 +142,11 @@ export class WindowManager {
       height: role === "activity" ? 700 : 360,
       title,
       show: false,
+      frame: false,
+      transparent: true,
+      backgroundColor: "#00000000",
       alwaysOnTop: true,
+      resizable: true,
       webPreferences: {
         preload: join(__dirname, "preload.js"),
         contextIsolation: true,

@@ -802,8 +802,12 @@ button { cursor: pointer; }
 
 /* ── activity 창 ─────────────────────────────────────────────────────── */
 .auxiliary-surface {
-  height: 100vh;
+  height: calc(100vh - 24px);
+  margin: 12px;
   overflow: hidden;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-card);
   padding: var(--space-5) var(--space-5) var(--space-4);
   display: flex;
   flex-direction: column;
@@ -870,8 +874,12 @@ button { cursor: pointer; }
 
 /* ── action 창 ───────────────────────────────────────────────────────── */
 .action-surface {
-  height: 100vh;
+  height: calc(100vh - 24px);
+  margin: 12px;
   overflow: hidden;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-card);
   padding: var(--space-5) var(--space-5) var(--space-5);
   display: flex;
   flex-direction: column;
@@ -912,6 +920,15 @@ button { cursor: pointer; }
   scrollbar-color: var(--scroll-thumb) transparent;
 }
 .action-buttons { margin-top: auto; padding-top: var(--space-4); display: flex; flex-wrap: wrap; gap: var(--space-2); }
+
+/* ── 짧은 창 대응: 캐릭터 스케일 축소 ──────────────────────────────── */
+@media (max-height: 560px) {
+  .avatar { min-height: 176px; }
+  .avatar-image { height: 148px; }
+  .avatar-glow, .avatar-ring { width: 168px; height: 168px; }
+  .avatar-shadow { bottom: 10px; width: 100px; margin-left: -50px; }
+  .avatar-particle { transform: none; }
+}
 
 /* ── 모션 게이트 ─────────────────────────────────────────────────────── */
 @media (prefers-reduced-motion: reduce) {
