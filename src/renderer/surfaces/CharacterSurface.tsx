@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ConnectionSummary, StoredSettings } from "../../shared/protocol";
 import type { ChatMessage } from "../types";
-import { characterStateLabel, toErrorMessage } from "../lib/format";
+import { characterStateLabel, profileDisplayName, toErrorMessage } from "../lib/format";
 import { Avatar } from "../components/Avatar";
 import { SettingsModal } from "../components/SettingsModal";
 
@@ -38,14 +38,15 @@ export function CharacterSurface({
 
   const connected = connection.state === "connected";
   const connecting = connection.state === "connecting" || connection.state === "reconnecting";
+  const companionName = profileDisplayName(connection.profileId);
 
   const connectionMeta = connected
-    ? `${connection.profileId ?? "Hermes"} · ${connection.baseUrl ?? "주소 확인 중"}`
+    ? `${companionName} · ${connection.baseUrl ?? "주소 확인 중"}`
     : connecting
-      ? "Hermes에 연결 중…"
+      ? `${companionName}에 연결 중…`
       : connection.profileId
-        ? `${connection.profileId} · 연결 필요`
-        : "Hermes 연결 필요";
+        ? `${companionName} · 연결 필요`
+        : `${companionName} 연결 필요`;
 
   async function submitMessage(event: React.FormEvent) {
     event.preventDefault();
@@ -67,7 +68,7 @@ export function CharacterSurface({
       <header className="surface-header drag-region">
         <div className="surface-brand">
           <p className="eyebrow" aria-hidden="true">AGENT SURFACE</p>
-          <h1 className="surface-title">Hermes</h1>
+          <h1 className="surface-title">{companionName}</h1>
         </div>
         <div className="header-actions no-drag">
           <button className="icon-button" onClick={() => setSettingsOpen(true)} aria-label="설정">
@@ -109,7 +110,7 @@ export function CharacterSurface({
             <p className="empty-hint">
               아래 입력창에 메시지를 보내면
               <br />
-              {connected ? "Hermes가 함께 작업을 시작해요." : "먼저 Hermes에 연결하고 시작해요."}
+              {connected ? `아래 입력창에 메시지를 보내면 ${companionName}에게 전달돼요.` : `먼저 Hermes에 연결하고 ${companionName}에게 말을 걸어보세요.`}
             </p>
             {!connected && !connecting ? (
               <button className="quiet-button empty-cta" onClick={() => setSettingsOpen(true)}>
@@ -121,7 +122,7 @@ export function CharacterSurface({
           messages.slice(-20).map((message) => (
             <article className={`message message-${message.role}`} key={message.id}>
               <span className="message-role">
-                {message.role === "user" ? "나" : message.role === "assistant" ? "Hermes" : "상태"}
+                {message.role === "user" ? "나" : message.role === "assistant" ? companionName : "상태"}
               </span>
               <p>{message.text}</p>
             </article>
