@@ -10,15 +10,8 @@ export function toErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-const PROFILE_NAMES: Record<string, string> = {
-  charlotte: "샬럿",
-  alice: "앨리스",
-  hermes: "Hermes",
-};
-
-export function profileDisplayName(profileId?: string): string {
-  if (!profileId) return "Hermes";
-  return PROFILE_NAMES[profileId] ?? profileId;
+export function profileDisplayName(profileId?: string, model?: string): string {
+  return profileId?.trim() || model?.trim() || "Hermes";
 }
 
 export function appendAssistantDelta(

@@ -38,7 +38,7 @@ export function CharacterSurface({
 
   const connected = connection.state === "connected";
   const connecting = connection.state === "connecting" || connection.state === "reconnecting";
-  const companionName = profileDisplayName(connection.profileId);
+  const companionName = profileDisplayName(connection.profileId, connection.model);
 
   const connectionMeta = connected
     ? `${companionName} · ${connection.baseUrl ?? "주소 확인 중"}`
