@@ -1,0 +1,59 @@
+name: 기능 이슈
+description: 사용자가 느끼는 기능 하나 = 이슈 하나 (의미 단위)
+labels: []
+body:
+  - type: textarea
+    id: definition
+    attributes:
+      label: 📌 기능 정의
+      description: 이 기능이 무엇인지 한 문장으로. 사용자 관점에서.
+    validations:
+      required: true
+  - type: textarea
+    id: dod
+    attributes:
+      label: 🎯 완료 조건 (Definition of Done)
+      description: 검증 가능한 동작 목록. 리뷰어와 샘플 감사의 스펙 적합성 판정 기준.
+      placeholder: |
+        - [ ] (동작 1: 화면/흐름에서 실제로 무엇이 보이고 동작하는가)
+        - [ ] (동작 2)
+        - [ ] (예외 상황 동작: 실패·미지원 시 사용자에게 무엇이 보이는가)
+    validations:
+      required: true
+  - type: textarea
+    id: api
+    attributes:
+      label: 🔗 Hermes API 의존
+      description: 오피셜 API 표면. 없으면 "없음".
+      placeholder: |
+        - 엔드포인트/capability:
+        - 미지원 버전에서의 동작: 숨김 / 비활성화 / 안내 문구
+    validations:
+      required: true
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: ⛔ 선행 작업
+      description: 닫혀야 시작할 수 있는 이슈 번호. 병목 방지용. 없으면 "없음".
+    validations:
+      required: true
+  - type: textarea
+    id: constraints
+    attributes:
+      label: 🚧 경계 및 제약
+      description: 하지 말 것, 범위 밖.
+      placeholder: |
+        - 사적 백엔드 패치 금지 (오피셜 API만)
+        - 범위 밖:
+    validations:
+      required: false
+  - type: textarea
+    id: notes
+    attributes:
+      label: 📝 비고
+      description: 로드맵/DESIGN.md 참조 섹션, 리뷰 결정 링크 등.
+      placeholder: |
+        - 로드맵: docs/plans/2026-08-24-feature-roadmap.md §
+        - DESIGN.md 참조 섹션:
+    validations:
+      required: false
