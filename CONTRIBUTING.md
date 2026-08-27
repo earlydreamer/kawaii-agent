@@ -4,7 +4,7 @@
 
 ## 작업 절차
 
-1. `git status --short --branch`로 현재 상태를 확인한다.
+1. `git status --short --branch`와 `git worktree list`로 현재 worktree와 브랜치를 확인한다. 이슈 구현이면 cwd가 `.worktrees/<branch>`인지 확인한다.
 2. 변경 범위와 실제 소비자를 확인한 뒤 필요한 파일만 수정한다.
 3. 관련 변경만 명시적으로 stage하고 `git diff --cached`로 내용을 검토한다.
 4. `git diff --cached --check`와 변경에 맞는 테스트·타입 검사·빌드를 실행한다.
