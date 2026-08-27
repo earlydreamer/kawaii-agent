@@ -1,8 +1,29 @@
-# Agent Surface v0.1에서 사용하는 Hermes API 계약
+# Agent Surface에서 사용하는 Hermes API 계약
 
-이 클라이언트는 Hermes API 서버의 Runs API를 사용한다. v0.1에서는 TUI
-Gateway WebSocket, Session Chat Stream, OpenAI Chat Completions, Responses API,
-ACP, Hermes Kanban을 사용하지 않는다.
+이 클라이언트는 Hermes API 서버의 HTTP 표면만 사용한다. TUI Gateway
+WebSocket, OpenAI Chat Completions, Responses API, ACP, Hermes Kanban,
+browser-control, jobs/cron 관리 API는 사용하지 않는다.
+
+## 검증 기준
+
+- 대상 구현: 오피셜 `NousResearch/hermes-agent`
+- 커밋: `057dcdf236` (2026-08-24, 로드맵 v4와 동일)
+- 정본 파일: `gateway/platforms/api_server.py`
+- 검증일: 2026-08-27 (`#4`)
+- 커스텀 stash 패치는 계약에 넣지 않는다.
+
+로드맵 §1 표면은 이 커밋에서 아래와 같이 실측됐다.
+
+| 항목 | 오피셜 상태 | 이 클라이언트 |
+|------|------------|----------------|
+| `POST /v1/runs/{run_id}/steer` | 존재. `features.run_steer: true` | P7(F11). v0.1 미사용 |
+| `image_url` / `input_image` content parts | `POST /api/sessions/{id}/chat`에서 지원 | P6(F9). `/v1/runs` 입력은 텍스트 중심 |
+| `model_options` | `GET /api/model/options`, `features.model_options: true` | P2(F1) |
+| `session_model_lock` | `POST /api/sessions/{id}/model` | P2(F1) |
+| `session_fork` | `POST /api/sessions/{id}/fork` | P3(F7) |
+| `session_chat` | 존재. 동기 에이전트 턴 (`features.session_chat: true`) | P6(F9). `/chat` 자체가 실행 경로다 |
+| `GET /v1/skills` | 존재. `features.skills_api: true` | P5(F10) |
+| 계정 사용량/크레딧 HTTP API | **없음** (`api_server` 라우트 0건) | F3 구현 금지 |
 
 ## 프로필을 인식하는 연결
 
@@ -18,16 +39,22 @@ ACP, Hermes Kanban을 사용하지 않는다.
 session ID를 재사용하지 않는다. 원격 모드는 계속 명시적인 URL 연결이며,
 선택적으로 프로필 라벨을 함께 보낼 수 있다.
 
-## 사전 확인
+인증은 `Authorization: Bearer <API_SERVER_KEY>`다. `features`의
+`session_continuity_header` / `session_key_header` 값은 문자열이므로
+boolean capability로 취급하지 않는다.
 
-메인 프로세스는 다음 요청을 보낸다.
+## 사전 확인
 
 ```text
 GET /v1/capabilities
 Authorization: Bearer <API_SERVER_KEY>
 ```
 
-클라이언트는 다음 기능 플래그가 광고되어 있어야 한다.
+응답 `object`는 `hermes.api_server.capabilities`다. `runtime.tool_execution`은
+`server`이고 `runtime.split_runtime`은 `false`다. 클라이언트는 로컬 런타임을
+분리하는 모드를 제공하지 않는다.
+
+v0.1 연결에 필수인 boolean 플래그:
 
 - `run_submission`
 - `run_status`
@@ -36,20 +63,136 @@ Authorization: Bearer <API_SERVER_KEY>
 - `run_approval_response`
 - `session_resources`
 
-API 응답은 도구 실행이 Hermes 서버에서 이루어지는지도 표시하는 데 사용한다.
-클라이언트는 로컬 런타임을 분리하는 모드를 제공하지 않는다.
+이후 기능은 같은 `features` 맵의 **optional** 키로 게이트한다. 키가 없거나
+`true`가 아니면 UI를 숨기거나 비활성화한다. 새 IPC 채널을 만들지 않는다.
+
+| 기능 | capability 키 | 엔드포인트 |
+|------|----------------|------------|
+| F1 모델 목록 | `model_options` | `GET /api/model/options` |
+| F1 세션 모델 고정 | `session_model_lock` | `POST /api/sessions/{session_id}/model` |
+| F7 세션 포크 | `session_fork` | `POST /api/sessions/{session_id}/fork` |
+| F9 세션 첨부 | `session_chat` | `POST /api/sessions/{session_id}/chat` |
+| F10 스킬 목록 | `skills_api` | `GET /v1/skills` |
+| F11 스티어링 | `run_steer` | `POST /v1/runs/{run_id}/steer` |
+
+`features` 값은 boolean만 있는 것이 아니다. `session_continuity_header`처럼
+문자열이거나 `browser_extension_control`처럼 객체일 수 있다. optional 게이트는
+해당 키가 정확히 `true`일 때만 켠다.
 
 ## 세션 생명주기
 
 ```text
-GET  /api/sessions/{session_id}
-POST /api/sessions
-GET  /api/sessions/{session_id}/messages
+GET    /api/sessions
+POST   /api/sessions
+GET    /api/sessions/{session_id}
+PATCH  /api/sessions/{session_id}
+DELETE /api/sessions/{session_id}
+GET    /api/sessions/{session_id}/messages
+POST   /api/sessions/{session_id}/fork
+POST   /api/sessions/{session_id}/chat
+POST   /api/sessions/{session_id}/model
 ```
 
-저장된 session ID에 대해 404가 반환되면 클라이언트는 새 세션 하나를 만든다.
 Hermes 세션 API가 트랜스크립트의 정본이며, 클라이언트는 별도의 트랜스크립트
-데이터베이스를 만들지 않는다.
+데이터베이스를 만들지 않는다. 저장된 session ID에 대해 404가 반환되면
+클라이언트는 새 세션 하나를 만든다.
+
+### 세션 객체
+
+래퍼는 `{"object":"hermes.session","session":{...}}`다. `session`의 안전한 필드:
+
+`id`, `source`, `user_id`, `model`, `title`, `started_at`, `ended_at`,
+`end_reason`, `message_count`, `tool_call_count`, `input_tokens`,
+`output_tokens`, `cache_read_tokens`, `cache_write_tokens`,
+`reasoning_tokens`, `estimated_cost_usd`, `actual_cost_usd`,
+`api_call_count`, `parent_session_id`, `last_active`, `preview`,
+`_lineage_root_id`, `pinned`, `archived`, `hidden`,
+`has_system_prompt`, `has_model_config`
+
+`input_tokens` / `output_tokens`는 **누적 사용량(accounting)** 이다.
+멀티턴에서 이전 프롬프트가 다시 집계되고, truncation이 이 합계를
+줄이지 않는다. 계정 잔여 크레딧도, 현재 컨텍스트 occupancy도 아니다.
+F2 히어로 미터는 누적 사용량으로 표시하거나, occupancy %는 별도
+current-context 지표가 있을 때만 쓴다. 클라이언트 세션 payload에는
+`last_prompt_tokens`가 없다.
+
+### 목록 · 생성 · 메시지
+
+`GET /api/sessions`
+
+- query: `limit`(기본 50, 최대 200), `offset`, `source`,
+  `include_children`, `title`, `include_hidden`(title 필터와 함께만)
+- 응답: `{object:"list", data, limit, offset, has_more}`
+
+`POST /api/sessions` — 201
+
+```json
+{"id":"...","title":"...","model":"...","provider":"...","system_prompt":"..."}
+```
+
+본문은 생략 가능하다. v0.1은 빈 객체로 생성한다.
+
+`GET /api/sessions/{session_id}/messages`
+
+- query: `limit`(생략 시 기본 500, 최대 500), `offset`(기본 0),
+  `order`=`oldest`|`latest`
+- 기본(limit 생략)은 `latest` 페이지다.
+- 응답: `{object:"list", session_id, data, pagination:{limit,offset,order,returned}}`
+- 메시지 필드: `id`, `session_id`, `role`, `content`, `tool_call_id`,
+  `tool_calls`, `tool_name`, `timestamp`, `token_count`, `finish_reason`,
+  `reasoning`, `reasoning_content`, `display_kind`
+
+F4 로드모어는 이 pagination을 사용한다.
+
+`PATCH /api/sessions/{session_id}` 허용 필드: `title`, `end_reason`,
+`pinned`, `archived`, `hidden`, `unread`.
+
+### 포크 · 모델 고정 · 세션 챗
+
+`POST /api/sessions/{session_id}/fork` — 201
+
+```json
+{"id":"...","title":"..."}
+```
+
+원본 세션은 `end_reason=branched`로 종료되고, 자식은 `parent_session_id`를
+가진다. 트랜스크립트를 복사한다.
+
+`POST /api/sessions/{session_id}/model`
+
+```json
+{"model":"...","provider":"...","model_options":{}}
+```
+
+서버는 `require_model_lock`을 강제한다. 라우팅할 수 없으면 409
+`model_lock_unavailable`. 성공 시
+`{"object":"hermes.session.model_lock","session_id","runtime"}`.
+
+`POST /api/sessions/{session_id}/chat` — 동기 에이전트 턴 (F9)
+
+```json
+{"message": "... 또는 content parts ..."}
+```
+
+`message` 또는 `input`을 받는다. 이미지 파트 타입은 `image_url`과
+`input_image`다. URL은 `http(s)` 또는 `data:image/...`만 허용한다.
+`file` / `input_file`은 400 `unsupported_content_type`이다.
+
+성공 응답은 `hermes.session.chat.completion`이다. 접수한 메시지로
+**에이전트 한 턴을 실행**하며, append-only 메시지 API가 아니다.
+
+v0.1의 스트리밍·승인·중단은 `POST /v1/runs`와 run SSE에 있다.
+`/chat` 턴에는 `run_id`가 없다. 같은 사용자 메시지를 `/chat` 다음에
+다시 `/v1/runs`로 제출하면 트랜스크립트와 모델 작업이 중복된다.
+
+F9 멀티모달 턴은 둘 중 하나다.
+
+- 해당 턴의 실행 경로를 `/chat`로만 쓴다 (Runs 스트리밍·승인 UI 없음)
+- `/v1/runs`가 이미지 parts를 받을 때까지 F9를 미룬다
+
+`POST /api/sessions/{session_id}/chat/stream` (`session_chat_streaming`)는
+`_run_agent` SSE 래퍼다. Runs API 이벤트 계약(`run_id`, `message.delta`,
+`approval.request`)과 같지 않으므로 v0.1은 사용하지 않는다.
 
 ## 실행 생명주기
 
@@ -60,18 +203,48 @@ POST /v1/runs
 Authorization: Bearer <API_SERVER_KEY>
 Content-Type: application/json
 
-{"input":"...","session_id":"..."}
+{"input":"...","session_id":"...","model":"..."}
 ```
 
-응답은 `run_id`를 제공한다. 클라이언트는 즉시 다음 스트림을 구독한다.
+- 필수: `input` (비어 있으면 400)
+- 선택: `session_id`, `model`, `instructions`, `conversation_history`,
+  `previous_response_id`
+- `input`이 문자열이면 그대로 사용자 메시지다. 배열이면 마지막 원소의
+  `content`를 사용자 메시지로 쓴다. **이미지 parts는 이 경로의 계약이 아니다.**
+- 성공: **HTTP 202** `{"run_id":"run_...","status":"started"}`
+- 응답의 `status: "started"`는 접수 확인이다. 이후 폴링 상태와 값이 다르다.
+
+클라이언트는 즉시 이벤트 스트림을 구독하고, 필요하면 상태를 폴링한다.
 
 ```text
 GET /v1/runs/{run_id}/events
+GET /v1/runs/{run_id}
 ```
 
-Runs API SSE 메시지는 `data:` 필드 안에 JSON을 담는다. 클라이언트는 SSE의
-`event:` 필드가 채워져 있다고 가정하지 않는다. 연결 유지를 위한 주석은
-무시한다.
+`GET /v1/runs/{run_id}` 본문:
+
+```json
+{
+  "object": "hermes.run",
+  "run_id": "run_...",
+  "status": "queued|running|waiting_for_approval|stopping|completed|failed|cancelled",
+  "created_at": 0,
+  "updated_at": 0,
+  "session_id": "...",
+  "model": "...",
+  "last_event": "...",
+  "output": "...",
+  "error": "...",
+  "usage": {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
+}
+```
+
+없는 run은 404 `run_not_found`.
+
+Runs API SSE 메시지는 `data:` 필드 안에 JSON을 담는다. `_sse_frame`은
+기본적으로 `event:` 줄을 붙이지 않는다. 클라이언트는 SSE의 `event:` 필드가
+채워져 있다고 가정하지 않는다. 30초 무이벤트 시 `: keepalive` 주석이 오며
+무시한다. 스트림 종료 시 `: stream closed` 주석 후 연결이 닫힌다.
 
 네트워크 오류 뒤에 클라이언트가 `POST /v1/runs`를 자동으로 다시 제출해서는
 안 된다. 이벤트 스트림이 끊기면 기존 `run_id`를 유지하고 관찰·상태 조회를
@@ -79,8 +252,8 @@ Runs API SSE 메시지는 `data:` 필드 안에 JSON을 담는다. 클라이언�
 
 종료 상태는 다음과 같다.
 
-- `completed`
-- `failed`
+- `completed` — `output`, `usage`. 미전달 steer가 있으면 `pending_steer`
+- `failed` — `error`
 - `cancelled`
 
 ## 실행 제어
@@ -88,27 +261,100 @@ Runs API SSE 메시지는 `data:` 필드 안에 JSON을 담는다. 클라이언�
 ```text
 POST /v1/runs/{run_id}/stop
 POST /v1/runs/{run_id}/approval
+POST /v1/runs/{run_id}/steer
 ```
 
-승인 선택지는 정확히 `once`, `session`, `always`, `deny`다. v0.1은 이 전송
-경로를 통해 질의 명확화(`clarification`), 비밀값(`secret`), 권한 상승(`sudo`),
-하위 에이전트(`subagent`) 또는 임의의 작업(`action`) 이벤트 유형을 지원한다고
-주장하지 않는다.
+중단: 본문은 빈 객체여도 된다. 응답 `{"run_id","status":"stopping"}`.
+폴링 상태는 `stopping` → 이후 `cancelled`.
+
+승인:
+
+```json
+{"choice":"once|session|always|deny","all":false}
+```
+
+서버는 `approve`/`allow`를 `once`로 별칭한다. 클라이언트가 보내는 값은
+정확히 `once`, `session`, `always`, `deny`다. `all` 또는 `resolve_all`은
+대기 중 승인을 한꺼번에 처리한다. 대기 승인이 없으면 409.
+
+스티어링 (F11, `run_steer`):
+
+```json
+{"input":"..."}
+```
+
+`input` / `message` / `text` 중 하나. run 상태가 `running`이 아니면 409
+`run_not_accepting_steer`. 성공:
+`{"object":"hermes.run.steer","run_id","accepted":true}`.
+SSE에 `run.steered`가 실린다.
+
+v0.1은 질의 명확화(`clarification`), 비밀값(`secret`), 권한 상승(`sudo`),
+하위 에이전트 UI, 임의의 작업(`action`) 유형을 지원한다고 주장하지 않는다.
+서버가 `subagent.start` / `subagent.complete`를 내보내더라도 활동 로그 외의
+전용 UI는 P4 이전에는 다루지 않는다.
+
+## 모델 목록 · 스킬
+
+`GET /api/model/options` (F1)
+
+- query: `refresh=true`이면 카탈로그를 다시 가져온다.
+- 응답: `{providers: [...], model, provider}`
+- `providers` 행은 slug, models, 인증/가격/capability 힌트를 포함할 수 있다.
+- 가상 별칭(`hermes-agent` 등 `/v1/models`의 기본 id)을 세션 모델로 고정하면
+  서버가 이를 실제 모델 id로 취급하지 않는다.
+
+`GET /v1/skills` (F10)
+
+```json
+{"object":"list","data":[{"name":"...","description":"...","category":"..."}]}
+```
+
+비활성 스킬은 빠진다. 스킬 호출 자체는 채팅 입력의 슬래시 명령으로 보내며
+별도 invoke HTTP API는 없다.
+
+`GET /v1/toolsets`는 오피셜에 있다. 현재 로드맵 기능은 사용하지 않는다.
 
 ## 이벤트 매핑
 
+JSON `event` 필드 기준이다.
+
 ```text
 message.delta          -> conversation.delta
-tool.started           -> activity.started
-tool.completed         -> activity.completed
-approval.request       -> action.required
-approval.responded     -> action.resolved
-run.completed          -> run.completed
+tool.started           -> activity.started          (tool, preview)
+tool.completed         -> activity.completed        (tool, duration, error)
+approval.request       -> action.required           (choices, command은 서버 측 적색)
+approval.responded     -> action.resolved           (choice, resolved)
+run.completed          -> run.completed             (output, usage, pending_steer?)
 run.failed             -> run.failed
 run.cancelled          -> run.cancelled
+run.steered            -> diagnostic / 활동 기록     (F11)
 reasoning.available    -> diagnostic only; never user-facing text
+subagent.start|complete -> 활동 로그 후보 (채팅 인라인 아님)
 ```
 
 현재 Runs API의 도구 생명주기 이벤트는 안정적인 도구 호출(`tool-call`) 상관관계 ID를
 제공하지 않는다. 따라서 활동 UI는 동시에 실행되는 도구 호출을 완벽하게
 짝지을 수 있는 것처럼 보이게 하지 않고, 누적 기록과 시간순 표시를 사용한다.
+
+클라이언트가 모르는 `event` 값은 버려도 되지만 스트림을 끊지 않는다.
+
+## 변경 이력 (`#4`)
+
+이전 계약 대비 오피셜 `057dcdf236`에서 확인한 불일치와 보완:
+
+1. `POST /v1/runs` 성공 코드는 200이 아니라 **202**이며, 본문 `status`는
+   `"started"`다. 폴링 `status` (`queued`/`running`/…)와 혼동하지 않는다.
+2. `GET /v1/runs/{run_id}`와 `GET /api/sessions` 목록이 빠져 있었다.
+3. 세션 토큰 필드·메시지 pagination·fork/model lock/session chat가 빠져 있었다.
+4. 로드맵 §1 표면(`run_steer`, `model_options`, `session_model_lock`,
+   `session_fork`, `skills_api`, 이미지 parts)은 오피셜에 존재한다. 계정
+   사용량 HTTP API는 없다.
+5. `/v1/runs`의 `input`은 텍스트 중심이다. `POST /api/sessions/{id}/chat`는
+   이미지 parts를 받는 **실행 경로**다. 같은 턴을 `/chat` 다음에
+   `/v1/runs`로 다시 제출하지 않는다.
+6. SSE는 `run.steered`, `subagent.start`, `subagent.complete`를 추가로 낼 수
+   있다. v0.1 매핑 표에는 없었지만 수신 시 무시해도 된다.
+7. `features`는 boolean-only가 아니다. capability 협상(`#5`)은 `=== true`
+   검사로 optional 키를 게이트해야 한다.
+8. 세션 `input_tokens` / `output_tokens`는 누적 사용량이다. F2 occupancy
+   미터의 근거가 아니다.
