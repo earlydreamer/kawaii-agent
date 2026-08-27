@@ -14,6 +14,10 @@ export interface AgentClientApi {
   connect(): Promise<void>;
   disconnect(): Promise<void>;
   sendMessage(text: string): Promise<void>;
+  createSession(): Promise<void>;
+  switchSession(sessionId: string): Promise<void>;
+  forkSession(): Promise<void>;
+  loadOlderMessages(): Promise<void>;
   stopActiveRun(): Promise<void>;
   resolveApproval(choice: ApprovalChoice, resolveAll?: boolean): Promise<void>;
   openActivityWindow(): Promise<void>;

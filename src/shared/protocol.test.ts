@@ -51,4 +51,12 @@ describe("withConnectionCapabilities", () => {
       withConnectionCapabilities({ state: "error", capabilities }, capabilities).capabilities,
     ).toBeUndefined();
   });
+
+  it("drops model options when the connection is not connected", () => {
+    expect(
+      withConnectionCapabilities(
+        { state: "disconnected", modelOptions: { models: [{ id: "gpt-4.1", provider: "openai" }] } },
+      ).modelOptions,
+    ).toBeUndefined();
+  });
 });

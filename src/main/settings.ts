@@ -105,6 +105,14 @@ export function normalizeSettings(value: PartialStoredSettings): {
     windowBounds: value.windowBounds
       ? { ...defaultSettings.windowBounds, ...value.windowBounds }
       : structuredClone(defaultSettings.windowBounds),
+    preferredRunModel: typeof value.preferredRunModel === "string" && value.preferredRunModel.trim()
+      ? value.preferredRunModel.trim()
+      : undefined,
+    preferredRunProvider: typeof value.preferredRunProvider === "string" && value.preferredRunProvider.trim()
+      ? value.preferredRunProvider.trim()
+      : undefined,
+    lockCurrentSessionModel: value.lockCurrentSessionModel === true,
+    sessionModelLock: isSessionModelLock(value.sessionModelLock) ? value.sessionModelLock : undefined,
     },
     migrated,
   };
@@ -112,4 +120,18 @@ export function normalizeSettings(value: PartialStoredSettings): {
 
 function isSameUrl(left: string, right: string): boolean {
   return left.replace(/\/$/, "").toLowerCase() === right.replace(/\/$/, "").toLowerCase();
+}
+
+function isSessionModelLock(value: unknown): value is {
+  sessionId: string;
+  model: string;
+  provider: string;
+} {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const record = value as Record<string, unknown>;
+  return typeof record.sessionId === "string" && Boolean(record.sessionId)
+    && typeof record.model === "string" && Boolean(record.model)
+    && typeof record.provider === "string" && Boolean(record.provider);
 }

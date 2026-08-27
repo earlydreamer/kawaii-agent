@@ -1,3 +1,8 @@
+import type { SessionModelLock } from "./model-lock";
+import type { HermesModelCatalog } from "./model-options";
+import type { SessionUsage } from "./session-usage";
+import type { SessionListItem } from "./session-list";
+
 export type ConnectionMode = "local-attach" | "remote";
 
 export type ProfileRouting = "follow-active" | "pinned";
@@ -26,6 +31,8 @@ export interface ConnectionDraft {
   mode: ConnectionMode;
   routing: ProfileRouting;
   profileId?: string;
+  runModel?: string;
+  lockCurrentSessionModel?: boolean;
 }
 
 export interface ResolvedConnection {
@@ -57,6 +64,8 @@ export interface HermesSession {
   source?: string;
   model?: string;
   title?: string | null;
+  input_tokens?: number;
+  output_tokens?: number;
   [key: string]: unknown;
 }
 
@@ -123,6 +132,11 @@ export interface ConnectionSummary {
   executionHost?: string;
   message?: string;
   capabilities?: HermesCapabilities;
+  modelOptions?: HermesModelCatalog;
+  sessionModelLock?: SessionModelLock;
+  usage?: SessionUsage;
+  sessions?: SessionListItem[];
+  sessionId?: string;
 }
 
 export interface StoredSettings {
@@ -130,6 +144,10 @@ export interface StoredSettings {
   alwaysOnTop: boolean;
   clickThrough: boolean;
   characterState: string;
+  preferredRunModel?: string;
+  preferredRunProvider?: string;
+  lockCurrentSessionModel?: boolean;
+  sessionModelLock?: SessionModelLock;
   windowBounds?: {
     x?: number;
     y?: number;
@@ -180,5 +198,10 @@ export function withConnectionCapabilities(
   }
   const next = { ...summary };
   delete next.capabilities;
+  delete next.modelOptions;
+  delete next.sessionModelLock;
+  delete next.usage;
+  delete next.sessions;
+  delete next.sessionId;
   return next;
 }

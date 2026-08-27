@@ -50,6 +50,8 @@ function App() {
       characterState={state.characterState}
       settings={state.settings}
       error={state.error}
+      historyHasMore={state.historyHasMore}
+      historyLoading={state.historyLoading}
       onSend={(text) => window.agentClient.sendMessage(text)}
       onStop={() => void window.agentClient.stopActiveRun()}
     />

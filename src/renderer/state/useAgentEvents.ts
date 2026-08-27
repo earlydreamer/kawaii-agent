@@ -13,6 +13,8 @@ export interface AgentSurfaceState {
   characterState: string;
   settings?: StoredSettings;
   error?: string;
+  historyHasMore?: boolean;
+  historyLoading?: boolean;
 }
 
 export function useAgentEvents(role: "character" | "activity" | "action") {
@@ -59,8 +61,14 @@ export function useAgentEvents(role: "character" | "activity" | "action") {
               routing: event.routing ?? current.connection.routing,
               profileId: event.profileId ?? current.connection.profileId,
               profileSource: event.profileSource ?? current.connection.profileSource,
+              model: event.model,
               message: event.message,
               capabilities: event.capabilities,
+              modelOptions: event.modelOptions,
+              sessionModelLock: event.sessionModelLock,
+              usage: event.usage,
+              sessionId: event.sessionId,
+              sessions: event.sessions,
             },
             error:
               event.state === "connected"
@@ -69,9 +77,37 @@ export function useAgentEvents(role: "character" | "activity" | "action") {
                   ? event.message
                   : current.error,
           }));
+          void window.agentClient.getSettings().then((value) => {
+            setState((current) => ({ ...current, settings: value }));
+          });
           break;
         case "session.history":
-          setState((current) => ({ ...current, messages: toChatMessages(event.messages) }));
+          setState((current) => {
+            if (
+              event.sessionId
+              && current.connection.sessionId
+              && event.sessionId !== current.connection.sessionId
+            ) {
+              return current;
+            }
+            const incoming = event.loading
+              ? []
+              : toChatMessages(
+                event.messages,
+                event.prepend ? `hist-${current.messages.length}` : "hist",
+              );
+            const merged = event.loading
+              ? current.messages
+              : event.prepend
+                ? uniqueMessages([...incoming, ...current.messages])
+                : incoming;
+            return {
+              ...current,
+              messages: merged,
+              historyHasMore: event.hasMore ?? current.historyHasMore,
+              historyLoading: Boolean(event.loading),
+            };
+          });
           break;
         case "run.started":
           setState((current) => ({
@@ -203,4 +239,15 @@ export function useAgentEvents(role: "character" | "activity" | "action") {
   }, [role]);
 
   return state;
+}
+
+function uniqueMessages(messages: ChatMessage[]): ChatMessage[] {
+  const seen = new Set<string>();
+  return messages.filter((message) => {
+    if (seen.has(message.id)) {
+      return false;
+    }
+    seen.add(message.id);
+    return true;
+  });
 }

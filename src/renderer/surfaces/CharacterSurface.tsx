@@ -3,6 +3,8 @@ import type { ConnectionSummary, StoredSettings } from "../../shared/protocol";
 import type { ChatMessage } from "../types";
 import { characterStateLabel, profileDisplayName, toErrorMessage } from "../lib/format";
 import { Avatar } from "../components/Avatar";
+import { ContextUsageMeter } from "../components/ContextUsageMeter";
+import { SessionPill } from "../components/SessionPill";
 import { SettingsModal } from "../components/SettingsModal";
 
 export function CharacterSurface({
@@ -13,6 +15,8 @@ export function CharacterSurface({
   characterState,
   settings,
   error,
+  historyHasMore,
+  historyLoading,
   onSend,
   onStop,
 }: {
@@ -23,6 +27,8 @@ export function CharacterSurface({
   characterState: string;
   settings?: StoredSettings;
   error?: string;
+  historyHasMore?: boolean;
+  historyLoading?: boolean;
   onSend: (text: string) => Promise<void>;
   onStop: () => void;
 }) {
@@ -30,10 +36,19 @@ export function CharacterSurface({
   const [input, setInput] = useState("");
   const [localError, setLocalError] = useState<string>();
   const conversationRef = useRef<HTMLElement>(null);
+  const restoreFromBottomRef = useRef<number | undefined>(undefined);
 
   useEffect(() => {
     const panel = conversationRef.current;
-    if (panel) panel.scrollTop = panel.scrollHeight;
+    if (!panel) {
+      return;
+    }
+    if (restoreFromBottomRef.current !== undefined) {
+      panel.scrollTop = panel.scrollHeight - restoreFromBottomRef.current;
+      restoreFromBottomRef.current = undefined;
+      return;
+    }
+    panel.scrollTop = panel.scrollHeight;
   }, [messages]);
 
   const connected = connection.state === "connected";
@@ -70,7 +85,18 @@ export function CharacterSurface({
           <p className="eyebrow" aria-hidden="true">AGENT SURFACE</p>
           <h1 className="surface-title">{companionName}</h1>
         </div>
+        <SessionPill connection={connection} />
         <div className="header-actions no-drag">
+          <button
+            className="icon-button"
+            onClick={() => void window.agentClient.createSession()}
+            aria-label="새 세션"
+            disabled={connection.state !== "connected"}
+          >
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M8 3v10M3 8h10" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+            </svg>
+          </button>
           <button className="icon-button" onClick={() => setSettingsOpen(true)} aria-label="설정">
             <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
               <path d="M2 4.5h12M2 8h12M2 11.5h12" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
@@ -99,10 +125,29 @@ export function CharacterSurface({
             {characterStateLabel(characterState)}
           </span>
           <p className="connection-meta">{connectionMeta}</p>
+          {connected ? <ContextUsageMeter usage={connection.usage} /> : null}
         </div>
       </section>
 
-      <section className="conversation-panel" ref={conversationRef} role="log" aria-live="polite" aria-label="대화">
+      <section
+        className="conversation-panel"
+        ref={conversationRef}
+        role="log"
+        aria-live="polite"
+        aria-label="대화"
+        onScroll={(event) => {
+          const panel = event.currentTarget;
+          if (panel.scrollTop > 24 || !historyHasMore || historyLoading) {
+            return;
+          }
+          restoreFromBottomRef.current = panel.scrollHeight;
+          void window.agentClient.loadOlderMessages();
+        }}
+      >
+        {historyLoading ? <p className="history-status">이전 대화를 불러오는 중</p> : null}
+        {!historyLoading && historyHasMore === false && messages.length > 0 ? (
+          <p className="history-status">이전 대화 끝</p>
+        ) : null}
         {messages.length === 0 ? (
           <div className="empty-state">
             <span className="empty-spark" aria-hidden="true">✦</span>
@@ -119,7 +164,7 @@ export function CharacterSurface({
             ) : null}
           </div>
         ) : (
-          messages.slice(-20).map((message) => (
+          messages.map((message) => (
             <article className={`message message-${message.role}`} key={message.id}>
               <span className="message-role">
                 {message.role === "user" ? "나" : message.role === "assistant" ? companionName : "상태"}
@@ -168,6 +213,7 @@ export function CharacterSurface({
       {settingsOpen && settings ? (
         <SettingsModal
           settings={settings}
+          connection={connection}
           onClose={() => setSettingsOpen(false)}
           onSaved={async () => {
             setSettingsOpen(false);

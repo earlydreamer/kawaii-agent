@@ -8,6 +8,8 @@ import type {
   RunStatus,
 } from "../../shared/protocol";
 import { hasRequiredHermesFeatures } from "../../shared/protocol";
+import { parseHermesModelOptions } from "../../shared/model-options";
+import { parseSessionList } from "../../shared/session-list";
 import { consumeJsonSse, SseStreamGapError } from "./sse";
 
 export class HermesHttpError extends Error {
@@ -84,20 +86,116 @@ export class HermesClient {
     return created.session;
   }
 
-  async getSessionMessages(sessionId: string): Promise<HermesMessage[]> {
-    const payload = await this.requestJson<{ data?: HermesMessage[] }>(
-      `/api/sessions/${encodeURIComponent(sessionId)}/messages`,
+  async createSession(): Promise<HermesSession> {
+    const created = await this.requestJson<{ session?: HermesSession; id?: string }>(
+      "/api/sessions",
+      {
+        method: "POST",
+        body: JSON.stringify({}),
+      },
     );
-    return Array.isArray(payload.data) ? payload.data : [];
+    if (created.session?.id) {
+      return created.session;
+    }
+    if (typeof created.id === "string" && created.id) {
+      return { id: created.id, ...created };
+    }
+    throw new Error("Hermes가 새 세션을 반환하지 않았어.");
   }
 
-  async submitRun(input: string, sessionId: string): Promise<RunHandle> {
+  async listSessions() {
+    const payload = await this.requestJson<unknown>("/api/sessions");
+    return parseSessionList(payload);
+  }
+
+  async forkSession(sessionId: string): Promise<HermesSession> {
+    const payload = await this.requestJson<{ session?: HermesSession; id?: string; title?: string }>(
+      `/api/sessions/${encodeURIComponent(sessionId)}/fork`,
+      {
+        method: "POST",
+        body: JSON.stringify({}),
+      },
+    );
+    if (payload.session?.id) {
+      return payload.session;
+    }
+    if (typeof payload.id === "string" && payload.id) {
+      return {
+        id: payload.id,
+        title: payload.title ?? null,
+        parent_session_id: sessionId,
+      };
+    }
+    throw new Error("Hermes가 포크 세션을 반환하지 않았어.");
+  }
+
+  async getModelOptions() {
+    const payload = await this.requestJson<unknown>("/api/model/options");
+    return parseHermesModelOptions(payload);
+  }
+
+  async lockSessionModel(
+    sessionId: string,
+    input: { model: string; provider: string },
+  ): Promise<void> {
+    await this.requestJson(`/api/sessions/${encodeURIComponent(sessionId)}/model`, {
+      method: "POST",
+      body: JSON.stringify({
+        model: input.model,
+        provider: input.provider,
+        model_options: {},
+      }),
+    });
+  }
+
+  async getSession(sessionId: string): Promise<HermesSession> {
+    const existing = await this.requestJson<{ session?: HermesSession }>(
+      `/api/sessions/${encodeURIComponent(sessionId)}`,
+    );
+    if (!existing.session?.id) {
+      throw new Error("Hermes 세션을 찾지 못했어.");
+    }
+    return existing.session;
+  }
+
+  async getSessionMessages(
+    sessionId: string,
+    options: { limit?: number; offset?: number; order?: "latest" | "oldest" } = {},
+  ): Promise<{ messages: HermesMessage[]; hasMore: boolean }> {
+    const params = new URLSearchParams();
+    if (options.limit !== undefined) {
+      params.set("limit", String(options.limit));
+    }
+    if (options.offset !== undefined) {
+      params.set("offset", String(options.offset));
+    }
+    if (options.order) {
+      params.set("order", options.order);
+    }
+    const query = params.toString();
+    const payload = await this.requestJson<{
+      data?: HermesMessage[];
+      pagination?: { returned?: number; limit?: number };
+    }>(
+      `/api/sessions/${encodeURIComponent(sessionId)}/messages${query ? `?${query}` : ""}`,
+    );
+    const messages = Array.isArray(payload.data) ? payload.data : [];
+    const limit = options.limit ?? payload.pagination?.limit ?? messages.length;
+    const returned = payload.pagination?.returned ?? messages.length;
+    return { messages, hasMore: returned >= limit && limit > 0 };
+  }
+
+  async submitRun(input: string, sessionId: string, model?: string): Promise<RunHandle> {
     if (!input.trim()) {
       throw new Error("빈 메시지는 Hermes에 제출할 수 없어.");
     }
     const payload = await this.requestJson<{ run_id: string; status: string }>("/v1/runs", {
       method: "POST",
-      body: JSON.stringify({ input, session_id: sessionId }),
+      body: JSON.stringify({
+        input,
+        session_id: sessionId,
+        ...(model?.trim() ? { model: model.trim() } : {}),
+      }),
     });
     if (!payload.run_id) {
       throw new Error("Hermes가 run_id를 반환하지 않았어.");

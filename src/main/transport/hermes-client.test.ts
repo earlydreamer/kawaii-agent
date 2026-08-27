@@ -86,4 +86,183 @@ describe("HermesClient", () => {
       session_id: "session-1",
     });
   });
+
+  it("lists model options from GET /api/model/options", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(JSON.stringify({
+        model: "gpt-4.1",
+        provider: "openai",
+        providers: [{ slug: "openai", models: ["gpt-4.1"] }],
+      }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    const client = new HermesClient({
+      baseUrl: "http://127.0.0.1:8642",
+      apiKey: "secret",
+      fetchImpl,
+    });
+
+    await expect(client.getModelOptions()).resolves.toEqual({
+      model: "gpt-4.1",
+      provider: "openai",
+      models: [{ id: "gpt-4.1", provider: "openai" }],
+    });
+    expect(String(fetchImpl.mock.calls[0][0])).toBe("http://127.0.0.1:8642/api/model/options");
+  });
+
+  it("includes model on run submit when a model is chosen", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(JSON.stringify({ run_id: "run-2", status: "started" }), {
+        status: 202,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    const client = new HermesClient({
+      baseUrl: "http://127.0.0.1:8642",
+      apiKey: "secret",
+      fetchImpl,
+    });
+
+    await client.submitRun("hello", "session-1", "gpt-4.1");
+    expect(JSON.parse(String(fetchImpl.mock.calls[0][1]?.body))).toEqual({
+      input: "hello",
+      session_id: "session-1",
+      model: "gpt-4.1",
+    });
+  });
+
+  it("surfaces a server error when the chosen model is rejected", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(JSON.stringify({ error: { message: "unknown model" } }), {
+        status: 400,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    const client = new HermesClient({
+      baseUrl: "http://127.0.0.1:8642",
+      apiKey: "secret",
+      fetchImpl,
+    });
+
+    await expect(client.submitRun("hello", "session-1", "nope")).rejects.toMatchObject({
+      name: "HermesHttpError",
+      message: "unknown model",
+      status: 400,
+    });
+  });
+
+  it("locks a session model via POST /api/sessions/{id}/model", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(JSON.stringify({
+        object: "hermes.session.model_lock",
+        session_id: "sess-1",
+      }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    const client = new HermesClient({
+      baseUrl: "http://127.0.0.1:8642",
+      apiKey: "secret",
+      fetchImpl,
+    });
+
+    await client.lockSessionModel("sess-1", { model: "gpt-4.1", provider: "openai" });
+    expect(String(fetchImpl.mock.calls[0][0])).toBe("http://127.0.0.1:8642/api/sessions/sess-1/model");
+    expect(JSON.parse(String(fetchImpl.mock.calls[0][1]?.body))).toEqual({
+      model: "gpt-4.1",
+      provider: "openai",
+      model_options: {},
+    });
+  });
+
+  it("reads a session including token usage fields", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(JSON.stringify({
+        session: { id: "sess-1", input_tokens: 100, output_tokens: 20 },
+      }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    const client = new HermesClient({
+      baseUrl: "http://127.0.0.1:8642",
+      apiKey: "secret",
+      fetchImpl,
+    });
+
+    await expect(client.getSession("sess-1")).resolves.toMatchObject({
+      id: "sess-1",
+      input_tokens: 100,
+      output_tokens: 20,
+    });
+    expect(String(fetchImpl.mock.calls[0][0])).toBe("http://127.0.0.1:8642/api/sessions/sess-1");
+  });
+
+  it("creates a session with an empty POST body", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(JSON.stringify({ session: { id: "sess-new", title: "New" } }), {
+        status: 201,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    const client = new HermesClient({
+      baseUrl: "http://127.0.0.1:8642",
+      apiKey: "secret",
+      fetchImpl,
+    });
+
+    await expect(client.createSession()).resolves.toMatchObject({ id: "sess-new" });
+    expect(String(fetchImpl.mock.calls[0][0])).toBe("http://127.0.0.1:8642/api/sessions");
+    expect(fetchImpl.mock.calls[0][1]?.method).toBe("POST");
+    expect(JSON.parse(String(fetchImpl.mock.calls[0][1]?.body))).toEqual({});
+  });
+
+  it("forks a session via POST /api/sessions/{id}/fork", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(JSON.stringify({ id: "sess-fork", title: "분기" }), {
+        status: 201,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    const client = new HermesClient({
+      baseUrl: "http://127.0.0.1:8642",
+      apiKey: "secret",
+      fetchImpl,
+    });
+
+    await expect(client.forkSession("sess-1")).resolves.toMatchObject({
+      id: "sess-fork",
+      parent_session_id: "sess-1",
+    });
+    expect(String(fetchImpl.mock.calls[0][0])).toBe("http://127.0.0.1:8642/api/sessions/sess-1/fork");
+  });
+
+  it("pages session messages with latest order", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(JSON.stringify({
+        data: [{ role: "user", content: "hi" }],
+        pagination: { returned: 1, limit: 20 },
+      }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    const client = new HermesClient({
+      baseUrl: "http://127.0.0.1:8642",
+      apiKey: "secret",
+      fetchImpl,
+    });
+
+    await expect(client.getSessionMessages("sess-1", { limit: 20, offset: 20, order: "latest" }))
+      .resolves.toEqual({
+        messages: [{ role: "user", content: "hi" }],
+        hasMore: false,
+      });
+    expect(String(fetchImpl.mock.calls[0][0])).toContain("limit=20");
+    expect(String(fetchImpl.mock.calls[0][0])).toContain("offset=20");
+    expect(String(fetchImpl.mock.calls[0][0])).toContain("order=latest");
+  });
 });

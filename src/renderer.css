@@ -219,6 +219,74 @@ button { cursor: pointer; }
 }
 .header-actions { display: flex; gap: var(--space-1); }
 
+.session-pill {
+  position: relative;
+  min-width: 0;
+}
+.session-pill-trigger {
+  max-width: var(--pill-max-width);
+  height: var(--pill-height);
+  min-height: 36px;
+  padding: 0 11px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-full);
+  background: rgba(26, 26, 40, 0.04);
+  color: var(--ink-2);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+:root[data-theme="dark"] .session-pill-trigger { background: rgba(255, 255, 255, 0.05); }
+.session-pill-menu {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 168px;
+  max-height: 240px;
+  margin: 0;
+  padding: 4px 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+  background: var(--surface-3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-panel);
+}
+.session-pill-menu button {
+  display: block;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-1);
+  text-align: left;
+  font-size: 12px;
+}
+.session-pill-menu button[aria-current="true"] {
+  background: var(--accent-tint);
+  color: var(--accent-text);
+}
+.session-pill-error {
+  padding: 8px 12px;
+  color: var(--error);
+  font-size: 12px;
+}
+.session-pill-origin {
+  margin: 2px 0 0;
+  color: var(--ink-3);
+  font-size: 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.close-button:hover { color: var(--error); background: var(--error-soft); }
+
 .icon-button {
   width: 36px;
   height: 36px;
@@ -465,6 +533,33 @@ button { cursor: pointer; }
   letter-spacing: 0.01em;
 }
 
+.context-meter {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+}
+.context-meter-track {
+  width: var(--meter-width);
+  height: var(--meter-height);
+  border-radius: var(--radius-full);
+  background: var(--meter-track);
+  overflow: hidden;
+}
+.context-meter-fill {
+  display: block;
+  height: 100%;
+  background: var(--meter-fill);
+  border-radius: var(--radius-full);
+}
+.context-meter-caption {
+  margin: 0;
+  color: var(--ink-3);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
 /* ── 대화 패널 ───────────────────────────────────────────────────────── */
 .conversation-panel {
   flex: 1;
@@ -477,6 +572,11 @@ button { cursor: pointer; }
   gap: var(--space-2);
   scrollbar-width: thin;
   scrollbar-color: var(--scroll-thumb) transparent;
+}
+.history-status {
+  margin: 0 auto;
+  color: var(--ink-3);
+  font-size: 11px;
 }
 
 .empty-state {
@@ -809,6 +909,58 @@ button { cursor: pointer; }
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 .settings-foot { margin-top: var(--space-1); }
+
+.model-options {
+  display: grid;
+  gap: 6px;
+}
+.checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 500;
+}
+.settings-card .checkbox-row input {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+}
+.model-options h3 {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 11px;
+  font-weight: 500;
+}
+.model-options ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 160px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+}
+.model-options li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: 36px;
+  padding: 8px 11px;
+  color: var(--ink-1);
+  font-size: 13px;
+  border-bottom: 1px solid var(--hairline);
+}
+.model-options li:last-child { border-bottom: 0; }
+.model-options li[aria-current="true"] {
+  background: var(--accent-tint);
+  color: var(--accent-text);
+}
 
 /* ── activity 창 ─────────────────────────────────────────────────────── */
 .auxiliary-surface {

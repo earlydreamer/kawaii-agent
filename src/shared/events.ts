@@ -7,6 +7,7 @@ import type {
   ProfileRouting,
   Usage,
 } from "./protocol";
+import type { SessionUsage } from "./session-usage";
 
 export type ConnectionState =
   | "disconnected"
@@ -24,7 +25,13 @@ export type HarnessEvent =
       profileId?: string;
       profileSource?: ProfileResolutionSource;
       message?: string;
+      model?: string;
       capabilities?: HermesCapabilities;
+      modelOptions?: import("./model-options").HermesModelCatalog;
+      sessionModelLock?: import("./model-lock").SessionModelLock;
+      usage?: SessionUsage;
+      sessionId?: string;
+      sessions?: import("./session-list").SessionListItem[];
     }
   | {
       type: "session.ready";
@@ -34,6 +41,9 @@ export type HarnessEvent =
       type: "session.history";
       sessionId: string;
       messages: HermesMessage[];
+      prepend?: boolean;
+      hasMore?: boolean;
+      loading?: boolean;
     }
   | {
       type: "conversation.user";

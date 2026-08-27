@@ -12,6 +12,10 @@ const api: AgentClientApi = {
   connect: () => ipcRenderer.invoke("connection:connect"),
   disconnect: () => ipcRenderer.invoke("connection:disconnect"),
   sendMessage: (text) => ipcRenderer.invoke("run:send", text),
+  createSession: () => ipcRenderer.invoke("session:create"),
+  switchSession: (sessionId: string) => ipcRenderer.invoke("session:switch", sessionId),
+  forkSession: () => ipcRenderer.invoke("session:fork"),
+  loadOlderMessages: () => ipcRenderer.invoke("session:load-older"),
   stopActiveRun: () => ipcRenderer.invoke("run:stop"),
   resolveApproval: (choice: ApprovalChoice, resolveAll = false) =>
     ipcRenderer.invoke("run:approval", { choice, resolveAll }),

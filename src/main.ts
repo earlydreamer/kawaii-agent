@@ -69,6 +69,10 @@ function registerIpcHandlers(): void {
   ipcMain.handle("connection:connect", () => controller.connect());
   ipcMain.handle("connection:disconnect", () => controller.disconnect());
   ipcMain.handle("run:send", (_event, text: string) => controller.sendMessage(text));
+  ipcMain.handle("session:create", () => controller.createSession());
+  ipcMain.handle("session:switch", (_event, sessionId: string) => controller.switchSession(sessionId));
+  ipcMain.handle("session:fork", () => controller.forkSession());
+  ipcMain.handle("session:load-older", () => controller.loadOlderMessages());
   ipcMain.handle("run:stop", () => controller.stopActiveRun());
   ipcMain.handle("run:approval", (_event, payload: {
     choice: ApprovalChoice;

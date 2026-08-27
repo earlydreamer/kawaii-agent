@@ -8,7 +8,11 @@ import type {
   ResolvedConnection,
   StoredSettings,
 } from "../shared/protocol";
-import { withConnectionCapabilities } from "../shared/protocol";
+import { withConnectionCapabilities, isHermesFeatureEnabled, UNSUPPORTED_HERMES_FEATURE_HINT } from "../shared/protocol";
+import { isLockableModelId, providerForModel, resolveRunModel } from "../shared/model-lock";
+import { parseModelChoice } from "../shared/model-options";
+import { readSessionUsage } from "../shared/session-usage";
+import { SESSION_HISTORY_PAGE_SIZE, type SessionListItem } from "../shared/session-list";
 import { CredentialStore } from "./credentials";
 import { normalizeApiKey } from "./api-key";
 import { HermesProfileResolver } from "./profile-resolver";
@@ -41,6 +45,10 @@ export class AgentController {
   private autoConnect = false;
   private retryTimer?: ReturnType<typeof setTimeout>;
   private retryAttempts = 0;
+  private historyOffset = 0;
+  private historyLiveExtra = 0;
+  private historyHasMore = false;
+  private historyLoading = false;
 
   constructor(private readonly broadcast: Broadcast) {}
 
@@ -94,27 +102,84 @@ export class AgentController {
     const mode = draft.mode === "remote" ? "remote" : "local-attach";
     const routing = mode === "remote" ? "pinned" : draft.routing;
     const normalized = normalizeBaseUrl(draft.baseUrl || this.settings.connection.baseUrl);
+    const nextProfileId = routing === "pinned" && draft.profileId?.trim()
+      ? draft.profileId.trim()
+      : undefined;
+    const connectionChanged = this.didConnectionTargetChange(normalized, mode, routing, nextProfileId, apiKey);
+
     this.settings.connection = {
+      ...this.settings.connection,
       baseUrl: normalized,
       mode,
       routing,
-      ...(routing === "pinned" && draft.profileId?.trim()
-        ? { profileId: draft.profileId.trim() }
-        : {}),
     };
-    this.settings.connection.sessionId = undefined;
-    this.settings.connection.sessionProfileId = undefined;
-    this.settings.connection.sessionBaseUrl = undefined;
+    if (nextProfileId) {
+      this.settings.connection.profileId = nextProfileId;
+    } else {
+      delete this.settings.connection.profileId;
+    }
+
+    const previousLockEnabled = this.settings.lockCurrentSessionModel;
+    const previousLock = this.settings.sessionModelLock;
+    const previousModel = this.settings.preferredRunModel;
+    const previousProvider = this.settings.preferredRunProvider;
+
+    if (draft.runModel !== undefined) {
+      const parsed = parseModelChoice(draft.runModel);
+      this.settings.preferredRunModel = parsed?.id;
+      this.settings.preferredRunProvider = parsed?.provider;
+    }
+    if (draft.lockCurrentSessionModel !== undefined) {
+      this.settings.lockCurrentSessionModel = draft.lockCurrentSessionModel;
+      if (!draft.lockCurrentSessionModel) {
+        this.settings.sessionModelLock = undefined;
+      }
+    }
 
     if (apiKey !== undefined) {
       const normalizedApiKey = normalizeApiKey(apiKey);
       await this.credentialStore.set(normalizedApiKey);
       this.autoConnect = Boolean(normalizedApiKey);
     }
-    await this.settingsStore.save(this.settings);
-    this.sessionId = undefined;
-    this.resolvedConnection = undefined;
-    await this.disconnect();
+
+    if (connectionChanged) {
+      this.settings.connection.sessionId = undefined;
+      this.settings.connection.sessionProfileId = undefined;
+      this.settings.connection.sessionBaseUrl = undefined;
+      this.sessionId = undefined;
+      this.resolvedConnection = undefined;
+      await this.settingsStore.save(this.settings);
+      await this.disconnect();
+      return;
+    }
+
+    try {
+      let lock = this.settings.sessionModelLock;
+      if (this.client && this.sessionId && this.summary.state === "connected") {
+        lock = await this.applySessionModelLock(this.client, this.sessionId, this.summary.modelOptions);
+      }
+      await this.settingsStore.save(this.settings);
+      if (this.client && this.sessionId && this.summary.state === "connected") {
+        const next = { ...this.summary };
+        if (lock) {
+          next.sessionModelLock = lock;
+        } else {
+          delete next.sessionModelLock;
+        }
+        next.model = resolveRunModel({
+          sessionId: this.sessionId,
+          preferredRunModel: this.settings.preferredRunModel,
+          sessionModelLock: lock,
+        }) ?? next.model;
+        this.setSummary(next);
+      }
+    } catch (error) {
+      this.settings.lockCurrentSessionModel = previousLockEnabled;
+      this.settings.sessionModelLock = previousLock;
+      this.settings.preferredRunModel = previousModel;
+      this.settings.preferredRunProvider = previousProvider;
+      throw error;
+    }
   }
 
   async connect(): Promise<void> {
@@ -163,7 +228,10 @@ export class AgentController {
         ? this.settings.connection.sessionId
         : undefined;
       const session = await client.openOrCreateSession(reusableSessionId);
-      const messages = await client.getSessionMessages(session.id);
+      const messages = await this.fetchHistoryPage(client, session.id, false);
+      const modelOptions = isHermesFeatureEnabled(capabilities, "model_options")
+        ? await client.getModelOptions().catch(() => ({ models: [] }))
+        : undefined;
 
       this.client = client;
       this.capabilities = capabilities;
@@ -171,16 +239,36 @@ export class AgentController {
       this.settings.connection.sessionId = session.id;
       this.settings.connection.sessionProfileId = resolved.profileId;
       this.settings.connection.sessionBaseUrl = resolved.baseUrl;
+
+      let sessionModelLock = await this.applySessionModelLock(client, session.id, modelOptions);
+      if (!this.settings.lockCurrentSessionModel) {
+        sessionModelLock = undefined;
+        this.settings.sessionModelLock = undefined;
+      }
+
       await this.settingsStore.save(this.settings);
 
+      const activeModel = resolveRunModel({
+        sessionId: session.id,
+        preferredRunModel: this.settings.preferredRunModel,
+        sessionModelLock,
+      });
       this.setSummary(withConnectionCapabilities({
         ...this.buildSummary("connected", resolved),
-        model: capabilities.model,
+        model: activeModel ?? capabilities.model,
         executionHost: capabilities.runtime?.tool_execution ?? "server",
+        sessionId: session.id,
+        sessions: await client.listSessions().catch(() => [{
+          id: session.id,
+          title: typeof session.title === "string" ? session.title : null,
+        }]),
+        ...(modelOptions ? { modelOptions } : {}),
+        ...(sessionModelLock ? { sessionModelLock } : {}),
+        ...(readSessionUsage(session) ? { usage: readSessionUsage(session) } : {}),
       }, capabilities));
       this.cancelReconnect();
       this.broadcast({ type: "session.ready", sessionId: session.id });
-      this.broadcast({ type: "session.history", sessionId: session.id, messages });
+      this.broadcast({ type: "session.history", sessionId: session.id, messages, hasMore: this.historyHasMore });
     } catch (error) {
       this.client = undefined;
       this.capabilities = undefined;
@@ -200,6 +288,137 @@ export class AgentController {
     this.setSummary(withConnectionCapabilities(this.buildSummary("disconnected", this.tryResolveConnection())));
   }
 
+  async createSession(): Promise<void> {
+    this.requireIdleRun("세션을 바꿀");
+    if (!this.client || this.summary.state !== "connected") {
+      await this.connect();
+    }
+    if (!this.client) {
+      throw new Error("Hermes 세션에 연결되지 않았어.");
+    }
+    const client = this.client;
+    const session = await client.createSession();
+    this.sessionId = session.id;
+    this.settings.connection.sessionId = session.id;
+    const lock = await this.applySessionModelLock(client, session.id, this.summary.modelOptions);
+    await this.settingsStore.save(this.settings);
+    const sessions = await client.listSessions().catch(() => this.mergeSessionCatalog([{
+      id: session.id,
+      title: typeof session.title === "string" ? session.title : null,
+    }]));
+    const next = { ...this.summary, sessionId: session.id, sessions };
+    delete next.usage;
+    if (lock) {
+      next.sessionModelLock = lock;
+    } else {
+      delete next.sessionModelLock;
+    }
+    this.setSummary(next);
+    this.broadcast({ type: "session.ready", sessionId: session.id });
+    this.historyOffset = 0;
+    this.historyLiveExtra = 0;
+    this.historyHasMore = false;
+    this.broadcast({ type: "session.history", sessionId: session.id, messages: [], hasMore: false });
+  }
+
+  async loadOlderMessages(): Promise<void> {
+    if (!this.client || !this.sessionId || !this.historyHasMore || this.historyLoading) {
+      return;
+    }
+    this.historyLoading = true;
+    const sessionId = this.sessionId;
+    this.broadcast({
+      type: "session.history",
+      sessionId,
+      messages: [],
+      prepend: true,
+      hasMore: this.historyHasMore,
+      loading: true,
+    });
+    try {
+      await this.fetchHistoryPage(this.client, sessionId, true);
+    } catch {
+      if (this.sessionId === sessionId) {
+        this.broadcast({
+          type: "session.history",
+          sessionId,
+          messages: [],
+          prepend: true,
+          hasMore: this.historyHasMore,
+          loading: false,
+        });
+      }
+    } finally {
+      this.historyLoading = false;
+    }
+  }
+
+  async forkSession(): Promise<void> {
+    this.requireIdleRun("세션을 바꿀");
+    if (!this.client || !this.sessionId || this.summary.state !== "connected") {
+      throw new Error("Hermes 세션에 연결되지 않았어.");
+    }
+    if (!isHermesFeatureEnabled(this.capabilities, "session_fork")) {
+      throw new Error(UNSUPPORTED_HERMES_FEATURE_HINT);
+    }
+    const sourceId = this.sessionId;
+    const child = await this.client.forkSession(sourceId);
+    const sessions = await this.client.listSessions().catch(() => this.mergeSessionCatalog([{
+      id: child.id,
+      title: typeof child.title === "string" ? child.title : null,
+      parentSessionId: sourceId,
+    }]));
+    this.setSummary({ ...this.summary, sessions });
+    await this.switchSession(child.id);
+  }
+
+  async switchSession(sessionId: string): Promise<void> {
+    this.requireIdleRun("세션을 바꿀");
+    if (!this.client || this.summary.state !== "connected") {
+      throw new Error("Hermes 세션에 연결되지 않았어.");
+    }
+    if (this.sessionId === sessionId) {
+      return;
+    }
+    const previousId = this.sessionId;
+    const client = this.client;
+    this.setSummary({ ...this.summary, message: "전환 중…" });
+    this.historyOffset = 0;
+    this.historyLiveExtra = 0;
+    this.historyHasMore = false;
+    try {
+      const session = await client.getSession(sessionId);
+      const messages = await this.fetchHistoryPage(client, session.id, false);
+      this.sessionId = session.id;
+      this.settings.connection.sessionId = session.id;
+      const lock = await this.applySessionModelLock(client, session.id, this.summary.modelOptions);
+      await this.settingsStore.save(this.settings);
+      const usage = readSessionUsage(session);
+      const next = { ...this.summary, sessionId: session.id, message: undefined };
+      if (usage) {
+        next.usage = usage;
+      } else {
+        delete next.usage;
+      }
+      if (lock) {
+        next.sessionModelLock = lock;
+      } else {
+        delete next.sessionModelLock;
+      }
+      this.setSummary(next);
+      this.broadcast({ type: "session.ready", sessionId: session.id });
+      this.broadcast({ type: "session.history", sessionId: session.id, messages, hasMore: this.historyHasMore });
+    } catch (error) {
+      this.sessionId = previousId;
+      this.setSummary({
+        ...this.summary,
+        sessionId: previousId,
+        message: toUserError(error),
+      });
+      throw error;
+    }
+  }
+
   async sendMessage(text: string): Promise<void> {
     const message = text.trim();
     if (!message) {
@@ -215,20 +434,35 @@ export class AgentController {
 
     const client = this.client;
     const sessionId = this.sessionId;
-    const run = await client.submitRun(message, sessionId);
+    const run = await client.submitRun(
+      message,
+      sessionId,
+      resolveRunModel({
+        sessionId,
+        preferredRunModel: this.settings.preferredRunModel,
+        sessionModelLock: this.settings.sessionModelLock,
+      }),
+    );
     this.activeRun = { runId: run.runId, sessionId };
     this.broadcast({ type: "run.started", runId: run.runId, sessionId });
     this.broadcast({ type: "conversation.user", runId: run.runId, text: message });
+    this.historyLiveExtra += 1;
 
     const observation = await client.observeRun(run.runId, (event) => {
       const mapped = mapHermesRunEvent(event);
       if (mapped) {
-        this.broadcast(mapped);
+        const forCurrentSession = this.sessionId === sessionId;
+        if (forCurrentSession) {
+          this.broadcast(mapped);
+        }
         if (
-          mapped.type === "run.completed" ||
-          mapped.type === "run.failed" ||
-          mapped.type === "run.cancelled"
+          mapped.type === "run.completed"
+          || mapped.type === "run.failed"
+          || mapped.type === "run.cancelled"
         ) {
+          if (mapped.type === "run.completed") {
+            this.historyLiveExtra += 1;
+          }
           this.activeRun = undefined;
         }
       }
@@ -242,6 +476,7 @@ export class AgentController {
       });
       await this.recoverRun(client, run.runId);
     }
+    await this.refreshSessionUsage(client, sessionId);
   }
 
   async stopActiveRun(): Promise<void> {
@@ -367,6 +602,7 @@ export class AgentController {
         const status = await client.getRunStatus(runId);
         if (status.status === "completed") {
           this.activeRun = undefined;
+          this.historyLiveExtra += 1;
           this.broadcast({
             type: "run.completed",
             runId,
@@ -400,6 +636,39 @@ export class AgentController {
     }
   }
 
+  private async fetchHistoryPage(
+    client: HermesClient,
+    sessionId: string,
+    prepend: boolean,
+  ) {
+    const page = await client.getSessionMessages(sessionId, {
+      limit: SESSION_HISTORY_PAGE_SIZE,
+      offset: prepend ? this.historyOffset + this.historyLiveExtra : 0,
+      order: "latest",
+    });
+    const messages = [...page.messages].reverse();
+    if (prepend && this.sessionId !== sessionId) {
+      return messages;
+    }
+    if (!prepend) {
+      this.historyLiveExtra = 0;
+    }
+    this.historyOffset = prepend
+      ? this.historyOffset + page.messages.length
+      : page.messages.length;
+    this.historyHasMore = page.hasMore;
+    if (prepend) {
+      this.broadcast({
+        type: "session.history",
+        sessionId,
+        messages,
+        prepend: true,
+        hasMore: page.hasMore,
+      });
+    }
+    return messages;
+  }
+
   private setSummary(summary: ConnectionSummary): void {
     this.summary = summary;
     this.broadcast({
@@ -409,9 +678,94 @@ export class AgentController {
       routing: summary.routing,
       profileId: summary.profileId,
       profileSource: summary.profileSource,
+      model: summary.model,
       message: summary.message,
       capabilities: summary.capabilities,
+      modelOptions: summary.modelOptions,
+      sessionModelLock: summary.sessionModelLock,
+      usage: summary.usage,
+      sessionId: summary.sessionId,
+      sessions: summary.sessions,
     });
+  }
+
+  private async refreshSessionUsage(client: HermesClient, sessionId: string): Promise<void> {
+    try {
+      const session = await client.getSession(sessionId);
+      if (this.client !== client || this.sessionId !== sessionId) {
+        return;
+      }
+      const usage = readSessionUsage(session);
+      const next = { ...this.summary };
+      if (usage) {
+        next.usage = usage;
+      } else {
+        delete next.usage;
+      }
+      this.setSummary(next);
+    } catch {
+      // Usage is observational; a failed refresh must not fail the run.
+    }
+  }
+
+  private requireIdleRun(action: string): void {
+    if (this.activeRun) {
+      throw new Error(`실행 중에는 ${action} 수 없어.`);
+    }
+  }
+
+  private mergeSessionCatalog(incoming: SessionListItem[]): SessionListItem[] {
+    const sessions = [...(this.summary.sessions ?? [])];
+    for (const session of incoming) {
+      if (!sessions.some((item) => item.id === session.id)) {
+        sessions.unshift(session);
+      }
+    }
+    return sessions;
+  }
+
+  private didConnectionTargetChange(
+    baseUrl: string,
+    mode: ConnectionDraft["mode"],
+    routing: ConnectionDraft["routing"],
+    profileId: string | undefined,
+    apiKey?: string,
+  ): boolean {
+    return apiKey !== undefined
+      || this.settings.connection.baseUrl.replace(/\/$/, "").toLowerCase()
+        !== baseUrl.replace(/\/$/, "").toLowerCase()
+      || this.settings.connection.mode !== mode
+      || this.settings.connection.routing !== routing
+      || (this.settings.connection.profileId ?? "") !== (profileId ?? "");
+  }
+
+  private async applySessionModelLock(
+    client: HermesClient,
+    sessionId: string,
+    catalog?: { provider?: string; models: Array<{ id: string; provider: string }> },
+  ) {
+    if (
+      !isHermesFeatureEnabled(this.capabilities, "session_model_lock")
+      || !this.settings.lockCurrentSessionModel
+    ) {
+      this.settings.sessionModelLock = undefined;
+      return undefined;
+    }
+    const model = this.settings.preferredRunModel
+      ?? this.summary.model
+      ?? this.capabilities?.model;
+    const provider = model
+      ? providerForModel(model, catalog, this.settings.preferredRunProvider)
+      : undefined;
+    if (!model || !provider || !isLockableModelId(model)) {
+      return this.settings.sessionModelLock?.sessionId === sessionId
+        ? this.settings.sessionModelLock
+        : undefined;
+    }
+    await client.lockSessionModel(sessionId, { model, provider });
+    const lock = { sessionId, model, provider };
+    this.settings.sessionModelLock = lock;
+    return lock;
   }
 }
 

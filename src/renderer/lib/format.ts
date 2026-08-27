@@ -44,12 +44,15 @@ export function replaceAssistantFinal(
   return next;
 }
 
-export function toChatMessages(messages: HermesMessage[]): ChatMessage[] {
+export function toChatMessages(messages: HermesMessage[], keyPrefix = "history"): ChatMessage[] {
   return messages
     .map((message, index) => {
       const text = contentToText(message.content);
       const role = message.role === "user" || message.role === "assistant" ? message.role : undefined;
-      return role && text ? { id: `history-${index}`, role, text } : undefined;
+      const hermesId = typeof message.id === "string" && message.id.trim() ? message.id.trim() : undefined;
+      return role && text
+        ? { id: hermesId ?? `${keyPrefix}-${index}`, role, text }
+        : undefined;
     })
     .filter((message): message is ChatMessage => Boolean(message));
 }

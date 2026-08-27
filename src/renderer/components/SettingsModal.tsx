@@ -1,18 +1,24 @@
 import { useEffect, useState } from "react";
-import type { ConnectionDraft, StoredSettings } from "../../shared/protocol";
+import type { ConnectionDraft, ConnectionSummary, StoredSettings } from "../../shared/protocol";
 import { toErrorMessage } from "../lib/format";
+import { encodeModelChoice } from "../../shared/model-options";
+import { useCapabilities } from "../state/useCapabilities";
 import { getTheme, storeTheme, type Theme } from "../theme";
+import { CapabilityGate } from "./CapabilityGate";
 
 export function SettingsModal({
   settings,
+  connection,
   onClose,
   onSaved,
 }: {
   settings: StoredSettings;
+  connection?: ConnectionSummary;
   onClose: () => void;
   onSaved: () => Promise<void>;
 }) {
   const [theme, setTheme] = useState<Theme>(() => getTheme());
+  const { isEnabled } = useCapabilities(connection ?? { state: "disconnected" });
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -26,11 +32,15 @@ export function SettingsModal({
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     try {
+      const modelSectionVisible = isEnabled("model_options");
+      const lockVisible = modelSectionVisible && isEnabled("session_model_lock");
       const connection: ConnectionDraft = {
         baseUrl: String(form.get("baseUrl") ?? ""),
         mode: String(form.get("mode") ?? "local-attach") as "local-attach" | "remote",
         routing: String(form.get("routing") ?? "follow-active") as "follow-active" | "pinned",
         profileId: String(form.get("profileId") ?? "").trim() || undefined,
+        runModel: modelSectionVisible ? String(form.get("runModel") ?? "") : undefined,
+        lockCurrentSessionModel: lockVisible ? form.get("lockSession") === "on" : undefined,
       };
       await window.agentClient.saveConnection(
         connection,
@@ -102,6 +112,44 @@ export function SettingsModal({
             <option value="dark">다크</option>
           </select>
         </label>
+        <CapabilityGate enabled={isEnabled("model_options")}>
+          <section className="model-options" role="region" aria-label="모델 목록">
+            <label>
+              실행 모델
+              <select
+                name="runModel"
+                defaultValue={
+                  settings.preferredRunModel && settings.preferredRunProvider
+                    ? encodeModelChoice({
+                      id: settings.preferredRunModel,
+                      provider: settings.preferredRunProvider,
+                    })
+                    : settings.preferredRunModel ?? ""
+                }
+              >
+                <option value="">서버 기본값</option>
+                {(connection?.modelOptions?.models ?? []).map((model) => (
+                  <option key={`${model.provider}:${model.id}`} value={encodeModelChoice(model)}>
+                    {model.id} ({model.provider})
+                  </option>
+                ))}
+              </select>
+            </label>
+            {connection?.modelOptions?.models.length ? null : (
+              <p className="muted">표시할 모델 후보가 없어요.</p>
+            )}
+            <CapabilityGate enabled={isEnabled("session_model_lock")}>
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  name="lockSession"
+                  defaultChecked={Boolean(settings.lockCurrentSessionModel)}
+                />
+                현재 세션에 모델 고정
+              </label>
+            </CapabilityGate>
+          </section>
+        </CapabilityGate>
         <div className="button-row settings-foot">
           <button className="primary-button" type="submit">
             저장하고 연결
