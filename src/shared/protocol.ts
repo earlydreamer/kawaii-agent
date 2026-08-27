@@ -48,7 +48,7 @@ export interface HermesCapabilities {
     split_runtime?: boolean;
     description?: string;
   };
-  features?: Record<string, boolean | string | number | null>;
+  features?: Record<string, unknown>;
   endpoints?: Record<string, { method: string; path: string }>;
 }
 
@@ -122,6 +122,7 @@ export interface ConnectionSummary {
   model?: string;
   executionHost?: string;
   message?: string;
+  capabilities?: HermesCapabilities;
 }
 
 export interface StoredSettings {
@@ -146,8 +147,38 @@ export const REQUIRED_HERMES_FEATURES = [
   "session_resources",
 ] as const;
 
+export const OPTIONAL_HERMES_FEATURES = [
+  "model_options",
+  "session_model_lock",
+  "session_fork",
+  "session_chat",
+  "skills_api",
+  "run_steer",
+] as const;
+
+export const UNSUPPORTED_HERMES_FEATURE_HINT = "이 Hermes 버전 미지원";
+
 export function hasRequiredHermesFeatures(capabilities: HermesCapabilities): boolean {
   return REQUIRED_HERMES_FEATURES.every(
     (feature) => capabilities.features?.[feature] === true,
   );
+}
+
+export function isHermesFeatureEnabled(
+  capabilities: HermesCapabilities | undefined,
+  feature: string,
+): boolean {
+  return capabilities?.features?.[feature] === true;
+}
+
+export function withConnectionCapabilities(
+  summary: ConnectionSummary,
+  capabilities?: HermesCapabilities,
+): ConnectionSummary {
+  if (summary.state === "connected" && capabilities) {
+    return { ...summary, capabilities };
+  }
+  const next = { ...summary };
+  delete next.capabilities;
+  return next;
 }

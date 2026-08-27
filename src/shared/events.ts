@@ -1,5 +1,6 @@
 import type {
   ApprovalChoice,
+  HermesCapabilities,
   HermesRunEvent,
   HermesMessage,
   ProfileResolutionSource,
@@ -23,6 +24,7 @@ export type HarnessEvent =
       profileId?: string;
       profileSource?: ProfileResolutionSource;
       message?: string;
+      capabilities?: HermesCapabilities;
     }
   | {
       type: "session.ready";

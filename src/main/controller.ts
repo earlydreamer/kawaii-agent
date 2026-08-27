@@ -8,6 +8,7 @@ import type {
   ResolvedConnection,
   StoredSettings,
 } from "../shared/protocol";
+import { withConnectionCapabilities } from "../shared/protocol";
 import { CredentialStore } from "./credentials";
 import { normalizeApiKey } from "./api-key";
 import { HermesProfileResolver } from "./profile-resolver";
@@ -121,12 +122,12 @@ export class AgentController {
     try {
       resolved = this.resolveConnection();
     } catch (error) {
-      this.setSummary({
+      this.setSummary(withConnectionCapabilities({
         state: "error",
         mode: this.settings.connection.mode,
         routing: this.settings.connection.routing,
         message: toUserError(error),
-      });
+      }));
       throw error;
     }
 
@@ -145,7 +146,7 @@ export class AgentController {
     }
 
     this.resolvedConnection = resolved;
-    this.setSummary(this.buildSummary("connecting", resolved));
+    this.setSummary(withConnectionCapabilities(this.buildSummary("connecting", resolved)));
 
     try {
       const apiKey = (await this.credentialStore.get()) ?? normalizeApiKey(process.env.HERMES_API_KEY);
@@ -172,21 +173,21 @@ export class AgentController {
       this.settings.connection.sessionBaseUrl = resolved.baseUrl;
       await this.settingsStore.save(this.settings);
 
-      this.setSummary({
+      this.setSummary(withConnectionCapabilities({
         ...this.buildSummary("connected", resolved),
         model: capabilities.model,
         executionHost: capabilities.runtime?.tool_execution ?? "server",
-      });
+      }, capabilities));
       this.cancelReconnect();
       this.broadcast({ type: "session.ready", sessionId: session.id });
       this.broadcast({ type: "session.history", sessionId: session.id, messages });
     } catch (error) {
       this.client = undefined;
       this.capabilities = undefined;
-      this.setSummary({
+      this.setSummary(withConnectionCapabilities({
         ...this.buildSummary("error", resolved),
         message: toUserError(error),
-      });
+      }));
       this.scheduleReconnect(error);
       throw error;
     }
@@ -196,7 +197,7 @@ export class AgentController {
     this.cancelReconnect();
     this.client = undefined;
     this.capabilities = undefined;
-    this.setSummary(this.buildSummary("disconnected", this.tryResolveConnection()));
+    this.setSummary(withConnectionCapabilities(this.buildSummary("disconnected", this.tryResolveConnection())));
   }
 
   async sendMessage(text: string): Promise<void> {
@@ -409,6 +410,7 @@ export class AgentController {
       profileId: summary.profileId,
       profileSource: summary.profileSource,
       message: summary.message,
+      capabilities: summary.capabilities,
     });
   }
 }

@@ -60,6 +60,7 @@ export function useAgentEvents(role: "character" | "activity" | "action") {
               profileId: event.profileId ?? current.connection.profileId,
               profileSource: event.profileSource ?? current.connection.profileSource,
               message: event.message,
+              capabilities: event.capabilities,
             },
             error:
               event.state === "connected"

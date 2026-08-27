@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { HermesClient, normalizeBaseUrl } from "./hermes-client";
+import { isHermesFeatureEnabled } from "../../shared/protocol";
 
 const features = {
   run_submission: true,
@@ -35,6 +36,31 @@ describe("HermesClient", () => {
 
     const [, init] = fetchImpl.mock.calls[0];
     expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer secret");
+  });
+
+  it("maps optional capability flags from the preflight payload", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(JSON.stringify({
+        features: {
+          ...features,
+          run_steer: true,
+          session_continuity_header: "X-Hermes-Session-Id",
+        },
+      }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    const client = new HermesClient({
+      baseUrl: "http://127.0.0.1:8642",
+      apiKey: "secret",
+      fetchImpl,
+    });
+
+    const capabilities = await client.preflight();
+    expect(isHermesFeatureEnabled(capabilities, "run_steer")).toBe(true);
+    expect(isHermesFeatureEnabled(capabilities, "skills_api")).toBe(false);
+    expect(isHermesFeatureEnabled(capabilities, "session_continuity_header")).toBe(false);
   });
 
   it("submits a run exactly once and reads the run id", async () => {
