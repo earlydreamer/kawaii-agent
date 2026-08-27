@@ -3,6 +3,8 @@
 Hermes 에이전트를 위한 캐릭터형 데스크톱 표면의 디자인 정본.
 코드와 이 문서가 충돌하면 실행 동작을 먼저 확인하고, 코드가 의도의 올바른 진화라면 이 문서를 갱신한다.
 
+문서 버전: **v3.1**. v3 색·타이포·히어로·크롬 토큰은 유지하고, 이후 기능 표면(세션 필·사용량 미터·스킬 패널·첨부 프리뷰)만 확장한다.
+
 ## 0. 제품 정의
 
 - 사람: 데스크톱 앞에서 Hermes(샬럿)에게 일을 시키고 지켜보는 사용자. 터미널 없이 에이전트 활동을 한눈에 보고 싶어 한다.
@@ -137,3 +139,110 @@ html, body: height:100%; overflow:hidden   ← 페이지 스크롤 절대 금지
 - 모션: transform/opacity만, 루프는 `prefers-reduced-motion` 게이트, duration <300ms(UI), 커스텀 ease-out(`cubic-bezier(0.23,1,0.32,1)`).
 - 히트 영역 ≥36px, `:focus-visible` 액센트 링, 상태(호버/누름/비활성/포커스/빈/에러) 누락 금지.
 - 검증: `npm run typecheck`, `npm test`, `npm run build:renderer`, 실행 스크린샷(라이트+다크) 확인.
+
+## 7. v3.1 확장 표면 — 토큰과 스펙
+
+이 절은 이후 기능 Issue(#12 세션 필, #10 사용량 미터, #18 스킬 패널, #19 첨부)가 따를 시각·접근성 계약이다.
+**이 절만으로 React 컴포넌트를 구현하지 않는다.** 구현 PR은 각자 이 스펙을 소비한다.
+
+공통 규칙:
+
+- 새 색을 만들지 않는다. 기존 `--canvas` / `--surface-*` / `--ink-*` / `--accent*` / `--success` / `--warn` / `--error*` / `--hairline*`만 쓴다.
+- 치수·상태 토큰만 `src/renderer.css` `:root`에 추가한다. 기존 변수 값을 바꾸지 않는다.
+- 액센트 필은 전송 CTA에만 쓴다. 필·패널·미터·프리뷰를 액센트 면으로 채우지 않는다.
+- 히트 영역 ≥36px, `:focus-visible` 액센트 링, `prefers-reduced-motion`에서 루프·펄스 정지.
+- 제어와 상태를 섞지 않는다. 모델 선택은 설정 모달, 세션 전환은 헤더 필, 사용량은 히어로 메타.
+
+추가 토큰 (`src/renderer.css` 정본):
+
+```css
+--pill-height: 28px;
+--pill-max-width: 168px;
+--meter-width: 88px;
+--meter-height: 4px;
+--meter-track: var(--surface-2);
+--meter-fill: var(--accent);
+--preview-thumb: 56px;
+```
+
+### 7.1 헤더 세션 필 (F7 / #12)
+
+위치: `.surface-header` 브랜드와 `.header-actions` 사이. **유일한 drag-region은 헤더 스트립**이므로 필과 메뉴는 `.no-drag`.
+
+시각:
+
+- 닫힌 트리거: `.state-pill`과 같은 언어. 높이 `--pill-height`, 최대 너비 `--pill-max-width`, `radius-full`, 배경은 라이트 `rgba(26,26,40,0.04)` / 다크 `rgba(255,255,255,0.05)`, 테두리 `--hairline`.
+- 라벨 11/500 `--ink-2`, 현재 세션 제목은 ellipsis. 쉐브론 10px `--ink-3`.
+- 헤더 높이 44px를 넘기지 않는다. 시각 높이는 28px, 히트 영역은 최소 36×36.
+- 열린 메뉴: `--surface-3`, `--shadow-panel`, `radius-md`, 최대 높이 240px, 목록만 내부 스크롤(`overscroll-behavior: contain`).
+- 항목 높이 ≥36px, 현재 세션 `aria-current="true"` + `--accent-tint` 배경 + `--accent-text` 체크. 호버는 라이트 `rgba(26,26,40,0.06)` / 다크 `rgba(255,255,255,0.08)`.
+- 로딩: 라벨 자리에 11px `--ink-3` “전환 중…”, 트리거 `aria-busy="true"`. 스켈레톤 면은 `--surface-2`.
+- 실패: 이전 세션 라벨 유지, 메뉴 하단 12px `--error` 한 줄. 배너로 히어로를 밀지 않는다.
+
+동작·접근성:
+
+- 트리거 `button` + `aria-haspopup="listbox"` + `aria-expanded`. 메뉴 `role="listbox"`.
+- `ArrowDown/Up` 이동, `Enter`/`Space` 선택, `Escape` 닫고 트리거로 복귀, `Tab`은 헤더 액션으로 나간다.
+- 활성 세션 하나만 보여 준다. 모아보기(E3) 타임라인을 여기 넣지 않는다.
+- 삭제·이름 변경 컨트롤을 필에 넣지 않는다.
+
+### 7.2 컨텍스트 사용량 미니 미터 (F2 / #10)
+
+위치: `.hero-meta` 안, `.connection-meta` **아래**. 캐릭터 PNG·상태 필을 가리거나 설정 모달로 올리지 않는다. 프로바이더 잔여량(F3)과 혼용하지 않는다.
+
+시각:
+
+- 트랙 너비 `--meter-width`, 높이 `--meter-height`, `radius-full`, 배경 `--meter-track`.
+- 채움 `--meter-fill` (`--accent`). 70% 이상 `--warn`, 90% 이상 `--error`. 면 전체가 아니라 채움만 색이 바뀐다.
+- 캡션 11px `--ink-3`, `font-variant-numeric: tabular-nums`. 형식 `사용 12.4k / 128k`처럼 수치와 비율을 함께. 비율만 남기지 않는다.
+- 정렬은 히어로와 같이 가운데. 미터는 장식이 아니라 상태이므로 클릭·호버 액션을 붙이지 않는다.
+
+동작·접근성:
+
+- `role="meter"` + `aria-valuemin`/`aria-valuemax`/`aria-valuenow` + `aria-label="세션 컨텍스트 사용량"`.
+- 세션 전환 시 트랙·캡션이 그 세션 값으로 바뀐다. 값을 모르면 미터를 숨기고 캡션만 “사용량 없음”.
+- 임계 알림·자동 요약 트리거를 넣지 않는다.
+
+### 7.3 /skill 패널 (F10 / #18)
+
+위치: 컴포저 **위**, 대화 패널을 덮는 플로팅 카드. `.composer-footer` 높이를 상시 늘리지 않는다. `/` 입력 또는 명시적 스킬 트리거가 있을 때만 연다.
+
+시각:
+
+- 카드: `--surface-3`, `--hairline`, `radius-md`, `--shadow-panel`, 너비는 컴포저 입력과 정렬, 최대 높이 220px.
+- 목록 행 ≥36px, 이름 13/600 `--ink-1`, 한 줄 설명 11 `--ink-3` ellipsis.
+- 활성/키보드 포커스 행: `--accent-tint` 배경, 왼쪽 2px `--accent` 바.
+- 미리보기 스트립: 목록 아래 `--surface-1` 띠. 캡션 11/500 `--ink-2`로 스킬 이름, 인자 12 `--font-mono` `--ink-3`. 없으면 “인자 없음”.
+- 미지원(capability 꺼짐): 패널을 열지 않는다. 트리거가 보이면 `disabled` + 툴팁 “이 Hermes 버전 미지원”.
+
+동작·접근성:
+
+- 패턴은 combobox. 입력은 컴포저, 목록 `role="listbox"`, 행 `option`.
+- `ArrowDown/Up` 하이라이트, `Enter` 선택 후 컴포저에 명령 삽입, `Escape` 닫기, `Tab`은 전송 버튼으로.
+- 미리보기 영역 `aria-live="polite"`. 제출 전 이름·인자가 보여야 한다.
+- 스킬 설치/삭제 UI를 넣지 않는다.
+
+### 7.4 이미지 첨부 프리뷰와 드롭존 (F9 / #19)
+
+위치: 컴포저 입력 **위** 가로 스트립. 대화 버블 안에 미리 넣지 않는다. 첨부 중일 때만 공간을 쓴다.
+
+제약 (기능 계약, 시각에도 반영):
+
+- 크기 상한 10MB. 타입 화이트리스트 PNG / JPEG / WebP.
+- 위반·로드 실패는 프리뷰 칸에 남기고, 전송은 막는다.
+
+프리뷰 칸:
+
+- 썸네일 `--preview-thumb` 정사각, `radius-sm`, 배경 `--surface-1`, 테두리 `--hairline`. 이미지는 `object-fit: cover`.
+- **로딩**: 썸네일 `--accent-soft` 펄스(1600ms, reduced-motion이면 정적 틴트), 캡션 11 `--ink-3` “미리보기 준비 중”.
+- **준비**: 이미지 + 파일명 11 `--ink-2` ellipsis(최대 120px) + 용량 11 `--ink-3` tabular-nums.
+- **실패**: 썸네일 `--error-soft`, 아이콘 `--error`, 캡션 11 `--error` (용량 초과 / 형식이 아님 / 미리보기 실패). 칸은 유지해 재시도를 가능하게 한다.
+- 제거 버튼: 칸 우상단 28px 시각 / 36px 히트, `aria-label="첨부 제거"`. 호버 `--error-soft`.
+
+드롭존·키보드:
+
+- 드롭 대상은 컴포저 카드 전체. 드래그 오버 때 2px dashed `--accent` 링 + `--accent-soft` 면. 본문 카피를 바꾸지 않는다.
+- 첨부 컨트롤은 숨은 `<input type="file">`만이 아니라 **포커스 가능한 버튼**(또는 `role="button"`)이다. `Enter`/`Space`로 파일 선택, `Escape`로 드롭 하이라이트 해제.
+- `aria-label="이미지 첨부"`, `aria-describedby`로 “PNG, JPEG, WebP, 최대 10MB”.
+- 실패·완료는 `aria-live="polite"`로 한 줄 알린다. 드래그 전용 동작을 키보드 경로 없이 남기지 않는다.
+- 카메라 등 다른 소스를 이 표면에 두지 않는다.
