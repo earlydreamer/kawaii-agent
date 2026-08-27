@@ -45,3 +45,6 @@ Thumbs.db
 
 # Agent session continuation artifacts
 .omo/
+
+# Project-local git worktrees
+.worktrees/

@@ -38,6 +38,34 @@ body:
       description: 닫혀야 시작할 수 있는 Issue 번호. 없으면 "없음".
     validations:
       required: true
+  - type: dropdown
+    id: boundaries
+    attributes:
+      label: 🧭 예상 변경 경계
+      description: 직접 수정하거나 계약을 변경할 가능성이 있는 영역을 모두 선택한다. 파일보다 책임/계약 기준으로 판단한다.
+      multiple: true
+      options:
+        - Electron main / window lifecycle
+        - IPC
+        - Hermes client / API contract
+        - renderer state / event mapping
+        - surface / component UI
+        - persistence / settings
+        - build / workflow
+        - 해당 없음 / 기타 (아래 병렬 작업에 설명)
+    validations:
+      required: true
+  - type: textarea
+    id: parallel
+    attributes:
+      label: 🔀 병렬 작업
+      description: 함께 진행 가능한 Issue, 충돌 가능 Issue, 공유 계약을 적는다. 없으면 "없음".
+      placeholder: |
+        - 함께 진행 가능:
+        - 충돌 가능:
+        - 공유 계약/주의점:
+    validations:
+      required: true
   - type: textarea
     id: constraints
     attributes:
