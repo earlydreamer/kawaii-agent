@@ -10,14 +10,16 @@ const api: AgentClientApi = {
   saveConnection: (connection: ConnectionDraft, apiKey) =>
     ipcRenderer.invoke("connection:save", { connection, apiKey }),
   getConnectionSummary: () => ipcRenderer.invoke("connection:summary"),
+  getSkills: () => ipcRenderer.invoke("skills:list"),
   connect: () => ipcRenderer.invoke("connection:connect"),
   disconnect: () => ipcRenderer.invoke("connection:disconnect"),
-  sendMessage: (text) => ipcRenderer.invoke("run:send", text),
+  sendMessage: (text, image) => ipcRenderer.invoke("run:send", text, image),
   createSession: () => ipcRenderer.invoke("session:create"),
   switchSession: (sessionId: string) => ipcRenderer.invoke("session:switch", sessionId),
   forkSession: () => ipcRenderer.invoke("session:fork"),
   loadOlderMessages: () => ipcRenderer.invoke("session:load-older"),
   stopActiveRun: () => ipcRenderer.invoke("run:stop"),
+  steerActiveRun: (input) => ipcRenderer.invoke("run:steer", input),
   resolveApproval: (choice: ApprovalChoice, resolveAll = false) =>
     ipcRenderer.invoke("run:approval", { choice, resolveAll }),
   openActivityWindow: () => ipcRenderer.invoke("window:activity"),

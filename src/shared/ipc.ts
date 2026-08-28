@@ -4,6 +4,8 @@ import type {
   ConnectionDraft,
   ConnectionSummary,
   StoredSettings,
+  HermesSkill,
+  ImageAttachment,
 } from "./protocol";
 
 export interface AgentClientApi {
@@ -22,14 +24,16 @@ export interface AgentClientApi {
   }>>;
   saveConnection(connection: ConnectionDraft, apiKey?: string): Promise<void>;
   getConnectionSummary(): Promise<ConnectionSummary>;
+  getSkills(): Promise<HermesSkill[]>;
   connect(): Promise<void>;
   disconnect(): Promise<void>;
-  sendMessage(text: string): Promise<void>;
+  sendMessage(text: string, image?: ImageAttachment): Promise<void>;
   createSession(): Promise<void>;
   switchSession(sessionId: string): Promise<void>;
   forkSession(): Promise<void>;
   loadOlderMessages(): Promise<void>;
   stopActiveRun(): Promise<void>;
+  steerActiveRun(input: string): Promise<void>;
   resolveApproval(choice: ApprovalChoice, resolveAll?: boolean): Promise<void>;
   openActivityWindow(): Promise<void>;
   closeCurrentWindow(): Promise<void>;

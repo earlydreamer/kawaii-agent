@@ -75,6 +75,27 @@ export interface HermesMessage {
   [key: string]: unknown;
 }
 
+export interface HermesSkill {
+  name: string;
+  description?: string;
+  category?: string;
+}
+
+export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+export const SUPPORTED_IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"] as const;
+export type SupportedImageType = (typeof SUPPORTED_IMAGE_TYPES)[number];
+
+export interface ImageAttachment {
+  name: string;
+  mimeType: SupportedImageType;
+  dataUrl: string;
+  size: number;
+}
+
+export function isSupportedImageType(value: string): value is SupportedImageType {
+  return (SUPPORTED_IMAGE_TYPES as readonly string[]).includes(value);
+}
+
 export interface Usage {
   input_tokens?: number;
   output_tokens?: number;

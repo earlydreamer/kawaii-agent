@@ -1,11 +1,15 @@
 import { useEffect, useRef, useState } from "react";
-import type { ConnectionSummary, StoredSettings } from "../../shared/protocol";
+import type { ConnectionSummary, HermesSkill, ImageAttachment, StoredSettings, SupportedImageType } from "../../shared/protocol";
+import { MAX_IMAGE_BYTES, isSupportedImageType } from "../../shared/protocol";
 import type { ChatMessage } from "../types";
 import { characterStateLabel, profileDisplayName, toErrorMessage } from "../lib/format";
 import { Avatar } from "../components/Avatar";
 import { ContextUsageMeter } from "../components/ContextUsageMeter";
 import { SessionPill } from "../components/SessionPill";
 import { SettingsModal } from "../components/SettingsModal";
+import { CapabilityGate } from "../components/CapabilityGate";
+import { useCapabilities } from "../state/useCapabilities";
+import { shouldSubmitComposerKey } from "../lib/composer";
 
 export function CharacterSurface({
   messages,
@@ -19,6 +23,7 @@ export function CharacterSurface({
   historyLoading,
   onSend,
   onStop,
+  onSteer,
 }: {
   messages: ChatMessage[];
   activities: number;
@@ -29,12 +34,20 @@ export function CharacterSurface({
   error?: string;
   historyHasMore?: boolean;
   historyLoading?: boolean;
-  onSend: (text: string) => Promise<void>;
+  onSend: (text: string, image?: ImageAttachment) => Promise<void>;
   onStop: () => void;
+  onSteer: (text: string) => Promise<void>;
 }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [input, setInput] = useState("");
   const [localError, setLocalError] = useState<string>();
+  const [image, setImage] = useState<ImageAttachment>();
+  const [imageError, setImageError] = useState<string>();
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [skillsOpen, setSkillsOpen] = useState(false);
+  const [skills, setSkills] = useState<HermesSkill[]>([]);
+  const [skillsLoading, setSkillsLoading] = useState(false);
+  const [skillsError, setSkillsError] = useState<string>();
   const conversationRef = useRef<HTMLElement>(null);
   const restoreFromBottomRef = useRef<number | undefined>(undefined);
 
@@ -52,6 +65,7 @@ export function CharacterSurface({
   }, [messages]);
 
   const connected = connection.state === "connected";
+  const { isEnabled } = useCapabilities(connection);
   const connecting = connection.state === "connecting" || connection.state === "reconnecting";
   const companionName = profileDisplayName(connection.profileId, connection.model);
 
@@ -65,18 +79,67 @@ export function CharacterSurface({
 
   async function submitMessage(event: React.FormEvent) {
     event.preventDefault();
-    if (!input.trim() || activeRunId) return;
+    if (!input.trim()) return;
     const value = input;
-    setInput("");
     setLocalError(undefined);
     try {
-      await onSend(value);
+      if (activeRunId) {
+        if (!isEnabled("run_steer")) return;
+        await onSteer(value);
+      } else {
+        await onSend(value, image);
+      }
+      setInput("");
+      if (!activeRunId) setImage(undefined);
     } catch (reason) {
       setLocalError(toErrorMessage(reason));
     }
   }
 
+  function selectImage(file: File | undefined) {
+    setImageError(undefined);
+    if (!file) return;
+    if (!isSupportedImageType(file.type) || file.size > MAX_IMAGE_BYTES) {
+      setImage(undefined);
+      setImageError("PNG, JPEG, WebP, GIF 이미지만 10MB까지 첨부할 수 있어.");
+      return;
+    }
+    const mimeType: SupportedImageType = file.type;
+    const reader = new FileReader();
+    reader.onerror = () => {
+      setImage(undefined);
+      setImageError("이미지 미리보기를 읽지 못했어.");
+    };
+    reader.onload = () => {
+      if (typeof reader.result !== "string" || !reader.result.startsWith(`data:${mimeType};base64,`)) {
+        setImage(undefined);
+        setImageError("이미지 미리보기를 만들지 못했어.");
+        return;
+      }
+      setImage({ name: file.name, mimeType, dataUrl: reader.result, size: file.size });
+    };
+    reader.readAsDataURL(file);
+  }
+
   const banner = error ?? localError;
+
+  async function toggleSkills() {
+    if (skillsOpen) {
+      setSkillsOpen(false);
+      return;
+    }
+    setSkillsOpen(true);
+    if (skills.length > 0 || skillsLoading) return;
+    setSkillsLoading(true);
+    setSkillsError(undefined);
+    try {
+      setSkills(await window.agentClient.getSkills());
+    } catch (reason) {
+      setSkillsError(toErrorMessage(reason));
+    } finally {
+      setSkillsLoading(false);
+    }
+  }
 
   return (
     <main className="character-surface">
@@ -175,6 +238,43 @@ export function CharacterSurface({
         )}
       </section>
 
+      <CapabilityGate enabled={connected && isEnabled("skills_api")}>
+        <section className="skills-panel-wrap" aria-label="스킬">
+          <button className="skills-toggle" type="button" onClick={() => void toggleSkills()} aria-expanded={skillsOpen}>
+            <span>스킬</span>
+            <span aria-hidden="true">{skillsOpen ? "⌃" : "⌄"}</span>
+          </button>
+          {skillsOpen ? (
+            <div className="skills-panel">
+              {skillsLoading ? <p className="muted">사용 가능한 스킬을 불러오는 중…</p> : null}
+              {skillsError ? <p className="error-text" role="alert">{skillsError}</p> : null}
+              {!skillsLoading && !skillsError && skills.length === 0 ? (
+                <p className="muted">사용 가능한 스킬이 없어.</p>
+              ) : null}
+              {skills.map((skill) => (
+                <article className="skill-card" key={skill.name}>
+                  <div>
+                    <strong>/{skill.name}</strong>
+                    {skill.category ? <span className="skill-category">{skill.category}</span> : null}
+                    <p>{skill.description || "설명이 없는 스킬이야."}</p>
+                  </div>
+                  <button
+                    className="quiet-button skill-use"
+                    type="button"
+                    onClick={() => {
+                      setInput(`/${skill.name} `);
+                      setSkillsOpen(false);
+                    }}
+                  >
+                    사용
+                  </button>
+                </article>
+              ))}
+            </div>
+          ) : null}
+        </section>
+      </CapabilityGate>
+
       {banner ? (
         <div className="error-banner" role="alert">
           {banner}
@@ -191,15 +291,47 @@ export function CharacterSurface({
         </button>
         <form className="composer" onSubmit={submitMessage}>
           <input
+            ref={fileInputRef}
+            className="image-file-input"
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/gif"
+            onChange={(event) => {
+              selectImage(event.target.files?.[0]);
+              event.currentTarget.value = "";
+            }}
+            aria-label="이미지 첨부"
+          />
+          <button
+            className="attach-button"
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={Boolean(activeRunId)}
+            aria-label="이미지 첨부"
+          >
+            +
+          </button>
+          <textarea
             value={input}
             onChange={(event) => setInput(event.target.value)}
-            placeholder={activeRunId ? "작업 중…" : "메시지를 입력해줘"}
-            disabled={Boolean(activeRunId)}
+            placeholder={activeRunId ? "추가 지시를 입력해줘" : "메시지를 입력해줘"}
+            disabled={Boolean(activeRunId) && !isEnabled("run_steer")}
+            rows={1}
+            aria-label="메시지 입력"
+            onKeyDown={(event) => {
+              if (!shouldSubmitComposerKey(event)) {
+                return;
+              }
+              event.preventDefault();
+              event.currentTarget.form?.requestSubmit();
+            }}
           />
           {activeRunId ? (
-            <button className="stop-button" type="button" onClick={onStop}>
-              중단
-            </button>
+            <>
+              <CapabilityGate enabled={isEnabled("run_steer")} mode="disable">
+                <button className="steer-button" type="submit" title="Ctrl+Enter로 추가 지시">전달</button>
+              </CapabilityGate>
+              <button className="stop-button" type="button" onClick={onStop}>중단</button>
+            </>
           ) : (
             <button className="send-button" type="submit" disabled={!input.trim()} aria-label="보내기">
               <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -209,6 +341,18 @@ export function CharacterSurface({
           )}
         </form>
       </footer>
+      {image || imageError ? (
+        <section className="attachment-preview" aria-label="이미지 첨부 미리보기">
+          {image ? (
+            <>
+              <img src={image.dataUrl} alt={image.name} />
+              <span>{image.name}</span>
+              <button type="button" className="quiet-button" onClick={() => setImage(undefined)}>제거</button>
+            </>
+          ) : null}
+          {imageError ? <p className="error-text" role="alert">{imageError}</p> : null}
+        </section>
+      ) : null}
 
       {settingsOpen && settings ? (
         <SettingsModal

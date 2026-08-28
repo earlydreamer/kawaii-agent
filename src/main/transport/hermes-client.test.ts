@@ -87,6 +87,47 @@ describe("HermesClient", () => {
     });
   });
 
+  it("submits image turns through session chat content parts", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(JSON.stringify({ output: "이미지를 확인했어." }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    const client = new HermesClient({
+      baseUrl: "http://127.0.0.1:8642",
+      apiKey: "secret",
+      fetchImpl,
+    });
+
+    await expect(client.submitSessionChat("session-1", "이게 뭐야?", {
+      name: "sample.png",
+      mimeType: "image/png",
+      dataUrl: "data:image/png;base64,AAAA",
+      size: 4,
+    })).resolves.toBe("이미지를 확인했어.");
+    expect(fetchImpl.mock.calls[0][0]).toBe("http://127.0.0.1:8642/api/sessions/session-1/chat");
+    expect(JSON.parse(String(fetchImpl.mock.calls[0][1]?.body))).toEqual({
+      message: [
+        { type: "text", text: "이게 뭐야?" },
+        { type: "image_url", image_url: { url: "data:image/png;base64,AAAA" } },
+      ],
+    });
+  });
+
+  it("sends steering input to the active run", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(JSON.stringify({ object: "hermes.run.steer", run_id: "run-1", accepted: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    const client = new HermesClient({ baseUrl: "http://127.0.0.1:8642", apiKey: "secret", fetchImpl });
+    await expect(client.steerRun("run-1", "계속 진행해줘")).resolves.toBeUndefined();
+    expect(fetchImpl.mock.calls[0][0]).toBe("http://127.0.0.1:8642/v1/runs/run-1/steer");
+    expect(JSON.parse(String(fetchImpl.mock.calls[0][1]?.body))).toEqual({ input: "계속 진행해줘" });
+  });
+
   it("lists model options from GET /api/model/options", async () => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
       new Response(JSON.stringify({
@@ -110,6 +151,32 @@ describe("HermesClient", () => {
       models: [{ id: "gpt-4.1", provider: "openai" }],
     });
     expect(String(fetchImpl.mock.calls[0][0])).toBe("http://127.0.0.1:8642/api/model/options");
+  });
+
+  it("lists valid skills from GET /v1/skills", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(JSON.stringify({
+        object: "list",
+        data: [
+          { name: "research", description: "자료를 조사해.", category: "research" },
+          { name: "  ", description: "버려야 해." },
+          "invalid",
+        ],
+      }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    const client = new HermesClient({
+      baseUrl: "http://127.0.0.1:8642",
+      apiKey: "secret",
+      fetchImpl,
+    });
+
+    await expect(client.listSkills()).resolves.toEqual([
+      { name: "research", description: "자료를 조사해.", category: "research" },
+    ]);
+    expect(fetchImpl.mock.calls[0][0]).toBe("http://127.0.0.1:8642/v1/skills");
   });
 
   it("includes model on run submit when a model is chosen", async () => {

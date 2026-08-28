@@ -5,10 +5,11 @@ import type {
   ConnectionDraft,
   ConnectionSummary,
   HermesCapabilities,
+  ImageAttachment,
   ResolvedConnection,
   StoredSettings,
 } from "../shared/protocol";
-import { withConnectionCapabilities, isHermesFeatureEnabled, UNSUPPORTED_HERMES_FEATURE_HINT } from "../shared/protocol";
+import { withConnectionCapabilities, isHermesFeatureEnabled, UNSUPPORTED_HERMES_FEATURE_HINT, MAX_IMAGE_BYTES, isSupportedImageType } from "../shared/protocol";
 import { isLockableModelId, providerForModel, resolveRunModel } from "../shared/model-lock";
 import { parseModelChoice } from "../shared/model-options";
 import { readSessionUsage } from "../shared/session-usage";
@@ -419,7 +420,7 @@ export class AgentController {
     }
   }
 
-  async sendMessage(text: string): Promise<void> {
+  async sendMessage(text: string, image?: ImageAttachment): Promise<void> {
     const message = text.trim();
     if (!message) {
       return;
@@ -434,6 +435,21 @@ export class AgentController {
 
     const client = this.client;
     const sessionId = this.sessionId;
+    if (image) {
+      if (!isSupportedImageType(image.mimeType) || image.size > MAX_IMAGE_BYTES || !image.dataUrl.startsWith(`data:${image.mimeType};base64,`)) {
+        throw new Error("PNG, JPEG, WebP, GIF 이미지만 10MB까지 첨부할 수 있어.");
+      }
+      if (!isHermesFeatureEnabled(this.capabilities, "session_chat")) {
+        throw new Error("현재 Hermes가 이미지 대화를 지원하지 않아.");
+      }
+      const chatId = `chat-${Date.now()}`;
+      this.broadcast({ type: "conversation.user", runId: chatId, text: message });
+      const output = await client.submitSessionChat(sessionId, message, image);
+      this.broadcast({ type: "conversation.delta", runId: chatId, text: output });
+      this.broadcast({ type: "run.completed", runId: chatId, output });
+      await this.refreshSessionUsage(client, sessionId);
+      return;
+    }
     const run = await client.submitRun(
       message,
       sessionId,
@@ -479,11 +495,31 @@ export class AgentController {
     await this.refreshSessionUsage(client, sessionId);
   }
 
+  async listSkills() {
+    if (!this.client || this.summary.state !== "connected") {
+      return [];
+    }
+    if (!isHermesFeatureEnabled(this.capabilities, "skills_api")) {
+      return [];
+    }
+    return this.client.listSkills();
+  }
+
   async stopActiveRun(): Promise<void> {
     if (!this.activeRun || !this.client) {
       return;
     }
     await this.client.stopRun(this.activeRun.runId);
+  }
+
+  async steerActiveRun(input: string): Promise<void> {
+    if (!this.activeRun || !this.client) {
+      throw new Error("스티어링할 실행이 없어.");
+    }
+    if (!isHermesFeatureEnabled(this.capabilities, "run_steer")) {
+      throw new Error("현재 Hermes가 실행 중 스티어링을 지원하지 않아.");
+    }
+    await this.client.steerRun(this.activeRun.runId, input);
   }
 
   async resolveApproval(choice: ApprovalChoice, resolveAll = false): Promise<void> {

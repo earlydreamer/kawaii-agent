@@ -4,6 +4,8 @@ import type {
   HermesMessage,
   HermesRunEvent,
   HermesSession,
+  HermesSkill,
+  ImageAttachment,
   RunHandle,
   RunStatus,
 } from "../../shared/protocol";
@@ -108,6 +110,31 @@ export class HermesClient {
     return parseSessionList(payload);
   }
 
+  async listSkills(): Promise<HermesSkill[]> {
+    const payload = await this.requestJson<unknown>("/v1/skills");
+    if (!payload || typeof payload !== "object") {
+      return [];
+    }
+    const data = (payload as { data?: unknown }).data;
+    if (!Array.isArray(data)) {
+      return [];
+    }
+    return data.flatMap((item): HermesSkill[] => {
+      if (!item || typeof item !== "object") {
+        return [];
+      }
+      const value = item as Record<string, unknown>;
+      if (typeof value.name !== "string" || !value.name.trim()) {
+        return [];
+      }
+      return [{
+        name: value.name.trim(),
+        description: typeof value.description === "string" ? value.description : undefined,
+        category: typeof value.category === "string" ? value.category : undefined,
+      }];
+    });
+  }
+
   async forkSession(sessionId: string): Promise<HermesSession> {
     const payload = await this.requestJson<{ session?: HermesSession; id?: string; title?: string }>(
       `/api/sessions/${encodeURIComponent(sessionId)}/fork`,
@@ -203,6 +230,28 @@ export class HermesClient {
     return { runId: payload.run_id, status: payload.status };
   }
 
+  async submitSessionChat(sessionId: string, input: string, image: ImageAttachment): Promise<string> {
+    const payload = await this.requestJson<Record<string, unknown>>(
+      `/api/sessions/${encodeURIComponent(sessionId)}/chat`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          message: [
+            { type: "text", text: input },
+            { type: "image_url", image_url: { url: image.dataUrl } },
+          ],
+        }),
+      },
+    );
+    const output = payload.output ?? payload.response ?? payload.content;
+    if (typeof output === "string") return output;
+    if (payload.message && typeof payload.message === "object") {
+      const message = payload.message as { content?: unknown };
+      if (typeof message.content === "string") return message.content;
+    }
+    throw new Error("Hermes가 이미지 대화 응답을 반환하지 않았어.");
+  }
+
   async getRunStatus(runId: string): Promise<RunStatus> {
     return this.requestJson<RunStatus>(`/v1/runs/${encodeURIComponent(runId)}`);
   }
@@ -249,6 +298,16 @@ export class HermesClient {
     await this.requestJson(`/v1/runs/${encodeURIComponent(runId)}/stop`, {
       method: "POST",
       body: JSON.stringify({}),
+    });
+  }
+
+  async steerRun(runId: string, input: string): Promise<void> {
+    if (!input.trim()) {
+      throw new Error("빈 스티어링은 Hermes에 보낼 수 없어.");
+    }
+    await this.requestJson(`/v1/runs/${encodeURIComponent(runId)}/steer`, {
+      method: "POST",
+      body: JSON.stringify({ input: input.trim() }),
     });
   }
 

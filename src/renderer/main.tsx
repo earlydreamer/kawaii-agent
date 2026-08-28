@@ -52,7 +52,8 @@ function App() {
       error={state.error}
       historyHasMore={state.historyHasMore}
       historyLoading={state.historyLoading}
-      onSend={(text) => window.agentClient.sendMessage(text)}
+      onSend={(text, image) => window.agentClient.sendMessage(text, image)}
+      onSteer={(text) => window.agentClient.steerActiveRun(text)}
       onStop={() => void window.agentClient.stopActiveRun()}
     />
   );
