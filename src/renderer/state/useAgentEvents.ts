@@ -33,6 +33,26 @@ export function useAgentEvents(role: "character" | "activity" | "action") {
     void window.agentClient.getConnectionSummary().then((value) => {
       if (mounted) setState((current) => ({ ...current, connection: value }));
     });
+    if (role === "activity") {
+      void window.agentClient.getActivityLog().then((activities) => {
+        if (mounted) {
+          setState((current) => ({
+            ...current,
+            activities: activities.map((activity) => ({
+              id: activity.id,
+              kind: activity.kind,
+              tool: activity.tool,
+              detail: activity.detail,
+              error: activity.error,
+              duration: activity.duration,
+              args: activity.args,
+              result: activity.result,
+              sessionId: activity.sessionId,
+            })),
+          }));
+        }
+      });
+    }
 
     const unsubscribe = window.agentClient.onHarnessEvent((event) => {
       if (!mounted) return;
@@ -136,30 +156,35 @@ export function useAgentEvents(role: "character" | "activity" | "action") {
           setState((current) => ({
             ...current,
             characterState: "working",
-            activities: [
+            activities: uniqueActivities([
               ...current.activities,
               {
-                id: `${event.runId}-${current.activities.length}`,
+                id: event.id,
                 kind: "started",
                 tool: event.tool ?? "작업",
                 detail: event.preview ? sanitizePreview(event.preview) : undefined,
+                startedAt: Date.now(),
+                args: event.args,
+                sessionId: current.connection.sessionId,
               },
-            ],
+            ]),
           }));
           break;
         case "activity.completed":
           setState((current) => ({
             ...current,
-            activities: [
+            activities: uniqueActivities([
               ...current.activities,
               {
-                id: `${event.runId}-${current.activities.length}`,
+                id: event.id,
                 kind: "completed",
                 tool: event.tool ?? "작업",
                 error: event.error,
                 duration: event.duration,
+                result: event.result,
+                sessionId: current.connection.sessionId,
               },
-            ],
+            ]),
           }));
           break;
         case "action.required":
@@ -239,6 +264,17 @@ export function useAgentEvents(role: "character" | "activity" | "action") {
   }, [role]);
 
   return state;
+}
+
+function uniqueActivities(activities: ActivityItem[]): ActivityItem[] {
+  const seen = new Set<string>();
+  return activities.filter((activity) => {
+    if (seen.has(activity.id)) {
+      return false;
+    }
+    seen.add(activity.id);
+    return true;
+  });
 }
 
 function uniqueMessages(messages: ChatMessage[]): ChatMessage[] {

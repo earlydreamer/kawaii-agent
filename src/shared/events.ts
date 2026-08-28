@@ -63,15 +63,19 @@ export type HarnessEvent =
   | {
       type: "activity.started";
       runId: string;
+      id: string;
       tool?: string;
       preview?: string;
+      args?: unknown;
     }
   | {
       type: "activity.completed";
       runId: string;
+      id: string;
       tool?: string;
       duration?: number;
       error: boolean;
+      result?: unknown;
     }
   | {
       type: "action.required";
@@ -127,17 +131,21 @@ export function mapHermesRunEvent(event: HermesRunEvent): HarnessEvent | null {
       return {
         type: "activity.started",
         runId,
+        id: `${runId}-started-${String(event.timestamp ?? event.tool ?? "tool")}`,
         tool: typeof event.tool === "string" ? event.tool : undefined,
         preview: typeof event.preview === "string" ? event.preview : undefined,
+        args: event.args ?? event.input ?? event.arguments,
       };
 
     case "tool.completed":
       return {
         type: "activity.completed",
         runId,
+        id: `${runId}-completed-${String(event.timestamp ?? event.tool ?? "tool")}`,
         tool: typeof event.tool === "string" ? event.tool : undefined,
         duration: typeof event.duration === "number" ? event.duration : undefined,
         error: event.error === true,
+        result: event.result ?? event.output,
       };
 
     case "approval.request":
