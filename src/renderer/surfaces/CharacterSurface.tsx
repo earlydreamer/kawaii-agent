@@ -6,6 +6,7 @@ import { Avatar } from "../components/Avatar";
 import { ContextUsageMeter } from "../components/ContextUsageMeter";
 import { SessionPill } from "../components/SessionPill";
 import { SettingsModal } from "../components/SettingsModal";
+import { shouldSubmitComposerKey } from "../lib/composer";
 
 export function CharacterSurface({
   messages,
@@ -190,11 +191,20 @@ export function CharacterSurface({
           활동 {activities > 0 ? <span>{activities}</span> : null}
         </button>
         <form className="composer" onSubmit={submitMessage}>
-          <input
+          <textarea
             value={input}
             onChange={(event) => setInput(event.target.value)}
             placeholder={activeRunId ? "작업 중…" : "메시지를 입력해줘"}
             disabled={Boolean(activeRunId)}
+            rows={1}
+            aria-label="메시지 입력"
+            onKeyDown={(event) => {
+              if (!shouldSubmitComposerKey(event)) {
+                return;
+              }
+              event.preventDefault();
+              event.currentTarget.form?.requestSubmit();
+            }}
           />
           {activeRunId ? (
             <button className="stop-button" type="button" onClick={onStop}>

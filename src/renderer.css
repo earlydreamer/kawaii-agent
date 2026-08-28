@@ -724,27 +724,31 @@ button { cursor: pointer; }
 }
 
 .composer { flex: 1; display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
-.composer input {
+.composer textarea {
   min-width: 0;
   width: 100%;
-  height: 40px;
+  min-height: 40px;
+  max-height: 120px;
+  resize: vertical;
   border: 1px solid var(--hairline);
   outline: none;
   border-radius: var(--radius-full);
-  padding: 0 16px;
+  padding: 10px 16px;
   color: var(--ink-1);
   background: var(--surface-1);
   font-size: 13px;
+  line-height: 20px;
+  overflow-y: auto;
   transition:
     border-color var(--dur-fast) var(--ease-out),
     box-shadow var(--dur-fast) var(--ease-out);
 }
-.composer input::placeholder { color: var(--ink-3); }
-.composer input:focus {
+.composer textarea::placeholder { color: var(--ink-3); }
+.composer textarea:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
-.composer input:disabled { opacity: 0.55; cursor: not-allowed; }
+.composer textarea:disabled { opacity: 0.55; cursor: not-allowed; }
 
 .send-button {
   flex: 0 0 auto;
