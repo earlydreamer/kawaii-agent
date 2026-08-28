@@ -4,6 +4,7 @@ import type {
   ConnectionDraft,
   ConnectionSummary,
   StoredSettings,
+  HermesSkill,
 } from "./protocol";
 
 export interface AgentClientApi {
@@ -22,6 +23,7 @@ export interface AgentClientApi {
   }>>;
   saveConnection(connection: ConnectionDraft, apiKey?: string): Promise<void>;
   getConnectionSummary(): Promise<ConnectionSummary>;
+  getSkills(): Promise<HermesSkill[]>;
   connect(): Promise<void>;
   disconnect(): Promise<void>;
   sendMessage(text: string): Promise<void>;

@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import type { ConnectionSummary, StoredSettings } from "../../shared/protocol";
+import type { ConnectionSummary, HermesSkill, StoredSettings } from "../../shared/protocol";
 import type { ChatMessage } from "../types";
 import { characterStateLabel, profileDisplayName, toErrorMessage } from "../lib/format";
 import { Avatar } from "../components/Avatar";
 import { ContextUsageMeter } from "../components/ContextUsageMeter";
 import { SessionPill } from "../components/SessionPill";
 import { SettingsModal } from "../components/SettingsModal";
+import { CapabilityGate } from "../components/CapabilityGate";
+import { useCapabilities } from "../state/useCapabilities";
 import { shouldSubmitComposerKey } from "../lib/composer";
 
 export function CharacterSurface({
@@ -36,6 +38,10 @@ export function CharacterSurface({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [input, setInput] = useState("");
   const [localError, setLocalError] = useState<string>();
+  const [skillsOpen, setSkillsOpen] = useState(false);
+  const [skills, setSkills] = useState<HermesSkill[]>([]);
+  const [skillsLoading, setSkillsLoading] = useState(false);
+  const [skillsError, setSkillsError] = useState<string>();
   const conversationRef = useRef<HTMLElement>(null);
   const restoreFromBottomRef = useRef<number | undefined>(undefined);
 
@@ -53,6 +59,7 @@ export function CharacterSurface({
   }, [messages]);
 
   const connected = connection.state === "connected";
+  const { isEnabled } = useCapabilities(connection);
   const connecting = connection.state === "connecting" || connection.state === "reconnecting";
   const companionName = profileDisplayName(connection.profileId, connection.model);
 
@@ -78,6 +85,24 @@ export function CharacterSurface({
   }
 
   const banner = error ?? localError;
+
+  async function toggleSkills() {
+    if (skillsOpen) {
+      setSkillsOpen(false);
+      return;
+    }
+    setSkillsOpen(true);
+    if (skills.length > 0 || skillsLoading) return;
+    setSkillsLoading(true);
+    setSkillsError(undefined);
+    try {
+      setSkills(await window.agentClient.getSkills());
+    } catch (reason) {
+      setSkillsError(toErrorMessage(reason));
+    } finally {
+      setSkillsLoading(false);
+    }
+  }
 
   return (
     <main className="character-surface">
@@ -175,6 +200,43 @@ export function CharacterSurface({
           ))
         )}
       </section>
+
+      <CapabilityGate enabled={connected && isEnabled("skills_api")}>
+        <section className="skills-panel-wrap" aria-label="스킬">
+          <button className="skills-toggle" type="button" onClick={() => void toggleSkills()} aria-expanded={skillsOpen}>
+            <span>스킬</span>
+            <span aria-hidden="true">{skillsOpen ? "⌃" : "⌄"}</span>
+          </button>
+          {skillsOpen ? (
+            <div className="skills-panel">
+              {skillsLoading ? <p className="muted">사용 가능한 스킬을 불러오는 중…</p> : null}
+              {skillsError ? <p className="error-text" role="alert">{skillsError}</p> : null}
+              {!skillsLoading && !skillsError && skills.length === 0 ? (
+                <p className="muted">사용 가능한 스킬이 없어.</p>
+              ) : null}
+              {skills.map((skill) => (
+                <article className="skill-card" key={skill.name}>
+                  <div>
+                    <strong>/{skill.name}</strong>
+                    {skill.category ? <span className="skill-category">{skill.category}</span> : null}
+                    <p>{skill.description || "설명이 없는 스킬이야."}</p>
+                  </div>
+                  <button
+                    className="quiet-button skill-use"
+                    type="button"
+                    onClick={() => {
+                      setInput(`/${skill.name} `);
+                      setSkillsOpen(false);
+                    }}
+                  >
+                    사용
+                  </button>
+                </article>
+              ))}
+            </div>
+          ) : null}
+        </section>
+      </CapabilityGate>
 
       {banner ? (
         <div className="error-banner" role="alert">

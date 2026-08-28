@@ -112,6 +112,32 @@ describe("HermesClient", () => {
     expect(String(fetchImpl.mock.calls[0][0])).toBe("http://127.0.0.1:8642/api/model/options");
   });
 
+  it("lists valid skills from GET /v1/skills", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(JSON.stringify({
+        object: "list",
+        data: [
+          { name: "research", description: "자료를 조사해.", category: "research" },
+          { name: "  ", description: "버려야 해." },
+          "invalid",
+        ],
+      }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    const client = new HermesClient({
+      baseUrl: "http://127.0.0.1:8642",
+      apiKey: "secret",
+      fetchImpl,
+    });
+
+    await expect(client.listSkills()).resolves.toEqual([
+      { name: "research", description: "자료를 조사해.", category: "research" },
+    ]);
+    expect(fetchImpl.mock.calls[0][0]).toBe("http://127.0.0.1:8642/v1/skills");
+  });
+
   it("includes model on run submit when a model is chosen", async () => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
       new Response(JSON.stringify({ run_id: "run-2", status: "started" }), {

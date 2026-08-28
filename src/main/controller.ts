@@ -479,6 +479,16 @@ export class AgentController {
     await this.refreshSessionUsage(client, sessionId);
   }
 
+  async listSkills() {
+    if (!this.client || this.summary.state !== "connected") {
+      return [];
+    }
+    if (!isHermesFeatureEnabled(this.capabilities, "skills_api")) {
+      return [];
+    }
+    return this.client.listSkills();
+  }
+
   async stopActiveRun(): Promise<void> {
     if (!this.activeRun || !this.client) {
       return;

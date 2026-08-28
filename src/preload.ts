@@ -10,6 +10,7 @@ const api: AgentClientApi = {
   saveConnection: (connection: ConnectionDraft, apiKey) =>
     ipcRenderer.invoke("connection:save", { connection, apiKey }),
   getConnectionSummary: () => ipcRenderer.invoke("connection:summary"),
+  getSkills: () => ipcRenderer.invoke("skills:list"),
   connect: () => ipcRenderer.invoke("connection:connect"),
   disconnect: () => ipcRenderer.invoke("connection:disconnect"),
   sendMessage: (text) => ipcRenderer.invoke("run:send", text),

@@ -75,6 +75,12 @@ export interface HermesMessage {
   [key: string]: unknown;
 }
 
+export interface HermesSkill {
+  name: string;
+  description?: string;
+  category?: string;
+}
+
 export interface Usage {
   input_tokens?: number;
   output_tokens?: number;

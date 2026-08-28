@@ -4,6 +4,7 @@ import type {
   HermesMessage,
   HermesRunEvent,
   HermesSession,
+  HermesSkill,
   RunHandle,
   RunStatus,
 } from "../../shared/protocol";
@@ -106,6 +107,31 @@ export class HermesClient {
   async listSessions() {
     const payload = await this.requestJson<unknown>("/api/sessions");
     return parseSessionList(payload);
+  }
+
+  async listSkills(): Promise<HermesSkill[]> {
+    const payload = await this.requestJson<unknown>("/v1/skills");
+    if (!payload || typeof payload !== "object") {
+      return [];
+    }
+    const data = (payload as { data?: unknown }).data;
+    if (!Array.isArray(data)) {
+      return [];
+    }
+    return data.flatMap((item): HermesSkill[] => {
+      if (!item || typeof item !== "object") {
+        return [];
+      }
+      const value = item as Record<string, unknown>;
+      if (typeof value.name !== "string" || !value.name.trim()) {
+        return [];
+      }
+      return [{
+        name: value.name.trim(),
+        description: typeof value.description === "string" ? value.description : undefined,
+        category: typeof value.category === "string" ? value.category : undefined,
+      }];
+    });
   }
 
   async forkSession(sessionId: string): Promise<HermesSession> {
