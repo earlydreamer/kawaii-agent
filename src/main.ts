@@ -83,6 +83,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle("session:fork", () => controller.forkSession());
   ipcMain.handle("session:load-older", () => controller.loadOlderMessages());
   ipcMain.handle("run:stop", () => controller.stopActiveRun());
+  ipcMain.handle("run:steer", (_event, input: string) => controller.steerActiveRun(input));
   ipcMain.handle("run:approval", (_event, payload: {
     choice: ApprovalChoice;
     resolveAll?: boolean;

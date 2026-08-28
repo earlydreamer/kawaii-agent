@@ -115,6 +115,19 @@ describe("HermesClient", () => {
     });
   });
 
+  it("sends steering input to the active run", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(JSON.stringify({ object: "hermes.run.steer", run_id: "run-1", accepted: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    const client = new HermesClient({ baseUrl: "http://127.0.0.1:8642", apiKey: "secret", fetchImpl });
+    await expect(client.steerRun("run-1", "계속 진행해줘")).resolves.toBeUndefined();
+    expect(fetchImpl.mock.calls[0][0]).toBe("http://127.0.0.1:8642/v1/runs/run-1/steer");
+    expect(JSON.parse(String(fetchImpl.mock.calls[0][1]?.body))).toEqual({ input: "계속 진행해줘" });
+  });
+
   it("lists model options from GET /api/model/options", async () => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
       new Response(JSON.stringify({

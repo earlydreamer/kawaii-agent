@@ -19,6 +19,7 @@ const api: AgentClientApi = {
   forkSession: () => ipcRenderer.invoke("session:fork"),
   loadOlderMessages: () => ipcRenderer.invoke("session:load-older"),
   stopActiveRun: () => ipcRenderer.invoke("run:stop"),
+  steerActiveRun: (input) => ipcRenderer.invoke("run:steer", input),
   resolveApproval: (choice: ApprovalChoice, resolveAll = false) =>
     ipcRenderer.invoke("run:approval", { choice, resolveAll }),
   openActivityWindow: () => ipcRenderer.invoke("window:activity"),

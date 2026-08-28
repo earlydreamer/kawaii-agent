@@ -33,6 +33,7 @@ export interface AgentClientApi {
   forkSession(): Promise<void>;
   loadOlderMessages(): Promise<void>;
   stopActiveRun(): Promise<void>;
+  steerActiveRun(input: string): Promise<void>;
   resolveApproval(choice: ApprovalChoice, resolveAll?: boolean): Promise<void>;
   openActivityWindow(): Promise<void>;
   closeCurrentWindow(): Promise<void>;

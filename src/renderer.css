@@ -852,6 +852,18 @@ button { cursor: pointer; }
     background-color var(--dur-fast) var(--ease-out),
     transform var(--dur-fast) var(--ease-out);
 }
+.steer-button {
+  flex: 0 0 auto;
+  height: 40px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-full);
+  color: var(--accent-text);
+  background: var(--accent-soft);
+  font-size: 12px;
+  font-weight: 600;
+}
+.steer-button:hover { background: var(--accent-tint); }
 .stop-button:hover { filter: brightness(1.08); }
 .stop-button:active { transform: scale(0.97); }
 

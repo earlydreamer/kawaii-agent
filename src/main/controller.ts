@@ -512,6 +512,16 @@ export class AgentController {
     await this.client.stopRun(this.activeRun.runId);
   }
 
+  async steerActiveRun(input: string): Promise<void> {
+    if (!this.activeRun || !this.client) {
+      throw new Error("스티어링할 실행이 없어.");
+    }
+    if (!isHermesFeatureEnabled(this.capabilities, "run_steer")) {
+      throw new Error("현재 Hermes가 실행 중 스티어링을 지원하지 않아.");
+    }
+    await this.client.steerRun(this.activeRun.runId, input);
+  }
+
   async resolveApproval(choice: ApprovalChoice, resolveAll = false): Promise<void> {
     if (!this.activeRun || !this.client) {
       throw new Error("승인 대기 중인 실행이 없어.");

@@ -23,6 +23,7 @@ export function CharacterSurface({
   historyLoading,
   onSend,
   onStop,
+  onSteer,
 }: {
   messages: ChatMessage[];
   activities: number;
@@ -35,6 +36,7 @@ export function CharacterSurface({
   historyLoading?: boolean;
   onSend: (text: string, image?: ImageAttachment) => Promise<void>;
   onStop: () => void;
+  onSteer: (text: string) => Promise<void>;
 }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [input, setInput] = useState("");
@@ -77,13 +79,18 @@ export function CharacterSurface({
 
   async function submitMessage(event: React.FormEvent) {
     event.preventDefault();
-    if (!input.trim() || activeRunId) return;
+    if (!input.trim()) return;
     const value = input;
     setLocalError(undefined);
     try {
-      await onSend(value, image);
+      if (activeRunId) {
+        if (!isEnabled("run_steer")) return;
+        await onSteer(value);
+      } else {
+        await onSend(value, image);
+      }
       setInput("");
-      setImage(undefined);
+      if (!activeRunId) setImage(undefined);
     } catch (reason) {
       setLocalError(toErrorMessage(reason));
     }
@@ -306,8 +313,8 @@ export function CharacterSurface({
           <textarea
             value={input}
             onChange={(event) => setInput(event.target.value)}
-            placeholder={activeRunId ? "작업 중…" : "메시지를 입력해줘"}
-            disabled={Boolean(activeRunId)}
+            placeholder={activeRunId ? "추가 지시를 입력해줘" : "메시지를 입력해줘"}
+            disabled={Boolean(activeRunId) && !isEnabled("run_steer")}
             rows={1}
             aria-label="메시지 입력"
             onKeyDown={(event) => {
@@ -319,9 +326,12 @@ export function CharacterSurface({
             }}
           />
           {activeRunId ? (
-            <button className="stop-button" type="button" onClick={onStop}>
-              중단
-            </button>
+            <>
+              <CapabilityGate enabled={isEnabled("run_steer")} mode="disable">
+                <button className="steer-button" type="submit" title="Ctrl+Enter로 추가 지시">전달</button>
+              </CapabilityGate>
+              <button className="stop-button" type="button" onClick={onStop}>중단</button>
+            </>
           ) : (
             <button className="send-button" type="submit" disabled={!input.trim()} aria-label="보내기">
               <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">

@@ -301,6 +301,16 @@ export class HermesClient {
     });
   }
 
+  async steerRun(runId: string, input: string): Promise<void> {
+    if (!input.trim()) {
+      throw new Error("빈 스티어링은 Hermes에 보낼 수 없어.");
+    }
+    await this.requestJson(`/v1/runs/${encodeURIComponent(runId)}/steer`, {
+      method: "POST",
+      body: JSON.stringify({ input: input.trim() }),
+    });
+  }
+
   async resolveApproval(
     runId: string,
     choice: ApprovalChoice,
