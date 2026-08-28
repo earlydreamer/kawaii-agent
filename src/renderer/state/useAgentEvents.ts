@@ -27,6 +27,7 @@ export function useAgentEvents(role: "character" | "activity" | "action") {
 
   useEffect(() => {
     let mounted = true;
+    let reactionTimer: ReturnType<typeof setTimeout> | undefined;
     void window.agentClient.getSettings().then((value) => {
       if (mounted) setState((current) => ({ ...current, settings: value }));
     });
@@ -66,6 +67,7 @@ export function useAgentEvents(role: "character" | "activity" | "action") {
     }
     return () => {
       mounted = false;
+      if (reactionTimer) clearTimeout(reactionTimer);
       unsubscribe();
     };
 
@@ -130,6 +132,7 @@ export function useAgentEvents(role: "character" | "activity" | "action") {
           });
           break;
         case "run.started":
+          if (reactionTimer) clearTimeout(reactionTimer);
           setState((current) => ({
             ...current,
             activeRunId: event.runId,
@@ -211,8 +214,15 @@ export function useAgentEvents(role: "character" | "activity" | "action") {
             messages: replaceAssistantFinal(current.messages, event.runId, event.output),
             activeRunId: undefined,
             pendingAction: undefined,
-            characterState: "idle",
+            characterState: "celebrating",
           }));
+          reactionTimer = setTimeout(() => {
+            if (mounted) {
+              setState((current) => current.activeRunId
+                ? current
+                : { ...current, characterState: "idle" });
+            }
+          }, 900);
           break;
         case "run.failed":
           setState((current) => ({
