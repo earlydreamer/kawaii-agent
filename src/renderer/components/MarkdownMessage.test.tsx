@@ -1,0 +1,49 @@
+/** @vitest-environment jsdom */
+
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { MarkdownMessage } from "./MarkdownMessage";
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+describe("MarkdownMessage", () => {
+  it("renders headings, lists, inline code, and fenced code blocks", () => {
+    render(
+      <MarkdownMessage
+        text={"# 제목\n\n- 첫째\n- 둘째\n\n`inline`\n\n```ts\nconst value = 1;\n```"}
+      />,
+    );
+
+    expect(screen.getByRole("heading", { name: "제목" }).tagName).toBe("H1");
+    expect(screen.getByRole("list")).toBeTruthy();
+    expect(screen.getByText("inline").tagName).toBe("CODE");
+    const fencedCode = screen.getByText("const value = 1;");
+    expect(fencedCode.tagName).toBe("CODE");
+    expect(fencedCode.className).toContain("language-ts");
+  });
+
+  it("copies fenced code and reports success", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+
+    render(<MarkdownMessage text={"```ts\nconst value = 1;\n```"} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "코드 복사" }));
+
+    await screen.findByRole("button", { name: "복사됨" });
+    expect(writeText).toHaveBeenCalledWith("const value = 1;");
+  });
+
+  it("never turns raw html into DOM elements", () => {
+    const { container } = render(<MarkdownMessage text={'<img src="x" onerror="alert(1)">'} />);
+
+    expect(container.querySelector("img")).toBeNull();
+    expect(screen.getByText('<img src="x" onerror="alert(1)">')).toBeTruthy();
+  });
+});
