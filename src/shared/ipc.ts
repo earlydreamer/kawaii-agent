@@ -35,6 +35,7 @@ export interface AgentClientApi {
   stopActiveRun(): Promise<void>;
   steerActiveRun(input: string): Promise<void>;
   resolveApproval(choice: ApprovalChoice, resolveAll?: boolean): Promise<void>;
+  openExternal(url: string): Promise<void>;
   openActivityWindow(): Promise<void>;
   closeCurrentWindow(): Promise<void>;
   setClickThrough(enabled: boolean): Promise<void>;

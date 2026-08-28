@@ -22,6 +22,7 @@ const api: AgentClientApi = {
   steerActiveRun: (input) => ipcRenderer.invoke("run:steer", input),
   resolveApproval: (choice: ApprovalChoice, resolveAll = false) =>
     ipcRenderer.invoke("run:approval", { choice, resolveAll }),
+  openExternal: (url) => ipcRenderer.invoke("external:open", url),
   openActivityWindow: () => ipcRenderer.invoke("window:activity"),
   closeCurrentWindow: () => ipcRenderer.invoke("window:close-current"),
   setClickThrough: (enabled) => ipcRenderer.invoke("window:click-through", enabled),

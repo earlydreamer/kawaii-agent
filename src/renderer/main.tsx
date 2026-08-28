@@ -8,6 +8,7 @@ import { CharacterSurface } from "./surfaces/CharacterSurface";
 import { ActivitySurface } from "./surfaces/ActivitySurface";
 import { ActionSurface } from "./surfaces/ActionSurface";
 import "../renderer.css";
+import "./markdown.css";
 
 const role = resolveWindowRole();
 

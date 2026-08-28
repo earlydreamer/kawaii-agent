@@ -5,12 +5,14 @@ import {
   ipcMain,
   Menu,
   nativeImage,
+  shell,
   Tray,
 } from "electron";
 import type { HarnessEvent } from "./shared/events";
 import type { ApprovalChoice, ConnectionDraft } from "./shared/protocol";
 import { AgentController } from "./main/controller";
 import { ActivityLogStore, filterActivitiesBySession } from "./main/activity-log";
+import { isAllowedExternalUrl } from "./main/external-url";
 import { WindowManager } from "./main/windows";
 import { join } from "node:path";
 
@@ -88,6 +90,12 @@ function registerIpcHandlers(): void {
     choice: ApprovalChoice;
     resolveAll?: boolean;
   }) => controller.resolveApproval(payload.choice, payload.resolveAll));
+  ipcMain.handle("external:open", async (_event, url: string) => {
+    if (!isAllowedExternalUrl(url)) {
+      throw new Error("허용되지 않는 외부 URL입니다.");
+    }
+    await shell.openExternal(url);
+  });
   ipcMain.handle("window:click-through", async (_event, enabled: boolean) => {
     windows.setClickThrough(enabled);
     await controller.setClickThrough(enabled);

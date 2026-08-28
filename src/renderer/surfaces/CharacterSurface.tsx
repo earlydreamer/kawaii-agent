@@ -5,6 +5,7 @@ import type { ChatMessage } from "../types";
 import { characterStateLabel, profileDisplayName, toErrorMessage } from "../lib/format";
 import { Avatar } from "../components/Avatar";
 import { ContextUsageMeter } from "../components/ContextUsageMeter";
+import { MarkdownMessage } from "../components/MarkdownMessage";
 import { SessionPill } from "../components/SessionPill";
 import { SettingsModal } from "../components/SettingsModal";
 import { CapabilityGate } from "../components/CapabilityGate";
@@ -232,7 +233,7 @@ export function CharacterSurface({
               <span className="message-role">
                 {message.role === "user" ? "나" : message.role === "assistant" ? companionName : "상태"}
               </span>
-              <p>{message.text}</p>
+              {message.role === "assistant" ? <MarkdownMessage text={message.text} /> : <p>{message.text}</p>}
             </article>
           ))
         )}
