@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import type { ConnectionSummary, HermesSkill, StoredSettings } from "../../shared/protocol";
+import type { ConnectionSummary, HermesSkill, ImageAttachment, StoredSettings, SupportedImageType } from "../../shared/protocol";
+import { MAX_IMAGE_BYTES, isSupportedImageType } from "../../shared/protocol";
 import type { ChatMessage } from "../types";
 import { characterStateLabel, profileDisplayName, toErrorMessage } from "../lib/format";
 import { Avatar } from "../components/Avatar";
@@ -32,12 +33,15 @@ export function CharacterSurface({
   error?: string;
   historyHasMore?: boolean;
   historyLoading?: boolean;
-  onSend: (text: string) => Promise<void>;
+  onSend: (text: string, image?: ImageAttachment) => Promise<void>;
   onStop: () => void;
 }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [input, setInput] = useState("");
   const [localError, setLocalError] = useState<string>();
+  const [image, setImage] = useState<ImageAttachment>();
+  const [imageError, setImageError] = useState<string>();
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [skillsOpen, setSkillsOpen] = useState(false);
   const [skills, setSkills] = useState<HermesSkill[]>([]);
   const [skillsLoading, setSkillsLoading] = useState(false);
@@ -75,13 +79,39 @@ export function CharacterSurface({
     event.preventDefault();
     if (!input.trim() || activeRunId) return;
     const value = input;
-    setInput("");
     setLocalError(undefined);
     try {
-      await onSend(value);
+      await onSend(value, image);
+      setInput("");
+      setImage(undefined);
     } catch (reason) {
       setLocalError(toErrorMessage(reason));
     }
+  }
+
+  function selectImage(file: File | undefined) {
+    setImageError(undefined);
+    if (!file) return;
+    if (!isSupportedImageType(file.type) || file.size > MAX_IMAGE_BYTES) {
+      setImage(undefined);
+      setImageError("PNG, JPEG, WebP, GIF 이미지만 10MB까지 첨부할 수 있어.");
+      return;
+    }
+    const mimeType: SupportedImageType = file.type;
+    const reader = new FileReader();
+    reader.onerror = () => {
+      setImage(undefined);
+      setImageError("이미지 미리보기를 읽지 못했어.");
+    };
+    reader.onload = () => {
+      if (typeof reader.result !== "string" || !reader.result.startsWith(`data:${mimeType};base64,`)) {
+        setImage(undefined);
+        setImageError("이미지 미리보기를 만들지 못했어.");
+        return;
+      }
+      setImage({ name: file.name, mimeType, dataUrl: reader.result, size: file.size });
+    };
+    reader.readAsDataURL(file);
   }
 
   const banner = error ?? localError;
@@ -253,6 +283,26 @@ export function CharacterSurface({
           활동 {activities > 0 ? <span>{activities}</span> : null}
         </button>
         <form className="composer" onSubmit={submitMessage}>
+          <input
+            ref={fileInputRef}
+            className="image-file-input"
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/gif"
+            onChange={(event) => {
+              selectImage(event.target.files?.[0]);
+              event.currentTarget.value = "";
+            }}
+            aria-label="이미지 첨부"
+          />
+          <button
+            className="attach-button"
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={Boolean(activeRunId)}
+            aria-label="이미지 첨부"
+          >
+            +
+          </button>
           <textarea
             value={input}
             onChange={(event) => setInput(event.target.value)}
@@ -281,6 +331,18 @@ export function CharacterSurface({
           )}
         </form>
       </footer>
+      {image || imageError ? (
+        <section className="attachment-preview" aria-label="이미지 첨부 미리보기">
+          {image ? (
+            <>
+              <img src={image.dataUrl} alt={image.name} />
+              <span>{image.name}</span>
+              <button type="button" className="quiet-button" onClick={() => setImage(undefined)}>제거</button>
+            </>
+          ) : null}
+          {imageError ? <p className="error-text" role="alert">{imageError}</p> : null}
+        </section>
+      ) : null}
 
       {settingsOpen && settings ? (
         <SettingsModal

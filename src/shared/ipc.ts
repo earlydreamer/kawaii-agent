@@ -5,6 +5,7 @@ import type {
   ConnectionSummary,
   StoredSettings,
   HermesSkill,
+  ImageAttachment,
 } from "./protocol";
 
 export interface AgentClientApi {
@@ -26,7 +27,7 @@ export interface AgentClientApi {
   getSkills(): Promise<HermesSkill[]>;
   connect(): Promise<void>;
   disconnect(): Promise<void>;
-  sendMessage(text: string): Promise<void>;
+  sendMessage(text: string, image?: ImageAttachment): Promise<void>;
   createSession(): Promise<void>;
   switchSession(sessionId: string): Promise<void>;
   forkSession(): Promise<void>;

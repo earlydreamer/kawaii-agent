@@ -76,7 +76,7 @@ function registerIpcHandlers(): void {
   });
   ipcMain.handle("connection:connect", () => controller.connect());
   ipcMain.handle("connection:disconnect", () => controller.disconnect());
-  ipcMain.handle("run:send", (_event, text: string) => controller.sendMessage(text));
+  ipcMain.handle("run:send", (_event, text: string, image) => controller.sendMessage(text, image));
   ipcMain.handle("skills:list", () => controller.listSkills());
   ipcMain.handle("session:create", () => controller.createSession());
   ipcMain.handle("session:switch", (_event, sessionId: string) => controller.switchSession(sessionId));

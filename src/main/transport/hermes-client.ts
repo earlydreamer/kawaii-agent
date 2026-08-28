@@ -5,6 +5,7 @@ import type {
   HermesRunEvent,
   HermesSession,
   HermesSkill,
+  ImageAttachment,
   RunHandle,
   RunStatus,
 } from "../../shared/protocol";
@@ -227,6 +228,28 @@ export class HermesClient {
       throw new Error("Hermes가 run_id를 반환하지 않았어.");
     }
     return { runId: payload.run_id, status: payload.status };
+  }
+
+  async submitSessionChat(sessionId: string, input: string, image: ImageAttachment): Promise<string> {
+    const payload = await this.requestJson<Record<string, unknown>>(
+      `/api/sessions/${encodeURIComponent(sessionId)}/chat`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          message: [
+            { type: "text", text: input },
+            { type: "image_url", image_url: { url: image.dataUrl } },
+          ],
+        }),
+      },
+    );
+    const output = payload.output ?? payload.response ?? payload.content;
+    if (typeof output === "string") return output;
+    if (payload.message && typeof payload.message === "object") {
+      const message = payload.message as { content?: unknown };
+      if (typeof message.content === "string") return message.content;
+    }
+    throw new Error("Hermes가 이미지 대화 응답을 반환하지 않았어.");
   }
 
   async getRunStatus(runId: string): Promise<RunStatus> {

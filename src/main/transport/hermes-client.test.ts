@@ -87,6 +87,34 @@ describe("HermesClient", () => {
     });
   });
 
+  it("submits image turns through session chat content parts", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(JSON.stringify({ output: "이미지를 확인했어." }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    const client = new HermesClient({
+      baseUrl: "http://127.0.0.1:8642",
+      apiKey: "secret",
+      fetchImpl,
+    });
+
+    await expect(client.submitSessionChat("session-1", "이게 뭐야?", {
+      name: "sample.png",
+      mimeType: "image/png",
+      dataUrl: "data:image/png;base64,AAAA",
+      size: 4,
+    })).resolves.toBe("이미지를 확인했어.");
+    expect(fetchImpl.mock.calls[0][0]).toBe("http://127.0.0.1:8642/api/sessions/session-1/chat");
+    expect(JSON.parse(String(fetchImpl.mock.calls[0][1]?.body))).toEqual({
+      message: [
+        { type: "text", text: "이게 뭐야?" },
+        { type: "image_url", image_url: { url: "data:image/png;base64,AAAA" } },
+      ],
+    });
+  });
+
   it("lists model options from GET /api/model/options", async () => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
       new Response(JSON.stringify({

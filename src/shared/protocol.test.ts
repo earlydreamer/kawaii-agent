@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   isHermesFeatureEnabled,
+  isSupportedImageType,
+  MAX_IMAGE_BYTES,
   UNSUPPORTED_HERMES_FEATURE_HINT,
   withConnectionCapabilities,
 } from "./protocol";
@@ -37,6 +39,14 @@ describe("isHermesFeatureEnabled", () => {
 describe("unsupported feature hint", () => {
   it("uses the user-facing Korean notice", () => {
     expect(UNSUPPORTED_HERMES_FEATURE_HINT).toBe("이 Hermes 버전 미지원");
+  });
+});
+
+describe("image attachment contract", () => {
+  it("allows supported image types and caps size at 10MB", () => {
+    expect(isSupportedImageType("image/png")).toBe(true);
+    expect(isSupportedImageType("image/svg+xml")).toBe(false);
+    expect(MAX_IMAGE_BYTES).toBe(10 * 1024 * 1024);
   });
 });
 

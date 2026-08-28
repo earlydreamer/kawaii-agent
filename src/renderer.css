@@ -749,6 +749,33 @@ button { cursor: pointer; }
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 .composer textarea:disabled { opacity: 0.55; cursor: not-allowed; }
+.image-file-input { display: none; }
+.attach-button {
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-full);
+  color: var(--ink-2);
+  background: transparent;
+  font-size: 18px;
+  line-height: 1;
+}
+.attach-button:hover { color: var(--accent-text); border-color: var(--accent); }
+.attach-button:disabled { opacity: 0.5; cursor: not-allowed; }
+.attachment-preview {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 0 0 auto;
+  padding: 8px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface-1);
+  font-size: 11px;
+}
+.attachment-preview img { width: 48px; height: 48px; object-fit: cover; border-radius: var(--radius-sm); }
+.attachment-preview span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .skills-panel-wrap { flex: 0 0 auto; }
 .skills-toggle {

@@ -52,7 +52,7 @@ function App() {
       error={state.error}
       historyHasMore={state.historyHasMore}
       historyLoading={state.historyLoading}
-      onSend={(text) => window.agentClient.sendMessage(text)}
+      onSend={(text, image) => window.agentClient.sendMessage(text, image)}
       onStop={() => void window.agentClient.stopActiveRun()}
     />
   );
