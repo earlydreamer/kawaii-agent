@@ -40,6 +40,13 @@ describe("MarkdownMessage", () => {
     expect(writeText).toHaveBeenCalledWith("const value = 1;");
   });
 
+  it("adds language-specific syntax tokens to TypeScript code", () => {
+    const { container } = render(<MarkdownMessage text={'```ts\nconst value = "hello";\n```'} />);
+
+    expect(container.querySelector(".token-keyword")?.textContent).toBe("const");
+    expect(container.querySelector(".token-string")?.textContent).toBe('"hello"');
+  });
+
   it("never turns raw html into DOM elements", () => {
     const { container } = render(<MarkdownMessage text={'<img src="x" onerror="alert(1)">'} />);
 
