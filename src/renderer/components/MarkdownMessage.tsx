@@ -8,9 +8,18 @@ const SCRIPT_KEYWORDS = new Set([
 ]);
 const SCRIPT_LITERALS = new Set(["false", "null", "true", "undefined"]);
 
+function isSafeExternalHref(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === "http:" || url.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 function renderInline(text: string, keyPrefix = "inline"): ReactNode[] {
   const nodes: ReactNode[] = [];
-  const pattern = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*)/g;
+  const pattern = /(\[[^\]]+\]\([^)]+\)|`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*)/g;
   let cursor = 0;
   let match: RegExpExecArray | null;
   let index = 0;
@@ -22,7 +31,26 @@ function renderInline(text: string, keyPrefix = "inline"): ReactNode[] {
 
     const token = match[0];
     const key = `${keyPrefix}-${index++}`;
-    if (token.startsWith("**")) {
+    const link = token.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
+    if (link) {
+      const [, label, href] = link;
+      if (isSafeExternalHref(href)) {
+        nodes.push(
+          <a
+            key={key}
+            href={href}
+            onClick={(event) => {
+              event.preventDefault();
+              void window.agentClient.openExternal(href);
+            }}
+          >
+            {label}
+          </a>,
+        );
+      } else {
+        nodes.push(label);
+      }
+    } else if (token.startsWith("**")) {
       nodes.push(<strong key={key}>{token.slice(2, -2)}</strong>);
     } else if (token.startsWith("`")) {
       nodes.push(<code key={key}>{token.slice(1, -1)}</code>);
