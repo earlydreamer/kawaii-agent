@@ -1,5 +1,13 @@
 import { useState, type ReactNode } from "react";
 
+const SCRIPT_LANGUAGES = new Set(["js", "jsx", "javascript", "ts", "tsx", "typescript"]);
+const SCRIPT_KEYWORDS = new Set([
+  "async", "await", "break", "case", "catch", "class", "const", "continue", "default", "do",
+  "else", "export", "extends", "finally", "for", "from", "function", "if", "implements", "import",
+  "interface", "let", "new", "of", "return", "switch", "throw", "try", "type", "var", "while", "yield",
+]);
+const SCRIPT_LITERALS = new Set(["false", "null", "true", "undefined"]);
+
 function renderInline(text: string, keyPrefix = "inline"): ReactNode[] {
   const nodes: ReactNode[] = [];
   const pattern = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*)/g;
@@ -31,6 +39,41 @@ function renderInline(text: string, keyPrefix = "inline"): ReactNode[] {
   return nodes;
 }
 
+function syntaxTokenClass(token: string): string | undefined {
+  if (token.startsWith("//") || token.startsWith("/*")) return "token-comment";
+  if (token.startsWith('"') || token.startsWith("'") || token.startsWith("`")) return "token-string";
+  if (/^\d/.test(token)) return "token-number";
+  if (SCRIPT_LITERALS.has(token)) return "token-literal";
+  if (SCRIPT_KEYWORDS.has(token)) return "token-keyword";
+  return undefined;
+}
+
+function highlightCode(code: string, language?: string): ReactNode {
+  const normalized = language?.toLowerCase();
+  if (!normalized || !SCRIPT_LANGUAGES.has(normalized)) {
+    return code;
+  }
+
+  const pattern = /(\/\*[\s\S]*?\*\/|\/\/[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\b\d+(?:\.\d+)?\b|\b[A-Za-z_$][\w$]*\b)/g;
+  const nodes: ReactNode[] = [];
+  let cursor = 0;
+  let match: RegExpExecArray | null;
+  let index = 0;
+
+  while ((match = pattern.exec(code)) !== null) {
+    if (match.index > cursor) nodes.push(code.slice(cursor, match.index));
+    const token = match[0];
+    const className = syntaxTokenClass(token);
+    nodes.push(
+      className ? <span key={`token-${index++}`} className={className}>{token}</span> : token,
+    );
+    cursor = match.index + token.length;
+  }
+
+  if (cursor < code.length) nodes.push(code.slice(cursor));
+  return nodes;
+}
+
 function CodeBlock({ code, language }: { code: string; language?: string }) {
   const [copied, setCopied] = useState(false);
   const safeLanguage = language?.match(/^[A-Za-z0-9_+-]+$/)?.[0];
@@ -45,9 +88,14 @@ function CodeBlock({ code, language }: { code: string; language?: string }) {
       <button type="button" className="markdown-copy-button" aria-label={copied ? "복사됨" : "코드 복사"} onClick={() => void copyCode()}>
         {copied ? "복사됨" : "복사"}
       </button>
-      <pre>
-        <code className={safeLanguage ? `language-${safeLanguage}` : undefined}>{code}</code>
-      </pre>
+      <div className="markdown-code-layers">
+        <pre className="markdown-code-source">
+          <code className={safeLanguage ? `language-${safeLanguage}` : undefined}>{code}</code>
+        </pre>
+        <pre className="markdown-code-highlight" aria-hidden="true">
+          <code>{highlightCode(code, safeLanguage)}</code>
+        </pre>
+      </div>
     </div>
   );
 }
