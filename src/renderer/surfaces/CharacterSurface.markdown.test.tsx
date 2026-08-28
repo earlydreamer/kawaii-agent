@@ -1,0 +1,31 @@
+/** @vitest-environment jsdom */
+
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import { CharacterSurface } from "./CharacterSurface";
+
+afterEach(() => {
+  cleanup();
+});
+
+function renderSurface(text: string) {
+  render(
+    <CharacterSurface
+      messages={[{ id: "assistant-1", role: "assistant", text }]}
+      activities={0}
+      connection={{ state: "disconnected" }}
+      characterState="idle"
+      onSend={async () => undefined}
+      onStop={() => undefined}
+      onSteer={async () => undefined}
+    />,
+  );
+}
+
+describe("CharacterSurface markdown rendering", () => {
+  it("renders assistant emphasis as semantic markdown", () => {
+    renderSurface("이건 **강조**야");
+
+    expect(screen.getByText("강조").tagName).toBe("STRONG");
+  });
+});
