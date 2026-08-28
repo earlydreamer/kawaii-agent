@@ -47,6 +47,19 @@ describe("MarkdownMessage", () => {
     expect(container.querySelector(".token-string")?.textContent).toBe('"hello"');
   });
 
+  it("opens markdown links through the desktop external-link boundary", () => {
+    const openExternal = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(window, "agentClient", {
+      configurable: true,
+      value: { openExternal },
+    });
+
+    render(<MarkdownMessage text={"[문서](https://example.com/docs)"} />);
+
+    fireEvent.click(screen.getByRole("link", { name: "문서" }));
+    expect(openExternal).toHaveBeenCalledWith("https://example.com/docs");
+  });
+
   it("never turns raw html into DOM elements", () => {
     const { container } = render(<MarkdownMessage text={'<img src="x" onerror="alert(1)">'} />);
 
