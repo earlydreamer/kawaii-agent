@@ -9,6 +9,17 @@ import type {
 export interface AgentClientApi {
   getSettings(): Promise<StoredSettings>;
   getRecentEvents(): Promise<HarnessEvent[]>;
+  getActivityLog(sessionId?: string): Promise<Array<{
+    id: string;
+    kind: "started" | "completed";
+    tool: string;
+    detail?: string;
+    error?: boolean;
+    duration?: number;
+    args?: unknown;
+    result?: unknown;
+    sessionId?: string;
+  }>>;
   saveConnection(connection: ConnectionDraft, apiKey?: string): Promise<void>;
   getConnectionSummary(): Promise<ConnectionSummary>;
   connect(): Promise<void>;

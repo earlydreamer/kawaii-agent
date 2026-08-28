@@ -6,6 +6,7 @@ import type { ApprovalChoice, ConnectionDraft, StoredSettings } from "./shared/p
 const api: AgentClientApi = {
   getSettings: () => ipcRenderer.invoke("settings:get") as Promise<StoredSettings>,
   getRecentEvents: () => ipcRenderer.invoke("events:recent"),
+  getActivityLog: (sessionId?: string) => ipcRenderer.invoke("activity:list", sessionId),
   saveConnection: (connection: ConnectionDraft, apiKey) =>
     ipcRenderer.invoke("connection:save", { connection, apiKey }),
   getConnectionSummary: () => ipcRenderer.invoke("connection:summary"),

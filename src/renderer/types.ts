@@ -16,6 +16,10 @@ export interface ActivityItem {
   detail?: string;
   error?: boolean;
   duration?: number;
+  startedAt?: number;
+  args?: unknown;
+  result?: unknown;
+  sessionId?: string;
 }
 
 export interface PendingAction {

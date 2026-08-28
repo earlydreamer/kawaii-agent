@@ -10,16 +10,20 @@ import {
 import type { HarnessEvent } from "./shared/events";
 import type { ApprovalChoice, ConnectionDraft } from "./shared/protocol";
 import { AgentController } from "./main/controller";
+import { ActivityLogStore, filterActivitiesBySession } from "./main/activity-log";
 import { WindowManager } from "./main/windows";
+import { join } from "node:path";
 
 let controller: AgentController;
 let windows: WindowManager;
 let tray: Tray | undefined;
 const recentEvents: HarnessEvent[] = [];
 let pendingActionRunId: string | undefined;
+let activityLog: ActivityLogStore;
 
 void app.whenReady().then(async () => {
   windows = new WindowManager();
+  activityLog = new ActivityLogStore(join(app.getPath("userData"), "activity.jsonl"));
   controller = new AgentController(broadcastEvent);
   await controller.initialize();
 
@@ -59,6 +63,10 @@ app.on("activate", () => {
 function registerIpcHandlers(): void {
   ipcMain.handle("settings:get", () => controller.getSettings());
   ipcMain.handle("events:recent", () => [...recentEvents]);
+  ipcMain.handle("activity:list", async (_event, sessionId?: string) => {
+    const activities = await activityLog.readAll();
+    return filterActivitiesBySession(activities, sessionId);
+  });
   ipcMain.handle("connection:summary", () => controller.getConnectionSummary());
   ipcMain.handle("connection:save", async (_event, payload: {
     connection: ConnectionDraft;
@@ -99,6 +107,20 @@ function broadcastEvent(event: HarnessEvent): void {
   recentEvents.push(event);
   if (recentEvents.length > 200) {
     recentEvents.splice(0, recentEvents.length - 200);
+  }
+  if (event.type === "activity.started" || event.type === "activity.completed") {
+    void activityLog.append({
+      id: event.id,
+      kind: event.type === "activity.started" ? "started" : "completed",
+      tool: event.tool ?? "작업",
+      detail: event.type === "activity.started" ? event.preview : undefined,
+      error: event.type === "activity.completed" ? event.error : false,
+      duration: event.type === "activity.completed" ? event.duration : undefined,
+      args: event.type === "activity.started" ? event.args : undefined,
+      result: event.type === "activity.completed" ? event.result : undefined,
+      sessionId: controller?.getConnectionSummary().sessionId,
+      recordedAt: Date.now(),
+    }).catch(() => undefined);
   }
   if (event.type === "action.required") {
     pendingActionRunId = event.runId;
