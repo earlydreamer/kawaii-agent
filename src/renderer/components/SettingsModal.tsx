@@ -18,6 +18,7 @@ export function SettingsModal({
   onSaved: () => Promise<void>;
 }) {
   const [theme, setTheme] = useState<Theme>(() => getTheme());
+  const [mode, setMode] = useState<ConnectionDraft["mode"]>(settings.connection.mode);
   const { isEnabled } = useCapabilities(connection ?? { state: "disconnected" });
 
   useEffect(() => {
@@ -36,7 +37,7 @@ export function SettingsModal({
       const lockVisible = modelSectionVisible && isEnabled("session_model_lock");
       const connection: ConnectionDraft = {
         baseUrl: String(form.get("baseUrl") ?? ""),
-        mode: String(form.get("mode") ?? "local-attach") as "local-attach" | "remote",
+        mode,
         routing: String(form.get("routing") ?? "follow-active") as "follow-active" | "pinned",
         profileId: String(form.get("profileId") ?? "").trim() || undefined,
         runModel: modelSectionVisible ? String(form.get("runModel") ?? "") : undefined,
@@ -44,7 +45,9 @@ export function SettingsModal({
       };
       await window.agentClient.saveConnection(
         connection,
-        String(form.get("apiKey") ?? "").trim() || undefined,
+        mode === "remote"
+          ? String(form.get("apiKey") ?? "").trim() || undefined
+          : undefined,
       );
       await onSaved();
     } catch (reason) {
@@ -73,8 +76,12 @@ export function SettingsModal({
         </label>
         <label>
           연결 모드
-          <select name="mode" defaultValue={settings.connection.mode}>
-            <option value="local-attach">Local attach</option>
+          <select
+            name="mode"
+            value={mode}
+            onChange={(event) => setMode(event.target.value as ConnectionDraft["mode"])}
+          >
+            <option value="local-attach">Local attach (Hermes profile)</option>
             <option value="remote">Remote</option>
           </select>
         </label>
@@ -94,10 +101,17 @@ export function SettingsModal({
             spellCheck={false}
           />
         </label>
-        <label>
-          API key <span className="muted">(비워두면 기존 값 유지)</span>
-          <input name="apiKey" type="password" placeholder="Bearer key" autoComplete="off" />
-        </label>
+        {mode === "local-attach" ? (
+          <p className="muted" role="status">
+            로컬 연결은 선택된 Hermes profile의 <code>API_SERVER_KEY</code>를 사용해요.
+            이 화면에는 key를 저장하지 않아요.
+          </p>
+        ) : (
+          <label>
+            API key <span className="muted">(비워두면 기존 값 유지)</span>
+            <input name="apiKey" type="password" placeholder="Bearer key" autoComplete="off" />
+          </label>
+        )}
         <label>
           화면 모드
           <select

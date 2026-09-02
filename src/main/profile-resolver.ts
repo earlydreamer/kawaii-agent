@@ -6,6 +6,7 @@ import type {
   ProfileResolutionSource,
   ResolvedConnection,
 } from "../shared/protocol";
+import { normalizeApiKey } from "./api-key";
 import { normalizeBaseUrl } from "./transport/hermes-client";
 
 const PROFILE_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
@@ -80,6 +81,11 @@ export class HermesProfileResolver {
     return { name: "charlotte", source: "fallback" };
   }
 
+  resolveLocalApiKey(profileId: string | undefined): string | undefined {
+    const profileName = requireProfileName(profileId);
+    return normalizeApiKey(readDotEnv(this.profileEnvPath(profileName)).API_SERVER_KEY);
+  }
+
   findRuntimeRoot(): string {
     const candidates = uniquePaths([
       this.options.runtimeRoot,
@@ -99,11 +105,7 @@ export class HermesProfileResolver {
   }
 
   private resolveLocalBaseUrl(profileName: string): string {
-    const runtimeRoot = this.findRuntimeRoot();
-    const profileRoot = profileName === "default"
-      ? runtimeRoot
-      : join(runtimeRoot, "profiles", profileName);
-    const envPath = join(profileRoot, ".env");
+    const envPath = this.profileEnvPath(profileName);
     const values = readDotEnv(envPath);
     const host = normalizeHost(values.API_SERVER_HOST ?? "127.0.0.1");
     const port = parsePort(values.API_SERVER_PORT, envPath);
@@ -113,6 +115,14 @@ export class HermesProfileResolver {
     }
 
     return normalizeBaseUrl(`http://${host}:${port}`);
+  }
+
+  private profileEnvPath(profileName: string): string {
+    const runtimeRoot = this.findRuntimeRoot();
+    const profileRoot = profileName === "default"
+      ? runtimeRoot
+      : join(runtimeRoot, "profiles", profileName);
+    return join(profileRoot, ".env");
   }
 }
 
