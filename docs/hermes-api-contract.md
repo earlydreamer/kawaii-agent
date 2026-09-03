@@ -9,8 +9,24 @@ browser-control, jobs/cron 관리 API는 사용하지 않는다.
 - 대상 구현: 오피셜 `NousResearch/hermes-agent`
 - 커밋: `057dcdf236` (2026-08-24, 로드맵 v4와 동일)
 - 정본 파일: `gateway/platforms/api_server.py`
-- 검증일: 2026-08-27 (`#4`)
+- 검증일: 2026-08-27 (`#4`), 2026-09-04 (`#77` source 재확인)
 - 커스텀 stash 패치는 계약에 넣지 않는다.
+
+## Production transport 판정
+
+[CONFIRMED source/static] 세 HTTP 후보를 여섯 축으로 비교한 결과, 위 Hermes
+commit에는 full-mode production transport가 없다. 세부 판정과 source 위치는
+[transport ADR](adr/hermes-production-transport.md)에 있다.
+
+[CONFIRMED historical runtime] 2026-08-30~31의 인증된 로컬 probe 결과는
+병합하지 않은 [PR #71](https://github.com/earlydreamer/kawaii-agent-desktop/pull/71)
+exact HEAD `d205d371049f742ddd408a596f89953307aba492`에 보존한다.
+
+[UNKNOWN] #77 문서 HEAD에서는 live Hermes probe를 다시 실행하지 않았다.
+현재 앱의 텍스트 경로는 계속 `input`, `session_id`, 선택적 `model`만
+`POST /v1/runs`에 보내므로 prototype이지 canonical continuity가 검증된
+production 경로가 아니다. frontend transcript 재구성, Hermes private patch,
+approval 없는 silent fallback을 사용하지 않으며 #67은 차단한다.
 
 로드맵 §1 표면은 이 커밋에서 아래와 같이 실측됐다.
 
@@ -21,7 +37,8 @@ browser-control, jobs/cron 관리 API는 사용하지 않는다.
 | `model_options` | `GET /api/model/options`, `features.model_options: true` | P2(F1) |
 | `session_model_lock` | `POST /api/sessions/{id}/model` | P2(F1) |
 | `session_fork` | `POST /api/sessions/{id}/fork` | P3(F7) |
-| `session_chat` | 존재. 동기 에이전트 턴 (`features.session_chat: true`) | P6(F9). `/chat` 자체가 실행 경로다 |
+| `session_chat` | 존재. 동기 에이전트 턴 (`features.session_chat: true`) | 평가 후보. streaming/control/approval 부재로 full-mode 탈락 |
+| `session_chat_streaming` | 존재. 자체 SSE와 `run_id` (`features.session_chat_streaming: true`) | 평가 후보. API approval mapping 부재로 full-mode 탈락 |
 | `GET /v1/skills` | 존재. `features.skills_api: true` | P5(F10) |
 | 계정 사용량/크레딧 HTTP API | **없음** (`api_server` 라우트 0건) | F3 구현 금지 |
 
@@ -34,12 +51,15 @@ browser-control, jobs/cron 관리 API는 사용하지 않는다.
 2. `<runtime-root>/active_profile`;
 3. 포인터가 없을 때 로컬 클라이언트의 대체값인 `charlotte`.
 
-선택된 프로필의 `.env`에서 `API_SERVER_HOST`와 `API_SERVER_PORT`를 읽는다.
-프로필을 바꾸면 연결의 식별 정보도 바뀌므로, 클라이언트는 다른 프로필의
-session ID를 재사용하지 않는다. 원격 모드는 계속 명시적인 URL 연결이며,
-선택적으로 프로필 라벨을 함께 보낼 수 있다.
+선택된 프로필의 `.env`에서 `API_SERVER_HOST`, `API_SERVER_PORT`,
+`API_SERVER_KEY`를 읽는다. host/port와 gateway key는 같은 profile에서
+해석하며, key는 연결 요청 동안 메모리에서만 사용하고 renderer IPC, 앱 설정,
+로그에 기록하지 않는다. 프로필을 바꾸면 다른 프로필의 session ID나 key를
+재사용하지 않는다. 원격 모드는 명시적인 URL과 `safeStorage` 또는
+`HERMES_API_KEY`를 사용한다.
 
-인증은 `Authorization: Bearer <API_SERVER_KEY>`다. `features`의
+인증은 `Authorization: Bearer <API_SERVER_KEY>`다. 이 gateway key는 Hermes
+provider의 `auth.json`/OAuth 인증과 별개다. `features`의
 `session_continuity_header` / `session_key_header` 값은 문자열이므로
 boolean capability로 취급하지 않는다.
 
@@ -74,6 +94,7 @@ v0.1 연결에 필수인 boolean 플래그:
 | F9 세션 첨부 | `session_chat` | `POST /api/sessions/{session_id}/chat` |
 | F10 스킬 목록 | `skills_api` | `GET /v1/skills` |
 | F11 스티어링 | `run_steer` | `POST /v1/runs/{run_id}/steer` |
+| transport 평가 | `session_chat_streaming` | `POST /api/sessions/{session_id}/chat/stream` |
 
 `features` 값은 boolean만 있는 것이 아니다. `session_continuity_header`처럼
 문자열이거나 `browser_extension_control`처럼 객체일 수 있다. optional 게이트는
@@ -181,9 +202,16 @@ F4 로드모어는 이 pagination을 사용한다.
 성공 응답은 `hermes.session.chat.completion`이다. 접수한 메시지로
 **에이전트 한 턴을 실행**하며, append-only 메시지 API가 아니다.
 
-v0.1의 스트리밍·승인·중단은 `POST /v1/runs`와 run SSE에 있다.
-`/chat` 턴에는 `run_id`가 없다. 같은 사용자 메시지를 `/chat` 다음에
-다시 `/v1/runs`로 제출하면 트랜스크립트와 모델 작업이 중복된다.
+동기 `/chat` 응답에는 `run_id`가 없으므로 같은 사용자 메시지를
+`/v1/runs`에 다시 제출하면 안 된다. 동기 경로 자체는 run-scoped SSE,
+stop/steer, API approval response를 제공하지 않는다.
+
+`/chat`과 `/chat/stream`은
+`get_messages_as_conversation(session_id)`를 기본 옵션으로 호출한다.
+active exact-session rows는 읽지만 canonical gateway resume처럼 compression
+tip, ancestor lineage, alternation repair를 요청하지 않는다. history read
+오류가 빈 history로 바뀔 수 있으므로 이 경로를 CLI/Desktop resume와
+동등하다고 간주하지 않는다.
 
 F9 멀티모달 턴은 둘 중 하나다.
 
@@ -191,8 +219,20 @@ F9 멀티모달 턴은 둘 중 하나다.
 - `/v1/runs`가 이미지 parts를 받을 때까지 F9를 미룬다
 
 `POST /api/sessions/{session_id}/chat/stream` (`session_chat_streaming`)는
-`_run_agent` SSE 래퍼다. Runs API 이벤트 계약(`run_id`, `message.delta`,
-`approval.request`)과 같지 않으므로 v0.1은 사용하지 않는다.
+`_run_agent` SSE 래퍼다. 자체 `run_id`와 SSE를 만들고 agent 생성 뒤
+`_active_run_agents`에 등록하므로 Runs stop/steer route가 같은 agent를 찾을
+수 있다. 등록 전 race가 있으며 이 stream의 queue는 Runs API의
+`_run_streams`와 별개다.
+
+이 handler에는 Runs submit의 `_run_approval_sessions` 설정과
+`register_gateway_notify` 호출이 없다. approval-required 도구를 조용히
+degrade하는 full-mode 기본값으로 사용하지 않는다. client disconnect는 live
+run을 interrupt하므로 reconnect 가능한 Runs event buffer로도 간주하지 않는다.
+
+stable media reference, restart 원본 readback, follow-up vision,
+archive/fork/delete를 포함한 attachment lifecycle은 #68의
+`not_verified/deferred` 계약이다. `image_url`을 한 번 받는 것만으로 이 gate를
+통과하지 않는다.
 
 ## 실행 생명주기
 
@@ -211,6 +251,11 @@ Content-Type: application/json
   `previous_response_id`
 - `input`이 문자열이면 그대로 사용자 메시지다. 배열이면 마지막 원소의
   `content`를 사용자 메시지로 쓴다. **이미지 parts는 이 경로의 계약이 아니다.**
+- `session_id`만 지정해도 SessionDB history를 자동으로 읽지 않는다.
+  `conversation_history`, `previous_response_id`, 또는 multi-message input을
+  명시해야 history가 생긴다.
+- 내부 durable-turn lease 재로드가 개입하는 조건부 예외는 외부 client가
+  의존할 수 있는 일반 resume 계약이 아니다.
 - 성공: **HTTP 202** `{"run_id":"run_...","status":"started"}`
 - 응답의 `status: "started"`는 접수 확인이다. 이후 폴링 상태와 값이 다르다.
 
@@ -265,7 +310,10 @@ POST /v1/runs/{run_id}/steer
 ```
 
 중단: 본문은 빈 객체여도 된다. 응답 `{"run_id","status":"stopping"}`.
-폴링 상태는 `stopping` → 이후 `cancelled`.
+이는 접수 상태다. cooperative interrupt 결과는 `cancelled`, `completed`,
+`failed` 중 하나일 수 있으므로 SSE terminal event와 poll status를 함께
+읽는다. 과거 #66 control probe는 session chat stream만 측정했고 독립 effect를
+관찰하지 못했다. Runs 자체 stop/steer live effect는 [UNKNOWN]이다.
 
 승인:
 
@@ -332,6 +380,16 @@ reasoning.available    -> diagnostic only; never user-facing text
 subagent.start|complete -> 활동 로그 후보 (채팅 인라인 아님)
 ```
 
+`/api/sessions/{session_id}/chat/stream`은 위 Runs event contract와 별개로
+`run.started`, `message.started`, `assistant.delta`, `assistant.completed`,
+`tool.progress`, `tool.started`, `tool.completed`, `tool.failed`,
+`run.completed`, `error`, `done`을 낼 수 있다. `done`은 outcome이 없는
+stream sentinel이다. success는 `run.completed`와 poll `completed`를 함께
+남기지만 cancel/failure는 각각 poll `cancelled`/`failed`와 `done`으로
+끝나므로 결과는 poll status로 확인한다. cancel/failure의 live reconciliation은
+[UNKNOWN]이다. 이 endpoint의 `run_id`는 control registry 식별자이며 Runs
+event queue 공유를 뜻하지 않는다.
+
 현재 Runs API의 도구 생명주기 이벤트는 안정적인 도구 호출(`tool-call`) 상관관계 ID를
 제공하지 않는다. 따라서 활동 UI는 동시에 실행되는 도구 호출을 완벽하게
 짝지을 수 있는 것처럼 보이게 하지 않고, 누적 기록과 시간순 표시를 사용한다.
@@ -358,3 +416,6 @@ subagent.start|complete -> 활동 로그 후보 (채팅 인라인 아님)
    검사로 optional 키를 게이트해야 한다.
 8. 세션 `input_tokens` / `output_tokens`는 누적 사용량이다. F2 occupancy
    미터의 근거가 아니다.
+9. `/api/sessions/{session_id}/chat/stream`은 자체 `run_id`와 control
+   registry를 갖지만 Runs approval callback/mapping은 없다. Issue #66 판정은
+   `no full-mode transport`이며 #67을 차단한다.
