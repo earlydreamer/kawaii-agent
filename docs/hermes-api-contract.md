@@ -382,8 +382,13 @@ subagent.start|complete -> 활동 로그 후보 (채팅 인라인 아님)
 
 `/api/sessions/{session_id}/chat/stream`은 위 Runs event contract와 별개로
 `run.started`, `message.started`, `assistant.delta`, `assistant.completed`,
-`tool.progress`, `run.completed`, `done`을 낼 수 있다. 이 endpoint의
-`run_id`는 control registry 식별자이며 Runs event queue 공유를 뜻하지 않는다.
+`tool.progress`, `tool.started`, `tool.completed`, `tool.failed`,
+`run.completed`, `error`, `done`을 낼 수 있다. `done`은 outcome이 없는
+stream sentinel이다. success는 `run.completed`와 poll `completed`를 함께
+남기지만 cancel/failure는 각각 poll `cancelled`/`failed`와 `done`으로
+끝나므로 결과는 poll status로 확인한다. cancel/failure의 live reconciliation은
+[UNKNOWN]이다. 이 endpoint의 `run_id`는 control registry 식별자이며 Runs
+event queue 공유를 뜻하지 않는다.
 
 현재 Runs API의 도구 생명주기 이벤트는 안정적인 도구 호출(`tool-call`) 상관관계 ID를
 제공하지 않는다. 따라서 활동 UI는 동시에 실행되는 도구 호출을 완벽하게
