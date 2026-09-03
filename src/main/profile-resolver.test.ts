@@ -19,7 +19,7 @@ function createRuntime(): string {
   mkdirSync(join(root, "profiles", "work"), { recursive: true });
   writeFileSync(
     join(root, "profiles", "charlotte", ".env"),
-    "API_SERVER_ENABLED=true\nAPI_SERVER_HOST=0.0.0.0\nAPI_SERVER_PORT=9122\n",
+    "API_SERVER_ENABLED=true\nAPI_SERVER_HOST=0.0.0.0\nAPI_SERVER_PORT=9122\nAPI_SERVER_KEY='Bearer fixture-token'\n",
   );
   writeFileSync(
     join(root, "profiles", "work", ".env"),
@@ -84,6 +84,14 @@ describe("HermesProfileResolver", () => {
       profileId: "work",
       source: "pinned",
     });
+  });
+
+  it("reads and normalizes only the selected profile key", () => {
+    const root = createRuntime();
+    const resolver = new HermesProfileResolver({ runtimeRoot: root, platform: "linux" });
+
+    expect(resolver.resolveLocalApiKey("charlotte")).toBe("fixture-token");
+    expect(resolver.resolveLocalApiKey("work")).toBeUndefined();
   });
 
   it("keeps remote URLs explicit and does not inspect local profile state", () => {

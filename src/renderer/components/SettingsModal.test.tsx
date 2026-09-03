@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ConnectionSummary, StoredSettings } from "../../shared/protocol";
 import { SettingsModal } from "./SettingsModal";
 
@@ -18,9 +18,62 @@ const settings: StoredSettings = {
 
 afterEach(() => {
   cleanup();
+  Reflect.deleteProperty(window, "agentClient");
 });
 
 describe("SettingsModal model list", () => {
+  it("does not ask for an API key in local profile mode", () => {
+    render(
+      <SettingsModal
+        settings={settings}
+        connection={{ state: "disconnected" }}
+        onClose={() => undefined}
+        onSaved={async () => undefined}
+      />,
+    );
+
+    expect(screen.queryByLabelText(/API key/)).toBeNull();
+    expect(screen.getByRole("status").textContent).toContain("선택된 Hermes profile");
+  });
+
+  it("saves local mode without sending a key", async () => {
+    const saveConnection = vi.fn(async () => undefined);
+    Object.defineProperty(window, "agentClient", {
+      configurable: true,
+      value: { saveConnection },
+    });
+    render(
+      <SettingsModal
+        settings={settings}
+        connection={{ state: "disconnected" }}
+        onClose={() => undefined}
+        onSaved={async () => undefined}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "저장하고 연결" }));
+
+    await waitFor(() => expect(saveConnection).toHaveBeenCalledOnce());
+    expect(saveConnection).toHaveBeenCalledWith(
+      expect.objectContaining({ mode: "local-attach" }),
+      undefined,
+    );
+  });
+
+  it("shows the API key field in remote mode", () => {
+    render(
+      <SettingsModal
+        settings={{ ...settings, connection: { ...settings.connection, mode: "remote" } }}
+        connection={{ state: "disconnected" }}
+        onClose={() => undefined}
+        onSaved={async () => undefined}
+      />,
+    );
+
+    expect(screen.getByLabelText(/API key/)).toBeTruthy();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
   it("shows catalog rows when model_options is enabled", () => {
     const connection: ConnectionSummary = {
       state: "connected",

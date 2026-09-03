@@ -57,23 +57,33 @@ export class AgentController {
     this.settings = await this.settingsStore.load();
     this.sessionId = this.settings.connection.sessionId;
 
-    const envApiKey = normalizeApiKey(process.env.HERMES_API_KEY);
-    const storedApiKey = await this.credentialStore.get();
-    if (!storedApiKey && envApiKey) {
+    const remoteMode = this.settings.connection.mode === "remote";
+    const envApiKey = remoteMode ? normalizeApiKey(process.env.HERMES_API_KEY) : undefined;
+    const storedApiKey = remoteMode ? await this.credentialStore.get() : undefined;
+    if (remoteMode && !storedApiKey && envApiKey) {
       try {
         await this.credentialStore.set(envApiKey);
       } catch {
-        // Keep the environment fallback available for this process even when
-        // the platform secure store is unavailable.
+        // Keep the remote environment fallback available for this process even
+        // when the platform secure store is unavailable.
       }
     }
-    this.autoConnect = Boolean(storedApiKey || envApiKey);
 
     try {
       const resolved = this.resolveConnection();
       this.resolvedConnection = resolved;
       this.summary = this.buildSummary("disconnected", resolved);
+      const configuredApiKey = resolved.source === "remote"
+        ? storedApiKey ?? envApiKey
+        : this.profileResolver.resolveLocalApiKey(resolved.profileId);
+      this.autoConnect = Boolean(configuredApiKey);
+      if (!configuredApiKey) {
+        this.summary.message = resolved.source === "remote"
+          ? "Hermes API key가 설정되지 않았어."
+          : `Hermes profile '${resolved.profileId ?? "unknown"}'의 API_SERVER_KEY가 설정되지 않았어.`;
+      }
     } catch (error) {
+      this.autoConnect = remoteMode && Boolean(storedApiKey || envApiKey);
       this.summary = {
         state: "disconnected",
         mode: this.settings.connection.mode,
@@ -106,7 +116,17 @@ export class AgentController {
     const nextProfileId = routing === "pinned" && draft.profileId?.trim()
       ? draft.profileId.trim()
       : undefined;
-    const connectionChanged = this.didConnectionTargetChange(normalized, mode, routing, nextProfileId, apiKey);
+    if (mode === "local-attach" && apiKey !== undefined) {
+      throw new Error("로컬 연결은 선택된 Hermes profile의 API_SERVER_KEY를 사용해.");
+    }
+    const targetApiKey = mode === "remote" ? apiKey : undefined;
+    const connectionChanged = this.didConnectionTargetChange(
+      normalized,
+      mode,
+      routing,
+      nextProfileId,
+      targetApiKey,
+    );
 
     this.settings.connection = {
       ...this.settings.connection,
@@ -137,8 +157,8 @@ export class AgentController {
       }
     }
 
-    if (apiKey !== undefined) {
-      const normalizedApiKey = normalizeApiKey(apiKey);
+    if (targetApiKey !== undefined) {
+      const normalizedApiKey = normalizeApiKey(targetApiKey);
       await this.credentialStore.set(normalizedApiKey);
       this.autoConnect = Boolean(normalizedApiKey);
     }
@@ -215,9 +235,11 @@ export class AgentController {
     this.setSummary(withConnectionCapabilities(this.buildSummary("connecting", resolved)));
 
     try {
-      const apiKey = (await this.credentialStore.get()) ?? normalizeApiKey(process.env.HERMES_API_KEY);
+      const apiKey = await this.resolveApiKey(resolved);
       if (!apiKey) {
-        throw new Error("Hermes API key가 설정되지 않았어.");
+        throw new Error(resolved.source === "remote"
+          ? "Hermes API key가 설정되지 않았어."
+          : `Hermes profile '${resolved.profileId ?? "unknown"}'의 API_SERVER_KEY가 설정되지 않았어.`);
       }
 
       const client = new HermesClient({
@@ -552,6 +574,13 @@ export class AgentController {
 
   private resolveConnection(): ResolvedConnection {
     return this.profileResolver.resolve(this.settings.connection);
+  }
+
+  private async resolveApiKey(resolved: ResolvedConnection): Promise<string | undefined> {
+    if (resolved.source !== "remote") {
+      return this.profileResolver.resolveLocalApiKey(resolved.profileId);
+    }
+    return (await this.credentialStore.get()) ?? normalizeApiKey(process.env.HERMES_API_KEY);
   }
 
   private tryResolveConnection(): ResolvedConnection | undefined {
