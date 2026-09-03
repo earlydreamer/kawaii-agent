@@ -7,7 +7,8 @@ Hermes는 에이전트 루프, 메모리, 도구, 스킬, 권한, 트랜스크�
 ## 현재 v0.1 범위
 
 - Electron + Vite + React + TypeScript
-- Hermes API 서버의 Runs API만 사용
+- 현재 prototype 텍스트 실행 경로는 Hermes API 서버의 Runs API를 사용
+- Issue #66 판정은 `no full-mode transport`이며 production transport는 미승인
 - 활성 Hermes 세션 하나와 실행 하나
 - 로컬 연결 또는 원격 API 연결
 - 기본적으로 활성 Hermes 프로필을 따라 로컬 연결
@@ -36,16 +37,20 @@ npm start
 프로필 우선순위를 따른다. `desktop/user-data/active-profile.json`을 먼저
 확인하고, 그다음 런타임 루트의 `active_profile`을 확인하며, 마지막으로 로컬
 기본값인 Charlotte를 사용한다. 선택된 프로필의 `.env`에서
-`API_SERVER_HOST`와 `API_SERVER_PORT`를 읽으며, 모든 프로필에 Charlotte의
-포트를 하드코딩하지 않는다. 원격 연결은 명시적으로 설정한 URL을 사용한다.
+`API_SERVER_HOST`, `API_SERVER_PORT`, `API_SERVER_KEY`를 함께 읽으며, 모든
+프로필에 Charlotte의 포트를 하드코딩하지 않는다. 로컬 key는 연결 중
+메모리에서만 사용하고 앱 설정·renderer IPC·로그에 기록하지 않는다. 원격
+연결은 명시적으로 설정한 URL을 사용한다.
 
-운영체제가 지원하는 경우 API 키는 Electron `safeStorage`를 통해 저장한다.
-개발 환경에서는 `HERMES_API_KEY`를 제공할 수 있으며, 클라이언트는 시작할 때
-그 값을 `safeStorage`로 가져온다. 평문 키는 설정이나 로그에 기록하지 않는다.
+원격 API key는 운영체제가 지원하는 경우 Electron `safeStorage`를 통해
+저장한다. 개발 환경에서는 원격 연결용 `HERMES_API_KEY`를 제공할 수 있다.
+Hermes provider 인증과 gateway의 `API_SERVER_KEY`는 서로 다른 경계다.
 
 클라이언트는 `GET /v1/capabilities`를 사전 확인하고,
-[docs/hermes-api-contract.md](docs/hermes-api-contract.md)에 기록된 Runs API
-기능 플래그를 요구한다.
+[docs/hermes-api-contract.md](docs/hermes-api-contract.md)에 기록된 기능 플래그를
+요구한다. 기능 플래그와 endpoint 존재만으로 canonical history, tool replay,
+approval, attachment lifecycle이 지원된다고 간주하지 않는다. production 전환은
+[transport ADR](docs/adr/hermes-production-transport.md)의 차단 결정을 따른다.
 
 ## 검증
 
@@ -57,5 +62,5 @@ npm run package
 
 현재 테스트 모음은 프로필 라우팅, 활성 프로필 우선순위, Hermes 이벤트 매핑,
 Bearer 인증 요청 구성, 실행 제출, SSE 파싱, 스트림 테스트 픽스처 동작을 다룬다.
-실제 Hermes 스모크 테스트를 실행하려면 프로세스 환경 변수나 설정을 통해
-Charlotte API 키를 제공해야 한다.
+이 테스트와 package 성공은 실제 Hermes runtime 또는 사용자 화면 proof를
+대체하지 않는다.
