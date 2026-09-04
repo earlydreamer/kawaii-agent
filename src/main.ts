@@ -24,23 +24,21 @@ const recentEvents: HarnessEvent[] = [];
 let pendingActionRunId: string | undefined;
 let activityLog: ActivityLogStore;
 let quitConfirmationPending = false;
+let quitFlushPending = false;
+let quitFlushComplete = false;
 
 void app.whenReady().then(async () => {
   windows = new WindowManager(
     () => void requestQuitFromCharacterWindow(),
     broadcastActivityWindowState,
+    (role, bounds) => void controller.persistWindowState(role, bounds).catch(() => undefined),
   );
   activityLog = new ActivityLogStore(join(app.getPath("userData"), "activity.jsonl"));
   controller = new AgentController(broadcastEvent);
   await controller.initialize();
 
   const settings = controller.getSettings();
-  const characterWindow = windows.createCharacterWindow(settings, () => {
-    const bounds = windows.getCharacterBounds();
-    if (bounds) {
-      void controller.persistWindowState(bounds);
-    }
-  });
+  const characterWindow = windows.createCharacterWindow(settings);
   registerIpcHandlers();
   createTray();
   windows.setClickThrough(settings.clickThrough);
@@ -56,9 +54,22 @@ app.on("window-all-closed", () => {
   }
 });
 
-app.on("before-quit", () => {
+app.on("before-quit", (event) => {
+  if (quitFlushComplete) {
+    windows?.prepareForQuit();
+    return;
+  }
+  event.preventDefault();
+  if (quitFlushPending) {
+    return;
+  }
+  quitFlushPending = true;
   windows?.prepareForQuit();
   controller?.prepareForQuit();
+  void (controller?.flushSettings() ?? Promise.resolve()).finally(() => {
+    quitFlushComplete = true;
+    app.quit();
+  });
 });
 
 app.on("activate", () => {

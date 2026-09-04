@@ -112,4 +112,28 @@ describe("AgentController quit lifecycle", () => {
     expect(controller.getSettings().closeBehavior).toBe("tray");
     expect(controller.getActiveRunId()).toBe("run-1");
   });
+
+  it("keeps both window roles in the latest settings snapshot", async () => {
+    const controller = new AgentController(() => undefined);
+    const saveWindowBounds = vi.fn(async (_role: string, _bounds: object) => undefined);
+    const internals = controller as unknown as {
+      settingsStore: { saveWindowBounds: typeof saveWindowBounds };
+    };
+    internals.settingsStore = { saveWindowBounds };
+
+    await Promise.all([
+      controller.persistWindowState("character", {
+        x: 10, y: 20, width: 480, height: 660, displayId: 1,
+      }),
+      controller.persistWindowState("activity", {
+        x: 600, y: 40, width: 580, height: 710, displayId: 2,
+      }),
+    ]);
+
+    expect(saveWindowBounds).toHaveBeenCalledTimes(2);
+    expect(controller.getSettings()).toMatchObject({
+      windowBounds: { x: 10, y: 20, width: 480, height: 660, displayId: 1 },
+      activityWindowBounds: { x: 600, y: 40, width: 580, height: 710, displayId: 2 },
+    });
+  });
 });

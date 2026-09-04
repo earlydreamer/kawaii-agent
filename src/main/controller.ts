@@ -6,8 +6,10 @@ import type {
   ConnectionSummary,
   HermesCapabilities,
   ImageAttachment,
+  PersistedWindowRole,
   ResolvedConnection,
   StoredSettings,
+  WindowBounds,
 } from "../shared/protocol";
 import { withConnectionCapabilities, isHermesFeatureEnabled, UNSUPPORTED_HERMES_FEATURE_HINT, MAX_IMAGE_BYTES, isSupportedImageType } from "../shared/protocol";
 import { isLockableModelId, providerForModel, resolveRunModel } from "../shared/model-lock";
@@ -587,9 +589,13 @@ export class AgentController {
     this.broadcast({ type: "action.resolved", runId, choice });
   }
 
-  async persistWindowState(bounds: StoredSettings["windowBounds"]): Promise<void> {
-    this.settings.windowBounds = bounds;
-    await this.settingsStore.save(this.settings);
+  persistWindowState(role: PersistedWindowRole, bounds: WindowBounds): Promise<void> {
+    if (role === "character") {
+      this.settings.windowBounds = bounds;
+    } else {
+      this.settings.activityWindowBounds = bounds;
+    }
+    return this.settingsStore.saveWindowBounds(role, bounds);
   }
 
   async setClickThrough(enabled: boolean): Promise<void> {
@@ -613,6 +619,10 @@ export class AgentController {
     this.activeRun = undefined;
     this.client = undefined;
     this.capabilities = undefined;
+  }
+
+  flushSettings(): Promise<void> {
+    return this.settingsStore.flush();
   }
 
   private async saveSettingsWithCloseBehavior(closeBehavior?: StoredSettings["closeBehavior"]): Promise<void> {
