@@ -17,7 +17,7 @@ import { SESSION_HISTORY_PAGE_SIZE, type SessionListItem } from "../shared/sessi
 import { CredentialStore } from "./credentials";
 import { normalizeApiKey } from "./api-key";
 import { HermesProfileResolver } from "./profile-resolver";
-import { SettingsStore, defaultSettings } from "./settings";
+import { SettingsStore, defaultSettings, normalizeCloseBehavior } from "./settings";
 import {
   HermesCapabilityError,
   HermesClient,
@@ -42,6 +42,7 @@ export class AgentController {
   private resolvedConnection?: ResolvedConnection;
   private sessionId?: string;
   private activeRun?: ActiveRun;
+  private activeRunAbortController?: AbortController;
   private summary: ConnectionSummary = { state: "disconnected" };
   private autoConnect = false;
   private retryTimer?: ReturnType<typeof setTimeout>;
@@ -138,6 +139,9 @@ export class AgentController {
       this.settings.connection.profileId = nextProfileId;
     } else {
       delete this.settings.connection.profileId;
+    }
+    if (draft.closeBehavior !== undefined) {
+      this.settings.closeBehavior = normalizeCloseBehavior(draft.closeBehavior);
     }
 
     const previousLockEnabled = this.settings.lockCurrentSessionModel;
@@ -486,25 +490,44 @@ export class AgentController {
     this.broadcast({ type: "conversation.user", runId: run.runId, text: message });
     this.historyLiveExtra += 1;
 
-    const observation = await client.observeRun(run.runId, (event) => {
-      const mapped = mapHermesRunEvent(event);
-      if (mapped) {
-        const forCurrentSession = this.sessionId === sessionId;
-        if (forCurrentSession) {
-          this.broadcast(mapped);
-        }
-        if (
-          mapped.type === "run.completed"
-          || mapped.type === "run.failed"
-          || mapped.type === "run.cancelled"
-        ) {
-          if (mapped.type === "run.completed") {
-            this.historyLiveExtra += 1;
+    const abortController = new AbortController();
+    this.activeRunAbortController = abortController;
+    const observation = await (async () => {
+      try {
+        return await client.observeRun(run.runId, (event) => {
+          const mapped = mapHermesRunEvent(event);
+          if (mapped) {
+            const forCurrentSession = this.sessionId === sessionId;
+            if (forCurrentSession) {
+              this.broadcast(mapped);
+            }
+            if (
+              mapped.type === "run.completed"
+              || mapped.type === "run.failed"
+              || mapped.type === "run.cancelled"
+            ) {
+              if (mapped.type === "run.completed") {
+                this.historyLiveExtra += 1;
+              }
+              this.activeRun = undefined;
+            }
           }
-          this.activeRun = undefined;
+        }, abortController.signal);
+      } catch (error) {
+        if (abortController.signal.aborted) {
+          return undefined;
+        }
+        throw error;
+      } finally {
+        if (this.activeRunAbortController === abortController) {
+          this.activeRunAbortController = undefined;
         }
       }
-    });
+    })();
+
+    if (!observation || abortController.signal.aborted) {
+      return;
+    }
 
     if (observation.streamGap && this.activeRun?.runId === run.runId) {
       this.broadcast({
@@ -570,6 +593,15 @@ export class AgentController {
 
   getActiveRunId(): string | undefined {
     return this.activeRun?.runId;
+  }
+
+  prepareForQuit(): void {
+    this.cancelReconnect();
+    this.activeRunAbortController?.abort();
+    this.activeRunAbortController = undefined;
+    this.activeRun = undefined;
+    this.client = undefined;
+    this.capabilities = undefined;
   }
 
   private resolveConnection(): ResolvedConnection {

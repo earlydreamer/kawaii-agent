@@ -7,6 +7,8 @@ export type ConnectionMode = "local-attach" | "remote";
 
 export type ProfileRouting = "follow-active" | "pinned";
 
+export type CloseBehavior = "tray" | "quit";
+
 export type ProfileResolutionSource =
   | "desktop-preference"
   | "active-profile"
@@ -33,6 +35,7 @@ export interface ConnectionDraft {
   profileId?: string;
   runModel?: string;
   lockCurrentSessionModel?: boolean;
+  closeBehavior?: CloseBehavior;
 }
 
 export interface ResolvedConnection {
@@ -162,6 +165,7 @@ export interface ConnectionSummary {
 
 export interface StoredSettings {
   connection: ConnectionProfile;
+  closeBehavior: CloseBehavior;
   alwaysOnTop: boolean;
   clickThrough: boolean;
   characterState: string;

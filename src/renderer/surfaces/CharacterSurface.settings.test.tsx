@@ -11,6 +11,7 @@ const settings: StoredSettings = {
     mode: "local-attach",
     routing: "follow-active",
   },
+  closeBehavior: "tray",
   alwaysOnTop: true,
   clickThrough: false,
   characterState: "idle",

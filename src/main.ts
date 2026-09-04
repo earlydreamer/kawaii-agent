@@ -22,9 +22,10 @@ let tray: Tray | undefined;
 const recentEvents: HarnessEvent[] = [];
 let pendingActionRunId: string | undefined;
 let activityLog: ActivityLogStore;
+let quitConfirmationPending = false;
 
 void app.whenReady().then(async () => {
-  windows = new WindowManager();
+  windows = new WindowManager(() => void requestQuitFromCharacterWindow());
   activityLog = new ActivityLogStore(join(app.getPath("userData"), "activity.jsonl"));
   controller = new AgentController(broadcastEvent);
   await controller.initialize();
@@ -53,6 +54,7 @@ app.on("window-all-closed", () => {
 
 app.on("before-quit", () => {
   windows?.prepareForQuit();
+  controller?.prepareForQuit();
 });
 
 app.on("activate", () => {
@@ -75,6 +77,7 @@ function registerIpcHandlers(): void {
     apiKey?: string;
   }) => {
     await controller.saveConnection(payload.connection, payload.apiKey);
+    windows.setCloseBehavior(controller.getSettings().closeBehavior);
   });
   ipcMain.handle("connection:connect", () => controller.connect());
   ipcMain.handle("connection:disconnect", () => controller.disconnect());
@@ -111,6 +114,35 @@ function registerIpcHandlers(): void {
       windows.closeCurrentWindow(window);
     }
   });
+}
+
+async function requestQuitFromCharacterWindow(): Promise<void> {
+  if (!controller.getActiveRunId()) {
+    app.quit();
+    return;
+  }
+  if (quitConfirmationPending) {
+    return;
+  }
+
+  quitConfirmationPending = true;
+  try {
+    const { response } = await dialog.showMessageBox({
+      type: "warning",
+      title: "실행 중인 작업이 있어",
+      message: "앱을 완전히 종료할까?",
+      detail: "Hermes의 실행을 자동으로 중지하지는 않지만, 이 앱에서는 진행 상태를 더 확인할 수 없어.",
+      buttons: ["취소", "앱 종료"],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+    });
+    if (response === 1) {
+      app.quit();
+    }
+  } finally {
+    quitConfirmationPending = false;
+  }
 }
 
 function broadcastEvent(event: HarnessEvent): void {

@@ -1,6 +1,6 @@
 import { BrowserWindow, screen } from "electron";
 import { join } from "node:path";
-import type { StoredSettings } from "../shared/protocol";
+import type { CloseBehavior, StoredSettings } from "../shared/protocol";
 
 declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string | undefined;
 declare const MAIN_WINDOW_VITE_NAME: string | undefined;
@@ -12,14 +12,18 @@ export class WindowManager {
   private activityWindow?: BrowserWindow;
   private actionWindow?: BrowserWindow;
   private clickThrough = false;
+  private closeBehavior: CloseBehavior = "tray";
   private allowCharacterClose = false;
   private allowAuxiliaryClose = false;
+
+  constructor(private readonly requestQuit: () => void = () => undefined) {}
 
   createCharacterWindow(settings: StoredSettings, onClosed: () => void): BrowserWindow {
     if (this.characterWindow && !this.characterWindow.isDestroyed()) {
       return this.characterWindow;
     }
 
+    this.closeBehavior = settings.closeBehavior;
     const bounds = settings.windowBounds ?? { width: 460, height: 640 };
     this.characterWindow = new BrowserWindow({
       ...safeBounds(bounds),
@@ -41,7 +45,7 @@ export class WindowManager {
     this.characterWindow.on("close", (event) => {
       if (!this.allowCharacterClose) {
         event.preventDefault();
-        this.characterWindow?.hide();
+        this.handleCharacterClose();
       }
     });
     this.characterWindow.on("closed", () => {
@@ -89,7 +93,7 @@ export class WindowManager {
 
   closeCurrentWindow(window: BrowserWindow): void {
     if (window === this.characterWindow) {
-      this.hideCharacterWindow();
+      this.handleCharacterClose();
       return;
     }
     if (window === this.actionWindow) {
@@ -102,6 +106,10 @@ export class WindowManager {
   prepareForQuit(): void {
     this.allowCharacterClose = true;
     this.allowAuxiliaryClose = true;
+  }
+
+  setCloseBehavior(value: CloseBehavior): void {
+    this.closeBehavior = value;
   }
 
   setClickThrough(enabled: boolean): void {
@@ -134,6 +142,14 @@ export class WindowManager {
 
   isClickThrough(): boolean {
     return this.clickThrough;
+  }
+
+  private handleCharacterClose(): void {
+    if (this.closeBehavior === "quit") {
+      this.requestQuit();
+      return;
+    }
+    this.hideCharacterWindow();
   }
 
   private createAuxiliaryWindow(role: "activity" | "action", title: string): BrowserWindow {
