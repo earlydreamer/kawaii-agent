@@ -1,0 +1,162 @@
+/** @vitest-environment jsdom */
+
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { AgentClientApi } from "../../shared/ipc";
+import type { HermesSkill } from "../../shared/protocol";
+import { CharacterSurface } from "./CharacterSurface";
+
+const skills: HermesSkill[] = [
+  { name: "research", description: "자료를 조사해." },
+  { name: "review", description: "자료를 검토해." },
+];
+
+afterEach(() => {
+  cleanup();
+  Reflect.deleteProperty(window, "agentClient");
+});
+
+function renderSurface(getSkills: AgentClientApi["getSkills"] = async () => skills) {
+  const onSend = vi.fn(async () => undefined);
+  const agentClient = {
+    getActivityWindowState: vi.fn(async () => "closed"),
+    onActivityWindowStateChanged: vi.fn(() => () => undefined),
+    getSkills: vi.fn(getSkills),
+  } as unknown as AgentClientApi;
+  Object.defineProperty(window, "agentClient", {
+    configurable: true,
+    value: agentClient,
+  });
+  render(
+    <CharacterSurface
+      messages={[]}
+      activities={0}
+      connection={{ state: "connected", capabilities: { features: { skills_api: true } } }}
+      characterState="idle"
+      onSend={onSend}
+      onStop={() => undefined}
+      onSteer={async () => undefined}
+    />,
+  );
+  return {
+    getSkills: agentClient.getSkills,
+    onSend,
+    textarea: screen.getByRole("textbox", { name: "메시지 입력" }) as HTMLTextAreaElement,
+  };
+}
+
+describe("CharacterSurface skill autocomplete", () => {
+  it("filters, cycles, and selects without sending", async () => {
+    const { getSkills, onSend, textarea } = renderSurface();
+
+    expect(textarea.getAttribute("aria-autocomplete")).toBe("list");
+    expect(textarea.hasAttribute("aria-controls")).toBe(false);
+    expect(textarea.hasAttribute("aria-activedescendant")).toBe(false);
+    fireEvent.change(textarea, { target: { value: "앞 /re" } });
+
+    await waitFor(() => expect(getSkills).toHaveBeenCalledOnce());
+    const listbox = await screen.findByRole("listbox", { name: "스킬 자동완성" });
+    const options = screen.getAllByRole("option");
+    expect(options).toHaveLength(2);
+    expect(options[0].getAttribute("aria-selected")).toBe("true");
+    expect(textarea.getAttribute("aria-controls")).toBe(listbox.id);
+    expect(textarea.getAttribute("aria-activedescendant")).toBe(options[0].id);
+
+    fireEvent.keyDown(textarea, { key: "ArrowDown" });
+    expect(options[1].getAttribute("aria-selected")).toBe("true");
+    expect(textarea.getAttribute("aria-activedescendant")).toBe(options[1].id);
+    fireEvent.keyDown(textarea, { key: "Enter" });
+
+    expect(textarea.value).toBe("앞 /review ");
+    expect(textarea.hasAttribute("aria-controls")).toBe(false);
+    expect(textarea.hasAttribute("aria-activedescendant")).toBe(false);
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("selects with Tab and keeps the trailing text", async () => {
+    const { onSend, textarea } = renderSurface();
+
+    fireEvent.change(textarea, { target: { value: "/res 뒤" } });
+    textarea.setSelectionRange(4, 4);
+    fireEvent.select(textarea);
+    await screen.findByRole("option", { name: /\/research/ });
+    fireEvent.keyDown(textarea, { key: "Tab" });
+
+    expect(textarea.value).toBe("/research 뒤");
+    expect(textarea.selectionStart).toBe("/research ".length);
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("moves the caret after an existing separator when the value is unchanged", async () => {
+    const { textarea } = renderSurface();
+
+    fireEvent.change(textarea, { target: { value: "/research " } });
+    textarea.setSelectionRange("/research".length, "/research".length);
+    fireEvent.select(textarea);
+    await screen.findByRole("option", { name: /\/research/ });
+    fireEvent.keyDown(textarea, { key: "Enter" });
+
+    expect(textarea.value).toBe("/research ");
+    expect(textarea.selectionStart).toBe("/research ".length);
+  });
+
+  it("keeps Shift+Enter as a newline while suggestions are open", async () => {
+    const { onSend, textarea } = renderSurface();
+
+    fireEvent.change(textarea, { target: { value: "/res" } });
+    await screen.findByRole("option", { name: /\/research/ });
+    fireEvent.keyDown(textarea, { key: "Enter", shiftKey: true });
+
+    expect(textarea.value).toBe("/res");
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("closes the popup with Escape without changing the input", async () => {
+    const { textarea } = renderSurface();
+
+    fireEvent.change(textarea, { target: { value: "/res" } });
+    await screen.findByRole("listbox", { name: "스킬 자동완성" });
+    fireEvent.keyDown(textarea, { key: "Escape" });
+
+    expect(screen.queryByRole("listbox", { name: "스킬 자동완성" })).toBeNull();
+    expect(textarea.hasAttribute("aria-controls")).toBe(false);
+    expect(textarea.hasAttribute("aria-activedescendant")).toBe(false);
+    expect(textarea.value).toBe("/res");
+  });
+
+  it("does not select or send during IME composition", async () => {
+    const { onSend, textarea } = renderSurface();
+
+    fireEvent.change(textarea, { target: { value: "/res" } });
+    const option = await screen.findByRole("option", { name: /\/research/ });
+    fireEvent.keyDown(textarea, { key: "Enter", isComposing: true });
+    expect(textarea.value).toBe("/res");
+    expect(onSend).not.toHaveBeenCalled();
+
+    fireEvent.compositionStart(textarea);
+    fireEvent.click(option);
+    fireEvent.click(screen.getByRole("button", { name: "보내기" }));
+
+    expect(textarea.value).toBe("/res");
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("keeps sending available after a catalog error or empty result", async () => {
+    const getSkills = vi.fn<AgentClientApi["getSkills"]>(async () => {
+      throw new Error("스킬 목록 오류");
+    });
+    const { onSend, textarea } = renderSurface(getSkills);
+
+    fireEvent.change(textarea, { target: { value: "/missing" } });
+    await screen.findByText("스킬 목록 오류");
+    fireEvent.click(screen.getByRole("button", { name: "보내기" }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith("/missing", undefined));
+
+    cleanup();
+    const empty = renderSurface(async () => []);
+    fireEvent.change(empty.textarea, { target: { value: "/missing" } });
+    await screen.findByText("일치하는 스킬이 없어.");
+    fireEvent.click(screen.getByRole("button", { name: "보내기" }));
+    await waitFor(() => expect(empty.onSend).toHaveBeenCalledWith("/missing", undefined));
+  });
+});

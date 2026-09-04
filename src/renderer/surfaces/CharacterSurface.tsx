@@ -11,7 +11,13 @@ import { SessionPill } from "../components/SessionPill";
 import { SettingsModal } from "../components/SettingsModal";
 import { CapabilityGate } from "../components/CapabilityGate";
 import { useCapabilities } from "../state/useCapabilities";
-import { shouldSubmitComposerKey } from "../lib/composer";
+import {
+  cycleAutocompleteIndex,
+  filterSkills,
+  getSlashTokenAtCaret,
+  replaceSlashToken,
+  shouldSubmitComposerKey,
+} from "../lib/composer";
 
 export function CharacterSurface({
   messages,
@@ -50,7 +56,14 @@ export function CharacterSurface({
   const [skills, setSkills] = useState<HermesSkill[]>([]);
   const [skillsLoading, setSkillsLoading] = useState(false);
   const [skillsError, setSkillsError] = useState<string>();
+  const [skillsLoaded, setSkillsLoaded] = useState(false);
+  const [autocompleteOpen, setAutocompleteOpen] = useState(false);
+  const [highlightedSkillIndex, setHighlightedSkillIndex] = useState(0);
+  const [caretPosition, setCaretPosition] = useState(0);
   const [activityWindowState, setActivityWindowState] = useState<ActivityWindowState>("closed");
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+  const pendingCaretRef = useRef<number | undefined>(undefined);
+  const isComposingRef = useRef(false);
   const conversationRef = useRef<HTMLElement>(null);
   const restoreFromBottomRef = useRef<number | undefined>(undefined);
 
@@ -92,6 +105,14 @@ export function CharacterSurface({
   const { isEnabled } = useCapabilities(connection);
   const connecting = connection.state === "connecting" || connection.state === "reconnecting";
   const companionName = profileDisplayName(connection.profileId, connection.model);
+  const skillsEnabled = connected && isEnabled("skills_api");
+  const activeSlashToken = getSlashTokenAtCaret(input, caretPosition);
+  const filteredSkills = activeSlashToken ? filterSkills(skills, activeSlashToken.query) : [];
+  const autocompleteVisible = autocompleteOpen && skillsEnabled && Boolean(activeSlashToken);
+  const activeSkillIndex = filteredSkills[highlightedSkillIndex] ? highlightedSkillIndex : 0;
+  const activeSkillOptionId = autocompleteVisible && filteredSkills.length > 0
+    ? `skill-autocomplete-option-${activeSkillIndex}`
+    : undefined;
 
   const connectionMeta = connected
     ? `${companionName} · ${connection.baseUrl ?? "주소 확인 중"}`
@@ -103,6 +124,7 @@ export function CharacterSurface({
 
   async function submitMessage(event: React.FormEvent) {
     event.preventDefault();
+    if (isComposingRef.current) return;
     if (!input.trim()) return;
     const value = input;
     setLocalError(undefined);
@@ -147,22 +169,67 @@ export function CharacterSurface({
 
   const banner = error ?? localError;
 
+  async function loadSkills(retry = false) {
+    if (skillsLoading || skillsLoaded || (!retry && skillsError !== undefined)) return;
+    setSkillsLoading(true);
+    setSkillsError(undefined);
+    try {
+      setSkills(await window.agentClient.getSkills());
+      setSkillsLoaded(true);
+    } catch (reason) {
+      setSkillsError(toErrorMessage(reason));
+    } finally {
+      setSkillsLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!skillsEnabled || !activeSlashToken) {
+      setAutocompleteOpen(false);
+      return;
+    }
+    setAutocompleteOpen(true);
+  }, [activeSlashToken?.end, activeSlashToken?.query, activeSlashToken?.start, caretPosition, input, skillsEnabled]);
+
+  useEffect(() => {
+    if (!skillsEnabled || !activeSlashToken || skillsLoaded || skillsLoading || skillsError !== undefined) {
+      return;
+    }
+    void loadSkills();
+  }, [activeSlashToken?.end, activeSlashToken?.query, activeSlashToken?.start, skillsEnabled, skillsError, skillsLoaded, skillsLoading]);
+
+  useEffect(() => {
+    setHighlightedSkillIndex(0);
+  }, [activeSlashToken?.end, activeSlashToken?.query, activeSlashToken?.start, filteredSkills.length]);
+
+  useEffect(() => {
+    const position = pendingCaretRef.current;
+    if (position === undefined || !composerRef.current) {
+      return;
+    }
+    pendingCaretRef.current = undefined;
+    composerRef.current.focus();
+    composerRef.current.setSelectionRange(position, position);
+  }, [caretPosition, input]);
+
+  function selectSkill(skill: HermesSkill) {
+    if (isComposingRef.current || !activeSlashToken) {
+      return;
+    }
+    const replacement = replaceSlashToken(input, activeSlashToken, skill.name);
+    pendingCaretRef.current = replacement.caret;
+    setInput(replacement.value);
+    setCaretPosition(replacement.caret);
+    setAutocompleteOpen(false);
+  }
+
   async function toggleSkills() {
     if (skillsOpen) {
       setSkillsOpen(false);
       return;
     }
     setSkillsOpen(true);
-    if (skills.length > 0 || skillsLoading) return;
-    setSkillsLoading(true);
-    setSkillsError(undefined);
-    try {
-      setSkills(await window.agentClient.getSkills());
-    } catch (reason) {
-      setSkillsError(toErrorMessage(reason));
-    } finally {
-      setSkillsLoading(false);
-    }
+    void loadSkills(skillsError !== undefined);
   }
 
   return (
@@ -276,8 +343,8 @@ export function CharacterSurface({
           {skillsOpen ? (
             <div className="skills-panel">
               {skillsLoading ? <p className="muted">사용 가능한 스킬을 불러오는 중…</p> : null}
-              {skillsError ? <p className="error-text" role="alert">{skillsError}</p> : null}
-              {!skillsLoading && !skillsError && skills.length === 0 ? (
+              {skillsError !== undefined ? <p className="error-text" role="alert">{skillsError}</p> : null}
+              {!skillsLoading && skillsError === undefined && skills.length === 0 ? (
                 <p className="muted">사용 가능한 스킬이 없어.</p>
               ) : null}
               {skills.map((skill) => (
@@ -291,7 +358,10 @@ export function CharacterSurface({
                     className="quiet-button skill-use"
                     type="button"
                     onClick={() => {
-                      setInput(`/${skill.name} `);
+                      const nextInput = `/${skill.name} `;
+                      setInput(nextInput);
+                      setCaretPosition(nextInput.length);
+                      setAutocompleteOpen(false);
                       setSkillsOpen(false);
                     }}
                   >
@@ -340,21 +410,85 @@ export function CharacterSurface({
           >
             +
           </button>
-          <textarea
-            value={input}
-            onChange={(event) => setInput(event.target.value)}
-            placeholder={activeRunId ? "추가 지시를 입력해줘" : "메시지를 입력해줘"}
-            disabled={Boolean(activeRunId) && !isEnabled("run_steer")}
-            rows={1}
-            aria-label="메시지 입력"
-            onKeyDown={(event) => {
-              if (!shouldSubmitComposerKey(event)) {
-                return;
-              }
-              event.preventDefault();
-              event.currentTarget.form?.requestSubmit();
-            }}
-          />
+          <div className="composer-input-wrap">
+            <textarea
+              ref={composerRef}
+              value={input}
+              onChange={(event) => {
+                setInput(event.currentTarget.value);
+                setCaretPosition(event.currentTarget.selectionStart);
+              }}
+              onSelect={(event) => setCaretPosition(event.currentTarget.selectionStart)}
+              onClick={(event) => setCaretPosition(event.currentTarget.selectionStart)}
+              onCompositionStart={() => {
+                isComposingRef.current = true;
+              }}
+              onCompositionEnd={() => {
+                isComposingRef.current = false;
+              }}
+              placeholder={activeRunId ? "추가 지시를 입력해줘" : "메시지를 입력해줘"}
+              disabled={Boolean(activeRunId) && !isEnabled("run_steer")}
+              rows={1}
+              aria-label="메시지 입력"
+              aria-autocomplete="list"
+              aria-controls={autocompleteVisible ? "skill-autocomplete-list" : undefined}
+              aria-activedescendant={activeSkillOptionId}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing || isComposingRef.current) {
+                  return;
+                }
+                if (autocompleteVisible && filteredSkills.length > 0) {
+                  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                    event.preventDefault();
+                    setHighlightedSkillIndex((index) =>
+                      cycleAutocompleteIndex(index, event.key === "ArrowDown" ? 1 : -1, filteredSkills.length),
+                    );
+                    return;
+                  }
+                  if ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab") {
+                    event.preventDefault();
+                    selectSkill(filteredSkills[activeSkillIndex] ?? filteredSkills[0]);
+                    return;
+                  }
+                }
+                if (autocompleteVisible && event.key === "Escape") {
+                  event.preventDefault();
+                  setAutocompleteOpen(false);
+                  return;
+                }
+                if (!shouldSubmitComposerKey(event)) {
+                  return;
+                }
+                event.preventDefault();
+                event.currentTarget.form?.requestSubmit();
+              }}
+            />
+            {autocompleteVisible ? (
+              <div className="skill-autocomplete" id="skill-autocomplete-list" role="listbox" aria-label="스킬 자동완성">
+                {skillsLoading ? <p className="muted">사용 가능한 스킬을 불러오는 중…</p> : null}
+                {!skillsLoading && skillsError !== undefined ? <p className="error-text" role="alert">{skillsError}</p> : null}
+                {!skillsLoading && skillsError === undefined && filteredSkills.length === 0 ? (
+                  <p className="muted">일치하는 스킬이 없어.</p>
+                ) : null}
+                {filteredSkills.map((skill, index) => (
+                  <button
+                    className="skill-autocomplete-option"
+                    data-highlighted={index === activeSkillIndex}
+                    id={`skill-autocomplete-option-${index}`}
+                    key={skill.name}
+                    type="button"
+                    role="option"
+                    aria-selected={index === activeSkillIndex}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => selectSkill(skill)}
+                  >
+                    <strong>/{skill.name}</strong>
+                    <span>{skill.description || "설명이 없는 스킬이야."}</span>
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </div>
           {activeRunId ? (
             <>
               <CapabilityGate enabled={isEnabled("run_steer")} mode="disable">
