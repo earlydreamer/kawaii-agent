@@ -331,6 +331,10 @@ export function safeBounds(bounds: WindowBounds, role: PersistedWindowRole): Ele
       height,
     };
   }
+  const restored = { x: x!, y: y!, width, height };
+  if (displays.some((candidate) => intersectionArea(restored, candidate.workArea) > 0)) {
+    return restored;
+  }
   return {
     x: Math.max(workArea.x, Math.min(x!, workArea.x + workArea.width - width)),
     y: Math.max(workArea.y, Math.min(y!, workArea.y + workArea.height - height)),

@@ -267,7 +267,7 @@ describe("WindowManager persisted bounds", () => {
     }, "activity")).toEqual({ x: 680, y: 190, width: 560, height: 700 });
   });
 
-  it("clamps restored dimensions to the current work area and role minimums", () => {
+  it("clamps restored dimensions without moving visible bounds", () => {
     const display = {
       id: 1,
       workArea: { x: -1280, y: 0, width: 1280, height: 720 },
@@ -281,7 +281,22 @@ describe("WindowManager persisted bounds", () => {
       width: 100,
       height: 2000,
       displayId: 1,
-    }, "character")).toEqual({ x: -1200, y: 0, width: 320, height: 720 });
+    }, "character")).toEqual({ x: -1200, y: 20, width: 320, height: 720 });
+  });
+
+  it("preserves visible bounds that span displays", () => {
+    electronMock.displayState.displays = [
+      electronMock.primaryDisplay,
+      { id: 2, workArea: { x: 1920, y: 0, width: 1920, height: 1080 } },
+    ];
+
+    expect(safeBounds({
+      x: 1700,
+      y: 100,
+      width: 560,
+      height: 700,
+      displayId: 2,
+    }, "activity")).toEqual({ x: 1700, y: 100, width: 560, height: 700 });
   });
 
   it("debounces repeated move and resize events for 300ms", () => {
