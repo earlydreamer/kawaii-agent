@@ -88,4 +88,23 @@ describe("AgentController quit lifecycle", () => {
     expect(controller.getSettings().closeBehavior).toBe("tray");
     expect(save).not.toHaveBeenCalled();
   });
+
+  it("keeps the current close policy when persistence fails", async () => {
+    const controller = new AgentController(() => undefined);
+    const save = vi.fn(async () => { throw new Error("disk full"); });
+    const internals = controller as unknown as {
+      settingsStore: { save: typeof save };
+      activeRun?: { runId: string; sessionId: string };
+    };
+    internals.settingsStore = { save };
+    internals.activeRun = { runId: "run-1", sessionId: "session-1" };
+
+    await expect(controller.saveConnection({
+      ...defaultSettings.connection,
+      closeBehavior: "quit",
+    })).rejects.toThrow("disk full");
+
+    expect(controller.getSettings().closeBehavior).toBe("tray");
+    expect(controller.getActiveRunId()).toBe("run-1");
+  });
 });

@@ -36,7 +36,11 @@ export class SettingsStore {
       const parsed = JSON.parse(raw) as PartialStoredSettings;
       const normalized = normalizeSettings(parsed);
       if (normalized.migrated) {
-        await this.save(normalized.settings);
+        try {
+          await this.save(normalized.settings);
+        } catch {
+          // Keep using the successfully loaded settings when a migration rewrite fails.
+        }
       }
       return normalized.settings;
     } catch {

@@ -138,8 +138,7 @@ export class AgentController {
         throw new Error("실행 중에는 연결 프로필이나 모델을 바꿀 수 없어.");
       }
       if (draft.closeBehavior !== undefined) {
-        this.settings.closeBehavior = normalizeCloseBehavior(draft.closeBehavior);
-        await this.settingsStore.save(this.settings);
+        await this.saveSettingsWithCloseBehavior(draft.closeBehavior);
       }
       return;
     }
@@ -154,9 +153,6 @@ export class AgentController {
       this.settings.connection.profileId = nextProfileId;
     } else {
       delete this.settings.connection.profileId;
-    }
-    if (draft.closeBehavior !== undefined) {
-      this.settings.closeBehavior = normalizeCloseBehavior(draft.closeBehavior);
     }
 
     const previousLockEnabled = this.settings.lockCurrentSessionModel;
@@ -187,7 +183,7 @@ export class AgentController {
       this.settings.connection.sessionBaseUrl = undefined;
       this.sessionId = undefined;
       this.resolvedConnection = undefined;
-      await this.settingsStore.save(this.settings);
+      await this.saveSettingsWithCloseBehavior(draft.closeBehavior);
       await this.disconnect();
       return;
     }
@@ -197,7 +193,7 @@ export class AgentController {
       if (this.client && this.sessionId && this.summary.state === "connected") {
         lock = await this.applySessionModelLock(this.client, this.sessionId, this.summary.modelOptions);
       }
-      await this.settingsStore.save(this.settings);
+      await this.saveSettingsWithCloseBehavior(draft.closeBehavior);
       if (this.client && this.sessionId && this.summary.state === "connected") {
         const next = { ...this.summary };
         if (lock) {
@@ -616,6 +612,14 @@ export class AgentController {
     this.activeRun = undefined;
     this.client = undefined;
     this.capabilities = undefined;
+  }
+
+  private async saveSettingsWithCloseBehavior(closeBehavior?: StoredSettings["closeBehavior"]): Promise<void> {
+    const normalized = closeBehavior === undefined
+      ? this.settings.closeBehavior
+      : normalizeCloseBehavior(closeBehavior);
+    await this.settingsStore.save({ ...this.settings, closeBehavior: normalized });
+    this.settings.closeBehavior = normalized;
   }
 
   private resolveConnection(): ResolvedConnection {
