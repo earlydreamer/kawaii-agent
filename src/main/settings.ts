@@ -74,10 +74,9 @@ export function normalizeSettings(value: PartialStoredSettings): {
         : mode === "local-attach"
           ? "pinned"
           : "pinned";
+  const connectionMigrated = legacyLocalDefault || rawConnection.routing === undefined;
   const closeBehavior = normalizeCloseBehavior(value.closeBehavior);
-  const migrated = legacyLocalDefault
-    || rawConnection.routing === undefined
-    || value.closeBehavior !== closeBehavior;
+  const migrated = connectionMigrated || value.closeBehavior !== closeBehavior;
 
   const connection: ConnectionProfile = {
     baseUrl: legacyLocalDefault ? DEFAULT_CHARLOTTE_URL : rawBaseUrl,
@@ -86,7 +85,7 @@ export function normalizeSettings(value: PartialStoredSettings): {
     ...(typeof rawConnection.profileId === "string" && rawConnection.profileId.trim()
       ? { profileId: rawConnection.profileId.trim() }
       : {}),
-    ...(migrated
+    ...(connectionMigrated
       ? {}
       : {
           ...(typeof rawConnection.sessionId === "string" && rawConnection.sessionId

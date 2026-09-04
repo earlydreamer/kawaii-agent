@@ -13,9 +13,21 @@ describe("close behavior settings", () => {
   });
 
   it("migrates a missing close behavior to tray", () => {
-    const normalized = normalizeSettings({ connection });
+    const normalized = normalizeSettings({
+      connection: {
+        ...connection,
+        sessionId: "session-1",
+        sessionProfileId: "charlotte",
+        sessionBaseUrl: "http://127.0.0.1:9122",
+      },
+    });
 
     expect(normalized.settings.closeBehavior).toBe("tray");
+    expect(normalized.settings.connection).toMatchObject({
+      sessionId: "session-1",
+      sessionProfileId: "charlotte",
+      sessionBaseUrl: "http://127.0.0.1:9122",
+    });
     expect(normalized.migrated).toBe(true);
   });
 

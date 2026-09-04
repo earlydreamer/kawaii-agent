@@ -107,10 +107,6 @@ export class AgentController {
   }
 
   async saveConnection(draft: ConnectionDraft, apiKey?: string): Promise<void> {
-    if (this.activeRun) {
-      throw new Error("실행 중에는 연결 프로필을 바꿀 수 없어.");
-    }
-
     const mode = draft.mode === "remote" ? "remote" : "local-attach";
     const routing = mode === "remote" ? "pinned" : draft.routing;
     const normalized = normalizeBaseUrl(draft.baseUrl || this.settings.connection.baseUrl);
@@ -128,6 +124,25 @@ export class AgentController {
       nextProfileId,
       targetApiKey,
     );
+    const requestedModel = draft.runModel !== undefined
+      ? parseModelChoice(draft.runModel)
+      : undefined;
+    const modelChanged = draft.runModel !== undefined
+      && (this.settings.preferredRunModel !== requestedModel?.id
+        || this.settings.preferredRunProvider !== requestedModel?.provider);
+    const lockChanged = draft.lockCurrentSessionModel !== undefined
+      && this.settings.lockCurrentSessionModel !== draft.lockCurrentSessionModel;
+
+    if (this.activeRun) {
+      if (connectionChanged || modelChanged || lockChanged) {
+        throw new Error("실행 중에는 연결 프로필이나 모델을 바꿀 수 없어.");
+      }
+      if (draft.closeBehavior !== undefined) {
+        this.settings.closeBehavior = normalizeCloseBehavior(draft.closeBehavior);
+        await this.settingsStore.save(this.settings);
+      }
+      return;
+    }
 
     this.settings.connection = {
       ...this.settings.connection,
@@ -150,9 +165,8 @@ export class AgentController {
     const previousProvider = this.settings.preferredRunProvider;
 
     if (draft.runModel !== undefined) {
-      const parsed = parseModelChoice(draft.runModel);
-      this.settings.preferredRunModel = parsed?.id;
-      this.settings.preferredRunProvider = parsed?.provider;
+      this.settings.preferredRunModel = requestedModel?.id;
+      this.settings.preferredRunProvider = requestedModel?.provider;
     }
     if (draft.lockCurrentSessionModel !== undefined) {
       this.settings.lockCurrentSessionModel = draft.lockCurrentSessionModel;

@@ -10,6 +10,7 @@ vi.mock("electron", () => ({
 }));
 
 import { AgentController } from "./controller";
+import { defaultSettings } from "./settings";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -46,5 +47,45 @@ describe("AgentController quit lifecycle", () => {
     expect(internals.retryAttempts).toBe(0);
     expect(internals.client).toBeUndefined();
     expect(internals.capabilities).toBeUndefined();
+  });
+
+  it("saves a close-policy-only change during an active run", async () => {
+    const controller = new AgentController(() => undefined);
+    const save = vi.fn(async () => undefined);
+    const internals = controller as unknown as {
+      settingsStore: { save: typeof save };
+      activeRun?: { runId: string; sessionId: string };
+    };
+    internals.settingsStore = { save };
+    internals.activeRun = { runId: "run-1", sessionId: "session-1" };
+
+    await controller.saveConnection({
+      ...defaultSettings.connection,
+      closeBehavior: "quit",
+    });
+
+    expect(controller.getSettings().closeBehavior).toBe("quit");
+    expect(controller.getActiveRunId()).toBe("run-1");
+    expect(save).toHaveBeenCalledOnce();
+  });
+
+  it("does not partially save close policy with an active connection change", async () => {
+    const controller = new AgentController(() => undefined);
+    const save = vi.fn(async () => undefined);
+    const internals = controller as unknown as {
+      settingsStore: { save: typeof save };
+      activeRun?: { runId: string; sessionId: string };
+    };
+    internals.settingsStore = { save };
+    internals.activeRun = { runId: "run-1", sessionId: "session-1" };
+
+    await expect(controller.saveConnection({
+      ...defaultSettings.connection,
+      baseUrl: "http://127.0.0.1:9999",
+      closeBehavior: "quit",
+    })).rejects.toThrow("실행 중에는 연결 프로필이나 모델을 바꿀 수 없어.");
+
+    expect(controller.getSettings().closeBehavior).toBe("tray");
+    expect(save).not.toHaveBeenCalled();
   });
 });
