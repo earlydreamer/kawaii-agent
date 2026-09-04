@@ -1,7 +1,7 @@
 import { app } from "electron";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { ConnectionProfile, StoredSettings } from "../shared/protocol";
+import type { CloseBehavior, ConnectionProfile, StoredSettings } from "../shared/protocol";
 
 const SETTINGS_FILE = "settings.json";
 const LEGACY_LOCAL_URL = "http://127.0.0.1:8642";
@@ -13,9 +13,11 @@ export const defaultSettings: StoredSettings = {
     mode: "local-attach",
     routing: "follow-active",
   },
+  closeBehavior: "tray",
   alwaysOnTop: true,
   clickThrough: false,
   characterState: "idle",
+  lockCurrentSessionModel: false,
   windowBounds: {
     width: 460,
     height: 640,
@@ -35,7 +37,11 @@ export class SettingsStore {
       const parsed = JSON.parse(raw) as PartialStoredSettings;
       const normalized = normalizeSettings(parsed);
       if (normalized.migrated) {
-        await this.save(normalized.settings);
+        try {
+          await this.save(normalized.settings);
+        } catch {
+          // Keep using the successfully loaded settings when a migration rewrite fails.
+        }
       }
       return normalized.settings;
     } catch {
@@ -73,7 +79,9 @@ export function normalizeSettings(value: PartialStoredSettings): {
         : mode === "local-attach"
           ? "pinned"
           : "pinned";
-  const migrated = legacyLocalDefault || rawConnection.routing === undefined;
+  const connectionMigrated = legacyLocalDefault || rawConnection.routing === undefined;
+  const closeBehavior = normalizeCloseBehavior(value.closeBehavior);
+  const migrated = connectionMigrated || value.closeBehavior !== closeBehavior;
 
   const connection: ConnectionProfile = {
     baseUrl: legacyLocalDefault ? DEFAULT_CHARLOTTE_URL : rawBaseUrl,
@@ -82,7 +90,7 @@ export function normalizeSettings(value: PartialStoredSettings): {
     ...(typeof rawConnection.profileId === "string" && rawConnection.profileId.trim()
       ? { profileId: rawConnection.profileId.trim() }
       : {}),
-    ...(migrated
+    ...(connectionMigrated
       ? {}
       : {
           ...(typeof rawConnection.sessionId === "string" && rawConnection.sessionId
@@ -99,23 +107,28 @@ export function normalizeSettings(value: PartialStoredSettings): {
 
   return {
     settings: {
-    ...structuredClone(defaultSettings),
-    ...value,
+      ...structuredClone(defaultSettings),
+      ...value,
       connection,
-    windowBounds: value.windowBounds
-      ? { ...defaultSettings.windowBounds, ...value.windowBounds }
-      : structuredClone(defaultSettings.windowBounds),
-    preferredRunModel: typeof value.preferredRunModel === "string" && value.preferredRunModel.trim()
-      ? value.preferredRunModel.trim()
-      : undefined,
-    preferredRunProvider: typeof value.preferredRunProvider === "string" && value.preferredRunProvider.trim()
-      ? value.preferredRunProvider.trim()
-      : undefined,
-    lockCurrentSessionModel: value.lockCurrentSessionModel === true,
-    sessionModelLock: isSessionModelLock(value.sessionModelLock) ? value.sessionModelLock : undefined,
+      closeBehavior,
+      windowBounds: value.windowBounds
+        ? { ...defaultSettings.windowBounds, ...value.windowBounds }
+        : structuredClone(defaultSettings.windowBounds),
+      preferredRunModel: typeof value.preferredRunModel === "string" && value.preferredRunModel.trim()
+        ? value.preferredRunModel.trim()
+        : undefined,
+      preferredRunProvider: typeof value.preferredRunProvider === "string" && value.preferredRunProvider.trim()
+        ? value.preferredRunProvider.trim()
+        : undefined,
+      lockCurrentSessionModel: value.lockCurrentSessionModel === true,
+      sessionModelLock: isSessionModelLock(value.sessionModelLock) ? value.sessionModelLock : undefined,
     },
     migrated,
   };
+}
+
+export function normalizeCloseBehavior(value: unknown): CloseBehavior {
+  return value === "quit" ? "quit" : "tray";
 }
 
 function isSameUrl(left: string, right: string): boolean {

@@ -19,6 +19,7 @@ export function SettingsModal({
 }) {
   const [theme, setTheme] = useState<Theme>(() => getTheme());
   const [mode, setMode] = useState<ConnectionDraft["mode"]>(settings.connection.mode);
+  const [closeBehavior, setCloseBehavior] = useState(settings.closeBehavior);
   const { isEnabled } = useCapabilities(connection ?? { state: "disconnected" });
 
   useEffect(() => {
@@ -42,6 +43,7 @@ export function SettingsModal({
         profileId: String(form.get("profileId") ?? "").trim() || undefined,
         runModel: modelSectionVisible ? String(form.get("runModel") ?? "") : undefined,
         lockCurrentSessionModel: lockVisible ? form.get("lockSession") === "on" : undefined,
+        closeBehavior,
       };
       await window.agentClient.saveConnection(
         connection,
@@ -126,6 +128,22 @@ export function SettingsModal({
             <option value="dark">다크</option>
           </select>
         </label>
+        <label>
+          창 닫기
+          <select
+            name="closeBehavior"
+            value={closeBehavior}
+            onChange={(event) => setCloseBehavior(event.target.value === "quit" ? "quit" : "tray")}
+          >
+            <option value="tray">트레이에서 계속 실행</option>
+            <option value="quit">앱 완전 종료</option>
+          </select>
+        </label>
+        <p className="muted">
+          {closeBehavior === "tray"
+            ? "확인 없이 창만 숨겨요. 실행 중인 작업은 트레이에서 계속 확인할 수 있어요."
+            : "앱과 모든 창을 완전히 종료해요. 실행 중인 작업이 있으면 종료 전에 확인해요."}
+        </p>
         <CapabilityGate enabled={isEnabled("model_options")}>
           <section className="model-options" role="region" aria-label="모델 목록">
             <label>

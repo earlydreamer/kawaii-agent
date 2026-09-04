@@ -11,6 +11,7 @@ const settings: StoredSettings = {
     mode: "local-attach",
     routing: "follow-active",
   },
+  closeBehavior: "tray",
   alwaysOnTop: true,
   clickThrough: false,
   characterState: "idle",
@@ -55,7 +56,36 @@ describe("SettingsModal model list", () => {
 
     await waitFor(() => expect(saveConnection).toHaveBeenCalledOnce());
     expect(saveConnection).toHaveBeenCalledWith(
-      expect.objectContaining({ mode: "local-attach" }),
+      expect.objectContaining({ mode: "local-attach", closeBehavior: "tray" }),
+      undefined,
+    );
+  });
+
+  it("explains the active-run close policy and saves full quit", async () => {
+    const saveConnection = vi.fn(async () => undefined);
+    Object.defineProperty(window, "agentClient", {
+      configurable: true,
+      value: { saveConnection },
+    });
+    render(
+      <SettingsModal
+        settings={settings}
+        connection={{ state: "disconnected" }}
+        onClose={() => undefined}
+        onSaved={async () => undefined}
+      />,
+    );
+
+    expect(screen.getByText(/확인 없이 창만 숨겨요/)).toBeTruthy();
+    fireEvent.change(screen.getByRole("combobox", { name: "창 닫기" }), {
+      target: { value: "quit" },
+    });
+    expect(screen.getByText(/실행 중인 작업이 있으면 종료 전에 확인해요/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "저장하고 연결" }));
+    await waitFor(() => expect(saveConnection).toHaveBeenCalledOnce());
+    expect(saveConnection).toHaveBeenCalledWith(
+      expect.objectContaining({ closeBehavior: "quit" }),
       undefined,
     );
   });
