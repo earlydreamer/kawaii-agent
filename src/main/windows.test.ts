@@ -71,6 +71,7 @@ const electronMock = vi.hoisted(() => {
     setAlwaysOnTop(): void {}
     setIgnoreMouseEvents(): void {}
     getBounds() { return { ...this.bounds }; }
+    getNormalBounds() { return this.getBounds(); }
     async loadURL(): Promise<void> {}
     async loadFile(): Promise<void> {}
   }
@@ -305,6 +306,37 @@ describe("WindowManager persisted bounds", () => {
       y: 130,
       width: 520,
       height: 670,
+      displayId: 1,
+    });
+  });
+
+  it("persists normal bounds instead of maximized bounds", () => {
+    vi.useFakeTimers();
+    const persist = vi.fn();
+    const manager = new WindowManager(undefined, undefined, persist);
+    const characterWindow = manager.createCharacterWindow(settings) as unknown as InstanceType<
+      typeof electronMock.MockBrowserWindow
+    >;
+    electronMock.displayState.displays = [
+      electronMock.primaryDisplay,
+      { id: 2, workArea: { x: 1920, y: 0, width: 1920, height: 1080 } },
+    ];
+    characterWindow.bounds = { x: 1920, y: 0, width: 1920, height: 1080 };
+    vi.spyOn(characterWindow, "getNormalBounds").mockReturnValue({
+      x: 100,
+      y: 120,
+      width: 500,
+      height: 650,
+    });
+
+    characterWindow.emit("resize");
+    vi.advanceTimersByTime(300);
+
+    expect(persist).toHaveBeenCalledWith("character", {
+      x: 100,
+      y: 120,
+      width: 500,
+      height: 650,
       displayId: 1,
     });
   });

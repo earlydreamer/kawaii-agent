@@ -247,7 +247,7 @@ export class WindowManager {
     if (window.isDestroyed()) {
       return;
     }
-    const rectangle = window.getBounds();
+    const rectangle = window.getNormalBounds();
     const bounds = { ...rectangle, displayId: screen.getDisplayMatching(rectangle).id };
     if (role === "activity") {
       this.activityWindowBounds = bounds;
