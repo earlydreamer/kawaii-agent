@@ -62,6 +62,7 @@ describe("AgentController quit lifecycle", () => {
 
     await controller.saveConnection({
       ...defaultSettings.connection,
+      lockCurrentSessionModel: false,
       closeBehavior: "quit",
     });
 

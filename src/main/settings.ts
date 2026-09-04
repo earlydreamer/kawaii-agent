@@ -17,6 +17,7 @@ export const defaultSettings: StoredSettings = {
   alwaysOnTop: true,
   clickThrough: false,
   characterState: "idle",
+  lockCurrentSessionModel: false,
   windowBounds: {
     width: 460,
     height: 640,
