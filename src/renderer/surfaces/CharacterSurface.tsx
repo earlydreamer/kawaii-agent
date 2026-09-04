@@ -66,6 +66,7 @@ export function CharacterSurface({
   const pendingCaretRef = useRef<number | undefined>(undefined);
   const isComposingRef = useRef(false);
   const skillsRequestVersionRef = useRef(0);
+  const skillsLoadedTargetRef = useRef<{ baseUrl?: string; profileId?: string } | undefined>(undefined);
   const conversationRef = useRef<HTMLElement>(null);
   const restoreFromBottomRef = useRef<number | undefined>(undefined);
 
@@ -108,8 +109,12 @@ export function CharacterSurface({
   const connecting = connection.state === "connecting" || connection.state === "reconnecting";
   const companionName = profileDisplayName(connection.profileId, connection.model);
   const skillsEnabled = connected && isEnabled("skills_api");
+  const skillsForCurrentTarget = skillsLoadedTargetRef.current?.baseUrl === connection.baseUrl &&
+    skillsLoadedTargetRef.current?.profileId === connection.profileId
+    ? skills
+    : [];
   const activeSlashToken = getSlashTokenAtCaret(input, caretPosition);
-  const filteredSkills = activeSlashToken ? filterSkills(skills, activeSlashToken.query) : [];
+  const filteredSkills = activeSlashToken ? filterSkills(skillsForCurrentTarget, activeSlashToken.query) : [];
   const autocompleteVisible = autocompleteOpen && skillsEnabled && Boolean(activeSlashToken);
   const activeSkillIndex = filteredSkills[highlightedSkillIndex] ? highlightedSkillIndex : 0;
   const activeSkillOptionId = autocompleteVisible && filteredSkills.length > 0
@@ -174,11 +179,13 @@ export function CharacterSurface({
   async function loadSkills(retry = false) {
     if (skillsLoading || skillsLoaded || (!retry && skillsError !== undefined)) return;
     const requestVersion = skillsRequestVersionRef.current;
+    const requestTarget = { baseUrl: connection.baseUrl, profileId: connection.profileId };
     setSkillsLoading(true);
     setSkillsError(undefined);
     try {
       const nextSkills = await window.agentClient.getSkills();
       if (skillsRequestVersionRef.current !== requestVersion) return;
+      skillsLoadedTargetRef.current = requestTarget;
       setSkills(nextSkills);
       setSkillsLoaded(true);
     } catch (reason) {
@@ -368,10 +375,10 @@ export function CharacterSurface({
             <div className="skills-panel">
               {skillsLoading ? <p className="muted">사용 가능한 스킬을 불러오는 중…</p> : null}
               {skillsError !== undefined ? <p className="error-text" role="alert">{skillsError}</p> : null}
-              {!skillsLoading && skillsError === undefined && skills.length === 0 ? (
+              {!skillsLoading && skillsError === undefined && skillsForCurrentTarget.length === 0 ? (
                 <p className="muted">사용 가능한 스킬이 없어.</p>
               ) : null}
-              {skills.map((skill) => (
+              {skillsForCurrentTarget.map((skill) => (
                 <article className="skill-card" key={skill.name}>
                   <div>
                     <strong>/{skill.name}</strong>

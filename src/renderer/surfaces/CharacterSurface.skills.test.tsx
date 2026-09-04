@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useLayoutEffect } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentClientApi } from "../../shared/ipc";
 import type { ConnectionSummary, HermesSkill } from "../../shared/protocol";
@@ -199,6 +200,62 @@ describe("CharacterSurface skill autocomplete", () => {
     );
 
     await waitFor(() => expect(requestSkills).toHaveBeenCalledTimes(2));
+    expect(await screen.findByRole("option", { name: /\/target/ })).toBeTruthy();
+  });
+
+  it("does not show the previous target's options before the reset effect flushes", async () => {
+    const nextConnection: ConnectionSummary = {
+      ...defaultConnection,
+      baseUrl: "http://127.0.0.1:9122",
+      profileId: "other-profile",
+    };
+    const nextSkills: HermesSkill[] = [{ name: "target", description: "새 target의 스킬이야." }];
+    const getSkills = vi.fn<AgentClientApi["getSkills"]>()
+      .mockResolvedValueOnce(skills)
+      .mockResolvedValueOnce(nextSkills);
+    const onSend = vi.fn(async () => undefined);
+    const agentClient = {
+      getActivityWindowState: vi.fn(async () => "closed"),
+      onActivityWindowStateChanged: vi.fn(() => () => undefined),
+      getSkills: vi.fn(getSkills),
+    } as unknown as AgentClientApi;
+    Object.defineProperty(window, "agentClient", {
+      configurable: true,
+      value: agentClient,
+    });
+
+    const committedOptions: string[][] = [];
+    function SurfaceWithCommitProbe({ connection }: { connection: ConnectionSummary }) {
+      useLayoutEffect(() => {
+        if (connection.profileId === nextConnection.profileId) {
+          committedOptions.push(
+            Array.from(document.querySelectorAll('[role="option"] strong')).map((option) => option.textContent ?? ""),
+          );
+        }
+      }, [connection.baseUrl, connection.profileId]);
+      return (
+        <CharacterSurface
+          messages={[]}
+          activities={0}
+          connection={connection}
+          characterState="idle"
+          onSend={onSend}
+          onStop={() => undefined}
+          onSteer={async () => undefined}
+        />
+      );
+    }
+
+    const view = render(<SurfaceWithCommitProbe connection={defaultConnection} />);
+    const textarea = screen.getByRole("textbox", { name: "메시지 입력" }) as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: "/re" } });
+    await screen.findByRole("option", { name: /\/research/ });
+    fireEvent.change(textarea, { target: { value: "/" } });
+
+    view.rerender(<SurfaceWithCommitProbe connection={nextConnection} />);
+
+    expect(committedOptions).toEqual([[]]);
+    await waitFor(() => expect(agentClient.getSkills).toHaveBeenCalledTimes(2));
     expect(await screen.findByRole("option", { name: /\/target/ })).toBeTruthy();
   });
 
