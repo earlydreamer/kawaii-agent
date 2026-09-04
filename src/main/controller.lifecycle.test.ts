@@ -50,7 +50,8 @@ describe("AgentController quit lifecycle", () => {
   });
 
   it("saves a close-policy-only change during an active run", async () => {
-    const controller = new AgentController(() => undefined);
+    const broadcast = vi.fn();
+    const controller = new AgentController(broadcast);
     const save = vi.fn(async () => undefined);
     const internals = controller as unknown as {
       settingsStore: { save: typeof save };
@@ -67,6 +68,9 @@ describe("AgentController quit lifecycle", () => {
     expect(controller.getSettings().closeBehavior).toBe("quit");
     expect(controller.getActiveRunId()).toBe("run-1");
     expect(save).toHaveBeenCalledOnce();
+    expect(broadcast).toHaveBeenCalledWith(expect.objectContaining({
+      type: "connection.changed",
+    }));
   });
 
   it("does not partially save close policy with an active connection change", async () => {

@@ -139,6 +139,7 @@ export class AgentController {
       }
       if (draft.closeBehavior !== undefined) {
         await this.saveSettingsWithCloseBehavior(draft.closeBehavior);
+        this.setSummary({ ...this.summary });
       }
       return;
     }
