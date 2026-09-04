@@ -1,6 +1,15 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const electronMock = vi.hoisted(() => {
+  const primaryDisplay = {
+    id: 1,
+    workArea: { x: 0, y: 0, width: 1920, height: 1080 },
+  };
+  const displayState = {
+    primary: primaryDisplay,
+    displays: [primaryDisplay],
+  };
+
   class MockBrowserWindow {
     static instances: MockBrowserWindow[] = [];
 
@@ -10,8 +19,17 @@ const electronMock = vi.hoisted(() => {
     focusCalls = 0;
     visible = false;
     destroyed = false;
+    bounds: { x: number; y: number; width: number; height: number };
+    readonly options: Record<string, unknown>;
 
-    constructor() {
+    constructor(options: Record<string, unknown> = {}) {
+      this.options = options;
+      this.bounds = {
+        x: typeof options.x === "number" ? options.x : 0,
+        y: typeof options.y === "number" ? options.y : 0,
+        width: typeof options.width === "number" ? options.width : 460,
+        height: typeof options.height === "number" ? options.height : 640,
+      };
       MockBrowserWindow.instances.push(this);
     }
 
@@ -42,6 +60,9 @@ const electronMock = vi.hoisted(() => {
     }
     focus(): void { this.focusCalls += 1; }
     close(): void {
+      let prevented = false;
+      this.emit("close", { preventDefault: () => { prevented = true; } });
+      if (prevented) return;
       this.destroyed = true;
       this.visible = false;
       this.emit("closed");
@@ -49,25 +70,39 @@ const electronMock = vi.hoisted(() => {
     isAlwaysOnTop(): boolean { return false; }
     setAlwaysOnTop(): void {}
     setIgnoreMouseEvents(): void {}
-    getBounds() { return { x: 0, y: 0, width: 460, height: 640 }; }
+    getBounds() { return { ...this.bounds }; }
     async loadURL(): Promise<void> {}
     async loadFile(): Promise<void> {}
   }
 
-  return { MockBrowserWindow };
+  return { MockBrowserWindow, displayState, primaryDisplay };
 });
 
 vi.mock("electron", () => ({
   BrowserWindow: electronMock.MockBrowserWindow,
   screen: {
-    getDisplayNearestPoint: () => ({
-      workArea: { x: 0, y: 0, width: 1920, height: 1080 },
-    }),
+    getPrimaryDisplay: () => electronMock.displayState.primary,
+    getAllDisplays: () => electronMock.displayState.displays,
+    getDisplayMatching: (bounds: Electron.Rectangle) => electronMock.displayState.displays
+      .map((display) => ({
+        display,
+        area: Math.max(
+          0,
+          Math.min(bounds.x + bounds.width, display.workArea.x + display.workArea.width)
+            - Math.max(bounds.x, display.workArea.x),
+        ) * Math.max(
+          0,
+          Math.min(bounds.y + bounds.height, display.workArea.y + display.workArea.height)
+            - Math.max(bounds.y, display.workArea.y),
+        ),
+      }))
+      .sort((left, right) => right.area - left.area)[0]?.display
+      ?? electronMock.displayState.primary,
   },
 }));
 
 import type { StoredSettings } from "../shared/protocol";
-import { WindowManager } from "./windows";
+import { safeBounds, WindowManager } from "./windows";
 
 const settings: StoredSettings = {
   connection: {
@@ -83,13 +118,19 @@ const settings: StoredSettings = {
 
 beforeEach(() => {
   electronMock.MockBrowserWindow.instances = [];
+  electronMock.displayState.primary = electronMock.primaryDisplay;
+  electronMock.displayState.displays = [electronMock.primaryDisplay];
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe("WindowManager character close lifecycle", () => {
   it("hides tray-mode windows and can show them again", () => {
     let quitRequests = 0;
     const manager = new WindowManager(() => { quitRequests += 1; });
-    const window = manager.createCharacterWindow(settings, () => undefined) as unknown as InstanceType<
+    const window = manager.createCharacterWindow(settings) as unknown as InstanceType<
       typeof electronMock.MockBrowserWindow
     >;
     let prevented = 0;
@@ -109,7 +150,6 @@ describe("WindowManager character close lifecycle", () => {
     const manager = new WindowManager(() => { quitRequests += 1; });
     const window = manager.createCharacterWindow(
       { ...settings, closeBehavior: "quit" },
-      () => undefined,
     ) as unknown as InstanceType<typeof electronMock.MockBrowserWindow>;
     let prevented = 0;
 
@@ -123,7 +163,7 @@ describe("WindowManager character close lifecycle", () => {
   it("applies a newly saved policy to the custom close action", () => {
     let quitRequests = 0;
     const manager = new WindowManager(() => { quitRequests += 1; });
-    const window = manager.createCharacterWindow(settings, () => undefined);
+    const window = manager.createCharacterWindow(settings);
 
     manager.setCloseBehavior("quit");
     manager.closeCurrentWindow(window);
@@ -136,7 +176,6 @@ describe("WindowManager character close lifecycle", () => {
     const manager = new WindowManager(() => { quitRequests += 1; });
     const window = manager.createCharacterWindow(
       { ...settings, closeBehavior: "quit" },
-      () => undefined,
     ) as unknown as InstanceType<typeof electronMock.MockBrowserWindow>;
     let prevented = 0;
 
@@ -203,5 +242,82 @@ describe("WindowManager activity lifecycle", () => {
 
     expect(electronMock.MockBrowserWindow.instances).toHaveLength(0);
     expect(states).toEqual([]);
+  });
+});
+
+describe("WindowManager persisted bounds", () => {
+  it("centers bounds on the primary display when the saved display is gone", () => {
+    expect(safeBounds({
+      x: 2500,
+      y: 100,
+      width: 560,
+      height: 700,
+      displayId: 2,
+    }, "activity")).toEqual({ x: 680, y: 190, width: 560, height: 700 });
+  });
+
+  it("clamps restored dimensions to the current work area and role minimums", () => {
+    const display = {
+      id: 1,
+      workArea: { x: -1280, y: 0, width: 1280, height: 720 },
+    };
+    electronMock.displayState.primary = display;
+    electronMock.displayState.displays = [display];
+
+    expect(safeBounds({
+      x: -1200,
+      y: 20,
+      width: 100,
+      height: 2000,
+      displayId: 1,
+    }, "character")).toEqual({ x: -1200, y: 0, width: 320, height: 720 });
+  });
+
+  it("debounces repeated move and resize events for 300ms", () => {
+    vi.useFakeTimers();
+    const persist = vi.fn();
+    const manager = new WindowManager(undefined, undefined, persist);
+    const characterWindow = manager.createCharacterWindow(settings) as unknown as InstanceType<
+      typeof electronMock.MockBrowserWindow
+    >;
+
+    characterWindow.bounds = { x: 100, y: 110, width: 500, height: 650 };
+    characterWindow.emit("move");
+    characterWindow.bounds = { x: 120, y: 130, width: 520, height: 670 };
+    characterWindow.emit("resize");
+    vi.advanceTimersByTime(299);
+    expect(persist).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(1);
+    expect(persist).toHaveBeenCalledOnce();
+    expect(persist).toHaveBeenCalledWith("character", {
+      x: 120,
+      y: 130,
+      width: 520,
+      height: 670,
+      displayId: 1,
+    });
+  });
+
+  it("persists character and activity bounds independently", () => {
+    vi.useFakeTimers();
+    const persist = vi.fn();
+    const manager = new WindowManager(undefined, undefined, persist);
+    const characterWindow = manager.createCharacterWindow(settings) as unknown as InstanceType<
+      typeof electronMock.MockBrowserWindow
+    >;
+    manager.showActivityWindow();
+    const activityWindow = electronMock.MockBrowserWindow.instances[1];
+
+    characterWindow.bounds = { x: 20, y: 30, width: 480, height: 660 };
+    activityWindow.bounds = { x: 600, y: 40, width: 580, height: 710 };
+    characterWindow.emit("move");
+    activityWindow.emit("resize");
+    vi.advanceTimersByTime(300);
+
+    expect(persist.mock.calls).toEqual([
+      ["character", { x: 20, y: 30, width: 480, height: 660, displayId: 1 }],
+      ["activity", { x: 600, y: 40, width: 580, height: 710, displayId: 1 }],
+    ]);
   });
 });

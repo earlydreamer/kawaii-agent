@@ -11,6 +11,7 @@ vi.mock("electron", () => ({
 
 import { AgentController } from "./controller";
 import { defaultSettings } from "./settings";
+import type { StoredSettings } from "../shared/protocol";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -111,5 +112,29 @@ describe("AgentController quit lifecycle", () => {
 
     expect(controller.getSettings().closeBehavior).toBe("tray");
     expect(controller.getActiveRunId()).toBe("run-1");
+  });
+
+  it("serializes independent character and activity bounds", async () => {
+    const controller = new AgentController(() => undefined);
+    const save = vi.fn(async (_settings: StoredSettings) => undefined);
+    const internals = controller as unknown as {
+      settingsStore: { save: typeof save };
+    };
+    internals.settingsStore = { save };
+
+    await Promise.all([
+      controller.persistWindowState("character", {
+        x: 10, y: 20, width: 480, height: 660, displayId: 1,
+      }),
+      controller.persistWindowState("activity", {
+        x: 600, y: 40, width: 580, height: 710, displayId: 2,
+      }),
+    ]);
+
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(save.mock.calls[1][0]).toMatchObject({
+      windowBounds: { x: 10, y: 20, width: 480, height: 660, displayId: 1 },
+      activityWindowBounds: { x: 600, y: 40, width: 580, height: 710, displayId: 2 },
+    });
   });
 });

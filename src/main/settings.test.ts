@@ -51,8 +51,12 @@ describe("close behavior settings", () => {
   });
 
   it("preserves both valid close behaviors", () => {
-    const tray = normalizeSettings({ connection, closeBehavior: "tray" });
-    const quit = normalizeSettings({ connection, closeBehavior: "quit" });
+    const bounds = {
+      windowBounds: defaultSettings.windowBounds,
+      activityWindowBounds: defaultSettings.activityWindowBounds,
+    };
+    const tray = normalizeSettings({ connection, closeBehavior: "tray", ...bounds });
+    const quit = normalizeSettings({ connection, closeBehavior: "quit", ...bounds });
 
     expect(tray).toMatchObject({ settings: { closeBehavior: "tray" }, migrated: false });
     expect(quit).toMatchObject({ settings: { closeBehavior: "quit" }, migrated: false });
@@ -91,5 +95,44 @@ describe("close behavior settings", () => {
       characterState: "working",
       connection: { mode: "remote", sessionId: "session-preserved" },
     });
+  });
+});
+
+describe("window bounds settings", () => {
+  it("adds independent defaults to settings that predate activity bounds", () => {
+    const normalized = normalizeSettings({
+      connection,
+      closeBehavior: "tray",
+      windowBounds: { x: 20, y: 30, width: 500, height: 650, displayId: 1 },
+    });
+
+    expect(normalized.settings.windowBounds).toEqual({
+      x: 20,
+      y: 30,
+      width: 500,
+      height: 650,
+      displayId: 1,
+    });
+    expect(normalized.settings.activityWindowBounds).toEqual({ width: 560, height: 700 });
+    expect(normalized.migrated).toBe(true);
+  });
+
+  it("falls back only the invalid window while preserving the other", () => {
+    const normalized = normalizeSettings({
+      connection,
+      closeBehavior: "tray",
+      windowBounds: { x: "outside", y: null, width: -1, height: 0, displayId: "missing" } as never,
+      activityWindowBounds: { x: 100, y: 120, width: 600, height: 720, displayId: 2 },
+    });
+
+    expect(normalized.settings.windowBounds).toEqual({ width: 460, height: 640 });
+    expect(normalized.settings.activityWindowBounds).toEqual({
+      x: 100,
+      y: 120,
+      width: 600,
+      height: 720,
+      displayId: 2,
+    });
+    expect(normalized.migrated).toBe(true);
   });
 });

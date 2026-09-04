@@ -29,18 +29,14 @@ void app.whenReady().then(async () => {
   windows = new WindowManager(
     () => void requestQuitFromCharacterWindow(),
     broadcastActivityWindowState,
+    (role, bounds) => void controller.persistWindowState(role, bounds).catch(() => undefined),
   );
   activityLog = new ActivityLogStore(join(app.getPath("userData"), "activity.jsonl"));
   controller = new AgentController(broadcastEvent);
   await controller.initialize();
 
   const settings = controller.getSettings();
-  const characterWindow = windows.createCharacterWindow(settings, () => {
-    const bounds = windows.getCharacterBounds();
-    if (bounds) {
-      void controller.persistWindowState(bounds);
-    }
-  });
+  const characterWindow = windows.createCharacterWindow(settings);
   registerIpcHandlers();
   createTray();
   windows.setClickThrough(settings.clickThrough);

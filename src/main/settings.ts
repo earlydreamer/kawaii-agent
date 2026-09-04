@@ -1,7 +1,14 @@
 import { app } from "electron";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { CloseBehavior, ConnectionProfile, StoredSettings } from "../shared/protocol";
+import {
+  DEFAULT_ACTIVITY_WINDOW_BOUNDS,
+  DEFAULT_CHARACTER_WINDOW_BOUNDS,
+  type CloseBehavior,
+  type ConnectionProfile,
+  type StoredSettings,
+  type WindowBounds,
+} from "../shared/protocol";
 
 const SETTINGS_FILE = "settings.json";
 const LEGACY_LOCAL_URL = "http://127.0.0.1:8642";
@@ -18,10 +25,8 @@ export const defaultSettings: StoredSettings = {
   clickThrough: false,
   characterState: "idle",
   lockCurrentSessionModel: false,
-  windowBounds: {
-    width: 460,
-    height: 640,
-  },
+  windowBounds: { ...DEFAULT_CHARACTER_WINDOW_BOUNDS },
+  activityWindowBounds: { ...DEFAULT_ACTIVITY_WINDOW_BOUNDS },
 };
 
 export class SettingsStore {
@@ -81,7 +86,15 @@ export function normalizeSettings(value: PartialStoredSettings): {
           : "pinned";
   const connectionMigrated = legacyLocalDefault || rawConnection.routing === undefined;
   const closeBehavior = normalizeCloseBehavior(value.closeBehavior);
-  const migrated = connectionMigrated || value.closeBehavior !== closeBehavior;
+  const windowBounds = normalizeWindowBounds(value.windowBounds, DEFAULT_CHARACTER_WINDOW_BOUNDS);
+  const activityWindowBounds = normalizeWindowBounds(
+    value.activityWindowBounds,
+    DEFAULT_ACTIVITY_WINDOW_BOUNDS,
+  );
+  const migrated = connectionMigrated
+    || value.closeBehavior !== closeBehavior
+    || windowBounds.migrated
+    || activityWindowBounds.migrated;
 
   const connection: ConnectionProfile = {
     baseUrl: legacyLocalDefault ? DEFAULT_CHARLOTTE_URL : rawBaseUrl,
@@ -111,9 +124,8 @@ export function normalizeSettings(value: PartialStoredSettings): {
       ...value,
       connection,
       closeBehavior,
-      windowBounds: value.windowBounds
-        ? { ...defaultSettings.windowBounds, ...value.windowBounds }
-        : structuredClone(defaultSettings.windowBounds),
+      windowBounds: windowBounds.value,
+      activityWindowBounds: activityWindowBounds.value,
       preferredRunModel: typeof value.preferredRunModel === "string" && value.preferredRunModel.trim()
         ? value.preferredRunModel.trim()
         : undefined,
@@ -129,6 +141,44 @@ export function normalizeSettings(value: PartialStoredSettings): {
 
 export function normalizeCloseBehavior(value: unknown): CloseBehavior {
   return value === "quit" ? "quit" : "tray";
+}
+
+function normalizeWindowBounds(
+  value: unknown,
+  fallback: Pick<WindowBounds, "width" | "height">,
+): { value: WindowBounds; migrated: boolean } {
+  const record = typeof value === "object" && value !== null
+    ? value as Record<string, unknown>
+    : undefined;
+  const width = positiveInteger(record?.width) ?? fallback.width;
+  const height = positiveInteger(record?.height) ?? fallback.height;
+  const x = integer(record?.x);
+  const y = integer(record?.y);
+  const displayId = integer(record?.displayId);
+  return {
+    value: {
+      width,
+      height,
+      ...(x === undefined ? {} : { x }),
+      ...(y === undefined ? {} : { y }),
+      ...(displayId === undefined ? {} : { displayId }),
+    },
+    migrated: !record
+      || record.width !== width
+      || record.height !== height
+      || (record.x !== undefined && record.x !== x)
+      || (record.y !== undefined && record.y !== y)
+      || (record.displayId !== undefined && record.displayId !== displayId),
+  };
+}
+
+function positiveInteger(value: unknown): number | undefined {
+  const normalized = integer(value);
+  return normalized !== undefined && normalized > 0 ? normalized : undefined;
+}
+
+function integer(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? Math.round(value) : undefined;
 }
 
 function isSameUrl(left: string, right: string): boolean {

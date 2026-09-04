@@ -9,6 +9,19 @@ export type ProfileRouting = "follow-active" | "pinned";
 
 export type CloseBehavior = "tray" | "quit";
 
+export type PersistedWindowRole = "character" | "activity";
+
+export interface WindowBounds {
+  x?: number;
+  y?: number;
+  width: number;
+  height: number;
+  displayId?: number;
+}
+
+export const DEFAULT_CHARACTER_WINDOW_BOUNDS = { width: 460, height: 640 } as const;
+export const DEFAULT_ACTIVITY_WINDOW_BOUNDS = { width: 560, height: 700 } as const;
+
 export type ProfileResolutionSource =
   | "desktop-preference"
   | "active-profile"
@@ -173,12 +186,8 @@ export interface StoredSettings {
   preferredRunProvider?: string;
   lockCurrentSessionModel?: boolean;
   sessionModelLock?: SessionModelLock;
-  windowBounds?: {
-    x?: number;
-    y?: number;
-    width: number;
-    height: number;
-  };
+  windowBounds?: WindowBounds;
+  activityWindowBounds?: WindowBounds;
 }
 
 export const REQUIRED_HERMES_FEATURES = [

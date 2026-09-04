@@ -1,12 +1,25 @@
 import { BrowserWindow, screen } from "electron";
 import { join } from "node:path";
 import type { ActivityWindowState } from "../shared/ipc";
-import type { CloseBehavior, StoredSettings } from "../shared/protocol";
+import {
+  DEFAULT_ACTIVITY_WINDOW_BOUNDS,
+  DEFAULT_CHARACTER_WINDOW_BOUNDS,
+  type CloseBehavior,
+  type PersistedWindowRole,
+  type StoredSettings,
+  type WindowBounds,
+} from "../shared/protocol";
 
 declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string | undefined;
 declare const MAIN_WINDOW_VITE_NAME: string | undefined;
 
 export type WindowRole = "character" | "activity" | "action";
+
+const WINDOW_BOUNDS_DEBOUNCE_MS = 300;
+const WINDOW_MINIMUMS = {
+  character: { width: 320, height: 480 },
+  activity: { width: 320, height: 360 },
+} as const;
 
 export class WindowManager {
   private characterWindow?: BrowserWindow;
@@ -16,23 +29,33 @@ export class WindowManager {
   private closeBehavior: CloseBehavior = "tray";
   private allowCharacterClose = false;
   private allowAuxiliaryClose = false;
+  private activityWindowBounds: WindowBounds = { ...DEFAULT_ACTIVITY_WINDOW_BOUNDS };
+  private readonly boundsSaveTimers = new Map<PersistedWindowRole, ReturnType<typeof setTimeout>>();
 
   constructor(
     private readonly requestQuit: () => void = () => undefined,
     private readonly onActivityWindowStateChanged: (state: ActivityWindowState) => void = () => undefined,
+    private readonly onWindowBoundsChanged: (
+      role: PersistedWindowRole,
+      bounds: WindowBounds,
+    ) => void = () => undefined,
   ) {}
 
-  createCharacterWindow(settings: StoredSettings, onClosed: () => void): BrowserWindow {
+  createCharacterWindow(settings: StoredSettings): BrowserWindow {
     if (this.characterWindow && !this.characterWindow.isDestroyed()) {
       return this.characterWindow;
     }
 
     this.closeBehavior = settings.closeBehavior;
-    const bounds = settings.windowBounds ?? { width: 460, height: 640 };
+    this.activityWindowBounds = settings.activityWindowBounds ?? { ...DEFAULT_ACTIVITY_WINDOW_BOUNDS };
+    const bounds = safeBounds(
+      settings.windowBounds ?? { ...DEFAULT_CHARACTER_WINDOW_BOUNDS },
+      "character",
+    );
     this.characterWindow = new BrowserWindow({
-      ...safeBounds(bounds),
-      width: bounds.width,
-      height: bounds.height,
+      ...bounds,
+      minWidth: WINDOW_MINIMUMS.character.width,
+      minHeight: WINDOW_MINIMUMS.character.height,
       frame: false,
       transparent: true,
       resizable: true,
@@ -46,6 +69,7 @@ export class WindowManager {
         sandbox: true,
       },
     });
+    this.trackWindowBounds("character", this.characterWindow);
     this.characterWindow.on("close", (event) => {
       if (!this.allowCharacterClose) {
         event.preventDefault();
@@ -54,7 +78,6 @@ export class WindowManager {
     });
     this.characterWindow.on("closed", () => {
       this.characterWindow = undefined;
-      onClosed();
     });
     void loadRenderer(this.characterWindow, "character");
     return this.characterWindow;
@@ -135,6 +158,8 @@ export class WindowManager {
   }
 
   prepareForQuit(): void {
+    this.flushPendingWindowBounds("character", this.characterWindow);
+    this.flushPendingWindowBounds("activity", this.activityWindow);
     this.allowCharacterClose = true;
     this.allowAuxiliaryClose = true;
   }
@@ -164,13 +189,6 @@ export class WindowManager {
     );
   }
 
-  getCharacterBounds(): Electron.Rectangle | undefined {
-    if (!this.characterWindow || this.characterWindow.isDestroyed()) {
-      return undefined;
-    }
-    return this.characterWindow.getBounds();
-  }
-
   isClickThrough(): boolean {
     return this.clickThrough;
   }
@@ -189,10 +207,63 @@ export class WindowManager {
     }
   }
 
+  private trackWindowBounds(role: PersistedWindowRole, window: BrowserWindow): void {
+    const schedule = () => {
+      const pending = this.boundsSaveTimers.get(role);
+      if (pending) {
+        clearTimeout(pending);
+      }
+      this.boundsSaveTimers.set(role, setTimeout(() => {
+        this.boundsSaveTimers.delete(role);
+        this.persistWindowBounds(role, window);
+      }, WINDOW_BOUNDS_DEBOUNCE_MS));
+    };
+    window.on("move", schedule);
+    window.on("resize", schedule);
+    window.on("close", () => this.flushPendingWindowBounds(role, window));
+    window.on("closed", () => this.clearPendingWindowBounds(role));
+  }
+
+  private flushPendingWindowBounds(role: PersistedWindowRole, window?: BrowserWindow): void {
+    if (!window || !this.boundsSaveTimers.has(role)) {
+      return;
+    }
+    this.clearPendingWindowBounds(role);
+    this.persistWindowBounds(role, window);
+  }
+
+  private clearPendingWindowBounds(role: PersistedWindowRole): void {
+    const pending = this.boundsSaveTimers.get(role);
+    if (pending) {
+      clearTimeout(pending);
+      this.boundsSaveTimers.delete(role);
+    }
+  }
+
+  private persistWindowBounds(role: PersistedWindowRole, window: BrowserWindow): void {
+    if (window.isDestroyed()) {
+      return;
+    }
+    const rectangle = window.getBounds();
+    const bounds = { ...rectangle, displayId: screen.getDisplayMatching(rectangle).id };
+    if (role === "activity") {
+      this.activityWindowBounds = bounds;
+    }
+    this.onWindowBoundsChanged(role, bounds);
+  }
+
   private createAuxiliaryWindow(role: "activity" | "action", title: string): BrowserWindow {
+    const activityBounds = role === "activity"
+      ? safeBounds(this.activityWindowBounds, "activity")
+      : undefined;
     const window = new BrowserWindow({
-      width: role === "activity" ? 560 : 440,
-      height: role === "activity" ? 700 : 360,
+      ...(activityBounds ?? { width: 440, height: 360 }),
+      ...(role === "activity"
+        ? {
+            minWidth: WINDOW_MINIMUMS.activity.width,
+            minHeight: WINDOW_MINIMUMS.activity.height,
+          }
+        : {}),
       title,
       show: false,
       frame: false,
@@ -207,6 +278,9 @@ export class WindowManager {
         sandbox: true,
       },
     });
+    if (role === "activity") {
+      this.trackWindowBounds("activity", window);
+    }
     if (role === "action") {
       window.on("close", (event) => {
         if (this.allowAuxiliaryClose) {
@@ -221,14 +295,60 @@ export class WindowManager {
   }
 }
 
-function safeBounds(bounds: NonNullable<StoredSettings["windowBounds"]>): Partial<Electron.Rectangle> {
-  const display = screen.getDisplayNearestPoint({ x: bounds.x ?? 0, y: bounds.y ?? 0 });
+export function safeBounds(bounds: WindowBounds, role: PersistedWindowRole): Electron.Rectangle {
+  const defaults = role === "character"
+    ? DEFAULT_CHARACTER_WINDOW_BOUNDS
+    : DEFAULT_ACTIVITY_WINDOW_BOUNDS;
+  const minimums = WINDOW_MINIMUMS[role];
+  const primary = screen.getPrimaryDisplay();
+  const displays = screen.getAllDisplays();
+  const rawWidth = positiveInteger(bounds.width) ?? defaults.width;
+  const rawHeight = positiveInteger(bounds.height) ?? defaults.height;
+  const x = integer(bounds.x);
+  const y = integer(bounds.y);
+  const displayId = integer(bounds.displayId);
+  const requested = { x: x ?? 0, y: y ?? 0, width: rawWidth, height: rawHeight };
+  const intersectsDisplay = x !== undefined
+    && y !== undefined
+    && displays.some((display) => intersectionArea(requested, display.workArea) > 0);
+  const storedDisplay = displayId === undefined
+    ? undefined
+    : displays.find((display) => display.id === displayId);
+  const centerOnPrimary = !intersectsDisplay
+    || (displayId !== undefined && !storedDisplay);
+  const display = centerOnPrimary ? primary : storedDisplay ?? screen.getDisplayMatching(requested);
   const workArea = display.workArea;
-  const width = Math.min(bounds.width, workArea.width);
-  const height = Math.min(bounds.height, workArea.height);
-  const x = Math.max(workArea.x, Math.min(bounds.x ?? workArea.x, workArea.x + workArea.width - width));
-  const y = Math.max(workArea.y, Math.min(bounds.y ?? workArea.y, workArea.y + workArea.height - height));
-  return { x, y };
+  const width = Math.min(Math.max(rawWidth, minimums.width), workArea.width);
+  const height = Math.min(Math.max(rawHeight, minimums.height), workArea.height);
+  if (centerOnPrimary) {
+    return {
+      x: workArea.x + Math.floor((workArea.width - width) / 2),
+      y: workArea.y + Math.floor((workArea.height - height) / 2),
+      width,
+      height,
+    };
+  }
+  return {
+    x: Math.max(workArea.x, Math.min(x!, workArea.x + workArea.width - width)),
+    y: Math.max(workArea.y, Math.min(y!, workArea.y + workArea.height - height)),
+    width,
+    height,
+  };
+}
+
+function intersectionArea(left: Electron.Rectangle, right: Electron.Rectangle): number {
+  const width = Math.max(0, Math.min(left.x + left.width, right.x + right.width) - Math.max(left.x, right.x));
+  const height = Math.max(0, Math.min(left.y + left.height, right.y + right.height) - Math.max(left.y, right.y));
+  return width * height;
+}
+
+function positiveInteger(value: unknown): number | undefined {
+  const normalized = integer(value);
+  return normalized !== undefined && normalized > 0 ? normalized : undefined;
+}
+
+function integer(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? Math.round(value) : undefined;
 }
 
 async function loadRenderer(window: BrowserWindow, role: WindowRole): Promise<void> {
