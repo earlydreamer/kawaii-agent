@@ -3,7 +3,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentClientApi } from "../../shared/ipc";
-import type { HermesSkill } from "../../shared/protocol";
+import type { ConnectionSummary, HermesSkill } from "../../shared/protocol";
 import { CharacterSurface } from "./CharacterSurface";
 
 const skills: HermesSkill[] = [
@@ -11,12 +11,22 @@ const skills: HermesSkill[] = [
   { name: "review", description: "자료를 검토해." },
 ];
 
+const defaultConnection: ConnectionSummary = {
+  state: "connected",
+  baseUrl: "http://127.0.0.1:8642",
+  profileId: "charlotte",
+  capabilities: { features: { skills_api: true } },
+};
+
 afterEach(() => {
   cleanup();
   Reflect.deleteProperty(window, "agentClient");
 });
 
-function renderSurface(getSkills: AgentClientApi["getSkills"] = async () => skills) {
+function renderSurface(
+  getSkills: AgentClientApi["getSkills"] = async () => skills,
+  connection: ConnectionSummary = defaultConnection,
+) {
   const onSend = vi.fn(async () => undefined);
   const agentClient = {
     getActivityWindowState: vi.fn(async () => "closed"),
@@ -27,11 +37,11 @@ function renderSurface(getSkills: AgentClientApi["getSkills"] = async () => skil
     configurable: true,
     value: agentClient,
   });
-  render(
+  const view = render(
     <CharacterSurface
       messages={[]}
       activities={0}
-      connection={{ state: "connected", capabilities: { features: { skills_api: true } } }}
+      connection={connection}
       characterState="idle"
       onSend={onSend}
       onStop={() => undefined}
@@ -39,6 +49,7 @@ function renderSurface(getSkills: AgentClientApi["getSkills"] = async () => skil
     />,
   );
   return {
+    ...view,
     getSkills: agentClient.getSkills,
     onSend,
     textarea: screen.getByRole("textbox", { name: "메시지 입력" }) as HTMLTextAreaElement,
@@ -158,5 +169,72 @@ describe("CharacterSurface skill autocomplete", () => {
     await screen.findByText("일치하는 스킬이 없어.");
     fireEvent.click(screen.getByRole("button", { name: "보내기" }));
     await waitFor(() => expect(empty.onSend).toHaveBeenCalledWith("/missing", undefined));
+  });
+
+  it("reloads an empty catalog when the connection target changes", async () => {
+    const nextSkills: HermesSkill[] = [{ name: "target", description: "새 target의 스킬이야." }];
+    const getSkills = vi.fn<AgentClientApi["getSkills"]>()
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce(nextSkills);
+    const { getSkills: requestSkills, rerender, textarea } = renderSurface(getSkills);
+
+    fireEvent.change(textarea, { target: { value: "/tar" } });
+    await screen.findByText("일치하는 스킬이 없어.");
+    expect(requestSkills).toHaveBeenCalledOnce();
+
+    rerender(
+      <CharacterSurface
+        messages={[]}
+        activities={0}
+        connection={{
+          ...defaultConnection,
+          baseUrl: "http://127.0.0.1:9122",
+          profileId: "other-profile",
+        }}
+        characterState="idle"
+        onSend={async () => undefined}
+        onStop={() => undefined}
+        onSteer={async () => undefined}
+      />,
+    );
+
+    await waitFor(() => expect(requestSkills).toHaveBeenCalledTimes(2));
+    expect(await screen.findByRole("option", { name: /\/target/ })).toBeTruthy();
+  });
+
+  it("scrolls the highlighted option into view in a long list", async () => {
+    const longSkills = Array.from({ length: 24 }, (_, index) => ({
+      name: `skill-${index}`,
+      description: `설명 ${index}`,
+    }));
+    const scrolledElements: Element[] = [];
+    const scrollIntoView = vi.fn(function (this: Element) {
+      scrolledElements.push(this);
+    });
+    const originalDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView");
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+      configurable: true,
+      value: scrollIntoView,
+    });
+
+    try {
+      const { textarea } = renderSurface(async () => longSkills);
+      fireEvent.change(textarea, { target: { value: "/skill" } });
+      const options = await screen.findAllByRole("option");
+      expect(options).toHaveLength(longSkills.length);
+      scrolledElements.length = 0;
+      textarea.focus();
+
+      fireEvent.keyDown(textarea, { key: "ArrowDown" });
+
+      expect(document.activeElement).toBe(textarea);
+      expect(scrolledElements).toEqual([options[1]]);
+    } finally {
+      if (originalDescriptor) {
+        Object.defineProperty(HTMLElement.prototype, "scrollIntoView", originalDescriptor);
+      } else {
+        Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+      }
+    }
   });
 });

@@ -62,8 +62,10 @@ export function CharacterSurface({
   const [caretPosition, setCaretPosition] = useState(0);
   const [activityWindowState, setActivityWindowState] = useState<ActivityWindowState>("closed");
   const composerRef = useRef<HTMLTextAreaElement>(null);
+  const activeSkillOptionRef = useRef<HTMLButtonElement>(null);
   const pendingCaretRef = useRef<number | undefined>(undefined);
   const isComposingRef = useRef(false);
+  const skillsRequestVersionRef = useRef(0);
   const conversationRef = useRef<HTMLElement>(null);
   const restoreFromBottomRef = useRef<number | undefined>(undefined);
 
@@ -171,17 +173,32 @@ export function CharacterSurface({
 
   async function loadSkills(retry = false) {
     if (skillsLoading || skillsLoaded || (!retry && skillsError !== undefined)) return;
+    const requestVersion = skillsRequestVersionRef.current;
     setSkillsLoading(true);
     setSkillsError(undefined);
     try {
-      setSkills(await window.agentClient.getSkills());
+      const nextSkills = await window.agentClient.getSkills();
+      if (skillsRequestVersionRef.current !== requestVersion) return;
+      setSkills(nextSkills);
       setSkillsLoaded(true);
     } catch (reason) {
-      setSkillsError(toErrorMessage(reason));
+      if (skillsRequestVersionRef.current === requestVersion) {
+        setSkillsError(toErrorMessage(reason));
+      }
     } finally {
-      setSkillsLoading(false);
+      if (skillsRequestVersionRef.current === requestVersion) {
+        setSkillsLoading(false);
+      }
     }
   }
+
+  useEffect(() => {
+    skillsRequestVersionRef.current += 1;
+    setSkills([]);
+    setSkillsLoading(false);
+    setSkillsError(undefined);
+    setSkillsLoaded(false);
+  }, [connection.baseUrl, connection.profileId]);
 
   useEffect(() => {
     if (!skillsEnabled || !activeSlashToken) {
@@ -192,11 +209,11 @@ export function CharacterSurface({
   }, [activeSlashToken?.end, activeSlashToken?.query, activeSlashToken?.start, caretPosition, input, skillsEnabled]);
 
   useEffect(() => {
-    if (!skillsEnabled || !activeSlashToken || skillsLoaded || skillsLoading || skillsError !== undefined) {
+    if (!skillsEnabled || (!activeSlashToken && !skillsOpen) || skillsLoaded || skillsLoading || skillsError !== undefined) {
       return;
     }
     void loadSkills();
-  }, [activeSlashToken?.end, activeSlashToken?.query, activeSlashToken?.start, skillsEnabled, skillsError, skillsLoaded, skillsLoading]);
+  }, [activeSlashToken?.end, activeSlashToken?.query, activeSlashToken?.start, connection.baseUrl, connection.profileId, skillsEnabled, skillsError, skillsLoaded, skillsLoading, skillsOpen]);
 
   useEffect(() => {
     setHighlightedSkillIndex(0);
@@ -211,6 +228,13 @@ export function CharacterSurface({
     composerRef.current.focus();
     composerRef.current.setSelectionRange(position, position);
   }, [caretPosition, input]);
+
+  useEffect(() => {
+    if (!autocompleteVisible || filteredSkills.length === 0) {
+      return;
+    }
+    activeSkillOptionRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [activeSkillIndex, autocompleteVisible, filteredSkills.length]);
 
   function selectSkill(skill: HermesSkill) {
     if (isComposingRef.current || !activeSlashToken) {
@@ -476,6 +500,7 @@ export function CharacterSurface({
                     data-highlighted={index === activeSkillIndex}
                     id={`skill-autocomplete-option-${index}`}
                     key={skill.name}
+                    ref={index === activeSkillIndex ? activeSkillOptionRef : undefined}
                     type="button"
                     role="option"
                     aria-selected={index === activeSkillIndex}
