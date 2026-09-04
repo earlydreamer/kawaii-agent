@@ -8,6 +8,8 @@ import type {
   ImageAttachment,
 } from "./protocol";
 
+export type ActivityWindowState = "hidden" | "visible" | "closed";
+
 export interface AgentClientApi {
   getSettings(): Promise<StoredSettings>;
   getRecentEvents(): Promise<HarnessEvent[]>;
@@ -36,7 +38,9 @@ export interface AgentClientApi {
   steerActiveRun(input: string): Promise<void>;
   resolveApproval(choice: ApprovalChoice, resolveAll?: boolean): Promise<void>;
   openExternal(url: string): Promise<void>;
-  openActivityWindow(): Promise<void>;
+  getActivityWindowState(): Promise<ActivityWindowState>;
+  toggleActivityWindow(): Promise<void>;
+  onActivityWindowStateChanged(listener: (state: ActivityWindowState) => void): () => void;
   closeCurrentWindow(): Promise<void>;
   setClickThrough(enabled: boolean): Promise<void>;
   setAlwaysOnTop(enabled: boolean): Promise<void>;

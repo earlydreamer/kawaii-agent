@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { StoredSettings } from "../../shared/protocol";
 import { CharacterSurface } from "./CharacterSurface";
 
@@ -19,6 +19,16 @@ const settings: StoredSettings = {
 
 afterEach(() => {
   cleanup();
+});
+
+beforeEach(() => {
+  Object.defineProperty(window, "agentClient", {
+    configurable: true,
+    value: {
+      getActivityWindowState: async () => "closed",
+      onActivityWindowStateChanged: () => () => undefined,
+    },
+  });
 });
 
 function renderSurface() {
