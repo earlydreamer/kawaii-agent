@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { HarnessEvent } from "./shared/events";
-import type { AgentClientApi } from "./shared/ipc";
+import type { ActivityWindowState, AgentClientApi } from "./shared/ipc";
 import type { ApprovalChoice, ConnectionDraft, StoredSettings } from "./shared/protocol";
 
 const api: AgentClientApi = {
@@ -23,7 +23,13 @@ const api: AgentClientApi = {
   resolveApproval: (choice: ApprovalChoice, resolveAll = false) =>
     ipcRenderer.invoke("run:approval", { choice, resolveAll }),
   openExternal: (url) => ipcRenderer.invoke("external:open", url),
-  openActivityWindow: () => ipcRenderer.invoke("window:activity"),
+  getActivityWindowState: () => ipcRenderer.invoke("window:activity-state"),
+  toggleActivityWindow: () => ipcRenderer.invoke("window:activity-toggle"),
+  onActivityWindowStateChanged: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, state: ActivityWindowState) => listener(state);
+    ipcRenderer.on("window:activity-state-changed", handler);
+    return () => ipcRenderer.removeListener("window:activity-state-changed", handler);
+  },
   closeCurrentWindow: () => ipcRenderer.invoke("window:close-current"),
   setClickThrough: (enabled) => ipcRenderer.invoke("window:click-through", enabled),
   setAlwaysOnTop: (enabled) => ipcRenderer.invoke("window:always-on-top", enabled),

@@ -1,0 +1,66 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ActivityWindowState, AgentClientApi } from "./shared/ipc";
+
+const electronMock = vi.hoisted(() => {
+  const exposed: { api?: AgentClientApi } = {};
+  return {
+    exposed,
+    contextBridge: {
+      exposeInMainWorld: vi.fn((_key: string, api: AgentClientApi) => {
+        exposed.api = api;
+      }),
+    },
+    ipcRenderer: {
+      invoke: vi.fn(),
+      on: vi.fn(),
+      removeListener: vi.fn(),
+    },
+  };
+});
+
+vi.mock("electron", () => ({
+  contextBridge: electronMock.contextBridge,
+  ipcRenderer: electronMock.ipcRenderer,
+}));
+
+await import("./preload");
+
+beforeEach(() => {
+  electronMock.ipcRenderer.invoke.mockReset();
+  electronMock.ipcRenderer.on.mockReset();
+  electronMock.ipcRenderer.removeListener.mockReset();
+});
+
+describe("activity window preload IPC", () => {
+  it("queries the main-process state", async () => {
+    electronMock.ipcRenderer.invoke.mockResolvedValue("hidden");
+
+    await expect(electronMock.exposed.api?.getActivityWindowState()).resolves.toBe("hidden");
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("window:activity-state");
+  });
+
+  it("requests a main-process toggle", async () => {
+    await electronMock.exposed.api?.toggleActivityWindow();
+
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("window:activity-toggle");
+  });
+
+  it("forwards state changes and removes the exact listener", () => {
+    const listener = vi.fn();
+    const unsubscribe = electronMock.exposed.api?.onActivityWindowStateChanged(listener);
+    const handler = electronMock.ipcRenderer.on.mock.calls[0]?.[1] as (
+      event: unknown,
+      state: ActivityWindowState,
+    ) => void;
+
+    handler({}, "closed");
+    unsubscribe?.();
+
+    expect(listener).toHaveBeenCalledWith("closed");
+    expect(electronMock.ipcRenderer.on).toHaveBeenCalledWith("window:activity-state-changed", handler);
+    expect(electronMock.ipcRenderer.removeListener).toHaveBeenCalledWith(
+      "window:activity-state-changed",
+      handler,
+    );
+  });
+});

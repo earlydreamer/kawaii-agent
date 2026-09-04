@@ -1,5 +1,6 @@
 import { BrowserWindow, screen } from "electron";
 import { join } from "node:path";
+import type { ActivityWindowState } from "../shared/ipc";
 import type { CloseBehavior, StoredSettings } from "../shared/protocol";
 
 declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string | undefined;
@@ -16,7 +17,10 @@ export class WindowManager {
   private allowCharacterClose = false;
   private allowAuxiliaryClose = false;
 
-  constructor(private readonly requestQuit: () => void = () => undefined) {}
+  constructor(
+    private readonly requestQuit: () => void = () => undefined,
+    private readonly onActivityWindowStateChanged: (state: ActivityWindowState) => void = () => undefined,
+  ) {}
 
   createCharacterWindow(settings: StoredSettings, onClosed: () => void): BrowserWindow {
     if (this.characterWindow && !this.characterWindow.isDestroyed()) {
@@ -56,15 +60,42 @@ export class WindowManager {
     return this.characterWindow;
   }
 
-  async showActivityWindow(): Promise<void> {
+  showActivityWindow(): void {
+    if (this.allowAuxiliaryClose) {
+      return;
+    }
     if (!this.activityWindow || this.activityWindow.isDestroyed()) {
-      this.activityWindow = this.createAuxiliaryWindow("activity", "Activity");
-      this.activityWindow.on("closed", () => {
-        this.activityWindow = undefined;
+      const activityWindow = this.createAuxiliaryWindow("activity", "Activity");
+      this.activityWindow = activityWindow;
+      activityWindow.on("show", () => this.notifyActivityWindowState());
+      activityWindow.on("hide", () => this.notifyActivityWindowState());
+      activityWindow.on("closed", () => {
+        if (this.activityWindow === activityWindow) {
+          this.activityWindow = undefined;
+        }
+        this.notifyActivityWindowState();
       });
     }
     this.activityWindow.show();
     this.activityWindow.focus();
+  }
+
+  toggleActivityWindow(): void {
+    if (this.allowAuxiliaryClose) {
+      return;
+    }
+    if (this.getActivityWindowState() === "visible") {
+      this.activityWindow?.hide();
+      return;
+    }
+    this.showActivityWindow();
+  }
+
+  getActivityWindowState(): ActivityWindowState {
+    if (!this.activityWindow || this.activityWindow.isDestroyed()) {
+      return "closed";
+    }
+    return this.activityWindow.isVisible() ? "visible" : "hidden";
   }
 
   showActionWindow(): void {
@@ -150,6 +181,12 @@ export class WindowManager {
       return;
     }
     this.hideCharacterWindow();
+  }
+
+  private notifyActivityWindowState(): void {
+    if (!this.allowAuxiliaryClose) {
+      this.onActivityWindowStateChanged(this.getActivityWindowState());
+    }
   }
 
   private createAuxiliaryWindow(role: "activity" | "action", title: string): BrowserWindow {

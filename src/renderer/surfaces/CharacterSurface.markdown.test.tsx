@@ -1,11 +1,21 @@
 /** @vitest-environment jsdom */
 
 import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CharacterSurface } from "./CharacterSurface";
 
 afterEach(() => {
   cleanup();
+});
+
+beforeEach(() => {
+  Object.defineProperty(window, "agentClient", {
+    configurable: true,
+    value: {
+      getActivityWindowState: async () => "closed",
+      onActivityWindowStateChanged: () => () => undefined,
+    },
+  });
 });
 
 function renderSurface(text: string) {

@@ -9,6 +9,7 @@ import {
   Tray,
 } from "electron";
 import type { HarnessEvent } from "./shared/events";
+import type { ActivityWindowState } from "./shared/ipc";
 import type { ApprovalChoice, ConnectionDraft } from "./shared/protocol";
 import { AgentController } from "./main/controller";
 import { ActivityLogStore, filterActivitiesBySession } from "./main/activity-log";
@@ -25,7 +26,10 @@ let activityLog: ActivityLogStore;
 let quitConfirmationPending = false;
 
 void app.whenReady().then(async () => {
-  windows = new WindowManager(() => void requestQuitFromCharacterWindow());
+  windows = new WindowManager(
+    () => void requestQuitFromCharacterWindow(),
+    broadcastActivityWindowState,
+  );
   activityLog = new ActivityLogStore(join(app.getPath("userData"), "activity.jsonl"));
   controller = new AgentController(broadcastEvent);
   await controller.initialize();
@@ -107,13 +111,21 @@ function registerIpcHandlers(): void {
     windows.setAlwaysOnTop(enabled);
     await controller.setAlwaysOnTop(enabled);
   });
-  ipcMain.handle("window:activity", () => windows.showActivityWindow());
+  ipcMain.handle("window:activity-state", () => windows.getActivityWindowState());
+  ipcMain.handle("window:activity-toggle", () => windows.toggleActivityWindow());
   ipcMain.handle("window:close-current", (event) => {
     const window = BrowserWindow.fromWebContents(event.sender);
     if (window) {
       windows.closeCurrentWindow(window);
     }
   });
+}
+
+function broadcastActivityWindowState(state: ActivityWindowState): void {
+  const characterWindow = windows.getCharacterWindow();
+  if (characterWindow && !characterWindow.isDestroyed()) {
+    characterWindow.webContents.send("window:activity-state-changed", state);
+  }
 }
 
 async function requestQuitFromCharacterWindow(): Promise<void> {

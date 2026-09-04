@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import type { ActivityWindowState } from "../../shared/ipc";
 import type { ConnectionSummary, HermesSkill, ImageAttachment, StoredSettings, SupportedImageType } from "../../shared/protocol";
 import { MAX_IMAGE_BYTES, isSupportedImageType } from "../../shared/protocol";
 import type { ChatMessage } from "../types";
@@ -49,8 +50,29 @@ export function CharacterSurface({
   const [skills, setSkills] = useState<HermesSkill[]>([]);
   const [skillsLoading, setSkillsLoading] = useState(false);
   const [skillsError, setSkillsError] = useState<string>();
+  const [activityWindowState, setActivityWindowState] = useState<ActivityWindowState>("closed");
   const conversationRef = useRef<HTMLElement>(null);
   const restoreFromBottomRef = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    let mounted = true;
+    let changed = false;
+    const unsubscribe = window.agentClient.onActivityWindowStateChanged((state) => {
+      changed = true;
+      if (mounted) {
+        setActivityWindowState(state);
+      }
+    });
+    void window.agentClient.getActivityWindowState().then((state) => {
+      if (mounted && !changed) {
+        setActivityWindowState(state);
+      }
+    }).catch(() => undefined);
+    return () => {
+      mounted = false;
+      unsubscribe();
+    };
+  }, []);
 
   useEffect(() => {
     const panel = conversationRef.current;
@@ -66,6 +88,7 @@ export function CharacterSurface({
   }, [messages]);
 
   const connected = connection.state === "connected";
+  const activityWindowVisible = activityWindowState === "visible";
   const { isEnabled } = useCapabilities(connection);
   const connecting = connection.state === "connecting" || connection.state === "reconnecting";
   const companionName = profileDisplayName(connection.profileId, connection.model);
@@ -290,8 +313,9 @@ export function CharacterSurface({
       <footer className="composer-footer">
         <button
           className="activity-button"
-          onClick={() => void window.agentClient.openActivityWindow()}
-          aria-label={`활동 창 열기 (${activities}건)`}
+          onClick={() => void window.agentClient.toggleActivityWindow()}
+          aria-label={`활동 창 ${activityWindowVisible ? "숨기기" : "열기"} (${activities}건)`}
+          aria-pressed={activityWindowVisible}
         >
           활동 {activities > 0 ? <span>{activities}</span> : null}
         </button>

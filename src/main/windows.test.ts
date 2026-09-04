@@ -8,6 +8,8 @@ const electronMock = vi.hoisted(() => {
     hideCalls = 0;
     showCalls = 0;
     focusCalls = 0;
+    visible = false;
+    destroyed = false;
 
     constructor() {
       MockBrowserWindow.instances.push(this);
@@ -26,11 +28,24 @@ const electronMock = vi.hoisted(() => {
       }
     }
 
-    isDestroyed(): boolean { return false; }
-    hide(): void { this.hideCalls += 1; }
-    show(): void { this.showCalls += 1; }
+    isDestroyed(): boolean { return this.destroyed; }
+    isVisible(): boolean { return this.visible; }
+    hide(): void {
+      this.hideCalls += 1;
+      this.visible = false;
+      this.emit("hide");
+    }
+    show(): void {
+      this.showCalls += 1;
+      this.visible = true;
+      this.emit("show");
+    }
     focus(): void { this.focusCalls += 1; }
-    close(): void {}
+    close(): void {
+      this.destroyed = true;
+      this.visible = false;
+      this.emit("closed");
+    }
     isAlwaysOnTop(): boolean { return false; }
     setAlwaysOnTop(): void {}
     setIgnoreMouseEvents(): void {}
@@ -130,5 +145,63 @@ describe("WindowManager character close lifecycle", () => {
 
     expect(prevented).toBe(0);
     expect(quitRequests).toBe(0);
+  });
+});
+
+describe("WindowManager activity lifecycle", () => {
+  it("reports closed before the activity window exists", () => {
+    const manager = new WindowManager();
+
+    expect(manager.getActivityWindowState()).toBe("closed");
+  });
+
+  it("creates, shows, and focuses the activity window", () => {
+    const states: string[] = [];
+    const manager = new WindowManager(undefined, (state) => states.push(state));
+
+    manager.toggleActivityWindow();
+    const activityWindow = electronMock.MockBrowserWindow.instances[0];
+
+    expect(electronMock.MockBrowserWindow.instances).toHaveLength(1);
+    expect(activityWindow.showCalls).toBe(1);
+    expect(activityWindow.focusCalls).toBe(1);
+    expect(manager.getActivityWindowState()).toBe("visible");
+    expect(states).toEqual(["visible"]);
+  });
+
+  it("hides and reuses the visible activity window", () => {
+    const states: string[] = [];
+    const manager = new WindowManager(undefined, (state) => states.push(state));
+
+    manager.toggleActivityWindow();
+    manager.toggleActivityWindow();
+    manager.toggleActivityWindow();
+
+    expect(electronMock.MockBrowserWindow.instances).toHaveLength(1);
+    expect(electronMock.MockBrowserWindow.instances[0].hideCalls).toBe(1);
+    expect(manager.getActivityWindowState()).toBe("visible");
+    expect(states).toEqual(["visible", "hidden", "visible"]);
+  });
+
+  it("reports closed after the activity window closes", () => {
+    const states: string[] = [];
+    const manager = new WindowManager(undefined, (state) => states.push(state));
+
+    manager.showActivityWindow();
+    electronMock.MockBrowserWindow.instances[0].close();
+
+    expect(manager.getActivityWindowState()).toBe("closed");
+    expect(states).toEqual(["visible", "closed"]);
+  });
+
+  it("does not create or broadcast activity state after quit begins", () => {
+    const states: string[] = [];
+    const manager = new WindowManager(undefined, (state) => states.push(state));
+
+    manager.prepareForQuit();
+    manager.toggleActivityWindow();
+
+    expect(electronMock.MockBrowserWindow.instances).toHaveLength(0);
+    expect(states).toEqual([]);
   });
 });
