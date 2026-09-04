@@ -1,0 +1,53 @@
+/** @vitest-environment jsdom */
+
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import type { StoredSettings } from "../../shared/protocol";
+import { CharacterSurface } from "./CharacterSurface";
+
+const settings: StoredSettings = {
+  connection: {
+    baseUrl: "http://127.0.0.1:8642",
+    mode: "local-attach",
+    routing: "follow-active",
+  },
+  alwaysOnTop: true,
+  clickThrough: false,
+  characterState: "idle",
+};
+
+afterEach(() => {
+  cleanup();
+});
+
+function renderSurface() {
+  render(
+    <CharacterSurface
+      messages={[]}
+      activities={0}
+      connection={{ state: "disconnected" }}
+      characterState="idle"
+      settings={settings}
+      onSend={async () => undefined}
+      onStop={() => undefined}
+      onSteer={async () => undefined}
+    />,
+  );
+}
+
+describe("CharacterSurface settings button", () => {
+  it("keeps the accessible name and tooltip", () => {
+    renderSurface();
+
+    const button = screen.getByRole("button", { name: "설정" });
+    expect(button.getAttribute("title")).toBe("설정");
+  });
+
+  it("opens the settings modal when clicked", () => {
+    renderSurface();
+
+    fireEvent.click(screen.getByRole("button", { name: "설정" }));
+
+    expect(screen.getByRole("dialog", { name: "연결 설정" })).toBeTruthy();
+  });
+});
