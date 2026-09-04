@@ -209,6 +209,9 @@ export class WindowManager {
 
   private trackWindowBounds(role: PersistedWindowRole, window: BrowserWindow): void {
     const schedule = () => {
+      if (this.allowAuxiliaryClose) {
+        return;
+      }
       const pending = this.boundsSaveTimers.get(role);
       if (pending) {
         clearTimeout(pending);

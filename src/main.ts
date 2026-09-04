@@ -24,6 +24,8 @@ const recentEvents: HarnessEvent[] = [];
 let pendingActionRunId: string | undefined;
 let activityLog: ActivityLogStore;
 let quitConfirmationPending = false;
+let quitFlushPending = false;
+let quitFlushComplete = false;
 
 void app.whenReady().then(async () => {
   windows = new WindowManager(
@@ -52,9 +54,22 @@ app.on("window-all-closed", () => {
   }
 });
 
-app.on("before-quit", () => {
+app.on("before-quit", (event) => {
+  if (quitFlushComplete) {
+    windows?.prepareForQuit();
+    return;
+  }
+  event.preventDefault();
+  if (quitFlushPending) {
+    return;
+  }
+  quitFlushPending = true;
   windows?.prepareForQuit();
   controller?.prepareForQuit();
+  void (controller?.flushSettings() ?? Promise.resolve()).finally(() => {
+    quitFlushComplete = true;
+    app.quit();
+  });
 });
 
 app.on("activate", () => {

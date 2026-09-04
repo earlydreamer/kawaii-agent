@@ -172,18 +172,28 @@ describe("WindowManager character close lifecycle", () => {
   });
 
   it("allows Electron to close windows after quit has begun", () => {
+    vi.useFakeTimers();
     let quitRequests = 0;
-    const manager = new WindowManager(() => { quitRequests += 1; });
+    const persist = vi.fn();
+    const manager = new WindowManager(
+      () => { quitRequests += 1; },
+      undefined,
+      persist,
+    );
     const window = manager.createCharacterWindow(
       { ...settings, closeBehavior: "quit" },
     ) as unknown as InstanceType<typeof electronMock.MockBrowserWindow>;
     let prevented = 0;
 
+    window.bounds = { x: 40, y: 50, width: 500, height: 650 };
+    window.emit("move");
     manager.prepareForQuit();
     window.emit("close", { preventDefault: () => { prevented += 1; } });
+    vi.runAllTimers();
 
     expect(prevented).toBe(0);
     expect(quitRequests).toBe(0);
+    expect(persist).toHaveBeenCalledOnce();
   });
 });
 

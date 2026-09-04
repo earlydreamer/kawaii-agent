@@ -31,6 +31,7 @@ export const defaultSettings: StoredSettings = {
 
 export class SettingsStore {
   private readonly filePath: string;
+  private writeQueue = Promise.resolve();
 
   constructor() {
     this.filePath = join(app.getPath("userData"), SETTINGS_FILE);
@@ -54,10 +55,19 @@ export class SettingsStore {
     }
   }
 
-  async save(settings: StoredSettings): Promise<void> {
+  save(settings: StoredSettings): Promise<void> {
     const directory = app.getPath("userData");
-    await mkdir(directory, { recursive: true });
-    await writeFile(this.filePath, JSON.stringify(settings, null, 2), "utf8");
+    const serialized = JSON.stringify(settings, null, 2);
+    const save = this.writeQueue.then(async () => {
+      await mkdir(directory, { recursive: true });
+      await writeFile(this.filePath, serialized, "utf8");
+    });
+    this.writeQueue = save.catch(() => undefined);
+    return save;
+  }
+
+  flush(): Promise<void> {
+    return this.writeQueue;
   }
 }
 

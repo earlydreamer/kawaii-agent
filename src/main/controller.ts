@@ -53,7 +53,6 @@ export class AgentController {
   private historyLiveExtra = 0;
   private historyHasMore = false;
   private historyLoading = false;
-  private windowStateSave = Promise.resolve();
 
   constructor(private readonly broadcast: Broadcast) {}
 
@@ -596,10 +595,7 @@ export class AgentController {
     } else {
       this.settings.activityWindowBounds = bounds;
     }
-    const snapshot = structuredClone(this.settings);
-    const save = this.windowStateSave.then(() => this.settingsStore.save(snapshot));
-    this.windowStateSave = save.catch(() => undefined);
-    return save;
+    return this.settingsStore.save(this.settings);
   }
 
   async setClickThrough(enabled: boolean): Promise<void> {
@@ -623,6 +619,10 @@ export class AgentController {
     this.activeRun = undefined;
     this.client = undefined;
     this.capabilities = undefined;
+  }
+
+  flushSettings(): Promise<void> {
+    return this.settingsStore.flush();
   }
 
   private async saveSettingsWithCloseBehavior(closeBehavior?: StoredSettings["closeBehavior"]): Promise<void> {

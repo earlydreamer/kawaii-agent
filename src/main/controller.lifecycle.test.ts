@@ -114,7 +114,7 @@ describe("AgentController quit lifecycle", () => {
     expect(controller.getActiveRunId()).toBe("run-1");
   });
 
-  it("serializes independent character and activity bounds", async () => {
+  it("keeps both window roles in the latest settings snapshot", async () => {
     const controller = new AgentController(() => undefined);
     const save = vi.fn(async (_settings: StoredSettings) => undefined);
     const internals = controller as unknown as {

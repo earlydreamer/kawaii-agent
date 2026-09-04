@@ -136,3 +136,28 @@ describe("window bounds settings", () => {
     expect(normalized.migrated).toBe(true);
   });
 });
+
+describe("SettingsStore write lifecycle", () => {
+  it("serializes every settings write and flushes the pending queue", async () => {
+    let releaseFirst!: () => void;
+    fsMock.writeFile
+      .mockImplementationOnce(() => new Promise<void>((resolve) => { releaseFirst = resolve; }))
+      .mockResolvedValueOnce(undefined);
+    const store = new SettingsStore();
+
+    const first = store.save({ ...structuredClone(defaultSettings), alwaysOnTop: false });
+    await vi.waitFor(() => expect(fsMock.writeFile).toHaveBeenCalledOnce());
+    const second = store.save({ ...structuredClone(defaultSettings), clickThrough: true });
+    let flushed = false;
+    const flush = store.flush().then(() => { flushed = true; });
+    await Promise.resolve();
+
+    expect(fsMock.writeFile).toHaveBeenCalledOnce();
+    expect(flushed).toBe(false);
+
+    releaseFirst();
+    await Promise.all([first, second, flush]);
+    expect(fsMock.writeFile).toHaveBeenCalledTimes(2);
+    expect(flushed).toBe(true);
+  });
+});
