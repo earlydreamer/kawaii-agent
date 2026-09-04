@@ -6,6 +6,7 @@ import {
   DEFAULT_CHARACTER_WINDOW_BOUNDS,
   type CloseBehavior,
   type ConnectionProfile,
+  type PersistedWindowRole,
   type StoredSettings,
   type WindowBounds,
 } from "../shared/protocol";
@@ -32,6 +33,7 @@ export const defaultSettings: StoredSettings = {
 export class SettingsStore {
   private readonly filePath: string;
   private writeQueue = Promise.resolve();
+  private persistedSettings = structuredClone(defaultSettings);
 
   constructor() {
     this.filePath = join(app.getPath("userData"), SETTINGS_FILE);
@@ -49,25 +51,44 @@ export class SettingsStore {
           // Keep using the successfully loaded settings when a migration rewrite fails.
         }
       }
+      this.persistedSettings = structuredClone(normalized.settings);
       return normalized.settings;
     } catch {
-      return structuredClone(defaultSettings);
+      const settings = structuredClone(defaultSettings);
+      this.persistedSettings = structuredClone(settings);
+      return settings;
     }
   }
 
   save(settings: StoredSettings): Promise<void> {
-    const directory = app.getPath("userData");
-    const serialized = JSON.stringify(settings, null, 2);
-    const save = this.writeQueue.then(async () => {
-      await mkdir(directory, { recursive: true });
-      await writeFile(this.filePath, serialized, "utf8");
-    });
-    this.writeQueue = save.catch(() => undefined);
-    return save;
+    const snapshot = structuredClone(settings);
+    return this.enqueueWrite(() => snapshot);
+  }
+
+  saveWindowBounds(role: PersistedWindowRole, bounds: WindowBounds): Promise<void> {
+    const snapshot = { ...bounds };
+    return this.enqueueWrite(() => ({
+      ...structuredClone(this.persistedSettings),
+      ...(role === "character"
+        ? { windowBounds: snapshot }
+        : { activityWindowBounds: snapshot }),
+    }));
   }
 
   flush(): Promise<void> {
     return this.writeQueue;
+  }
+
+  private enqueueWrite(settings: () => StoredSettings): Promise<void> {
+    const directory = app.getPath("userData");
+    const save = this.writeQueue.then(async () => {
+      const snapshot = settings();
+      await mkdir(directory, { recursive: true });
+      await writeFile(this.filePath, JSON.stringify(snapshot, null, 2), "utf8");
+      this.persistedSettings = snapshot;
+    });
+    this.writeQueue = save.catch(() => undefined);
+    return save;
   }
 }
 

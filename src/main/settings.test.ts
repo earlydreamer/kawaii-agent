@@ -160,4 +160,31 @@ describe("SettingsStore write lifecycle", () => {
     expect(fsMock.writeFile).toHaveBeenCalledTimes(2);
     expect(flushed).toBe(true);
   });
+
+  it("merges bounds into the last persisted snapshot instead of transient edits", async () => {
+    const store = new SettingsStore();
+    const settings = structuredClone(defaultSettings);
+    settings.connection.baseUrl = "http://127.0.0.1:9122";
+    await store.save(settings);
+
+    settings.connection.baseUrl = "http://pending.invalid";
+    await store.saveWindowBounds("character", {
+      x: 300,
+      y: 200,
+      width: 500,
+      height: 680,
+      displayId: 1,
+    });
+
+    const writes = fsMock.writeFile.mock.calls as unknown as Array<[string, string, string]>;
+    const persisted = JSON.parse(writes[1][1]);
+    expect(persisted.connection.baseUrl).toBe("http://127.0.0.1:9122");
+    expect(persisted.windowBounds).toEqual({
+      x: 300,
+      y: 200,
+      width: 500,
+      height: 680,
+      displayId: 1,
+    });
+  });
 });

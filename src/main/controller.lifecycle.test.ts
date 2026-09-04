@@ -11,7 +11,6 @@ vi.mock("electron", () => ({
 
 import { AgentController } from "./controller";
 import { defaultSettings } from "./settings";
-import type { StoredSettings } from "../shared/protocol";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -116,11 +115,11 @@ describe("AgentController quit lifecycle", () => {
 
   it("keeps both window roles in the latest settings snapshot", async () => {
     const controller = new AgentController(() => undefined);
-    const save = vi.fn(async (_settings: StoredSettings) => undefined);
+    const saveWindowBounds = vi.fn(async (_role: string, _bounds: object) => undefined);
     const internals = controller as unknown as {
-      settingsStore: { save: typeof save };
+      settingsStore: { saveWindowBounds: typeof saveWindowBounds };
     };
-    internals.settingsStore = { save };
+    internals.settingsStore = { saveWindowBounds };
 
     await Promise.all([
       controller.persistWindowState("character", {
@@ -131,8 +130,8 @@ describe("AgentController quit lifecycle", () => {
       }),
     ]);
 
-    expect(save).toHaveBeenCalledTimes(2);
-    expect(save.mock.calls[1][0]).toMatchObject({
+    expect(saveWindowBounds).toHaveBeenCalledTimes(2);
+    expect(controller.getSettings()).toMatchObject({
       windowBounds: { x: 10, y: 20, width: 480, height: 660, displayId: 1 },
       activityWindowBounds: { x: 600, y: 40, width: 580, height: 710, displayId: 2 },
     });

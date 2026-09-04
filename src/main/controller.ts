@@ -595,7 +595,7 @@ export class AgentController {
     } else {
       this.settings.activityWindowBounds = bounds;
     }
-    return this.settingsStore.save(this.settings);
+    return this.settingsStore.saveWindowBounds(role, bounds);
   }
 
   async setClickThrough(enabled: boolean): Promise<void> {
