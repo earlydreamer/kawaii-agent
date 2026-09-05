@@ -801,9 +801,9 @@ button { cursor: pointer; }
   background: transparent;
   text-align: left;
 }
-.skill-autocomplete-option[data-highlighted="true"],
+.skill-autocomplete-option[data-highlighted="true"] { color: var(--ink-1); background: var(--accent-tint); border-left: 2px solid var(--accent); }
 .skill-autocomplete-option:hover { color: var(--ink-1); background: var(--accent-soft); }
-.skill-autocomplete-option strong { color: inherit; font-family: var(--font-mono); font-size: 12px; }
+.skill-autocomplete-option strong { color: inherit; font-family: var(--font-mono); font-size: 13px; font-weight: 600; }
 .skill-autocomplete-option span { overflow: hidden; color: var(--ink-3); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .image-file-input { display: none; }
 .attach-button {

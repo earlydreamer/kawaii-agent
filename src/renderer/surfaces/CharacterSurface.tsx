@@ -276,12 +276,14 @@ export function CharacterSurface({
     activeSkillOptionRef.current?.scrollIntoView?.({ block: "nearest" });
   }, [activeSkillIndex, autocompleteVisible, filteredSkills.length]);
 
-  async function selectSkill(skill: HermesSkill) {
-    if (isComposingRef.current || !activeSlashToken || skillsSelectionPendingRef.current) {
+  async function selectSkill(skill: HermesSkill, explicit = false) {
+    if (isComposingRef.current || (!explicit && !activeSlashToken) || skillsSelectionPendingRef.current) {
       return;
     }
+    const selectionInput = composerRef.current?.value ?? input;
+    const selectionCaret = composerRef.current?.selectionStart ?? caretPosition;
     let selectedSkill: HermesSkill | undefined = skill;
-    if (connection.routing === "follow-active" && skillsSelectionValidationKeyRef.current !== skillsInteractionKey) {
+    if (connection.routing === "follow-active" && (explicit || skillsSelectionValidationKeyRef.current !== skillsInteractionKey)) {
       skillsSelectionValidationKeyRef.current = skillsInteractionKey;
       skillsSelectionPendingRef.current = true;
       try {
@@ -294,11 +296,23 @@ export function CharacterSurface({
         return;
       }
     }
-    const replacement = replaceSlashToken(input, activeSlashToken, selectedSkill.name);
+    const currentInput = composerRef.current?.value ?? input;
+    const currentCaret = composerRef.current?.selectionStart ?? caretPosition;
+    if (explicit && (currentInput !== selectionInput || currentCaret !== selectionCaret)) {
+      return;
+    }
+    const currentToken = getSlashTokenAtCaret(currentInput, currentCaret);
+    if (!explicit && !currentToken) {
+      return;
+    }
+    const replacement = explicit
+      ? { value: `/${selectedSkill.name} `, caret: selectedSkill.name.length + 2 }
+      : replaceSlashToken(currentInput, currentToken!, selectedSkill.name);
     pendingCaretRef.current = replacement.caret;
     setInput(replacement.value);
     setCaretPosition(replacement.caret);
     setAutocompleteOpen(false);
+    setSkillsOpen(false);
   }
 
   async function toggleSkills() {
@@ -436,13 +450,7 @@ export function CharacterSurface({
                   <button
                     className="quiet-button skill-use"
                     type="button"
-                    onClick={() => {
-                      const nextInput = `/${skill.name} `;
-                      setInput(nextInput);
-                      setCaretPosition(nextInput.length);
-                      setAutocompleteOpen(false);
-                      setSkillsOpen(false);
-                    }}
+                    onClick={() => void selectSkill(skill, true)}
                   >
                     사용
                   </button>

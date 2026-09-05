@@ -198,6 +198,8 @@ describe("CharacterSurface skill autocomplete", () => {
 
     expect(screen.getAllByRole("button", { name: "사용" })).toHaveLength(skills.length);
     expect(screen.queryByRole("listbox", { name: "스킬 자동완성" })).toBeNull();
+    fireEvent.click(screen.getAllByRole("button", { name: "사용" })[0]);
+    expect(textarea.value).toBe("/research ");
 
     fireEvent.change(textarea, { target: { value: "/rev" } });
     textarea.setSelectionRange(4, 4);
@@ -313,6 +315,90 @@ describe("CharacterSurface skill autocomplete", () => {
     expect(textarea.value).toBe("/res");
     expect(screen.queryByRole("option", { name: /\/research/ })).toBeNull();
     expect(requestSkills).toHaveBeenCalledTimes(2);
+  });
+
+  it("revalidates explicit panel selections in follow-active", async () => {
+    let resolveNext!: (value: HermesSkill[]) => void;
+    const nextRequest = new Promise<HermesSkill[]>((resolve) => {
+      resolveNext = resolve;
+    });
+    const getSkills = vi.fn<AgentClientApi["getSkills"]>()
+      .mockResolvedValueOnce([{ name: "old", description: "오래된 catalog야." }])
+      .mockImplementationOnce(() => nextRequest);
+    const { getSkills: requestSkills, textarea } = renderSurface(getSkills, {
+      ...defaultConnection,
+      routing: "follow-active",
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /스킬/ }));
+    const useButton = await screen.findByRole("button", { name: "사용" });
+    expect(requestSkills).toHaveBeenCalledOnce();
+    fireEvent.click(useButton);
+
+    await waitFor(() => expect(requestSkills).toHaveBeenCalledTimes(2));
+    expect(textarea.value).toBe("");
+    await act(async () => {
+      resolveNext([{ name: "fresh", description: "새 catalog야." }]);
+      await nextRequest;
+    });
+    expect(textarea.value).toBe("");
+  });
+
+  it("preserves explicit panel edits during follow-active validation", async () => {
+    let resolveNext!: (value: HermesSkill[]) => void;
+    const nextRequest = new Promise<HermesSkill[]>((resolve) => {
+      resolveNext = resolve;
+    });
+    const getSkills = vi.fn<AgentClientApi["getSkills"]>()
+      .mockResolvedValueOnce([{ name: "old", description: "오래된 catalog야." }])
+      .mockImplementationOnce(() => nextRequest);
+    const { getSkills: requestSkills, textarea } = renderSurface(getSkills, {
+      ...defaultConnection,
+      routing: "follow-active",
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /스킬/ }));
+    const useButton = await screen.findByRole("button", { name: "사용" });
+    fireEvent.click(useButton);
+    await waitFor(() => expect(requestSkills).toHaveBeenCalledTimes(2));
+
+    const editedInput = "내가 입력한 내용";
+    fireEvent.change(textarea, { target: { value: editedInput } });
+    textarea.setSelectionRange(editedInput.length, editedInput.length);
+    fireEvent.select(textarea);
+    await act(async () => {
+      resolveNext([{ name: "old", description: "최신 catalog야." }]);
+      await nextRequest;
+    });
+
+    expect(textarea.value).toBe(editedInput);
+    expect(textarea.selectionStart).toBe(editedInput.length);
+  });
+
+  it("replaces the latest slash token after follow-active validation", async () => {
+    let resolveNext!: (value: HermesSkill[]) => void;
+    const nextRequest = new Promise<HermesSkill[]>((resolve) => {
+      resolveNext = resolve;
+    });
+    const getSkills = vi.fn<AgentClientApi["getSkills"]>()
+      .mockResolvedValueOnce(skills)
+      .mockImplementationOnce(() => nextRequest);
+    const { textarea } = renderSurface(getSkills, { ...defaultConnection, routing: "follow-active" });
+
+    fireEvent.change(textarea, { target: { value: "/res" } });
+    fireEvent.click(await screen.findByRole("option", { name: /\/research/ }));
+    await waitFor(() => expect(getSkills).toHaveBeenCalledTimes(2));
+
+    fireEvent.change(textarea, { target: { value: "앞 /re 뒤" } });
+    textarea.setSelectionRange("앞 /re".length, "앞 /re".length);
+    fireEvent.select(textarea);
+    await act(async () => {
+      resolveNext(skills);
+      await nextRequest;
+    });
+
+    expect(textarea.value).toBe("앞 /research 뒤");
+    expect(textarea.selectionStart).toBe("앞 /research ".length);
   });
 
   it("retries a transient catalog error after autocomplete reopens", async () => {
