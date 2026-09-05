@@ -212,14 +212,14 @@ html, body: height:100%; overflow:hidden   ← 페이지 스크롤 절대 금지
 - 카드: `--surface-3`, `--hairline`, `radius-md`, `--shadow-panel`, 너비는 컴포저 입력과 정렬, 최대 높이 220px.
 - 목록 행 ≥36px, 이름 13/600 `--ink-1`, 한 줄 설명 11 `--ink-3` ellipsis.
 - 활성/키보드 포커스 행: `--accent-tint` 배경, 왼쪽 2px `--accent` 바.
-- 미리보기 스트립: 목록 아래 `--surface-1` 띠. 캡션 11/500 `--ink-2`로 스킬 이름, 인자 12 `--font-mono` `--ink-3`. 없으면 “인자 없음”.
+- 자동완성은 현재 `/` 토큰에 일치하는 skill name과 한 줄 description을 검색·선택한다. 명시적 스킬 패널은 name/category/description과 `사용`을 통한 `/{skill.name} ` 삽입을 유지한다. 두 surface 모두 arguments metadata를 표시하거나 slash command를 해석하지 않는다.
 - 미지원(capability 꺼짐): 패널을 열지 않는다. 트리거가 보이면 `disabled` + 툴팁 “이 Hermes 버전 미지원”.
 
 동작·접근성:
 
 - 패턴은 multiline textbox + listbox 자동완성이다. 입력은 native `<textarea>`의 textbox semantics를 유지하며 `aria-autocomplete="list"` + `aria-haspopup="listbox"`를 사용한다. `role="combobox"`/`aria-expanded`는 붙이지 않는다. 팝업이 열릴 때 `aria-controls`, 활성 행이 있을 때 `aria-activedescendant`를 조건부로 붙이고, 목록은 `role="listbox"`, 행은 `role="option"` + `aria-selected`다.
 - 일치 항목이 있을 때 `ArrowDown/Up` 하이라이트, `Enter`(Shift 없음) 또는 `Tab` 선택 후 컴포저에 명령 삽입, `Escape` 닫기. `Shift+Enter`는 줄바꿈, IME 조합 중에는 자동완성 선택·제출 키 처리를 하지 않는다.
-- 미리보기 영역 `aria-live="polite"`. 제출 전 이름·인자가 보여야 한다.
+- 별도 pre-submission preview strip 및 preview용 `aria-live`는 현재 #55 계약이 아니다. 실제 skill 이름·arguments preview는 arguments schema와 command contract가 정해진 별도 Issue에서 정의한다.
 - 스킬 설치/삭제 UI를 넣지 않는다.
 
 ### 7.4 이미지 첨부 프리뷰와 드롭존 (F9 / #19)
