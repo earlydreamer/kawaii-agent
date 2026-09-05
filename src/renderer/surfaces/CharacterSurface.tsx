@@ -141,6 +141,7 @@ export function CharacterSurface({
     if (isComposingRef.current) return;
     if (!input.trim()) return;
     const value = input;
+    setAutocompleteOpen(false);
     setLocalError(undefined);
     try {
       if (activeRunId) {

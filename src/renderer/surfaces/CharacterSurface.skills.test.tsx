@@ -27,10 +27,13 @@ afterEach(() => {
 function renderSurface(
   getSkills: AgentClientApi["getSkills"] = async () => skills,
   connection: ConnectionSummary = defaultConnection,
-  options: { activeRunId?: string; onSteer?: (text: string) => Promise<void> } = {},
+  options: {
+    activeRunId?: string;
+    onSend?: AgentClientApi["sendMessage"];
+    onSteer?: (text: string) => Promise<void>;
+  } = {},
 ) {
-  const { activeRunId, onSteer = async () => undefined } = options;
-  const onSend = vi.fn(async () => undefined);
+  const { activeRunId, onSend = vi.fn(async () => undefined), onSteer = async () => undefined } = options;
   const agentClient = {
     getActivityWindowState: vi.fn(async () => "closed"),
     onActivityWindowStateChanged: vi.fn(() => () => undefined),
@@ -147,6 +150,29 @@ describe("CharacterSurface skill autocomplete", () => {
     await waitFor(() => expect(onSteer).toHaveBeenCalledWith("/res"));
     expect(onSend).not.toHaveBeenCalled();
     expect(textarea.value).toBe("");
+  });
+
+  it("closes autocomplete before a send promise settles", async () => {
+    let resolveSend!: () => void;
+    const sendPending = new Promise<void>((resolve) => {
+      resolveSend = resolve;
+    });
+    const onSend = vi.fn(() => sendPending);
+    const { textarea } = renderSurface(undefined, defaultConnection, { onSend });
+
+    fireEvent.change(textarea, { target: { value: "/res" } });
+    await screen.findByRole("listbox", { name: "스킬 자동완성" });
+    expect(screen.getByRole("option", { name: /\/research/ })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "보내기" }));
+
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith("/res", undefined));
+    expect(screen.queryByRole("listbox", { name: "스킬 자동완성" })).toBeNull();
+    expect(screen.queryByRole("option", { name: /\/research/ })).toBeNull();
+    expect(textarea.value).toBe("/res");
+
+    resolveSend();
+    await waitFor(() => expect(textarea.value).toBe(""));
   });
 
   it("closes the popup with Escape without changing the input", async () => {
