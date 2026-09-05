@@ -245,6 +245,25 @@ describe("CharacterSurface skill autocomplete", () => {
     await waitFor(() => expect(empty.onSend).toHaveBeenCalledWith("/missing", undefined));
   });
 
+  it("revalidates follow-active skills after the catalog pointer changes", async () => {
+    const oldSkills: HermesSkill[] = [{ name: "old", description: "이전 catalog야." }];
+    const nextSkills: HermesSkill[] = [{ name: "new", description: "새 catalog야." }];
+    let pointerChanged = false;
+    const getSkills = vi.fn(async () => pointerChanged ? nextSkills : oldSkills);
+    const { getSkills: requestSkills, textarea } = renderSurface(getSkills, {
+      ...defaultConnection,
+      routing: "follow-active",
+    });
+
+    fireEvent.change(textarea, { target: { value: "/old" } });
+    await screen.findByRole("option", { name: /\/old/ });
+    pointerChanged = true;
+    fireEvent.change(textarea, { target: { value: "/new" } });
+
+    await waitFor(() => expect(requestSkills).toHaveBeenCalledTimes(2));
+    expect(await screen.findByRole("option", { name: /\/new/ })).toBeTruthy();
+  });
+
   it("reloads an empty catalog when the connection target changes", async () => {
     const nextSkills: HermesSkill[] = [{ name: "target", description: "새 target의 스킬이야." }];
     const getSkills = vi.fn<AgentClientApi["getSkills"]>()

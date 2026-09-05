@@ -68,6 +68,7 @@ export function CharacterSurface({
   const pendingCaretRef = useRef<number | undefined>(undefined);
   const isComposingRef = useRef(false);
   const skillsRequestVersionRef = useRef(0);
+  const skillsInteractionKeyRef = useRef<string | undefined>(undefined);
   const skillsLoadedTargetRef = useRef<{
     baseUrl?: string;
     profileId?: string;
@@ -121,6 +122,7 @@ export function CharacterSurface({
     ? skills
     : [];
   const activeSlashToken = getSlashTokenAtCaret(input, caretPosition);
+  const skillsInteractionKey = JSON.stringify([connection.routing, connection.baseUrl, connection.profileId, connectionEpoch, activeSlashToken?.start, activeSlashToken?.end, activeSlashToken?.query]);
   const filteredSkills = activeSlashToken ? filterSkills(skillsForCurrentTarget, activeSlashToken.query) : [];
   const autocompleteVisible = autocompleteOpen && skillsEnabled && Boolean(activeSlashToken);
   const activeSkillIndex = filteredSkills[highlightedSkillIndex] ? highlightedSkillIndex : 0;
@@ -185,7 +187,8 @@ export function CharacterSurface({
   const banner = error ?? localError;
 
   async function loadSkills(retry = false) {
-    if (skillsLoading || skillsLoaded || (!retry && skillsError !== undefined)) return;
+    if (skillsLoading || (skillsLoaded && connection.routing !== "follow-active") || (!retry && skillsError !== undefined)) return;
+    skillsInteractionKeyRef.current = skillsInteractionKey;
     const requestVersion = skillsRequestVersionRef.current;
     const requestTarget = {
       baseUrl: connection.baseUrl,
@@ -229,11 +232,12 @@ export function CharacterSurface({
   }, [activeSlashToken?.end, activeSlashToken?.query, activeSlashToken?.start, caretPosition, input, skillsEnabled]);
 
   useEffect(() => {
-    if (!skillsEnabled || (!activeSlashToken && !skillsOpen) || skillsLoaded || skillsLoading || skillsError !== undefined) {
+    if (!skillsEnabled || (!activeSlashToken && !skillsOpen) || skillsLoading || (connection.routing !== "follow-active" && skillsLoaded) || skillsError !== undefined) {
       return;
     }
+    if (connection.routing === "follow-active" && skillsInteractionKeyRef.current === skillsInteractionKey) return;
     void loadSkills();
-  }, [activeSlashToken?.end, activeSlashToken?.query, activeSlashToken?.start, connection.baseUrl, connection.profileId, connectionEpoch, skillsEnabled, skillsError, skillsLoaded, skillsLoading, skillsOpen]);
+  }, [activeSlashToken?.end, activeSlashToken?.query, activeSlashToken?.start, connection.baseUrl, connection.profileId, connection.routing, connectionEpoch, skillsEnabled, skillsError, skillsLoaded, skillsLoading, skillsOpen]);
 
   useEffect(() => {
     setHighlightedSkillIndex(0);
