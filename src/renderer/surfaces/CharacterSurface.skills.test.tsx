@@ -281,6 +281,40 @@ describe("CharacterSurface skill autocomplete", () => {
     expect(requestSkills).toHaveBeenCalledTimes(2);
   });
 
+  it.each(["keyboard", "click"] as const)("revalidates before %s selection in follow-active", async (selection) => {
+    let resolveNext!: (value: HermesSkill[]) => void;
+    const nextRequest = new Promise<HermesSkill[]>((resolve) => {
+      resolveNext = resolve;
+    });
+    const getSkills = vi.fn<AgentClientApi["getSkills"]>()
+      .mockResolvedValueOnce(skills)
+      .mockImplementationOnce(() => nextRequest);
+    const { getSkills: requestSkills, textarea } = renderSurface(getSkills, {
+      ...defaultConnection,
+      routing: "follow-active",
+    });
+
+    fireEvent.change(textarea, { target: { value: "/res" } });
+    const oldOption = await screen.findByRole("option", { name: /\/research/ });
+    if (selection === "keyboard") {
+      fireEvent.keyDown(textarea, { key: "Enter" });
+    } else {
+      fireEvent.click(oldOption);
+    }
+
+    await waitFor(() => expect(requestSkills).toHaveBeenCalledTimes(2));
+    expect(screen.getByText("사용 가능한 스킬을 불러오는 중…")).toBeTruthy();
+    expect(screen.queryByRole("option", { name: /\/research/ })).toBeNull();
+    expect(textarea.value).toBe("/res");
+    await act(async () => {
+      resolveNext([{ name: "fresh", description: "새 catalog야." }]);
+      await nextRequest;
+    });
+    expect(textarea.value).toBe("/res");
+    expect(screen.queryByRole("option", { name: /\/research/ })).toBeNull();
+    expect(requestSkills).toHaveBeenCalledTimes(2);
+  });
+
   it("retries a transient catalog error after autocomplete reopens", async () => {
     const recoveredSkills: HermesSkill[] = [{ name: "recovered", description: "다시 불러온 스킬이야." }];
     const getSkills = vi.fn<AgentClientApi["getSkills"]>()

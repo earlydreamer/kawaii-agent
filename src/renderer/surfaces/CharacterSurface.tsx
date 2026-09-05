@@ -69,6 +69,8 @@ export function CharacterSurface({
   const isComposingRef = useRef(false);
   const skillsRequestVersionRef = useRef(0);
   const skillsInteractionKeyRef = useRef<string | undefined>(undefined);
+  const skillsSelectionValidationKeyRef = useRef<string | undefined>(undefined);
+  const skillsSelectionPendingRef = useRef(false);
   const skillsLoadedTargetRef = useRef<{
     baseUrl?: string;
     profileId?: string;
@@ -191,7 +193,7 @@ export function CharacterSurface({
 
   const banner = error ?? localError;
 
-  async function loadSkills() {
+  async function loadSkills(): Promise<HermesSkill[] | undefined> {
     if (skillsLoading || (skillsLoaded && connection.routing !== "follow-active")) return;
     skillsInteractionKeyRef.current = skillsInteractionKey;
     const requestVersion = skillsRequestVersionRef.current;
@@ -200,6 +202,7 @@ export function CharacterSurface({
       profileId: connection.profileId,
       connectionEpoch,
     };
+    skillsLoadedTargetRef.current = undefined;
     setSkillsLoading(true);
     setSkillsError(undefined);
     try {
@@ -208,6 +211,7 @@ export function CharacterSurface({
       skillsLoadedTargetRef.current = requestTarget;
       setSkills(nextSkills);
       setSkillsLoaded(true);
+      return nextSkills;
     } catch (reason) {
       if (skillsRequestVersionRef.current === requestVersion) {
         setSkillsError(toErrorMessage(reason));
@@ -228,7 +232,10 @@ export function CharacterSurface({
   }, [connection.baseUrl, connection.profileId, connectionEpoch]);
 
   useEffect(() => {
-    if (!autocompleteOpen && !skillsOpen) skillsInteractionKeyRef.current = undefined;
+    if (!autocompleteOpen && !skillsOpen && !skillsSelectionPendingRef.current) {
+      skillsInteractionKeyRef.current = undefined;
+      skillsSelectionValidationKeyRef.current = undefined;
+    }
   }, [autocompleteOpen, skillsOpen]);
 
   useEffect(() => {
@@ -269,11 +276,25 @@ export function CharacterSurface({
     activeSkillOptionRef.current?.scrollIntoView?.({ block: "nearest" });
   }, [activeSkillIndex, autocompleteVisible, filteredSkills.length]);
 
-  function selectSkill(skill: HermesSkill) {
-    if (isComposingRef.current || !activeSlashToken) {
+  async function selectSkill(skill: HermesSkill) {
+    if (isComposingRef.current || !activeSlashToken || skillsSelectionPendingRef.current) {
       return;
     }
-    const replacement = replaceSlashToken(input, activeSlashToken, skill.name);
+    let selectedSkill: HermesSkill | undefined = skill;
+    if (connection.routing === "follow-active" && skillsSelectionValidationKeyRef.current !== skillsInteractionKey) {
+      skillsSelectionValidationKeyRef.current = skillsInteractionKey;
+      skillsSelectionPendingRef.current = true;
+      try {
+        const currentSkills = await loadSkills();
+        selectedSkill = currentSkills?.find((candidate) => candidate.name === skill.name);
+      } finally {
+        skillsSelectionPendingRef.current = false;
+      }
+      if (!selectedSkill) {
+        return;
+      }
+    }
+    const replacement = replaceSlashToken(input, activeSlashToken, selectedSkill.name);
     pendingCaretRef.current = replacement.caret;
     setInput(replacement.value);
     setCaretPosition(replacement.caret);
@@ -496,6 +517,10 @@ export function CharacterSurface({
                 if (event.nativeEvent.isComposing || isComposingRef.current) {
                   return;
                 }
+                if (skillsSelectionPendingRef.current && (event.key === "Tab" || event.key === "Escape" || (event.key === "Enter" && !event.shiftKey && !event.ctrlKey))) {
+                  event.preventDefault();
+                  return;
+                }
                 if (autocompleteVisible && filteredSkills.length > 0) {
                   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
                     event.preventDefault();
@@ -506,7 +531,7 @@ export function CharacterSurface({
                   }
                   if ((event.key === "Enter" && !event.shiftKey && !event.ctrlKey) || event.key === "Tab") {
                     event.preventDefault();
-                    selectSkill(filteredSkills[activeSkillIndex] ?? filteredSkills[0]);
+                    void selectSkill(filteredSkills[activeSkillIndex] ?? filteredSkills[0]);
                     return;
                   }
                 }
@@ -540,7 +565,7 @@ export function CharacterSurface({
                     role="option"
                     aria-selected={index === activeSkillIndex}
                     onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => selectSkill(skill)}
+                    onClick={() => void selectSkill(skill)}
                   >
                     <strong>/{skill.name}</strong>
                     <span>{skill.description || "설명이 없는 스킬이야."}</span>
