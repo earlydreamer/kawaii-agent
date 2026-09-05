@@ -317,6 +317,95 @@ describe("CharacterSurface skill autocomplete", () => {
     expect(requestSkills).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps a follow-active selection when reconnecting changes the request version", async () => {
+    let resolveNext!: (value: HermesSkill[]) => void;
+    const nextRequest = new Promise<HermesSkill[]>((resolve) => {
+      resolveNext = resolve;
+    });
+    const getSkills = vi.fn<AgentClientApi["getSkills"]>()
+      .mockResolvedValueOnce(skills)
+      .mockImplementationOnce(() => nextRequest);
+    const { getSkills: requestSkills, rerender, textarea } = renderSurface(getSkills, {
+      ...defaultConnection,
+      routing: "follow-active",
+    });
+
+    fireEvent.change(textarea, { target: { value: "/res" } });
+    fireEvent.click(await screen.findByRole("option", { name: /\/research/ }));
+    await waitFor(() => expect(requestSkills).toHaveBeenCalledTimes(2));
+
+    rerender(
+      <CharacterSurface
+        messages={[]}
+        activities={0}
+        connection={{ ...defaultConnection, routing: "follow-active", state: "reconnecting" }}
+        connectionEpoch={1}
+        characterState="idle"
+        onSend={async () => undefined}
+        onStop={() => undefined}
+        onSteer={async () => undefined}
+      />,
+    );
+
+    await act(async () => {
+      resolveNext(skills);
+      await nextRequest;
+    });
+
+    expect(textarea.value).toBe("/research ");
+  });
+
+  it.each(["send", "ctrl-enter"] as const)("cancels a pending selection before %s submission", async (submission) => {
+    let resolveSelection!: (value: HermesSkill[]) => void;
+    let resolveSubmission!: () => void;
+    const selectionRequest = new Promise<HermesSkill[]>((resolve) => {
+      resolveSelection = resolve;
+    });
+    const submissionRequest = new Promise<void>((resolve) => {
+      resolveSubmission = resolve;
+    });
+    const onSend = vi.fn(() => submissionRequest);
+    const onSteer = vi.fn(() => submissionRequest);
+    const { getSkills: requestSkills, textarea } = renderSurface(
+      vi.fn<AgentClientApi["getSkills"]>()
+        .mockResolvedValueOnce(skills)
+        .mockImplementationOnce(() => selectionRequest),
+      {
+        ...defaultConnection,
+        routing: "follow-active",
+        capabilities: { features: { skills_api: true, run_steer: true } },
+      },
+      submission === "send"
+        ? { onSend }
+        : { activeRunId: "run-1", onSteer },
+    );
+
+    fireEvent.change(textarea, { target: { value: "/res" } });
+    fireEvent.keyDown(textarea, { key: "Enter" });
+    await waitFor(() => expect(requestSkills).toHaveBeenCalledTimes(2));
+
+    if (submission === "send") {
+      fireEvent.click(screen.getByRole("button", { name: "보내기" }));
+      await waitFor(() => expect(onSend).toHaveBeenCalledWith("/res", undefined));
+    } else {
+      fireEvent.keyDown(textarea, { key: "Enter", ctrlKey: true });
+      await waitFor(() => expect(onSteer).toHaveBeenCalledWith("/res"));
+    }
+    expect(textarea.value).toBe("/res");
+
+    await act(async () => {
+      resolveSelection(skills);
+      await selectionRequest;
+    });
+    expect(textarea.value).toBe("/res");
+
+    await act(async () => {
+      resolveSubmission();
+      await submissionRequest;
+    });
+    await waitFor(() => expect(textarea.value).toBe(""));
+  });
+
   it("revalidates explicit panel selections in follow-active", async () => {
     let resolveNext!: (value: HermesSkill[]) => void;
     const nextRequest = new Promise<HermesSkill[]>((resolve) => {

@@ -149,6 +149,9 @@ export function CharacterSurface({
     event.preventDefault();
     if (isComposingRef.current) return;
     if (!input.trim()) return;
+    if (skillsSelectionPendingRef.current) {
+      skillsSelectionValidationKeyRef.current = undefined;
+    }
     const value = input;
     setAutocompleteOpen(false);
     setLocalError(undefined);
@@ -193,7 +196,7 @@ export function CharacterSurface({
 
   const banner = error ?? localError;
 
-  async function loadSkills(): Promise<HermesSkill[] | undefined> {
+  async function loadSkills(selectionValidationKey?: string): Promise<HermesSkill[] | undefined> {
     if (skillsLoading || (skillsLoaded && connection.routing !== "follow-active")) return;
     skillsInteractionKeyRef.current = skillsInteractionKey;
     const requestVersion = skillsRequestVersionRef.current;
@@ -207,7 +210,13 @@ export function CharacterSurface({
     setSkillsError(undefined);
     try {
       const nextSkills = await window.agentClient.getSkills();
-      if (skillsRequestVersionRef.current !== requestVersion) return;
+      if (skillsRequestVersionRef.current !== requestVersion) {
+        return selectionValidationKey !== undefined
+          && skillsSelectionPendingRef.current
+          && skillsSelectionValidationKeyRef.current === selectionValidationKey
+          ? nextSkills
+          : undefined;
+      }
       skillsLoadedTargetRef.current = requestTarget;
       setSkills(nextSkills);
       setSkillsLoaded(true);
@@ -284,10 +293,14 @@ export function CharacterSurface({
     const selectionCaret = composerRef.current?.selectionStart ?? caretPosition;
     let selectedSkill: HermesSkill | undefined = skill;
     if (connection.routing === "follow-active" && (explicit || skillsSelectionValidationKeyRef.current !== skillsInteractionKey)) {
-      skillsSelectionValidationKeyRef.current = skillsInteractionKey;
+      const selectionValidationKey = skillsInteractionKey;
+      skillsSelectionValidationKeyRef.current = selectionValidationKey;
       skillsSelectionPendingRef.current = true;
       try {
-        const currentSkills = await loadSkills();
+        const currentSkills = await loadSkills(selectionValidationKey);
+        if (skillsSelectionValidationKeyRef.current !== selectionValidationKey) {
+          return;
+        }
         selectedSkill = currentSkills?.find((candidate) => candidate.name === skill.name);
       } finally {
         skillsSelectionPendingRef.current = false;

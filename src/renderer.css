@@ -787,7 +787,7 @@ button { cursor: pointer; }
   padding: 6px;
   border: 1px solid var(--hairline);
   border-radius: var(--radius-md);
-  background: var(--surface-1);
+  background: var(--surface-3);
   box-shadow: var(--shadow-panel);
 }
 .skill-autocomplete-option {
@@ -803,7 +803,7 @@ button { cursor: pointer; }
 }
 .skill-autocomplete-option[data-highlighted="true"] { color: var(--ink-1); background: var(--accent-tint); border-left: 2px solid var(--accent); }
 .skill-autocomplete-option:hover { color: var(--ink-1); background: var(--accent-soft); }
-.skill-autocomplete-option strong { color: inherit; font-family: var(--font-mono); font-size: 13px; font-weight: 600; }
+.skill-autocomplete-option strong { color: var(--ink-1); font-family: var(--font-mono); font-size: 13px; font-weight: 600; }
 .skill-autocomplete-option span { overflow: hidden; color: var(--ink-3); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .image-file-input { display: none; }
 .attach-button {
