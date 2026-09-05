@@ -113,6 +113,37 @@ describe("AgentController quit lifecycle", () => {
     expect(controller.getActiveRunId()).toBe("run-1");
   });
 
+  it("refreshes skills after a follow-active profile changes", async () => {
+    const oldClient = { listSkills: vi.fn(async () => [{ name: "old" }]) };
+    const newClient = { listSkills: vi.fn(async () => [{ name: "new" }]) };
+    const oldConnection = { baseUrl: "http://127.0.0.1:8642", profileId: "old" };
+    const newConnection = { baseUrl: "http://127.0.0.1:9122", profileId: "new" };
+    const controller = new AgentController(() => undefined);
+    const resolve = vi.fn(() => newConnection);
+    const internals = controller as unknown as {
+      client?: typeof oldClient;
+      capabilities?: { features: { skills_api: boolean } };
+      summary: { state: "connected" };
+      resolvedConnection?: typeof oldConnection;
+      profileResolver: { resolve: typeof resolve };
+    };
+    internals.client = oldClient;
+    internals.capabilities = { features: { skills_api: true } };
+    internals.summary = { state: "connected" };
+    internals.resolvedConnection = oldConnection;
+    internals.profileResolver = { resolve };
+    vi.spyOn(controller, "connect").mockImplementation(async () => {
+      internals.client = newClient;
+      internals.resolvedConnection = newConnection;
+    });
+
+    await expect(controller.listSkills()).resolves.toEqual([{ name: "new" }]);
+    expect(resolve).toHaveBeenCalledWith(expect.objectContaining({ routing: "follow-active" }));
+    expect(controller.connect).toHaveBeenCalledOnce();
+    expect(oldClient.listSkills).not.toHaveBeenCalled();
+    expect(newClient.listSkills).toHaveBeenCalledOnce();
+  });
+
   it("keeps both window roles in the latest settings snapshot", async () => {
     const controller = new AgentController(() => undefined);
     const saveWindowBounds = vi.fn(async (_role: string, _bounds: object) => undefined);

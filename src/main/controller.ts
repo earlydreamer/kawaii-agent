@@ -557,6 +557,7 @@ export class AgentController {
     if (!this.client || this.summary.state !== "connected") {
       return [];
     }
+    await this.ensureConnectionCurrent();
     if (!isHermesFeatureEnabled(this.capabilities, "skills_api")) {
       return [];
     }
