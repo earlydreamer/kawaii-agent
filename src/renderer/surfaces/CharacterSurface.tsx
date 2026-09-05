@@ -122,7 +122,15 @@ export function CharacterSurface({
     ? skills
     : [];
   const activeSlashToken = getSlashTokenAtCaret(input, caretPosition);
-  const skillsInteractionKey = JSON.stringify([connection.routing, connection.baseUrl, connection.profileId, connectionEpoch, activeSlashToken?.start, activeSlashToken?.end, activeSlashToken?.query]);
+  const skillsInteractionKey = JSON.stringify([
+    connection.routing,
+    connection.baseUrl,
+    connection.profileId,
+    connectionEpoch,
+    activeSlashToken?.start,
+    activeSlashToken?.end,
+    activeSlashToken?.query,
+  ]);
   const filteredSkills = activeSlashToken ? filterSkills(skillsForCurrentTarget, activeSlashToken.query) : [];
   const autocompleteVisible = autocompleteOpen && skillsEnabled && Boolean(activeSlashToken);
   const activeSkillIndex = filteredSkills[highlightedSkillIndex] ? highlightedSkillIndex : 0;
