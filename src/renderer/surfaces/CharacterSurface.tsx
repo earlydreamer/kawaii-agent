@@ -490,7 +490,7 @@ export function CharacterSurface({
                     );
                     return;
                   }
-                  if ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab") {
+                  if ((event.key === "Enter" && !event.shiftKey && !event.ctrlKey) || event.key === "Tab") {
                     event.preventDefault();
                     selectSkill(filteredSkills[activeSkillIndex] ?? filteredSkills[0]);
                     return;

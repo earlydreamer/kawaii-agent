@@ -27,7 +27,9 @@ afterEach(() => {
 function renderSurface(
   getSkills: AgentClientApi["getSkills"] = async () => skills,
   connection: ConnectionSummary = defaultConnection,
+  options: { activeRunId?: string; onSteer?: (text: string) => Promise<void> } = {},
 ) {
+  const { activeRunId, onSteer = async () => undefined } = options;
   const onSend = vi.fn(async () => undefined);
   const agentClient = {
     getActivityWindowState: vi.fn(async () => "closed"),
@@ -43,10 +45,11 @@ function renderSurface(
       messages={[]}
       activities={0}
       connection={connection}
+      activeRunId={activeRunId}
       characterState="idle"
       onSend={onSend}
       onStop={() => undefined}
-      onSteer={async () => undefined}
+      onSteer={onSteer}
     />,
   );
   return {
@@ -124,6 +127,26 @@ describe("CharacterSurface skill autocomplete", () => {
 
     expect(textarea.value).toBe("/res");
     expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("keeps Ctrl+Enter steering while suggestions are open", async () => {
+    const onSteer = vi.fn(async () => undefined);
+    const { onSend, textarea } = renderSurface(
+      undefined,
+      {
+        ...defaultConnection,
+        capabilities: { features: { skills_api: true, run_steer: true } },
+      },
+      { activeRunId: "run-1", onSteer },
+    );
+
+    fireEvent.change(textarea, { target: { value: "/res" } });
+    await screen.findByRole("option", { name: /\/research/ });
+    fireEvent.keyDown(textarea, { key: "Enter", ctrlKey: true });
+
+    await waitFor(() => expect(onSteer).toHaveBeenCalledWith("/res"));
+    expect(onSend).not.toHaveBeenCalled();
+    expect(textarea.value).toBe("");
   });
 
   it("closes the popup with Escape without changing the input", async () => {
