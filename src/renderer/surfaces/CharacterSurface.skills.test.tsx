@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useLayoutEffect } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentClientApi } from "../../shared/ipc";
@@ -257,6 +257,81 @@ describe("CharacterSurface skill autocomplete", () => {
     expect(committedOptions).toEqual([[]]);
     await waitFor(() => expect(agentClient.getSkills).toHaveBeenCalledTimes(2));
     expect(await screen.findByRole("option", { name: /\/target/ })).toBeTruthy();
+  });
+
+  it("reloads the catalog after a same-address profile reconnect", async () => {
+    const nextSkills: HermesSkill[] = [{ name: "reconnected", description: "재연결된 스킬이야." }];
+    const getSkills = vi.fn<AgentClientApi["getSkills"]>()
+      .mockResolvedValueOnce(skills)
+      .mockResolvedValueOnce(nextSkills);
+    const { getSkills: requestSkills, rerender, textarea } = renderSurface(getSkills);
+
+    fireEvent.change(textarea, { target: { value: "/re" } });
+    await screen.findByRole("option", { name: /\/research/ });
+    expect(requestSkills).toHaveBeenCalledOnce();
+
+    rerender(
+      <CharacterSurface
+        messages={[]}
+        activities={0}
+        connection={defaultConnection}
+        connectionEpoch={1}
+        characterState="idle"
+        onSend={async () => undefined}
+        onStop={() => undefined}
+        onSteer={async () => undefined}
+      />,
+    );
+
+    expect(screen.queryByRole("option", { name: /\/research/ })).toBeNull();
+    await waitFor(() => expect(requestSkills).toHaveBeenCalledTimes(2));
+    expect(await screen.findByRole("option", { name: /\/reconnected/ })).toBeTruthy();
+  });
+
+  it("does not let an old in-flight catalog overwrite a same-address reconnect", async () => {
+    const oldSkills: HermesSkill[] = [{ name: "old", description: "이전 연결의 스킬이야." }];
+    const nextSkills: HermesSkill[] = [{ name: "new", description: "새 연결의 스킬이야." }];
+    let resolveOld!: (value: HermesSkill[]) => void;
+    let resolveNext!: (value: HermesSkill[]) => void;
+    const oldRequest = new Promise<HermesSkill[]>((resolve) => {
+      resolveOld = resolve;
+    });
+    const nextRequest = new Promise<HermesSkill[]>((resolve) => {
+      resolveNext = resolve;
+    });
+    const getSkills = vi.fn<AgentClientApi["getSkills"]>()
+      .mockImplementationOnce(() => oldRequest)
+      .mockImplementationOnce(() => nextRequest);
+    const { getSkills: requestSkills, rerender, textarea } = renderSurface(getSkills);
+
+    fireEvent.change(textarea, { target: { value: "/" } });
+    await waitFor(() => expect(requestSkills).toHaveBeenCalledOnce());
+
+    rerender(
+      <CharacterSurface
+        messages={[]}
+        activities={0}
+        connection={defaultConnection}
+        connectionEpoch={1}
+        characterState="idle"
+        onSend={async () => undefined}
+        onStop={() => undefined}
+        onSteer={async () => undefined}
+      />,
+    );
+    await waitFor(() => expect(requestSkills).toHaveBeenCalledTimes(2));
+
+    await act(async () => {
+      resolveOld(oldSkills);
+      await oldRequest;
+    });
+    expect(screen.queryByRole("option", { name: /\/old/ })).toBeNull();
+
+    await act(async () => {
+      resolveNext(nextSkills);
+      await nextRequest;
+    });
+    expect(await screen.findByRole("option", { name: /\/new/ })).toBeTruthy();
   });
 
   it("scrolls the highlighted option into view in a long list", async () => {

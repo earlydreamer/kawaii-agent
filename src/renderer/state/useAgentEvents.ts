@@ -9,6 +9,7 @@ export interface AgentSurfaceState {
   activities: ActivityItem[];
   pendingAction?: PendingAction;
   connection: ConnectionSummary;
+  connectionEpoch: number;
   activeRunId?: string;
   characterState: string;
   settings?: StoredSettings;
@@ -22,6 +23,7 @@ export function useAgentEvents(role: "character" | "activity" | "action") {
     messages: [],
     activities: [],
     connection: { state: "disconnected" },
+    connectionEpoch: 0,
     characterState: "idle",
   });
 
@@ -74,31 +76,38 @@ export function useAgentEvents(role: "character" | "activity" | "action") {
     function applyEvent(event: HarnessEvent) {
       switch (event.type) {
         case "connection.changed":
-          setState((current) => ({
-            ...current,
-            connection: {
-              ...current.connection,
-              state: event.state,
-              baseUrl: event.baseUrl ?? current.connection.baseUrl,
-              routing: event.routing ?? current.connection.routing,
-              profileId: event.profileId ?? current.connection.profileId,
-              profileSource: event.profileSource ?? current.connection.profileSource,
-              model: event.model,
-              message: event.message,
-              capabilities: event.capabilities,
-              modelOptions: event.modelOptions,
-              sessionModelLock: event.sessionModelLock,
-              usage: event.usage,
-              sessionId: event.sessionId,
-              sessions: event.sessions,
-            },
-            error:
-              event.state === "connected"
-                ? undefined
-                : event.state === "error"
-                  ? event.message
-                  : current.error,
-          }));
+          setState((current) => {
+            const wasConnected = current.connection.state === "connected";
+            const isConnected = event.state === "connected";
+            return {
+              ...current,
+              connectionEpoch: wasConnected === isConnected
+                ? current.connectionEpoch
+                : current.connectionEpoch + 1,
+              connection: {
+                ...current.connection,
+                state: event.state,
+                baseUrl: event.baseUrl ?? current.connection.baseUrl,
+                routing: event.routing ?? current.connection.routing,
+                profileId: event.profileId ?? current.connection.profileId,
+                profileSource: event.profileSource ?? current.connection.profileSource,
+                model: event.model,
+                message: event.message,
+                capabilities: event.capabilities,
+                modelOptions: event.modelOptions,
+                sessionModelLock: event.sessionModelLock,
+                usage: event.usage,
+                sessionId: event.sessionId,
+                sessions: event.sessions,
+              },
+              error:
+                event.state === "connected"
+                  ? undefined
+                  : event.state === "error"
+                    ? event.message
+                    : current.error,
+            };
+          });
           void window.agentClient.getSettings().then((value) => {
             setState((current) => ({ ...current, settings: value }));
           });

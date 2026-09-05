@@ -23,6 +23,7 @@ export function CharacterSurface({
   messages,
   activities,
   connection,
+  connectionEpoch = 0,
   activeRunId,
   characterState,
   settings,
@@ -36,6 +37,7 @@ export function CharacterSurface({
   messages: ChatMessage[];
   activities: number;
   connection: ConnectionSummary;
+  connectionEpoch?: number;
   activeRunId?: string;
   characterState: string;
   settings?: StoredSettings;
@@ -66,7 +68,11 @@ export function CharacterSurface({
   const pendingCaretRef = useRef<number | undefined>(undefined);
   const isComposingRef = useRef(false);
   const skillsRequestVersionRef = useRef(0);
-  const skillsLoadedTargetRef = useRef<{ baseUrl?: string; profileId?: string } | undefined>(undefined);
+  const skillsLoadedTargetRef = useRef<{
+    baseUrl?: string;
+    profileId?: string;
+    connectionEpoch: number;
+  } | undefined>(undefined);
   const conversationRef = useRef<HTMLElement>(null);
   const restoreFromBottomRef = useRef<number | undefined>(undefined);
 
@@ -110,7 +116,8 @@ export function CharacterSurface({
   const companionName = profileDisplayName(connection.profileId, connection.model);
   const skillsEnabled = connected && isEnabled("skills_api");
   const skillsForCurrentTarget = skillsLoadedTargetRef.current?.baseUrl === connection.baseUrl &&
-    skillsLoadedTargetRef.current?.profileId === connection.profileId
+    skillsLoadedTargetRef.current?.profileId === connection.profileId &&
+    skillsLoadedTargetRef.current?.connectionEpoch === connectionEpoch
     ? skills
     : [];
   const activeSlashToken = getSlashTokenAtCaret(input, caretPosition);
@@ -179,7 +186,11 @@ export function CharacterSurface({
   async function loadSkills(retry = false) {
     if (skillsLoading || skillsLoaded || (!retry && skillsError !== undefined)) return;
     const requestVersion = skillsRequestVersionRef.current;
-    const requestTarget = { baseUrl: connection.baseUrl, profileId: connection.profileId };
+    const requestTarget = {
+      baseUrl: connection.baseUrl,
+      profileId: connection.profileId,
+      connectionEpoch,
+    };
     setSkillsLoading(true);
     setSkillsError(undefined);
     try {
@@ -205,7 +216,7 @@ export function CharacterSurface({
     setSkillsLoading(false);
     setSkillsError(undefined);
     setSkillsLoaded(false);
-  }, [connection.baseUrl, connection.profileId]);
+  }, [connection.baseUrl, connection.profileId, connectionEpoch]);
 
   useEffect(() => {
     if (!skillsEnabled || !activeSlashToken) {
@@ -220,7 +231,7 @@ export function CharacterSurface({
       return;
     }
     void loadSkills();
-  }, [activeSlashToken?.end, activeSlashToken?.query, activeSlashToken?.start, connection.baseUrl, connection.profileId, skillsEnabled, skillsError, skillsLoaded, skillsLoading, skillsOpen]);
+  }, [activeSlashToken?.end, activeSlashToken?.query, activeSlashToken?.start, connection.baseUrl, connection.profileId, connectionEpoch, skillsEnabled, skillsError, skillsLoaded, skillsLoading, skillsOpen]);
 
   useEffect(() => {
     setHighlightedSkillIndex(0);
