@@ -247,9 +247,11 @@ describe("CharacterSurface skill autocomplete", () => {
 
   it("revalidates follow-active skills after the catalog pointer changes", async () => {
     const oldSkills: HermesSkill[] = [{ name: "old", description: "이전 catalog야." }];
-    const nextSkills: HermesSkill[] = [{ name: "new", description: "새 catalog야." }];
+    const nextSkills: HermesSkill[] = [{ name: "old", description: "새 catalog야." }];
     let pointerChanged = false;
-    const getSkills = vi.fn(async () => pointerChanged ? nextSkills : oldSkills);
+    let resolveNext!: (value: HermesSkill[]) => void;
+    const nextRequest = new Promise<HermesSkill[]>((resolve) => { resolveNext = resolve; });
+    const getSkills = vi.fn(async () => pointerChanged ? nextRequest : oldSkills);
     const { getSkills: requestSkills, textarea } = renderSurface(getSkills, {
       ...defaultConnection,
       routing: "follow-active",
@@ -257,11 +259,17 @@ describe("CharacterSurface skill autocomplete", () => {
 
     fireEvent.change(textarea, { target: { value: "/old" } });
     await screen.findByRole("option", { name: /\/old/ });
+    fireEvent.keyDown(textarea, { key: "Escape" }); expect(screen.queryByRole("option", { name: /\/old/ })).toBeNull();
     pointerChanged = true;
-    fireEvent.change(textarea, { target: { value: "/new" } });
+    fireEvent.change(textarea, { target: { value: "" } });
+    fireEvent.change(textarea, { target: { value: "/old" } });
 
     await waitFor(() => expect(requestSkills).toHaveBeenCalledTimes(2));
-    expect(await screen.findByRole("option", { name: /\/new/ })).toBeTruthy();
+    expect(screen.getByText("사용 가능한 스킬을 불러오는 중…")).toBeTruthy();
+    expect(screen.queryByRole("option", { name: /\/old/ })).toBeNull();
+    await act(async () => { resolveNext(nextSkills); await nextRequest; });
+    expect(await screen.findByRole("option", { name: /새 catalog야/ })).toBeTruthy();
+    expect(requestSkills).toHaveBeenCalledTimes(2);
   });
 
   it("reloads an empty catalog when the connection target changes", async () => {

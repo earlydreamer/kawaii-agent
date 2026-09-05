@@ -116,7 +116,7 @@ export function CharacterSurface({
   const connecting = connection.state === "connecting" || connection.state === "reconnecting";
   const companionName = profileDisplayName(connection.profileId, connection.model);
   const skillsEnabled = connected && isEnabled("skills_api");
-  const skillsForCurrentTarget = skillsLoadedTargetRef.current?.baseUrl === connection.baseUrl &&
+  const skillsForCurrentTarget = !skillsLoading && skillsLoadedTargetRef.current?.baseUrl === connection.baseUrl &&
     skillsLoadedTargetRef.current?.profileId === connection.profileId &&
     skillsLoadedTargetRef.current?.connectionEpoch === connectionEpoch
     ? skills
@@ -221,6 +221,10 @@ export function CharacterSurface({
     setSkillsError(undefined);
     setSkillsLoaded(false);
   }, [connection.baseUrl, connection.profileId, connectionEpoch]);
+
+  useEffect(() => {
+    if (!autocompleteOpen && !skillsOpen) skillsInteractionKeyRef.current = undefined;
+  }, [autocompleteOpen, skillsOpen]);
 
   useEffect(() => {
     if (!skillsEnabled || !activeSlashToken) {
