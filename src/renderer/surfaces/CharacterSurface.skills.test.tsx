@@ -62,6 +62,9 @@ describe("CharacterSurface skill autocomplete", () => {
     const { getSkills, onSend, textarea } = renderSurface();
 
     expect(textarea.getAttribute("aria-autocomplete")).toBe("list");
+    expect(textarea.getAttribute("role")).toBeNull();
+    expect(textarea.getAttribute("aria-haspopup")).toBe("listbox");
+    expect(textarea.hasAttribute("aria-expanded")).toBe(false);
     expect(textarea.hasAttribute("aria-controls")).toBe(false);
     expect(textarea.hasAttribute("aria-activedescendant")).toBe(false);
     fireEvent.change(textarea, { target: { value: "앞 /re" } });

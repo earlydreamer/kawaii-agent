@@ -473,6 +473,7 @@ export function CharacterSurface({
               rows={1}
               aria-label="메시지 입력"
               aria-autocomplete="list"
+              aria-haspopup="listbox"
               aria-controls={autocompleteVisible ? "skill-autocomplete-list" : undefined}
               aria-activedescendant={activeSkillOptionId}
               onKeyDown={(event) => {

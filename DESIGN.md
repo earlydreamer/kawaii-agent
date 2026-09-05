@@ -217,8 +217,8 @@ html, body: height:100%; overflow:hidden   ← 페이지 스크롤 절대 금지
 
 동작·접근성:
 
-- 패턴은 combobox. 입력은 컴포저, 목록 `role="listbox"`, 행 `option`.
-- `ArrowDown/Up` 하이라이트, `Enter` 선택 후 컴포저에 명령 삽입, `Escape` 닫기, `Tab`은 전송 버튼으로.
+- 패턴은 multiline textbox + listbox 자동완성이다. 입력은 native `<textarea>`의 textbox semantics를 유지하며 `aria-autocomplete="list"` + `aria-haspopup="listbox"`를 사용한다. `role="combobox"`/`aria-expanded`는 붙이지 않는다. 팝업이 열릴 때 `aria-controls`, 활성 행이 있을 때 `aria-activedescendant`를 조건부로 붙이고, 목록은 `role="listbox"`, 행은 `role="option"` + `aria-selected`다.
+- 일치 항목이 있을 때 `ArrowDown/Up` 하이라이트, `Enter`(Shift 없음) 또는 `Tab` 선택 후 컴포저에 명령 삽입, `Escape` 닫기. `Shift+Enter`는 줄바꿈, IME 조합 중에는 자동완성 선택·제출 키 처리를 하지 않는다.
 - 미리보기 영역 `aria-live="polite"`. 제출 전 이름·인자가 보여야 한다.
 - 스킬 설치/삭제 UI를 넣지 않는다.
 
