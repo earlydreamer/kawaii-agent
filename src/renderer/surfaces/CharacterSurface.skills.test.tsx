@@ -139,6 +139,27 @@ describe("CharacterSurface skill autocomplete", () => {
     expect(textarea.value).toBe("/res");
   });
 
+  it("keeps the explicit panel and autocomplete mutually exclusive", async () => {
+    const { textarea } = renderSurface();
+
+    fireEvent.change(textarea, { target: { value: "/res" } });
+    await screen.findByRole("option", { name: /\/research/ });
+
+    fireEvent.click(screen.getByRole("button", { name: /스킬/ }));
+
+    expect(screen.getAllByRole("button", { name: "사용" })).toHaveLength(skills.length);
+    expect(screen.queryByRole("listbox", { name: "스킬 자동완성" })).toBeNull();
+
+    fireEvent.change(textarea, { target: { value: "/rev" } });
+    textarea.setSelectionRange(4, 4);
+    fireEvent.select(textarea);
+
+    await waitFor(() => {
+      expect(screen.queryAllByRole("button", { name: "사용" })).toHaveLength(0);
+      expect(screen.getByRole("listbox", { name: "스킬 자동완성" })).toBeTruthy();
+    });
+  });
+
   it("does not select or send during IME composition", async () => {
     const { onSend, textarea } = renderSurface();
 

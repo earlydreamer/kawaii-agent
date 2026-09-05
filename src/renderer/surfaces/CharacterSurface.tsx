@@ -223,6 +223,7 @@ export function CharacterSurface({
       setAutocompleteOpen(false);
       return;
     }
+    setSkillsOpen(false);
     setAutocompleteOpen(true);
   }, [activeSlashToken?.end, activeSlashToken?.query, activeSlashToken?.start, caretPosition, input, skillsEnabled]);
 
@@ -271,6 +272,7 @@ export function CharacterSurface({
       return;
     }
     setSkillsOpen(true);
+    setAutocompleteOpen(false);
     void loadSkills(skillsError !== undefined);
   }
 
