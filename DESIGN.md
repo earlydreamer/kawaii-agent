@@ -212,14 +212,15 @@ html, body: height:100%; overflow:hidden   ← 페이지 스크롤 절대 금지
 - 카드: `--surface-3`, `--hairline`, `radius-md`, `--shadow-panel`, 너비는 컴포저 입력과 정렬, 최대 높이 220px.
 - 목록 행 ≥36px, 이름 13/600 `--ink-1`, 한 줄 설명 11 `--ink-3` ellipsis.
 - 활성/키보드 포커스 행: `--accent-tint` 배경, 왼쪽 2px `--accent` 바.
-- 미리보기 스트립: 목록 아래 `--surface-1` 띠. 캡션 11/500 `--ink-2`로 스킬 이름, 인자 12 `--font-mono` `--ink-3`. 없으면 “인자 없음”.
+- [REVISE] 기존 merged 요구사항은 미리보기 스트립을 목록 아래 `--surface-1` 띠로 두고, 캡션 11/500 `--ink-2`로 스킬 이름, 인자 12 `--font-mono` `--ink-3`를 표시하며 인자가 없으면 “인자 없음”을 보여주는 것이다.
+- 현재 자동완성은 `/` 토큰에 일치하는 skill name과 한 줄 description을 검색·선택한다. 명시적 스킬 패널은 name/category/description과 `사용`을 통한 `/{skill.name} ` 삽입을 유지한다. 두 surface 모두 arguments metadata를 표시하거나 slash command를 해석하지 않는다.
 - 미지원(capability 꺼짐): 패널을 열지 않는다. 트리거가 보이면 `disabled` + 툴팁 “이 Hermes 버전 미지원”.
 
 동작·접근성:
 
-- 패턴은 combobox. 입력은 컴포저, 목록 `role="listbox"`, 행 `option`.
-- `ArrowDown/Up` 하이라이트, `Enter` 선택 후 컴포저에 명령 삽입, `Escape` 닫기, `Tab`은 전송 버튼으로.
-- 미리보기 영역 `aria-live="polite"`. 제출 전 이름·인자가 보여야 한다.
+- [REVISE] 기존 merged 요구사항은 `role="combobox"` + `aria-expanded`를 요구했지만, 현재 consumer는 multiline textbox + listbox 패턴으로 native `<textarea>`의 textbox semantics를 유지하며 `aria-autocomplete="list"` + `aria-haspopup="listbox"`를 사용한다. `role="combobox"`/`aria-expanded`는 붙이지 않는다. 팝업이 열릴 때 `aria-controls`, 활성 행이 있을 때 `aria-activedescendant`를 조건부로 붙이고, 목록은 `role="listbox"`, 행은 `role="option"` + `aria-selected`다.
+- [REVISE] 기존 merged 계약은 `Enter` 선택과 `Tab` 전송 버튼 이동이었지만, 현재 #55 acceptance/consumer는 일치 항목에서 `Tab`도 선택한다. `Enter` 선택은 `Shift`·`Ctrl`이 모두 없을 때만이며, `Ctrl+Enter`는 자동완성을 건너뛰어 일반 전송, 실행 중에는 조향으로 간다. `Shift+Enter`는 줄바꿈, IME 조합 중에는 자동완성 선택·제출 키 처리를 하지 않는다.
+- [REVISE] 기존 merged 요구사항은 preview 영역에 `aria-live="polite"`를 두고 제출 전 이름·인자를 보여주는 것이다. 현재 공식 `GET /v1/skills` 응답과 `HermesSkill`은 name/description/category만 제공하고, `run:send` → `AgentController.sendMessage` consumer는 text와 optional image만 전달하므로 arguments schema/command contract와 불일치한 상태가 unresolved다. 실제 skill 이름·arguments preview는 해당 schema와 command contract가 정해진 별도 Issue에서 정의한다.
 - 스킬 설치/삭제 UI를 넣지 않는다.
 
 ### 7.4 이미지 첨부 프리뷰와 드롭존 (F9 / #19)

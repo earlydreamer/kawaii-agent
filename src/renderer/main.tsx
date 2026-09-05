@@ -47,6 +47,7 @@ function App() {
       messages={state.messages}
       activities={state.activities.length}
       connection={state.connection}
+      connectionEpoch={state.connectionEpoch}
       activeRunId={state.activeRunId}
       characterState={state.characterState}
       settings={state.settings}
