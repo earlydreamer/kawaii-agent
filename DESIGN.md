@@ -219,7 +219,7 @@ html, body: height:100%; overflow:hidden   ← 페이지 스크롤 절대 금지
 동작·접근성:
 
 - 패턴은 multiline textbox + listbox 자동완성이다. 입력은 native `<textarea>`의 textbox semantics를 유지하며 `aria-autocomplete="list"` + `aria-haspopup="listbox"`를 사용한다. `role="combobox"`/`aria-expanded`는 붙이지 않는다. 팝업이 열릴 때 `aria-controls`, 활성 행이 있을 때 `aria-activedescendant`를 조건부로 붙이고, 목록은 `role="listbox"`, 행은 `role="option"` + `aria-selected`다.
-- 일치 항목이 있을 때 `ArrowDown/Up` 하이라이트, `Enter`(Shift 없음) 또는 `Tab` 선택 후 컴포저에 명령 삽입, `Escape` 닫기. `Shift+Enter`는 줄바꿈, IME 조합 중에는 자동완성 선택·제출 키 처리를 하지 않는다.
+- [REVISE] 기존 merged 계약은 `Enter` 선택과 `Tab` 전송 버튼 이동이었지만, 현재 #55 acceptance/consumer는 일치 항목에서 `Tab`도 선택한다. `Enter` 선택은 `Shift`·`Ctrl`이 모두 없을 때만이며, `Ctrl+Enter`는 자동완성을 건너뛰어 일반 전송, 실행 중에는 조향으로 간다. `Shift+Enter`는 줄바꿈, IME 조합 중에는 자동완성 선택·제출 키 처리를 하지 않는다.
 - [REVISE] 기존 merged 요구사항은 preview 영역에 `aria-live="polite"`를 두고 제출 전 이름·인자를 보여주는 것이다. 현재 공식 `GET /v1/skills` 응답과 `HermesSkill`은 name/description/category만 제공하고, `run:send` → `AgentController.sendMessage` consumer는 text와 optional image만 전달하므로 arguments schema/command contract와 불일치한 상태가 unresolved다. 실제 skill 이름·arguments preview는 해당 schema와 command contract가 정해진 별도 Issue에서 정의한다.
 - 스킬 설치/삭제 UI를 넣지 않는다.
 
