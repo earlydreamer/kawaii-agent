@@ -127,9 +127,6 @@ export function CharacterSurface({
     connection.baseUrl,
     connection.profileId,
     connectionEpoch,
-    activeSlashToken?.start,
-    activeSlashToken?.end,
-    activeSlashToken?.query,
   ]);
   const filteredSkills = activeSlashToken ? filterSkills(skillsForCurrentTarget, activeSlashToken.query) : [];
   const autocompleteVisible = autocompleteOpen && skillsEnabled && Boolean(activeSlashToken);
@@ -194,8 +191,8 @@ export function CharacterSurface({
 
   const banner = error ?? localError;
 
-  async function loadSkills(retry = false) {
-    if (skillsLoading || (skillsLoaded && connection.routing !== "follow-active") || (!retry && skillsError !== undefined)) return;
+  async function loadSkills() {
+    if (skillsLoading || (skillsLoaded && connection.routing !== "follow-active")) return;
     skillsInteractionKeyRef.current = skillsInteractionKey;
     const requestVersion = skillsRequestVersionRef.current;
     const requestTarget = {
@@ -244,12 +241,12 @@ export function CharacterSurface({
   }, [activeSlashToken?.end, activeSlashToken?.query, activeSlashToken?.start, caretPosition, input, skillsEnabled]);
 
   useEffect(() => {
-    if (!skillsEnabled || (!activeSlashToken && !skillsOpen) || skillsLoading || (connection.routing !== "follow-active" && skillsLoaded) || skillsError !== undefined) {
+    if (!skillsEnabled || (!activeSlashToken && !skillsOpen) || skillsLoading || (connection.routing !== "follow-active" && skillsLoaded)) {
       return;
     }
-    if (connection.routing === "follow-active" && skillsInteractionKeyRef.current === skillsInteractionKey) return;
+    if (skillsInteractionKeyRef.current === skillsInteractionKey) return;
     void loadSkills();
-  }, [activeSlashToken?.end, activeSlashToken?.query, activeSlashToken?.start, connection.baseUrl, connection.profileId, connection.routing, connectionEpoch, skillsEnabled, skillsError, skillsLoaded, skillsLoading, skillsOpen]);
+  }, [activeSlashToken?.end, activeSlashToken?.query, activeSlashToken?.start, connection.baseUrl, connection.profileId, connection.routing, connectionEpoch, skillsEnabled, skillsLoaded, skillsLoading, skillsOpen]);
 
   useEffect(() => {
     setHighlightedSkillIndex(0);
@@ -290,7 +287,7 @@ export function CharacterSurface({
     }
     setSkillsOpen(true);
     setAutocompleteOpen(false);
-    void loadSkills(skillsError !== undefined);
+    void loadSkills();
   }
 
   return (

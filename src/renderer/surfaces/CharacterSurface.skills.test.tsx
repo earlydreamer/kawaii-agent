@@ -259,8 +259,11 @@ describe("CharacterSurface skill autocomplete", () => {
       routing: "follow-active",
     });
 
-    fireEvent.change(textarea, { target: { value: "/old" } });
+    fireEvent.change(textarea, { target: { value: "/o" } });
     await screen.findByRole("option", { name: /\/old/ });
+    fireEvent.change(textarea, { target: { value: "/ol" } });
+    expect(requestSkills).toHaveBeenCalledOnce();
+    expect(screen.getByRole("option", { name: /\/old/ })).toBeTruthy();
     fireEvent.keyDown(textarea, { key: "Escape" });
     expect(screen.queryByRole("option", { name: /\/old/ })).toBeNull();
     pointerChanged = true;
@@ -275,6 +278,25 @@ describe("CharacterSurface skill autocomplete", () => {
       await nextRequest;
     });
     expect(await screen.findByRole("option", { name: /새 catalog야/ })).toBeTruthy();
+    expect(requestSkills).toHaveBeenCalledTimes(2);
+  });
+
+  it("retries a transient catalog error after autocomplete reopens", async () => {
+    const recoveredSkills: HermesSkill[] = [{ name: "recovered", description: "다시 불러온 스킬이야." }];
+    const getSkills = vi.fn<AgentClientApi["getSkills"]>()
+      .mockRejectedValueOnce(new Error("일시적인 스킬 목록 오류"))
+      .mockResolvedValueOnce(recoveredSkills);
+    const { getSkills: requestSkills, textarea } = renderSurface(getSkills);
+
+    fireEvent.change(textarea, { target: { value: "/re" } });
+    await screen.findByText("일시적인 스킬 목록 오류");
+    expect(requestSkills).toHaveBeenCalledOnce();
+
+    fireEvent.keyDown(textarea, { key: "Escape" });
+    fireEvent.change(textarea, { target: { value: "" } });
+    fireEvent.change(textarea, { target: { value: "/re" } });
+
+    expect(await screen.findByRole("option", { name: /\/recovered/ })).toBeTruthy();
     expect(requestSkills).toHaveBeenCalledTimes(2);
   });
 
