@@ -23,6 +23,43 @@ afterEach(() => {
 });
 
 describe("SettingsModal model list", () => {
+  it("shows a save failure, preserves edits, and clears the error when retrying", async () => {
+    const reason = "실행 중에는 연결 프로필이나 모델을 바꿀 수 없어.";
+    let finishRetry!: () => void;
+    const saveConnection = vi.fn()
+      .mockRejectedValueOnce(new Error(reason))
+      .mockImplementationOnce(() => new Promise<void>((resolve) => { finishRetry = resolve; }));
+    const onSaved = vi.fn(async () => undefined);
+    const onClose = vi.fn();
+    Object.defineProperty(window, "agentClient", {
+      configurable: true,
+      value: { saveConnection },
+    });
+    render(<SettingsModal settings={settings} onClose={onClose} onSaved={onSaved} />);
+    const address = screen.getByLabelText("Hermes 주소");
+    fireEvent.change(address, { target: { value: "http://127.0.0.1:9234" } });
+    fireEvent.change(screen.getByRole("combobox", { name: "창 닫기" }), {
+      target: { value: "quit" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "저장하고 연결" }));
+
+    expect((await screen.findByRole("alert")).textContent).toContain(reason);
+    expect(screen.getByRole("dialog", { name: "연결 설정" })).toBeTruthy();
+    expect(address).toHaveProperty("value", "http://127.0.0.1:9234");
+    expect(screen.getByRole("combobox", { name: "창 닫기" })).toHaveProperty("value", "quit");
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "저장하고 연결" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(saveConnection).toHaveBeenNthCalledWith(2,
+      expect.objectContaining({ baseUrl: "http://127.0.0.1:9234", closeBehavior: "quit" }),
+      undefined,
+    );
+    finishRetry();
+    await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+  });
+
   it("does not ask for an API key in local profile mode", () => {
     render(
       <SettingsModal
