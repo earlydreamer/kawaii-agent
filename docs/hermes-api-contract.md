@@ -1,4 +1,33 @@
-# Agent Surface에서 사용하는 Hermes API 계약
+# Agent Surface의 Hermes Gateway 계약
+
+## 현재 전환 결정과 증거 경계
+
+[CONFIRMED] 새 backend는 공식 Desktop의 `hermes serve` + TUI Gateway JSON-RPC/WebSocket을 사용한다. 인증·파일 조회의 공식 HTTP 경로는 허용한다. [재구현 계획](plans/2026-09-06-hermes-backend-reimplementation.md)과 [대응표](plans/2026-09-06-hermes-requirements-map.md)가 단계별 범위다.
+
+[REVISE] 현재 앱 소스는 아직 Runs/Session Chat prototype이다. 이 새 계약은 전환의 intended contract이며 source 변경·로컬/NAS live 성공을 의미하지 않는다.
+
+공식 [Programmatic Integration](https://hermes-agent.nousresearch.com/docs/developer-guide/programmatic-integration)과 [Desktop 문서](https://hermes-agent.nousresearch.com/docs/user-guide/desktop)를 재확인했다. clean 로컬 조사 기준 `057dcdf236f8a6a26721c10fcc6ccb72726e272a`에 아래 source가 있다. 최소 지원 버전·최신 버전 확정이 아니며 구현 PR은 실제 버전의 payload를 대조한다.
+
+| 책임 | 공식 source / 계약 |
+|---|---|
+| 앱 소유 시작 | `apps/desktop/electron/backend-command.ts`: `--profile <name> serve --host 127.0.0.1 --port 0` |
+| 로그인·WS 인증 | `hermes_cli/web_server.py`, `/api/ws`; 기존 API 키와 분리 |
+| RPC client | `apps/shared/src/json-rpc-gateway.ts`; 요청 ID별 응답과 Gateway 이벤트 |
+| 저장 세션 | `tui_gateway/methods_session.py`: `session.create/list/resume/history/status` |
+| 실행·제어 | `methods_prompt.py`, `methods_session.py`: `prompt.submit`, `session.interrupt/steer` |
+| 상호작용 | `approval.respond`, `clarify.respond`; 실제 request ID 보존 |
+| 첨부 | `methods_prompt.py`: `image.attach_bytes` 후 동일 session prompt |
+| 표시 이벤트 | `message.delta/complete`, `tool.start/progress/complete`, `approval.request`, `clarify.request` 등 |
+
+저장 세션 ID·프로세스 내 실행 세션 ID·RPC 요청 ID·화면 임시 ID를 구분한다. 재개·압축 후 ID와 history는 Hermes 응답을 따른다. 없는 세션은 명시적으로 실패한다. 접수와 완료, 중단/조향 접수와 실제 효과를 구분하며 단절 뒤 상태를 재조회한다. 접수 불확실 제출은 자동 재전송하지 않는다. 모델 입력 history·별도 media DB는 만들지 않는다.
+
+모델·사용량·스킬·명령·세션 숨김은 같은 버전 Desktop consumer 의미를 따른다. HTTP endpoint 부재를 재개 조건으로 삼지 않는다. 첨부 보존·재생 한계는 동일 버전 Desktop과 비교하고 정상 텍스트 대화까지 전체 Hold하지 않는다.
+
+## 역사 기록: 기존 HTTP prototype 계약
+
+아래 원문 전체는 이전 구현의 조사·회귀 참고 자료다. HTTP-only·구현 금지·production 차단·대기 문구는 새 Gateway 구현에 적용하지 않는다. 과거 결과를 삭제하거나 Gateway 성공 증거로 재해석하지 않는다. 기존 실행 코드는 #121에서 새 경로 검증 뒤 제거한다.
+
+# 전환 전 Agent Surface에서 사용하는 Hermes API 계약
 
 이 클라이언트는 Hermes API 서버의 HTTP 표면만 사용한다. TUI Gateway
 WebSocket, OpenAI Chat Completions, Responses API, ACP, Hermes Kanban,

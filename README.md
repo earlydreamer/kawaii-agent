@@ -1,5 +1,21 @@
 # Agent Surface
 
+> [CONFIRMED] 2026-09-06 확정 방향은 기존 디자인·요구사항을 유지하는 `hermes serve` + TUI Gateway 백엔드 재구현이다. [계획](docs/plans/2026-09-06-hermes-backend-reimplementation.md)과 [요구사항 대응표](docs/plans/2026-09-06-hermes-requirements-map.md), [Epic #113](https://github.com/earlydreamer/kawaii-agent-desktop/issues/113)을 따른다.
+>
+> [REVISE] 현재 제품 소스는 아직 아래 HTTP prototype을 소비한다. 문서 저장은 새 backend 연결·local/NAS live 성공을 뜻하지 않는다. 아래 과거 실행 방법은 현재 소스의 설명이며 Gateway 구현의 제약이 아니다.
+
+## 새 백엔드 연결 계약
+
+로컬은 기존 Hermes 설치의 앱 전용 `hermes serve`를 숨김 실행한다. 활성 프로필 선택 순서는 유지하고 준비 신호의 endpoint를 사용한다. `API_SERVER_HOST`·`API_SERVER_PORT`·API 키를 serve 주소·로그인으로 재해석하지 않는다. 트레이 숨김은 backend를 유지하고 완전 종료는 앱 소유 프로세스만 종료한다.
+
+원격은 사용자가 제공한 NAS 서버 주소와 공식 Gateway 로그인·WS ticket을 사용한다. 비밀은 main의 `safeStorage`에 두고 renderer·로그에 노출하지 않는다. NAS 설치·인증 설정 변경·서비스 재시작은 연결 범위에 포함하지 않는다.
+
+대화·이력·도구·승인·질문·중단·추가 지시·첨부는 같은 Gateway 세션에서 처리한다. 설정·로컬 활동 기록과 [DESIGN.md](DESIGN.md)의 캐릭터·색·타이포·창·입력·트레이 요구를 유지한다. 모델·사용량·스킬·세션 관리는 공식 Desktop consumer를 따른다. 전체 Desktop 관리 기능은 후속 단계다.
+
+## 아래는 전환 전 HTTP prototype 설명
+
+아래의 프로세스 관리·TUI Gateway·첨부 제외와 production 대기 조건은 새 구현에서 대체됐다. 이전 실행 경로는 #121에서 새 Gateway 검증 뒤 제거한다.
+
 Agent Surface는 Hermes 에이전트를 위한 가벼운 Electron 데스크톱 표면이다.
 Hermes는 에이전트 루프, 메모리, 도구, 스킬, 권한, 트랜스크립트를 소유하고,
 이 앱은 캐릭터 창, 대화 표시, 활동 피드, 승인 표면을 소유한다.
