@@ -20,6 +20,7 @@ export function SettingsModal({
   const [theme, setTheme] = useState<Theme>(() => getTheme());
   const [mode, setMode] = useState<ConnectionDraft["mode"]>(settings.connection.mode);
   const [closeBehavior, setCloseBehavior] = useState(settings.closeBehavior);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const { isEnabled } = useCapabilities(connection ?? { state: "disconnected" });
 
   useEffect(() => {
@@ -32,6 +33,7 @@ export function SettingsModal({
 
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setSaveError(null);
     const form = new FormData(event.currentTarget);
     try {
       const modelSectionVisible = isEnabled("model_options");
@@ -51,6 +53,12 @@ export function SettingsModal({
           ? String(form.get("apiKey") ?? "").trim() || undefined
           : undefined,
       );
+    } catch (reason) {
+      setSaveError(toErrorMessage(reason));
+      return;
+    }
+
+    try {
       await onSaved();
     } catch (reason) {
       console.error(toErrorMessage(reason));
@@ -182,6 +190,11 @@ export function SettingsModal({
             </CapabilityGate>
           </section>
         </CapabilityGate>
+        {saveError !== null ? (
+          <p className="error-banner" role="alert">
+            설정 저장을 완료하지 못했어요. {saveError}
+          </p>
+        ) : null}
         <div className="button-row settings-foot">
           <button className="primary-button" type="submit">
             저장하고 연결
