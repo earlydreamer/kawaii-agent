@@ -17,7 +17,7 @@ afterEach(() => {
 });
 
 describe("AgentController quit lifecycle", () => {
-  it("cancels local timers and active observation state", () => {
+  it("cancels local timers and active observation state", async () => {
     vi.useFakeTimers();
     const controller = new AgentController(() => undefined);
     const abortController = new AbortController();
@@ -37,7 +37,7 @@ describe("AgentController quit lifecycle", () => {
     internals.client = {};
     internals.capabilities = {};
 
-    controller.prepareForQuit();
+    await controller.prepareForQuit();
     vi.runAllTimers();
 
     expect(timerFired).toBe(false);
@@ -119,26 +119,26 @@ describe("AgentController quit lifecycle", () => {
     const oldConnection = { baseUrl: "http://127.0.0.1:8642", profileId: "old" };
     const newConnection = { baseUrl: "http://127.0.0.1:9122", profileId: "new" };
     const controller = new AgentController(() => undefined);
-    const resolve = vi.fn(() => newConnection);
+    const resolveLocalProfile = vi.fn(() => ({ name: "new", source: "active-profile" }));
     const internals = controller as unknown as {
       client?: typeof oldClient;
       capabilities?: { features: { skills_api: boolean } };
       summary: { state: "connected" };
       resolvedConnection?: typeof oldConnection;
-      profileResolver: { resolve: typeof resolve };
+      profileResolver: { resolveLocalProfile: typeof resolveLocalProfile };
     };
     internals.client = oldClient;
     internals.capabilities = { features: { skills_api: true } };
     internals.summary = { state: "connected" };
     internals.resolvedConnection = oldConnection;
-    internals.profileResolver = { resolve };
+    internals.profileResolver = { resolveLocalProfile };
     vi.spyOn(controller, "connect").mockImplementation(async () => {
       internals.client = newClient;
       internals.resolvedConnection = newConnection;
     });
 
     await expect(controller.listSkills()).resolves.toEqual([{ name: "new" }]);
-    expect(resolve).toHaveBeenCalledWith(expect.objectContaining({ routing: "follow-active" }));
+    expect(resolveLocalProfile).toHaveBeenCalledWith(expect.objectContaining({ routing: "follow-active" }));
     expect(controller.connect).toHaveBeenCalledOnce();
     expect(oldClient.listSkills).not.toHaveBeenCalled();
     expect(newClient.listSkills).toHaveBeenCalledOnce();

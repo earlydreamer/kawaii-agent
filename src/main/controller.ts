@@ -16,8 +16,8 @@ import { isLockableModelId, providerForModel, resolveRunModel } from "../shared/
 import { parseModelChoice } from "../shared/model-options";
 import { readSessionUsage } from "../shared/session-usage";
 import { SESSION_HISTORY_PAGE_SIZE, type SessionListItem } from "../shared/session-list";
-import { CredentialStore } from "./credentials";
-import { normalizeApiKey } from "./api-key";
+import { GatewayConnection } from "./transport/gateway-connection";
+import { gatewayBaseUrl } from "./transport/gateway-auth";
 import { HermesProfileResolver } from "./profile-resolver";
 import { SettingsStore, defaultSettings, normalizeCloseBehavior } from "./settings";
 import {
@@ -36,7 +36,10 @@ interface ActiveRun {
 
 export class AgentController {
   private readonly settingsStore = new SettingsStore();
-  private readonly credentialStore = new CredentialStore();
+  private gateway?: GatewayConnection;
+  private connectionTask?: Promise<void>;
+  private connectionGeneration = 0;
+  private quitting = false;
   private readonly profileResolver = new HermesProfileResolver();
   private settings: StoredSettings = structuredClone(defaultSettings);
   private client?: HermesClient;
@@ -60,33 +63,11 @@ export class AgentController {
     this.settings = await this.settingsStore.load();
     this.sessionId = this.settings.connection.sessionId;
 
-    const remoteMode = this.settings.connection.mode === "remote";
-    const envApiKey = remoteMode ? normalizeApiKey(process.env.HERMES_API_KEY) : undefined;
-    const storedApiKey = remoteMode ? await this.credentialStore.get() : undefined;
-    if (remoteMode && !storedApiKey && envApiKey) {
-      try {
-        await this.credentialStore.set(envApiKey);
-      } catch {
-        // Keep the remote environment fallback available for this process even
-        // when the platform secure store is unavailable.
-      }
-    }
-
     try {
-      const resolved = this.resolveConnection();
-      this.resolvedConnection = resolved;
-      this.summary = this.buildSummary("disconnected", resolved);
-      const configuredApiKey = resolved.source === "remote"
-        ? storedApiKey ?? envApiKey
-        : this.profileResolver.resolveLocalApiKey(resolved.profileId);
-      this.autoConnect = Boolean(configuredApiKey);
-      if (!configuredApiKey) {
-        this.summary.message = resolved.source === "remote"
-          ? "Hermes API key가 설정되지 않았어."
-          : `Hermes profile '${resolved.profileId ?? "unknown"}'의 API_SERVER_KEY가 설정되지 않았어.`;
-      }
+      this.resolvedConnection = this.resolveConnection();
+      this.summary = this.buildSummary("disconnected", this.resolvedConnection);
+      this.autoConnect = true;
     } catch (error) {
-      this.autoConnect = remoteMode && Boolean(storedApiKey || envApiKey);
       this.summary = {
         state: "disconnected",
         mode: this.settings.connection.mode,
@@ -111,20 +92,20 @@ export class AgentController {
   async saveConnection(draft: ConnectionDraft, apiKey?: string): Promise<void> {
     const mode = draft.mode === "remote" ? "remote" : "local-attach";
     const routing = mode === "remote" ? "pinned" : draft.routing;
-    const normalized = normalizeBaseUrl(draft.baseUrl || this.settings.connection.baseUrl);
+    const normalized = mode === "remote"
+      ? gatewayBaseUrl(draft.baseUrl || this.settings.connection.baseUrl)
+      : normalizeBaseUrl(draft.baseUrl || this.settings.connection.baseUrl);
     const nextProfileId = routing === "pinned" && draft.profileId?.trim()
       ? draft.profileId.trim()
       : undefined;
-    if (mode === "local-attach" && apiKey !== undefined) {
-      throw new Error("로컬 연결은 선택된 Hermes profile의 API_SERVER_KEY를 사용해.");
+    if (apiKey !== undefined) {
+      throw new Error("Gateway 인증은 서버 로그인 창에서 진행해. 기존 API key는 사용하지 않아.");
     }
-    const targetApiKey = mode === "remote" ? apiKey : undefined;
     const connectionChanged = this.didConnectionTargetChange(
       normalized,
       mode,
       routing,
       nextProfileId,
-      targetApiKey,
     );
     const requestedModel = draft.runModel !== undefined
       ? parseModelChoice(draft.runModel)
@@ -174,12 +155,6 @@ export class AgentController {
       }
     }
 
-    if (targetApiKey !== undefined) {
-      const normalizedApiKey = normalizeApiKey(targetApiKey);
-      await this.credentialStore.set(normalizedApiKey);
-      this.autoConnect = Boolean(normalizedApiKey);
-    }
-
     if (connectionChanged) {
       this.settings.connection.sessionId = undefined;
       this.settings.connection.sessionProfileId = undefined;
@@ -220,112 +195,67 @@ export class AgentController {
     }
   }
 
-  async connect(): Promise<void> {
+  connect(interactive = false): Promise<void> {
+    if (this.connectionTask) return this.connectionTask;
+    this.connectionTask = this.openGateway(interactive).finally(() => { this.connectionTask = undefined; });
+    return this.connectionTask;
+  }
+
+  private async openGateway(interactive: boolean): Promise<void> {
+    if (this.quitting) return;
     let resolved: ResolvedConnection;
-    try {
-      resolved = this.resolveConnection();
-    } catch (error) {
-      this.setSummary(withConnectionCapabilities({
-        state: "error",
-        mode: this.settings.connection.mode,
-        routing: this.settings.connection.routing,
-        message: toUserError(error),
-      }));
+    try { resolved = this.resolveConnection(); } catch (error) {
+      this.setSummary({ state: "error", message: toUserError(error) });
       throw error;
     }
-
-    if (this.summary.state === "connecting") {
-      return;
-    }
-    if (this.summary.state === "connected" && this.isSameConnection(resolved)) {
-      this.cancelReconnect();
-      return;
-    }
-    if (this.activeRun) {
-      throw new Error("실행 중에는 활성 프로필을 바꿀 수 없어.");
-    }
-    if (this.client) {
-      await this.disconnect();
-    }
-
+    if (this.gateway && this.summary.state === "connected" && this.isSameConnection(resolved)) return;
+    if (this.activeRun) throw new Error("실행 중에는 활성 프로필을 바꿀 수 없어.");
+    const generation = this.connectionGeneration + 1;
+    await this.disconnect();
+    if (this.quitting || generation !== this.connectionGeneration) return;
     this.resolvedConnection = resolved;
     this.setSummary(withConnectionCapabilities(this.buildSummary("connecting", resolved)));
-
+    const gateway = new GatewayConnection(
+      () => undefined, // Session events are connected by #116.
+      () => {
+        if (generation !== this.connectionGeneration || this.quitting) return;
+        this.setSummary(withConnectionCapabilities({
+          ...this.buildSummary("error", this.resolvedConnection),
+          message: "Hermes Gateway 연결이 종료됐어. 다시 연결해.",
+        }));
+      },
+    );
+    this.gateway = gateway;
     try {
-      const apiKey = await this.resolveApiKey(resolved);
-      if (!apiKey) {
-        throw new Error(resolved.source === "remote"
-          ? "Hermes API key가 설정되지 않았어."
-          : `Hermes profile '${resolved.profileId ?? "unknown"}'의 API_SERVER_KEY가 설정되지 않았어.`);
-      }
-
-      const client = new HermesClient({
-        baseUrl: resolved.baseUrl,
-        apiKey,
-      });
-      const capabilities = await client.preflight();
-      const reusableSessionId = this.canReuseSession(resolved)
-        ? this.settings.connection.sessionId
-        : undefined;
-      const session = await client.openOrCreateSession(reusableSessionId);
-      const messages = await this.fetchHistoryPage(client, session.id, false);
-      const modelOptions = isHermesFeatureEnabled(capabilities, "model_options")
-        ? await client.getModelOptions().catch(() => ({ models: [] }))
-        : undefined;
-
-      this.client = client;
-      this.capabilities = capabilities;
-      this.sessionId = session.id;
-      this.settings.connection.sessionId = session.id;
-      this.settings.connection.sessionProfileId = resolved.profileId;
-      this.settings.connection.sessionBaseUrl = resolved.baseUrl;
-
-      let sessionModelLock = await this.applySessionModelLock(client, session.id, modelOptions);
-      if (!this.settings.lockCurrentSessionModel) {
-        sessionModelLock = undefined;
-        this.settings.sessionModelLock = undefined;
-      }
-
-      await this.settingsStore.save(this.settings);
-
-      const activeModel = resolveRunModel({
-        sessionId: session.id,
-        preferredRunModel: this.settings.preferredRunModel,
-        sessionModelLock,
-      });
+      const target = await gateway.connect(this.settings.connection, interactive);
+      if (generation !== this.connectionGeneration || this.quitting) return;
+      this.resolvedConnection = target;
       this.setSummary(withConnectionCapabilities({
-        ...this.buildSummary("connected", resolved),
-        model: activeModel ?? capabilities.model,
-        executionHost: capabilities.runtime?.tool_execution ?? "server",
-        sessionId: session.id,
-        sessions: await client.listSessions().catch(() => [{
-          id: session.id,
-          title: typeof session.title === "string" ? session.title : null,
-        }]),
-        ...(modelOptions ? { modelOptions } : {}),
-        ...(sessionModelLock ? { sessionModelLock } : {}),
-        ...(readSessionUsage(session) ? { usage: readSessionUsage(session) } : {}),
-      }, capabilities));
-      this.cancelReconnect();
-      this.broadcast({ type: "session.ready", sessionId: session.id });
-      this.broadcast({ type: "session.history", sessionId: session.id, messages, hasMore: this.historyHasMore });
+        ...this.buildSummary("connected", target),
+        message: "Hermes에 연결됐어. 대화 기능은 아직 준비 중이야.",
+      }, { features: { run_submission: false } }));
     } catch (error) {
-      this.client = undefined;
-      this.capabilities = undefined;
-      this.setSummary(withConnectionCapabilities({
-        ...this.buildSummary("error", resolved),
-        message: toUserError(error),
-      }));
-      this.scheduleReconnect(error);
+      if (generation === this.connectionGeneration && !this.quitting) {
+        this.setSummary(withConnectionCapabilities({
+          ...this.buildSummary("error", resolved), message: toUserError(error),
+        }));
+      }
       throw error;
     }
   }
 
   async disconnect(): Promise<void> {
+    const generation = ++this.connectionGeneration;
     this.cancelReconnect();
     this.client = undefined;
     this.capabilities = undefined;
-    this.setSummary(withConnectionCapabilities(this.buildSummary("disconnected", this.tryResolveConnection())));
+    const gateway = this.gateway;
+    // Retain ownership until shutdown succeeds so a failed stop can be retried.
+    await gateway?.disconnect();
+    if (this.gateway === gateway) this.gateway = undefined;
+    if (generation === this.connectionGeneration) {
+      this.setSummary(withConnectionCapabilities(this.buildSummary("disconnected", this.tryResolveConnection())));
+    }
   }
 
   async createSession(): Promise<void> {
@@ -613,13 +543,20 @@ export class AgentController {
     return this.activeRun?.runId;
   }
 
-  prepareForQuit(): void {
+  async prepareForQuit(): Promise<void> {
+    this.quitting = true;
     this.cancelReconnect();
     this.activeRunAbortController?.abort();
     this.activeRunAbortController = undefined;
     this.activeRun = undefined;
     this.client = undefined;
     this.capabilities = undefined;
+    try {
+      await this.disconnect();
+    } catch (error) {
+      this.quitting = false;
+      throw error;
+    }
   }
 
   flushSettings(): Promise<void> {
@@ -635,14 +572,13 @@ export class AgentController {
   }
 
   private resolveConnection(): ResolvedConnection {
-    return this.profileResolver.resolve(this.settings.connection);
-  }
-
-  private async resolveApiKey(resolved: ResolvedConnection): Promise<string | undefined> {
-    if (resolved.source !== "remote") {
-      return this.profileResolver.resolveLocalApiKey(resolved.profileId);
+    if (this.settings.connection.mode === "remote") {
+      return { baseUrl: gatewayBaseUrl(this.settings.connection.baseUrl),
+        profileId: this.settings.connection.profileId, source: "remote" };
     }
-    return (await this.credentialStore.get()) ?? normalizeApiKey(process.env.HERMES_API_KEY);
+    const profile = this.profileResolver.resolveLocalProfile(this.settings.connection);
+    return { baseUrl: this.resolvedConnection?.profileId === profile.name
+      ? this.resolvedConnection.baseUrl : "", profileId: profile.name, source: profile.source };
   }
 
   private tryResolveConnection(): ResolvedConnection | undefined {
@@ -674,14 +610,6 @@ export class AgentController {
       this.resolvedConnection?.profileId === resolved.profileId;
   }
 
-  private canReuseSession(resolved: ResolvedConnection): boolean {
-    return Boolean(
-      this.settings.connection.sessionId &&
-      this.settings.connection.sessionProfileId === resolved.profileId &&
-      this.settings.connection.sessionBaseUrl === resolved.baseUrl,
-    );
-  }
-
   private async ensureConnectionCurrent(): Promise<void> {
     const resolved = this.resolveConnection();
     if (this.client && this.summary.state === "connected" && this.isSameConnection(resolved)) {
@@ -691,23 +619,6 @@ export class AgentController {
       throw new Error("실행 중에는 활성 프로필을 바꿀 수 없어.");
     }
     await this.connect();
-  }
-
-  private scheduleReconnect(error: unknown): void {
-    if (error instanceof HermesCapabilityError) {
-      return;
-    }
-    if (error instanceof HermesHttpError && [401, 403, 404, 409].includes(error.status)) {
-      return;
-    }
-    this.retryAttempts += 1;
-    if (this.retryAttempts > 6) {
-      return;
-    }
-    const backoff = Math.min(15000, 2000 * this.retryAttempts);
-    this.retryTimer = setTimeout(() => {
-      void this.connect().catch(() => undefined);
-    }, backoff);
   }
 
   private cancelReconnect(): void {

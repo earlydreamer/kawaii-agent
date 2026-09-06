@@ -113,6 +113,7 @@ export function CharacterSurface({
   }, [messages]);
 
   const connected = connection.state === "connected";
+  const conversationUnavailable = connected && connection.capabilities?.features?.run_submission === false;
   const activityWindowVisible = activityWindowState === "visible";
   const { isEnabled } = useCapabilities(connection);
   const connecting = connection.state === "connecting" || connection.state === "reconnecting";
@@ -137,7 +138,9 @@ export function CharacterSurface({
     ? `skill-autocomplete-option-${activeSkillIndex}`
     : undefined;
 
-  const connectionMeta = connected
+  const connectionMeta = conversationUnavailable
+    ? connection.message ?? "Hermes에 연결됐어. 대화 기능은 아직 준비 중이야."
+    : connected
     ? `${companionName} · ${connection.baseUrl ?? "주소 확인 중"}`
     : connecting
       ? `${companionName}에 연결 중…`
@@ -148,6 +151,7 @@ export function CharacterSurface({
   async function submitMessage(event: React.FormEvent) {
     event.preventDefault();
     if (isComposingRef.current) return;
+    if (conversationUnavailable) return;
     if (!input.trim()) return;
     if (skillsSelectionPendingRef.current) {
       skillsSelectionValidationKeyRef.current = undefined;
@@ -420,7 +424,7 @@ export function CharacterSurface({
             <p className="empty-hint">
               아래 입력창에 메시지를 보내면
               <br />
-              {connected ? `아래 입력창에 메시지를 보내면 ${companionName}에게 전달돼요.` : `먼저 Hermes에 연결하고 ${companionName}에게 말을 걸어보세요.`}
+              {connection.message ?? (connected ? `아래 입력창에 메시지를 보내면 ${companionName}에게 전달돼요.` : `먼저 Hermes에 연결하고 ${companionName}에게 말을 걸어보세요.`)}
             </p>
             {!connected && !connecting ? (
               <button className="quiet-button empty-cta" onClick={() => setSettingsOpen(true)}>
@@ -603,7 +607,7 @@ export function CharacterSurface({
               <button className="stop-button" type="button" onClick={onStop}>중단</button>
             </>
           ) : (
-            <button className="send-button" type="submit" disabled={!input.trim()} aria-label="보내기">
+            <button className="send-button" type="submit" disabled={!input.trim() || conversationUnavailable} aria-label="보내기">
               <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                 <path d="M8 13V3.5M4.2 7.3L8 3.5l3.8 3.8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
