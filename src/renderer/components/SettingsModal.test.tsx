@@ -24,6 +24,26 @@ afterEach(() => {
 });
 
 describe("SettingsModal model list", () => {
+  it("wraps keyboard focus at the dialog boundaries without blocking inner tab stops", () => {
+    render(<SettingsModal settings={settings} onClose={() => undefined} onSaved={async () => undefined} />);
+    const first = screen.getByLabelText("Hermes 주소");
+    const last = screen.getByRole("button", { name: "취소" });
+    expect(document.activeElement).toBe(first);
+
+    fireEvent.keyDown(first, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(last);
+    fireEvent.keyDown(last, { key: "Tab" });
+    expect(document.activeElement).toBe(first);
+
+    const inner = screen.getByRole("combobox", { name: "연결 모드" });
+    inner.focus();
+    const tab = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+    inner.dispatchEvent(tab);
+    expect(tab.defaultPrevented).toBe(false);
+    fireEvent.change(inner, { target: { value: "remote" } });
+    expect(document.activeElement).toBe(inner);
+  });
+
   it("prevents duplicate submits until saving and its success callback finish", async () => {
     let finishSave!: () => void;
     let finishConnection!: () => void;

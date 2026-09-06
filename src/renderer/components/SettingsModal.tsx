@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ConnectionDraft, ConnectionSummary, StoredSettings } from "../../shared/protocol";
 import { toErrorMessage } from "../lib/format";
 import { encodeModelChoice } from "../../shared/model-options";
@@ -17,6 +17,7 @@ export function SettingsModal({
   onClose: () => void;
   onSaved: () => Promise<void>;
 }) {
+  const formRef = useRef<HTMLFormElement>(null);
   const [theme, setTheme] = useState<Theme>(() => getTheme());
   const [mode, setMode] = useState<ConnectionDraft["mode"]>(settings.connection.mode);
   const [closeBehavior, setCloseBehavior] = useState(settings.closeBehavior);
@@ -25,8 +26,29 @@ export function SettingsModal({
   const { isEnabled } = useCapabilities(connection ?? { state: "disconnected" });
 
   useEffect(() => {
+    const opener = document.activeElement;
+    formRef.current?.querySelector<HTMLInputElement>('input[name="baseUrl"]')?.focus();
+    return () => {
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+    };
+  }, []);
+
+  useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") onClose();
+      const form = formRef.current;
+      if (event.key !== "Tab" || !form) return;
+      const controls = form.querySelectorAll<HTMLElement>(
+        "input:not(:disabled), select:not(:disabled), button:not(:disabled)",
+      );
+      const first = controls[0];
+      const last = controls[controls.length - 1];
+      if (!first || !last) return;
+      const boundary = event.shiftKey ? first : last;
+      if (document.activeElement === boundary || !form.contains(document.activeElement)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -76,6 +98,7 @@ export function SettingsModal({
       if (event.target === event.currentTarget) onClose();
     }}>
       <form
+        ref={formRef}
         className="settings-card"
         onSubmit={save}
         role="dialog"
@@ -88,7 +111,7 @@ export function SettingsModal({
         </header>
         <label>
           Hermes 주소
-          <input name="baseUrl" defaultValue={settings.connection.baseUrl} spellCheck={false} autoFocus />
+          <input name="baseUrl" defaultValue={settings.connection.baseUrl} spellCheck={false} />
         </label>
         <label>
           연결 모드
