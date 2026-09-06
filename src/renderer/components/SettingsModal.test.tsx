@@ -19,10 +19,36 @@ const settings: StoredSettings = {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   Reflect.deleteProperty(window, "agentClient");
 });
 
 describe("SettingsModal model list", () => {
+  it("keeps post-save connection failures in the existing diagnostic path", async () => {
+    const saveConnection = vi.fn(async () => undefined);
+    const reason = "실행 중에는 활성 프로필을 바꿀 수 없어.";
+    const logError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    Object.defineProperty(window, "agentClient", {
+      configurable: true,
+      value: { saveConnection },
+    });
+    const onSaved = vi.fn(async () => {
+      unmount();
+      throw new Error(reason);
+    });
+    const { unmount } = render(
+      <SettingsModal settings={settings} onClose={() => undefined} onSaved={onSaved} />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "저장하고 연결" }));
+
+    await waitFor(() => expect(logError).toHaveBeenCalledWith(reason));
+    expect(saveConnection).toHaveBeenCalledOnce();
+    expect(onSaved).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("shows a save failure, preserves edits, and clears the error when retrying", async () => {
     const reason = "실행 중에는 연결 프로필이나 모델을 바꿀 수 없어.";
     let finishRetry!: () => void;

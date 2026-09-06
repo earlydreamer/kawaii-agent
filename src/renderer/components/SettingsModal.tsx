@@ -53,9 +53,15 @@ export function SettingsModal({
           ? String(form.get("apiKey") ?? "").trim() || undefined
           : undefined,
       );
-      await onSaved();
     } catch (reason) {
       setSaveError(toErrorMessage(reason));
+      return;
+    }
+
+    try {
+      await onSaved();
+    } catch (reason) {
+      console.error(toErrorMessage(reason));
     }
   }
 
