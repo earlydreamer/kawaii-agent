@@ -24,6 +24,37 @@ afterEach(() => {
 });
 
 describe("SettingsModal model list", () => {
+  it("prevents duplicate submits until saving and its success callback finish", async () => {
+    let finishSave!: () => void;
+    let finishConnection!: () => void;
+    const saveConnection = vi.fn(() => new Promise<void>((resolve) => { finishSave = resolve; }));
+    const onSaved = vi.fn(() => new Promise<void>((resolve) => { finishConnection = resolve; }));
+    Object.defineProperty(window, "agentClient", {
+      configurable: true,
+      value: { saveConnection },
+    });
+    render(<SettingsModal settings={settings} onClose={() => undefined} onSaved={onSaved} />);
+    const form = screen.getByRole("dialog", { name: "연결 설정" });
+    const submit = screen.getByRole("button", { name: "저장하고 연결" });
+
+    fireEvent.click(submit);
+    fireEvent.click(submit);
+    fireEvent.submit(form);
+    expect(saveConnection).toHaveBeenCalledOnce();
+    expect(submit).toHaveProperty("disabled", true);
+    expect(onSaved).not.toHaveBeenCalled();
+
+    finishSave();
+    await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+    fireEvent.submit(form);
+    expect(saveConnection).toHaveBeenCalledOnce();
+    expect(submit).toHaveProperty("disabled", true);
+
+    finishConnection();
+    await waitFor(() => expect(submit).toHaveProperty("disabled", false));
+    expect(screen.getByRole("button", { name: "저장하고 연결" })).toBe(submit);
+  });
+
   it("keeps post-save connection failures in the existing diagnostic path", async () => {
     const saveConnection = vi.fn(async () => undefined);
     const reason = "실행 중에는 활성 프로필을 바꿀 수 없어.";
@@ -70,6 +101,7 @@ describe("SettingsModal model list", () => {
     fireEvent.click(screen.getByRole("button", { name: "저장하고 연결" }));
 
     expect((await screen.findByRole("alert")).textContent).toContain(reason);
+    expect(screen.getByRole("button", { name: "저장하고 연결" })).toHaveProperty("disabled", false);
     expect(screen.getByRole("dialog", { name: "연결 설정" })).toBeTruthy();
     expect(address).toHaveProperty("value", "http://127.0.0.1:9234");
     expect(screen.getByRole("combobox", { name: "창 닫기" })).toHaveProperty("value", "quit");
