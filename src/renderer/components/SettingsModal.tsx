@@ -21,6 +21,7 @@ export function SettingsModal({
   const [mode, setMode] = useState<ConnectionDraft["mode"]>(settings.connection.mode);
   const [closeBehavior, setCloseBehavior] = useState(settings.closeBehavior);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
   const { isEnabled } = useCapabilities(connection ?? { state: "disconnected" });
 
   useEffect(() => {
@@ -33,6 +34,8 @@ export function SettingsModal({
 
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (isSaving) return;
+    setIsSaving(true);
     setSaveError(null);
     const form = new FormData(event.currentTarget);
     try {
@@ -55,6 +58,7 @@ export function SettingsModal({
       );
     } catch (reason) {
       setSaveError(toErrorMessage(reason));
+      setIsSaving(false);
       return;
     }
 
@@ -62,6 +66,8 @@ export function SettingsModal({
       await onSaved();
     } catch (reason) {
       console.error(toErrorMessage(reason));
+    } finally {
+      setIsSaving(false);
     }
   }
 
@@ -196,8 +202,8 @@ export function SettingsModal({
           </p>
         ) : null}
         <div className="button-row settings-foot">
-          <button className="primary-button" type="submit">
-            저장하고 연결
+          <button className="primary-button" type="submit" disabled={isSaving}>
+            {isSaving ? "처리 중…" : "저장하고 연결"}
           </button>
           <button className="quiet-button" type="button" onClick={onClose}>
             취소
