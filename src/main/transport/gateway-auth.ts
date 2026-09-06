@@ -26,7 +26,7 @@ export class GatewayAuthError extends Error {
   }
 }
 
-const SESSION_COOKIE = /^(?:__Host-|__Secure-)?hermes_session_(?:at|rt)$/;
+const SESSION_COOKIE = /^(?:__Host-|__Secure-)?hermes_session_(?:at|rt|provider)$/;
 
 /** Isolated, nonpersistent Chromium cookie jar. Persist only safeStorage ciphertext. */
 export class GatewayAuth {

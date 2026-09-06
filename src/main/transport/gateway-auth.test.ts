@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
-  fetch: vi.fn(), get: vi.fn(async () => []), set: vi.fn(), write: vi.fn(),
+  fetch: vi.fn(), get: vi.fn(async (): Promise<unknown[]> => []), set: vi.fn(), write: vi.fn(),
   read: vi.fn(), encrypt: vi.fn((_value: string) => Buffer.from("encrypted")), partition: vi.fn(),
   encryptionAvailable: vi.fn(() => true),
 }));
@@ -44,6 +44,29 @@ it("mints a new OAuth ticket for each connection and retains reverse-proxy prefi
   expect(await auth.socketUrl()).toBe("wss://nas.example/hermes/api/ws?ticket=fresh-2");
   expect(mocks.fetch).toHaveBeenCalledWith("https://nas.example/hermes/api/auth/ws-ticket", expect.objectContaining({ method: "POST", redirect: "error" }));
   expect(mocks.encrypt.mock.calls.every(([value]) => !String(value).includes("fresh-"))).toBe(true);
+});
+
+it.each(["", "__Host-", "__Secure-"])("restores the %sprovider hint alongside refresh cookies after access expiry", async (prefix) => {
+  const cookies = [
+    { name: `${prefix}hermes_session_at`, value: "expired-access", expirationDate: 1 },
+    { name: `${prefix}hermes_session_rt`, value: "refresh", hostOnly: true, domain: "nas.example", path: "/" },
+    { name: `${prefix}hermes_session_provider`, value: "second-provider", hostOnly: true, domain: "nas.example", path: "/" },
+    { name: "unrelated", value: "excluded" },
+  ];
+  mocks.read.mockResolvedValue(Buffer.from(JSON.stringify({ cookies })));
+  mocks.get.mockResolvedValue(cookies.slice(1));
+  const auth = new GatewayAuth("https://nas.example", "charlotte");
+  await auth.setToken("fixture-token");
+  expect(mocks.set.mock.calls.map(([cookie]) => cookie.name)).toEqual([
+    `${prefix}hermes_session_rt`, `${prefix}hermes_session_provider`,
+  ]);
+  expect(mocks.set).toHaveBeenCalledWith(expect.objectContaining({
+    url: "https://nas.example/", name: `${prefix}hermes_session_provider`, value: "second-provider",
+  }));
+  const saved = JSON.parse(mocks.encrypt.mock.calls[0][0]);
+  expect(saved.cookies.map((cookie: { name: string }) => cookie.name)).toEqual([
+    `${prefix}hermes_session_rt`, `${prefix}hermes_session_provider`,
+  ]);
 });
 
 it("rejects unauthorized and failed ticket mint without token fallback or server-body leakage", async () => {
