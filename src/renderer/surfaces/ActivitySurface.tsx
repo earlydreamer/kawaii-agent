@@ -13,7 +13,7 @@ export function ActivitySurface({
   const [sessionFilter, setSessionFilter] = useState(connection.sessionId ?? "");
   const visible = useMemo(
     () => sessionFilter
-      ? activities.filter((activity) => !activity.sessionId || activity.sessionId === sessionFilter)
+      ? activities.filter((activity) => activity.sessionId === sessionFilter)
       : activities,
     [activities, sessionFilter],
   );

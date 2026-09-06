@@ -19,6 +19,7 @@ describe("filterActivitiesBySession", () => {
     expect(filterActivitiesBySession([
       { id: "1", kind: "completed", tool: "a", recordedAt: 1, sessionId: "sess-1" },
       { id: "2", kind: "completed", tool: "b", recordedAt: 2, sessionId: "sess-2" },
+      { id: "3", kind: "completed", tool: "unassigned", recordedAt: 3 },
     ], "sess-1").map((item) => item.id)).toEqual(["1"]);
   });
 });
