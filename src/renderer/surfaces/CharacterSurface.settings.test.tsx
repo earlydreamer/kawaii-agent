@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StoredSettings } from "../../shared/protocol";
 import { CharacterSurface } from "./CharacterSurface";
 
@@ -47,6 +47,22 @@ function renderSurface() {
 }
 
 describe("CharacterSurface settings button", () => {
+  it("preserves draft input while the Gateway conversation is not ready", () => {
+    const onSend = vi.fn();
+    render(<CharacterSurface messages={[]} activities={0}
+      connection={{ state: "connected", capabilities: { features: { run_submission: false } },
+        message: "Hermes에 연결됐어. 대화 기능은 아직 준비 중이야." }}
+      characterState="idle" settings={settings} onSend={onSend}
+      onStop={() => undefined} onSteer={async () => undefined} />);
+    expect(screen.getByText("Hermes에 연결됐어. 대화 기능은 아직 준비 중이야.")).toBeTruthy();
+    const input = screen.getByRole("textbox");
+    fireEvent.change(input, { target: { value: "보존할 입력" } });
+    expect(screen.getByRole("button", { name: "보내기" })).toHaveProperty("disabled", true);
+    fireEvent.submit(input.closest("form")!);
+    expect(onSend).not.toHaveBeenCalled();
+    expect(input).toHaveProperty("value", "보존할 입력");
+  });
+
   it.each([
     ["설정", "Escape"],
     ["연결 설정 열기", "취소"],

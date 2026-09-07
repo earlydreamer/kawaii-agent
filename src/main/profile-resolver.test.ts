@@ -29,6 +29,14 @@ function createRuntime(): string {
 }
 
 describe("HermesProfileResolver", () => {
+  it("resolves Gateway profile identity without an API endpoint or key", () => {
+    const root = createRuntime();
+    rmSync(join(root, "profiles", "charlotte", ".env"));
+    writeFileSync(join(root, "active_profile"), "charlotte\n");
+    const resolver = new HermesProfileResolver({ runtimeRoot: root, platform: "linux" });
+    expect(resolver.resolveLocalProfile({ routing: "follow-active" })).toEqual({ name: "charlotte", source: "active-profile" });
+    expect(resolver.resolveLocalProfile({ routing: "pinned", profileId: "work" })).toEqual({ name: "work", source: "pinned" });
+  });
   it("follows the root active profile and resolves its profile-local API port", () => {
     const root = createRuntime();
     writeFileSync(join(root, "active_profile"), "charlotte\n");

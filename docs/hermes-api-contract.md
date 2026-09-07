@@ -23,6 +23,16 @@
 
 모델·사용량·스킬·명령·세션 숨김은 같은 버전 Desktop consumer 의미를 따른다. HTTP endpoint 부재를 재개 조건으로 삼지 않는다. 첨부 보존·재생 한계는 동일 버전 Desktop과 비교하고 정상 텍스트 대화까지 전체 Hold하지 않는다.
 
+## #115 연결 모듈 구현 경계
+
+`src/main/transport/gateway-process.ts`는 기존 .venv Python으로 `serve --isolated --host 127.0.0.1 --port 0`를 실행한다. `--isolated`는 머신 공용 서버에 붙지 않기 위한 공식 옵션이다. `HERMES_DESKTOP=1`로 예약 작업 scheduler까지 활성화하지 않는다. 자체 설치·dashboard fallback·`serve --stop`·RPC `process.stop`을 사용하지 않는다. Windows 종료는 공식 Desktop처럼 이 객체가 시작한 child의 process tree에만 적용한다.
+
+`gateway-rpc.ts`는 gateway.ready, 요청별 응답/실패/timeout, 실제 request_id가 포함된 이벤트, advertised heartbeat와 close 정리를 처리한다. 자동 reconnect/replay는 하지 않으며 상위 세션 제어가 단절 뒤 상태를 재조회해야 한다.
+
+`gateway-auth.ts`는 endpoint/profile별 비영속 Electron session과 safeStorage 암호문을 사용한다. 공식 `/login`은 명시적 로그인 호출에서만 열고, OAuth 연결마다 `/api/auth/ws-ticket`으로 새 ticket을 받는다. legacy Gateway token은 명시적으로 제공한 값만 사용하며 기존 API key 파일을 읽지 않는다. 원격 서비스 시작/정지는 이 모듈의 기능이 아니다.
+
+`gateway-connection.ts`가 위 모듈의 수명을 결합한다. **현재 앱 controller에는 아직 연결하지 않았다.** #116이 세션·대화 전환과 함께 이 서비스를 소비한다. 현재 package 성공은 기존 consumer의 회귀 증거다. 로컬 실제 Gateway와 원격 인증 fixture 검증은 [검증 기록](validation/2026-09-06-gateway-connection.md)에 구분한다.
+
 ## 역사 기록: 기존 HTTP prototype 계약
 
 아래 원문 전체는 이전 구현의 조사·회귀 참고 자료다. HTTP-only·구현 금지·production 차단·대기 문구는 새 Gateway 구현에 적용하지 않는다. 과거 결과를 삭제하거나 Gateway 성공 증거로 재해석하지 않는다. 기존 실행 코드는 #121에서 새 경로 검증 뒤 제거한다.

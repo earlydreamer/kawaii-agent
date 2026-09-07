@@ -205,7 +205,7 @@ describe("SettingsModal model list", () => {
     );
   });
 
-  it("shows the API key field in remote mode", () => {
+  it("uses server login instead of an API key in remote mode", () => {
     render(
       <SettingsModal
         settings={{ ...settings, connection: { ...settings.connection, mode: "remote" } }}
@@ -215,8 +215,8 @@ describe("SettingsModal model list", () => {
       />,
     );
 
-    expect(screen.getByLabelText(/API key/)).toBeTruthy();
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByLabelText(/API key/)).toBeNull();
+    expect(screen.getByRole("status").textContent).toContain("서버 로그인 창");
   });
 
   it("shows catalog rows when model_options is enabled", () => {

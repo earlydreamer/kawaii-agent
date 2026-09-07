@@ -74,9 +74,7 @@ export function SettingsModal({
       };
       await window.agentClient.saveConnection(
         connection,
-        mode === "remote"
-          ? String(form.get("apiKey") ?? "").trim() || undefined
-          : undefined,
+        undefined,
       );
     } catch (reason) {
       setSaveError(toErrorMessage(reason));
@@ -107,7 +105,7 @@ export function SettingsModal({
       >
         <header className="settings-head">
           <h2>연결 설정</h2>
-          <p>Hermes API 연결 대상과 방식을 정해요.</p>
+          <p>Hermes 연결 대상과 방식을 정해요.</p>
         </header>
         <label>
           Hermes 주소
@@ -120,7 +118,7 @@ export function SettingsModal({
             value={mode}
             onChange={(event) => setMode(event.target.value as ConnectionDraft["mode"])}
           >
-            <option value="local-attach">Local attach (Hermes profile)</option>
+            <option value="local-attach">로컬 Hermes 프로필</option>
             <option value="remote">Remote</option>
           </select>
         </label>
@@ -142,14 +140,14 @@ export function SettingsModal({
         </label>
         {mode === "local-attach" ? (
           <p className="muted" role="status">
-            로컬 연결은 선택된 Hermes profile의 <code>API_SERVER_KEY</code>를 사용해요.
-            이 화면에는 key를 저장하지 않아요.
+            선택된 Hermes profile로 앱 전용 서버를 자동 시작해요.
+            로컬 연결에는 위 주소와 기존 API key를 사용하지 않아요.
           </p>
         ) : (
-          <label>
-            API key <span className="muted">(비워두면 기존 값 유지)</span>
-            <input name="apiKey" type="password" placeholder="Bearer key" autoComplete="off" />
-          </label>
+          <p className="muted" role="status">
+            실행 중인 Hermes 서버 주소를 입력해요. 인증이 필요하면 연결할 때 서버 로그인 창이 열려요.
+            기존 API 서버 주소와 API key는 Gateway 로그인에 사용할 수 없어요.
+          </p>
         )}
         <label>
           화면 모드

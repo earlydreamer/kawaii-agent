@@ -1,0 +1,59 @@
+import { beforeEach, expect, it, vi } from "vitest";
+const mocks = vi.hoisted(() => ({ start: vi.fn(), stop: vi.fn(), socketUrl: vi.fn(),
+  close: vi.fn(), connect: vi.fn(), event: vi.fn(), request: vi.fn(), cancel: vi.fn(), login: vi.fn() }));
+vi.mock("./gateway-process", () => ({ GatewayProcess: class { start=mocks.start; stop=mocks.stop; } }));
+vi.mock("./gateway-auth", () => ({
+  gatewaySocketUrl: (base: string) => `${base}/api/ws?token=fixture`,
+  GatewayAuthError: class extends Error { constructor(public status: number) { super("auth"); } },
+  GatewayAuth: class { baseUrl="https://nas.example"; socketUrl=mocks.socketUrl; cancelLogin=mocks.cancel; login=mocks.login; },
+}));
+vi.mock("./gateway-rpc", () => ({ GatewayRpc: class { close=mocks.close; connect=mocks.connect; onEvent=mocks.event; request=mocks.request; } }));
+import { GatewayConnection } from "./gateway-connection";
+import { GatewayAuthError } from "./gateway-auth";
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.stop.mockResolvedValue(undefined);
+  mocks.connect.mockResolvedValue(undefined);
+});
+
+it("opens login only for an explicit connect action and obtains a fresh socket ticket", async () => {
+  const profile = { mode: "remote" as const, routing: "pinned" as const, baseUrl: "https://nas.example" };
+  mocks.socketUrl.mockRejectedValueOnce(new GatewayAuthError(401));
+  const automatic = new GatewayConnection(vi.fn(), vi.fn());
+  await expect(automatic.connect(profile)).rejects.toThrow("auth");
+  expect(mocks.login).not.toHaveBeenCalled();
+  mocks.socketUrl.mockRejectedValueOnce(new GatewayAuthError(401))
+    .mockResolvedValueOnce("wss://nas.example/api/ws?ticket=fresh");
+  mocks.login.mockResolvedValue(undefined);
+  const manual = new GatewayConnection(vi.fn(), vi.fn());
+  await manual.connect(profile, true);
+  expect(mocks.login).toHaveBeenCalledOnce();
+  expect(mocks.connect).toHaveBeenCalledWith("wss://nas.example/api/ws?ticket=fresh");
+  await manual.disconnect();
+});
+
+it("cancels an in-flight local startup and never opens its superseded socket", async () => {
+  let ready!: (value: unknown) => void;
+  mocks.start.mockReturnValue(new Promise((resolve) => { ready=resolve; }));
+  const connection = new GatewayConnection(vi.fn(), vi.fn());
+  const pending=connection.connect({ mode: "local-attach", routing: "follow-active", baseUrl: "http://old-api:8642" });
+  const rejected=expect(pending).rejects.toThrow("취소");
+  await connection.disconnect();
+  ready({ baseUrl: "http://localhost:31234", profileId: "charlotte", source: "active-profile", token: "fixture" });
+  await rejected;
+  expect(mocks.connect).not.toHaveBeenCalled();
+  expect(mocks.stop).toHaveBeenCalledTimes(1);
+});
+
+it("remote disconnect closes only the socket, never starts or stops a NAS process", async () => {
+  mocks.socketUrl.mockResolvedValue("wss://nas.example/api/ws?ticket=fixture");
+  const connection = new GatewayConnection(vi.fn(), vi.fn());
+  expect(await connection.connect({ mode: "remote", routing: "pinned", baseUrl: "https://nas.example" })).toEqual({
+    baseUrl: "https://nas.example", profileId: undefined, source: "remote",
+  });
+  await connection.disconnect();
+  expect(mocks.close).toHaveBeenCalledTimes(1);
+  expect(mocks.start).not.toHaveBeenCalled();
+  expect(mocks.stop).not.toHaveBeenCalled();
+});

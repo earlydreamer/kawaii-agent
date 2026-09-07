@@ -1,0 +1,70 @@
+import type { ConnectionProfile } from "../../shared/protocol";
+import { GatewayAuth, GatewayAuthError, gatewaySocketUrl } from "./gateway-auth";
+import { GatewayProcess, type LocalGateway } from "./gateway-process";
+import { GatewayRpc, type GatewayEvent } from "./gateway-rpc";
+
+/** Connection lifetime for one active conversation; no transcript or retry engine. */
+export class GatewayConnection {
+  private owned?: GatewayProcess;
+  private rpc?: GatewayRpc;
+  private auth?: GatewayAuth;
+  private connecting = false;
+  private generation = 0;
+
+  constructor(private readonly onEvent: (event: GatewayEvent) => void,
+    private readonly onClose: () => void) {}
+
+  async connect(connection: ConnectionProfile, interactive = false): Promise<{
+    baseUrl: string; profileId?: string; source: LocalGateway["source"] | "remote";
+  }> {
+    if (this.connecting || this.rpc || this.owned) throw new Error("기존 Gateway 연결을 먼저 종료해.");
+    this.connecting = true;
+    const generation = ++this.generation;
+    try {
+      let url: string;
+      let target: { baseUrl: string; profileId?: string; source: LocalGateway["source"] | "remote" };
+      if (connection.mode === "local-attach") {
+        this.owned = new GatewayProcess({ onExit: () => this.rpc?.close() });
+        const local = await this.owned.start(connection);
+        target = { baseUrl: local.baseUrl, profileId: local.profileId, source: local.source };
+        url = gatewaySocketUrl(local.baseUrl, "token", local.token);
+      } else {
+        this.auth = new GatewayAuth(connection.baseUrl, connection.profileId);
+        target = { baseUrl: this.auth.baseUrl, profileId: connection.profileId, source: "remote" };
+        try {
+          url = await this.auth.socketUrl();
+        } catch (error) {
+          if (!interactive || !(error instanceof GatewayAuthError) || ![401, 403].includes(error.status)) throw error;
+          if (generation !== this.generation) throw new Error("Gateway 연결이 취소됐어.");
+          await this.auth.login();
+          if (generation !== this.generation) throw new Error("Gateway 연결이 취소됐어.");
+          url = await this.auth.socketUrl();
+        }
+      }
+      if (generation !== this.generation) throw new Error("Gateway 연결이 취소됐어.");
+      this.rpc = new GatewayRpc({ onClose: this.onClose });
+      this.rpc.onEvent(this.onEvent);
+      await this.rpc.connect(url);
+      if (generation !== this.generation) throw new Error("Gateway 연결이 취소됐어.");
+      return target;
+    } catch (error) {
+      await this.disconnect();
+      throw error;
+    } finally { this.connecting = false; }
+  }
+
+  request<T = unknown>(method: string, params?: Record<string, unknown>): Promise<T> {
+    if (!this.rpc) return Promise.reject(new Error("Gateway 연결이 필요해."));
+    return this.rpc.request<T>(method, params);
+  }
+
+  async disconnect(): Promise<void> {
+    ++this.generation;
+    this.auth?.cancelLogin();
+    this.rpc?.close();
+    this.rpc = undefined;
+    await this.owned?.stop();
+    this.owned = undefined;
+    this.auth = undefined;
+  }
+}

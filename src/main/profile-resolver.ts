@@ -50,9 +50,7 @@ export class HermesProfileResolver {
       };
     }
 
-    const active = connection.routing === "pinned"
-      ? { name: requireProfileName(connection.profileId), source: "pinned" as const }
-      : this.resolveActiveProfile();
+    const active = this.resolveLocalProfile(connection);
     const baseUrl = this.resolveLocalBaseUrl(active.name);
 
     return {
@@ -60,6 +58,13 @@ export class HermesProfileResolver {
       profileId: active.name,
       source: active.source,
     };
+  }
+
+  // Gateway startup needs profile identity without reading API_SERVER_*.
+  resolveLocalProfile(connection: Pick<ConnectionProfile, "routing" | "profileId">) {
+    return connection.routing === "pinned"
+      ? { name: requireProfileName(connection.profileId), source: "pinned" as const }
+      : this.resolveActiveProfile();
   }
 
   resolveActiveProfile(): ActiveProfile {

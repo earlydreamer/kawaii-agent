@@ -1,0 +1,160 @@
+import { app, BrowserWindow, safeStorage, session, type Cookie, type Session } from "electron";
+import { createHash } from "node:crypto";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+
+export function gatewayBaseUrl(raw: string): string {
+  let url: URL;
+  try { url = new URL(raw.trim()); } catch { throw new Error("Gateway URL이 올바르지 않아."); }
+  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
+    throw new Error("Gateway 주소에는 http(s) URL만 입력해. 인증값·query·fragment는 넣지 마.");
+  }
+  return url.toString().replace(/\/+$/, "");
+}
+
+export function gatewaySocketUrl(baseUrl: string, kind: "token" | "ticket", secret: string): string {
+  if (!secret) throw new Error("Gateway 인증이 필요해.");
+  const url = new URL(`${gatewayBaseUrl(baseUrl)}/api/ws`);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  url.searchParams.set(kind, secret);
+  return url.toString();
+}
+
+export class GatewayAuthError extends Error {
+  constructor(readonly status: number) {
+    super(status === 401 || status === 403 ? "Hermes Gateway 로그인이 필요해." : `Gateway 연결 확인 실패 (${status}).`);
+  }
+}
+
+const SESSION_COOKIE = /^(?:__Host-|__Secure-)?hermes_session_(?:at|rt|provider)$/;
+
+/** Isolated, nonpersistent Chromium cookie jar. Persist only safeStorage ciphertext. */
+export class GatewayAuth {
+  readonly baseUrl: string;
+  private readonly partition: Session;
+  private readonly credentialPath: string;
+  private initialized?: Promise<void>;
+  private token?: string;
+  private loginWindow?: BrowserWindow;
+  private loginPending?: Promise<void>;
+
+  constructor(baseUrl: string, profileId = "") {
+    this.baseUrl = gatewayBaseUrl(baseUrl);
+    const key = createHash("sha256").update(JSON.stringify([this.baseUrl, profileId])).digest("hex");
+    this.partition = session.fromPartition(`gateway-${key}`);
+    this.credentialPath = join(app.getPath("userData"), "gateway-auth", `${key}.bin`);
+    this.partition.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  }
+
+  private initialize(): Promise<void> {
+    this.initialized ??= (async () => {
+      if (!safeStorage.isEncryptionAvailable()) return;
+      let saved: { token?: string; cookies?: Cookie[] };
+      try {
+        saved = JSON.parse(safeStorage.decryptString(await readFile(this.credentialPath)));
+      } catch { return; }
+      if (typeof saved.token === "string") this.token = saved.token;
+      for (const cookie of saved.cookies ?? []) {
+        if (!SESSION_COOKIE.test(cookie.name)) continue;
+        if (cookie.expirationDate && cookie.expirationDate <= Date.now() / 1000) continue;
+        // Chromium validates cookie domain/security against this origin.
+        const { hostOnly, session: _session, domain, ...details } = cookie;
+        await this.partition.cookies.set({ ...details, ...(hostOnly ? {} : { domain }), url: `${this.baseUrl}/` });
+      }
+    })();
+    return this.initialized;
+  }
+
+  async setToken(token: string): Promise<void> {
+    await this.initialize();
+    if (!token.trim()) throw new Error("Gateway 세션 토큰이 비어 있어.");
+    const previous = this.token;
+    this.token = token.trim();
+    try { await this.persist(); } catch (error) { this.token = previous; throw error; }
+  }
+
+  private async persist(): Promise<void> {
+    if (!safeStorage.isEncryptionAvailable() || safeStorage.getSelectedStorageBackend?.() === "basic_text") {
+      throw new Error("운영체제 보안 저장소를 사용할 수 없어 Gateway 인증을 저장하지 않았어.");
+    }
+    const cookies = (await this.partition.cookies.get({ url: `${this.baseUrl}/api/auth/ws-ticket` }))
+      .filter((cookie) => SESSION_COOKIE.test(cookie.name));
+    const encrypted = safeStorage.encryptString(JSON.stringify({ token: this.token, cookies }));
+    await mkdir(join(app.getPath("userData"), "gateway-auth"), { recursive: true });
+    await writeFile(this.credentialPath, encrypted);
+  }
+
+  async requestJson<T>(path: string, method = "GET", useToken = false): Promise<T> {
+    await this.initialize();
+    if (!path.startsWith("/api/")) throw new Error("지원하지 않는 Gateway 경로야.");
+    let response: Response;
+    try {
+      response = await this.partition.fetch(`${this.baseUrl}${path}`, {
+        method, redirect: "error", signal: AbortSignal.timeout(10_000),
+        ...(useToken && this.token ? { headers: { "X-Hermes-Session-Token": this.token } } : {}),
+      });
+    } catch { throw new Error("Gateway에 연결하지 못했어. 주소와 네트워크를 확인해."); }
+    if (!response.ok) throw new GatewayAuthError(response.status);
+    try { return await response.json() as T; } catch { throw new Error("Gateway 응답 형식이 올바르지 않아."); }
+  }
+
+  /** Mint a fresh single-use ticket on every OAuth reconnect. Never cache it. */
+  async socketUrl(): Promise<string> {
+    const status = await this.requestJson<{ auth_required?: boolean }>("/api/status");
+    if (status.auth_required === true) {
+      const result = await this.requestJson<{ ticket?: unknown }>("/api/auth/ws-ticket", "POST");
+      if (typeof result.ticket !== "string" || !result.ticket) throw new Error("Gateway WS ticket을 받지 못했어.");
+      await this.persist();
+      return gatewaySocketUrl(this.baseUrl, "ticket", result.ticket);
+    }
+    if (status.auth_required !== false) throw new Error("Gateway 인증 방식을 확인하지 못했어.");
+    if (!this.token) throw new GatewayAuthError(401);
+    return gatewaySocketUrl(this.baseUrl, "token", this.token);
+  }
+
+  /** Explicit user action, using the official server-rendered /login flow. */
+  async login(): Promise<void> {
+    await this.initialize();
+    if (this.loginPending) return this.loginPending;
+    this.loginPending = new Promise<void>((resolve, reject) => {
+      let settled = false;
+      let checking = false;
+      const window = new BrowserWindow({
+        width: 520, height: 720, title: "Hermes Gateway 로그인", autoHideMenuBar: true,
+        webPreferences: { session: this.partition, contextIsolation: true, nodeIntegration: false, sandbox: true },
+      });
+      this.loginWindow = window;
+      const finish = (error?: Error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        this.partition.cookies.removeListener("changed", check);
+        if (!window.isDestroyed()) window.destroy();
+        error ? reject(error) : resolve();
+      };
+      const check = async () => {
+        if (checking || settled) return;
+        checking = true;
+        try {
+          const cookies = await this.partition.cookies.get({ url: `${this.baseUrl}/api/auth/ws-ticket` });
+          if (!cookies.some((cookie) => SESSION_COOKIE.test(cookie.name))) return;
+          await this.socketUrl();
+          finish();
+        } catch (error) {
+          if (!(error instanceof GatewayAuthError && (error.status === 401 || error.status === 403))) {
+            finish(new Error("Gateway 로그인 확인에 실패했어. 다시 연결해."));
+          }
+        } finally { checking = false; }
+      };
+      const timer = setTimeout(() => finish(new Error("Gateway 로그인 시간이 초과됐어.")), 5 * 60_000);
+      this.partition.cookies.on("changed", check);
+      window.on("closed", () => finish(new Error("Gateway 로그인을 취소했어.")));
+      window.webContents.on("did-navigate", check);
+      window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+      void window.loadURL(`${this.baseUrl}/login`).catch(() => finish(new Error("Gateway 로그인 페이지를 열지 못했어.")));
+    }).finally(() => { this.loginWindow = undefined; this.loginPending = undefined; });
+    return this.loginPending;
+  }
+
+  cancelLogin(): void { this.loginWindow?.destroy(); }
+}

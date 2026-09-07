@@ -64,11 +64,18 @@ app.on("before-quit", (event) => {
     return;
   }
   quitFlushPending = true;
-  windows?.prepareForQuit();
-  controller?.prepareForQuit();
-  void (controller?.flushSettings() ?? Promise.resolve()).finally(() => {
+  void (async () => {
+    await controller?.prepareForQuit();
+    windows?.prepareForQuit();
+    await controller?.flushSettings();
     quitFlushComplete = true;
     app.quit();
+  })().catch(() => {
+    quitFlushPending = false;
+    void dialog.showMessageBox({
+      type: "error", title: "Hermes 종료 확인 실패",
+      message: "앱 전용 Hermes 종료 또는 설정 저장을 확인하지 못했어. 다시 종료해 줘.",
+    });
   });
 });
 
@@ -94,7 +101,7 @@ function registerIpcHandlers(): void {
     await controller.saveConnection(payload.connection, payload.apiKey);
     windows.setCloseBehavior(controller.getSettings().closeBehavior);
   });
-  ipcMain.handle("connection:connect", () => controller.connect());
+  ipcMain.handle("connection:connect", () => controller.connect(true));
   ipcMain.handle("connection:disconnect", () => controller.disconnect());
   ipcMain.handle("run:send", (_event, text: string, image) => controller.sendMessage(text, image));
   ipcMain.handle("skills:list", () => controller.listSkills());
@@ -248,7 +255,7 @@ function createTrayMenu(): Electron.Menu {
     { type: "separator" },
     {
       label: "연결",
-      click: () => void controller.connect().catch((error) => {
+      click: () => void controller.connect(true).catch((error) => {
         void dialog.showMessageBox({
           type: "error",
           title: "Hermes 연결 실패",
