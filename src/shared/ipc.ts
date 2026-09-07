@@ -36,7 +36,8 @@ export interface AgentClientApi {
   loadOlderMessages(): Promise<void>;
   stopActiveRun(): Promise<void>;
   steerActiveRun(input: string): Promise<void>;
-  resolveApproval(choice: ApprovalChoice, resolveAll?: boolean): Promise<void>;
+  resolveApproval(choice: ApprovalChoice, requestId: string): Promise<void>;
+  resolveClarify(requestId: string, answers: Record<string, string>): Promise<void>;
   openExternal(url: string): Promise<void>;
   getActivityWindowState(): Promise<ActivityWindowState>;
   toggleActivityWindow(): Promise<void>;

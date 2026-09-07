@@ -113,8 +113,10 @@ function registerIpcHandlers(): void {
   ipcMain.handle("run:steer", (_event, input: string) => controller.steerActiveRun(input));
   ipcMain.handle("run:approval", (_event, payload: {
     choice: ApprovalChoice;
-    resolveAll?: boolean;
-  }) => controller.resolveApproval(payload.choice, payload.resolveAll));
+    requestId: string;
+  }) => controller.resolveApproval(payload.choice, payload.requestId));
+  ipcMain.handle("run:clarify", (_event, payload: { requestId: string; answers: Record<string, string> }) =>
+    controller.resolveClarify(payload.requestId, payload.answers));
   ipcMain.handle("external:open", async (_event, url: string) => {
     if (!isAllowedExternalUrl(url)) {
       throw new Error("허용되지 않는 외부 URL입니다.");
@@ -176,6 +178,11 @@ async function requestQuitFromCharacterWindow(): Promise<void> {
 }
 
 function broadcastEvent(event: HarnessEvent): void {
+  if (event.type === "session.ready" || (event.type === "connection.changed" && event.state !== "connected")) {
+    recentEvents.length = 0;
+    pendingActionRunId = undefined;
+    windows.hideActionWindow();
+  }
   recentEvents.push(event);
   if (recentEvents.length > 200) {
     recentEvents.splice(0, recentEvents.length - 200);
@@ -194,7 +201,7 @@ function broadcastEvent(event: HarnessEvent): void {
       recordedAt: Date.now(),
     }).catch(() => undefined);
   }
-  if (event.type === "action.required") {
+  if (event.type === "action.required" || event.type === "clarify.required") {
     pendingActionRunId = event.runId;
     windows.showActionWindow();
   }

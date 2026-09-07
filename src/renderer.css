@@ -1257,6 +1257,12 @@ button { cursor: pointer; }
   scrollbar-color: var(--scroll-thumb) transparent;
 }
 .action-buttons { margin-top: auto; padding-top: var(--space-4); display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.clarify-form { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: var(--space-3); }
+.clarify-form fieldset { margin: 0; border: 1px solid var(--hairline); border-radius: var(--radius-md); padding: var(--space-3); }
+.clarify-form legend { font-size: 13px; color: var(--ink-1); }
+.clarify-form label { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-2); font-size: 13px; }
+.clarify-form textarea { box-sizing: border-box; width: 100%; min-height: 64px; resize: vertical; padding: var(--space-2); border: 1px solid var(--hairline); border-radius: var(--radius-md); background: var(--surface-2); color: var(--ink-1); font: inherit; }
+.clarify-form > button { flex-shrink: 0; }
 
 /* ── 짧은 창 대응: 캐릭터 스케일 축소 ──────────────────────────────── */
 @media (max-height: 560px) {
