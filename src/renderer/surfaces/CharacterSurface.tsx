@@ -53,6 +53,7 @@ export function CharacterSurface({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [input, setInput] = useState("");
   const [localError, setLocalError] = useState<string>();
+  const [sessionCreating, setSessionCreating] = useState(false);
   const [image, setImage] = useState<ImageAttachment>();
   const [imageError, setImageError] = useState<string>();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -355,9 +356,13 @@ export function CharacterSurface({
         <div className="header-actions no-drag">
           <button
             className="icon-button"
-            onClick={() => void window.agentClient.createSession()}
+            onClick={() => {
+              setSessionCreating(true); setLocalError(undefined);
+              void window.agentClient.createSession().catch((reason) => setLocalError(toErrorMessage(reason)))
+                .finally(() => setSessionCreating(false));
+            }}
             aria-label="새 세션"
-            disabled={connection.state !== "connected"}
+            disabled={connection.state !== "connected" || sessionCreating || Boolean(activeRunId)}
           >
             <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
               <path d="M8 3v10M3 8h10" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />

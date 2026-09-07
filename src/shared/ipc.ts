@@ -33,7 +33,8 @@ export interface AgentClientApi {
   disconnect(): Promise<void>;
   sendMessage(text: string, image?: ImageAttachment): Promise<void>;
   createSession(): Promise<void>;
-  switchSession(sessionId: string): Promise<void>;
+  switchSession(sessionId: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<void>;
+  refreshSessions(): Promise<void>;
   forkSession(): Promise<void>;
   loadOlderMessages(): Promise<void>;
   stopActiveRun(): Promise<void>;

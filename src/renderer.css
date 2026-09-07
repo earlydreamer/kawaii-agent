@@ -245,6 +245,7 @@ button { cursor: pointer; }
   top: calc(100% + 4px);
   left: 0;
   min-width: 168px;
+  width: min(280px, 65vw);
   max-height: 240px;
   margin: 0;
   padding: 4px 0;
@@ -271,6 +272,12 @@ button { cursor: pointer; }
   background: var(--accent-tint);
   color: var(--accent-text);
 }
+.session-pill-menu ul { margin: 0; padding: 0; list-style: none; }
+.session-pill-menu p { padding: 4px 12px; font-size: 12px; }
+.session-pill-menu button span, .session-pill-menu button small {
+  display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.session-pill-menu button small { color: var(--ink-3); font-size: 10px; }
 .session-pill-error {
   padding: 8px 12px;
   color: var(--error);

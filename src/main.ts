@@ -108,7 +108,8 @@ function registerIpcHandlers(): void {
   ipcMain.handle("usage:refresh", () => controller.refreshAccountUsage());
   ipcMain.handle("model:select", (_event, value: string, target) => controller.selectModel(value, target));
   ipcMain.handle("session:create", () => controller.createSession());
-  ipcMain.handle("session:switch", (_event, sessionId: string) => controller.switchSession(sessionId));
+  ipcMain.handle("session:switch", (_event, sessionId: string, target) => controller.switchSession(sessionId, target));
+  ipcMain.handle("session:refresh", () => controller.refreshSessions());
   ipcMain.handle("session:fork", () => controller.forkSession());
   ipcMain.handle("session:load-older", () => controller.loadOlderMessages());
   ipcMain.handle("run:stop", () => controller.stopActiveRun());

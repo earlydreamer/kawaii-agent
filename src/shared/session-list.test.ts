@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseSessionList } from "./session-list";
+import { parseSessionList, parseGatewaySessionList } from "./session-list";
 
 describe("parseSessionList", () => {
   it("reads session ids and titles from a list payload", () => {
@@ -28,4 +28,12 @@ describe("parseSessionList", () => {
       { id: "ok", title: null },
     ]);
   });
+});
+
+it("uses canonical Gateway IDs and preserves preview while rejecting malformed payloads", () => {
+  expect(parseGatewaySessionList({ sessions: [{ id: "root", resolved_id: "tip", title: "대화", preview: "최근 내용" },
+    { id: "tip", title: "duplicate" }] })).toEqual([{ id: "tip", title: "대화", preview: "최근 내용" }]);
+  expect(parseGatewaySessionList({ sessions: [] })).toEqual([]);
+  expect(() => parseGatewaySessionList({ data: [] })).toThrow("목록");
+  expect(() => parseGatewaySessionList({ sessions: [{ title: "missing ID" }] })).toThrow("식별자");
 });

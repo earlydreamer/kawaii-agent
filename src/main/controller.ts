@@ -15,7 +15,7 @@ import { withConnectionCapabilities, isHermesFeatureEnabled, UNSUPPORTED_HERMES_
 import { isLockableModelId, providerForModel, resolveRunModel } from "../shared/model-lock";
 import { parseModelChoice, parseHermesModelOptions } from "../shared/model-options";
 import { readSessionUsage, readGatewaySessionUsage, readGatewayAccountUsage } from "../shared/session-usage";
-import { SESSION_HISTORY_PAGE_SIZE, type SessionListItem } from "../shared/session-list";
+import { SESSION_HISTORY_PAGE_SIZE, parseGatewaySessionList, type SessionListItem } from "../shared/session-list";
 import { GatewayConnection } from "./transport/gateway-connection";
 import { GatewayRpcError } from "./transport/gateway-rpc";
 import { GatewayConversation, type ConversationIdentity } from "./transport/gateway-conversation";
@@ -48,6 +48,7 @@ export class AgentController {
   private settings: StoredSettings = structuredClone(defaultSettings);
   private persistedSessionIdentity?: string;
   private modelChanging = false;
+  private sessionListRequest = 0;
   private client?: HermesClient;
   private capabilities?: HermesCapabilities;
   private resolvedConnection?: ResolvedConnection;
@@ -260,6 +261,7 @@ export class AgentController {
           if (event.type === "run.started") this.activeRun = { runId: event.runId, sessionId: event.sessionId };
           if (["run.completed", "run.failed", "run.cancelled", "session.ready"].includes(event.type)) this.activeRun = undefined;
           this.broadcast(event);
+          if (["run.completed", "run.failed", "run.cancelled"].includes(event.type)) void this.refreshGatewaySessions();
         },
         (identity) => this.updateGatewayIdentity(identity, generation),
         target.profileId,
@@ -271,6 +273,7 @@ export class AgentController {
       if (generation !== this.connectionGeneration || this.quitting) return;
       this.setSummary(withConnectionCapabilities({ ...this.summary, message: undefined }, this.capabilities));
       await this.refreshGatewayModels();
+      await this.refreshGatewaySessions();
     } catch (error) {
       if (generation === this.connectionGeneration && !this.quitting) {
         this.setSummary(withConnectionCapabilities({
@@ -283,6 +286,7 @@ export class AgentController {
 
   async disconnect(): Promise<void> {
     const generation = ++this.connectionGeneration;
+    ++this.sessionListRequest;
     this.conversation?.detach();
     this.conversation = undefined;
     this.activeRun = undefined;
@@ -304,10 +308,13 @@ export class AgentController {
     await this.ensureConnectionCurrent();
     this.requireModelChangeComplete();
     if (!this.conversation) throw new Error("Hermes 세션에 연결되지 않았어.");
-    await this.conversation.open();
+    const conversation = this.conversation;
+    await conversation.open();
+    if (conversation !== this.conversation || this.summary.state !== "connected") throw new Error("연결이 바뀌었어. 다시 시도해줘.");
     this.settings.connection.sessionId = undefined;
     await this.settingsStore.save(this.settings);
     await this.refreshGatewayModels();
+    await this.refreshGatewaySessions();
   }
 
   async loadOlderMessages(): Promise<void> {
@@ -318,15 +325,44 @@ export class AgentController {
     throw new Error("Gateway 세션 포크 연결은 준비 중이야.");
   }
 
-  async switchSession(sessionId: string): Promise<void> {
+  async switchSession(sessionId: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<void> {
     this.requireModelChangeComplete();
     this.requireIdleRun("세션을 바꿀");
-    if (!sessionId.trim()) throw new Error("선택한 세션이 없어.");
+    if (typeof sessionId !== "string" || !sessionId.trim()) throw new Error("선택한 세션이 없어.");
     await this.ensureConnectionCurrent();
     this.requireModelChangeComplete();
     if (!this.conversation) throw new Error("Hermes 세션에 연결되지 않았어.");
+    if (!target || target.baseUrl !== this.summary.baseUrl || target.profileId !== this.summary.profileId
+      || !this.summary.sessions?.some((session) => session.id === sessionId)) throw new Error("현재 연결의 세션 목록에서 다시 선택해줘.");
     await this.conversation.open(sessionId);
     await this.refreshGatewayModels();
+    await this.refreshGatewaySessions();
+  }
+
+  async refreshSessions(): Promise<void> {
+    if (!this.gateway || this.summary.state !== "connected") throw new Error("Hermes 세션에 연결되지 않았어.");
+    await this.ensureConnectionCurrent();
+    await this.refreshGatewaySessions();
+  }
+
+  private async refreshGatewaySessions(): Promise<void> {
+    const gateway = this.gateway;
+    const generation = this.connectionGeneration;
+    if (!gateway || this.summary.state !== "connected") return;
+    const request = ++this.sessionListRequest;
+    const current = () => gateway === this.gateway && generation === this.connectionGeneration
+      && request === this.sessionListRequest && this.summary.state === "connected";
+    this.setSummary({ ...this.summary, sessionListLoading: true, sessionListError: undefined });
+    try {
+      const sessions = parseGatewaySessionList(await gateway.request("session.list", {
+        ...(this.summary.profileId ? { profile: this.summary.profileId } : {}), limit: 200, include_hidden: false,
+      }));
+      if (current()) this.setSummary({ ...this.summary, sessions, sessionListLoading: false, sessionListError: undefined });
+    } catch (error) {
+      if (current()) this.setSummary({ ...this.summary, sessionListLoading: false,
+        sessionListError: error instanceof GatewayRpcError && error.code === -32601
+          ? "이 서버는 세션 목록 조회를 지원하지 않아." : `세션 목록을 불러오지 못했어. ${toUserError(error)}` });
+    }
   }
 
   async sendMessage(text: string, image?: ImageAttachment): Promise<void> {
@@ -685,6 +721,8 @@ export class AgentController {
       accountUsage: summary.accountUsage,
       sessionId: summary.sessionId,
       sessions: summary.sessions,
+      sessionListLoading: summary.sessionListLoading,
+      sessionListError: summary.sessionListError,
     });
   }
 
