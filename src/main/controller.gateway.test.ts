@@ -1,5 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { defaultSettings } from "./settings";
+import { GatewayRpcError } from "./transport/gateway-rpc";
 
 const mocks = vi.hoisted(() => ({
   connect: vi.fn(), disconnect: vi.fn(), load: vi.fn(), save: vi.fn(),
@@ -35,6 +36,30 @@ function modelGateway() {
     return {};
   });
 }
+
+it("discards a billing reply after disconnect instead of leaking it into the next target", async () => {
+  const controller = new AgentController(vi.fn());
+  await controller.initialize(); await controller.connect();
+  let finish!: (value: object) => void;
+  mocks.request.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const refresh = controller.refreshAccountUsage();
+  await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+  await controller.disconnect();
+  finish({ ok: true, available: true, subscription_remaining_display: "$10.00" });
+  await refresh;
+  expect(controller.getConnectionSummary().accountUsage).toBeUndefined();
+});
+
+it("distinguishes an unsupported account usage RPC from a connection failure", async () => {
+  const controller = new AgentController(vi.fn());
+  await controller.initialize(); await controller.connect();
+  mocks.request.mockRejectedValueOnce(new GatewayRpcError(-32601));
+  await controller.refreshAccountUsage();
+  expect(controller.getConnectionSummary().accountUsage).toEqual({ state: "unavailable" });
+  mocks.request.mockRejectedValueOnce(new Error("network"));
+  await controller.refreshAccountUsage();
+  expect(controller.getConnectionSummary().accountUsage).toEqual({ state: "error" });
+});
 
 it("changes only the selected session model and preserves server selection on failure", async () => {
   modelGateway();

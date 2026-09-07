@@ -172,6 +172,7 @@ export interface ConnectionSummary {
   modelOptions?: HermesModelCatalog;
   sessionModelLock?: SessionModelLock;
   usage?: SessionUsage;
+  accountUsage?: import("./session-usage").AccountUsage;
   sessions?: SessionListItem[];
   sessionId?: string;
 }
@@ -235,6 +236,7 @@ export function withConnectionCapabilities(
   delete next.modelOptions;
   delete next.sessionModelLock;
   delete next.usage;
+  delete next.accountUsage;
   delete next.sessions;
   delete next.sessionId;
   return next;

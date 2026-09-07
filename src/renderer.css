@@ -583,6 +583,9 @@ button { cursor: pointer; }
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
+.account-usage { font-size: 11px; color: var(--ink-3); text-align: center; }
+.account-usage summary { cursor: pointer; }
+.account-usage p { margin: 4px 0; }
 
 /* ── 대화 패널 ───────────────────────────────────────────────────────── */
 .conversation-panel {

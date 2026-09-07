@@ -30,6 +30,7 @@ export type HarnessEvent =
       modelOptions?: import("./model-options").HermesModelCatalog;
       sessionModelLock?: import("./model-lock").SessionModelLock;
       usage?: SessionUsage;
+      accountUsage?: import("./session-usage").AccountUsage;
       sessionId?: string;
       sessions?: import("./session-list").SessionListItem[];
     }

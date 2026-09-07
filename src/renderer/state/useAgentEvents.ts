@@ -99,6 +99,7 @@ export function useAgentEvents(role: "character" | "activity" | "action") {
                 modelOptions: event.modelOptions,
                 sessionModelLock: event.sessionModelLock,
                 usage: event.usage,
+                accountUsage: event.accountUsage,
                 sessionId: event.sessionId,
                 sessions: event.sessions,
               },

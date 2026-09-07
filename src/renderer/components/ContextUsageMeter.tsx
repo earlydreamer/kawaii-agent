@@ -3,12 +3,21 @@ import { formatTokenCount } from "../../shared/session-usage";
 
 export function ContextUsageMeter({ usage }: { usage?: SessionUsage }) {
   if (!usage) {
-    return <p className="context-meter-caption">사용량 없음</p>;
+    return <p className="context-meter-caption">사용량 확인 전</p>;
   }
 
   return (
-    <p className="context-meter-caption">
-      사용 {formatTokenCount(usage.total)} · in {formatTokenCount(usage.input)} / out {formatTokenCount(usage.output)}
-    </p>
+    <div className="context-meter">
+      {usage.context ? <>
+        <div className="context-meter-track" role="meter" aria-label="현재 컨텍스트 점유율"
+          aria-valuemin={0} aria-valuemax={100} aria-valuenow={usage.context.percent}>
+          <span className="context-meter-fill" style={{ width: `${usage.context.percent}%` }} />
+        </div>
+        <p className="context-meter-caption">컨텍스트 {formatTokenCount(usage.context.used)} / {formatTokenCount(usage.context.max)} ({Math.round(usage.context.percent)}%)</p>
+      </> : <p className="context-meter-caption">컨텍스트 점유량 확인 불가</p>}
+      <p className="context-meter-caption">
+        누적 {usage.total === undefined ? "미확인" : formatTokenCount(usage.total)} · in {usage.input === undefined ? "미확인" : formatTokenCount(usage.input)} / out {usage.output === undefined ? "미확인" : formatTokenCount(usage.output)}
+      </p>
+    </div>
   );
 }
