@@ -27,6 +27,7 @@ export interface AgentClientApi {
   saveConnection(connection: ConnectionDraft, apiKey?: string): Promise<void>;
   getConnectionSummary(): Promise<ConnectionSummary>;
   getSkills(): Promise<HermesSkill[]>;
+  selectModel(value: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<void>;
   connect(): Promise<void>;
   disconnect(): Promise<void>;
   sendMessage(text: string, image?: ImageAttachment): Promise<void>;

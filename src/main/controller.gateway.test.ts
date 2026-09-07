@@ -27,6 +27,46 @@ beforeEach(() => {
     : { output: "status" });
 });
 
+function modelGateway() {
+  mocks.request.mockImplementation(async (method: string) => {
+    if (method === "session.create") return { session_id: "live-new", stored_session_id: "stored-new", messages: [], info: { model: "a", provider: "p" } };
+    if (method === "model.options") return { model: "a", provider: "p", providers: [{ slug: "p", models: ["a", "b"] }] };
+    if (method === "config.set") return { scope: "session", value: "b" };
+    return {};
+  });
+}
+
+it("changes only the selected session model and preserves server selection on failure", async () => {
+  modelGateway();
+  const controller = new AgentController(vi.fn());
+  await controller.initialize(); await controller.connect();
+  await controller.selectModel("p::b", controller.getConnectionSummary());
+  expect(mocks.request).toHaveBeenCalledWith("config.set", { session_id: "live-new", key: "model", value: "b --provider p --session" });
+  expect(controller.getConnectionSummary()).toMatchObject({ model: "b", modelOptions: { model: "b", provider: "p" } });
+  mocks.request.mockRejectedValueOnce(new Error("switch failed"));
+  await expect(controller.selectModel("p::a", controller.getConnectionSummary())).rejects.toThrow("switch failed");
+  expect(controller.getConnectionSummary().model).toBe("b");
+  await expect(controller.selectModel("p::missing", controller.getConnectionSummary())).rejects.toThrow("현재 서버 목록");
+  await expect(controller.selectModel("p::a", { ...controller.getConnectionSummary(), sessionId: "old" })).rejects.toThrow("선택한 연결이나 세션");
+});
+
+it("prevents sends during model mutation and ignores its reply after disconnect", async () => {
+  modelGateway();
+  const controller = new AgentController(vi.fn());
+  await controller.initialize(); await controller.connect();
+  let finish!: (value: object) => void;
+  mocks.request.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const changing = controller.selectModel("p::b", controller.getConnectionSummary());
+  await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+  await expect(controller.sendMessage("hello")).rejects.toThrow("모델 변경");
+  await expect(controller.selectModel("p::a", controller.getConnectionSummary())).rejects.toThrow("모델 변경");
+  await controller.disconnect();
+  finish({ scope: "session", value: "b" });
+  await expect(changing).rejects.toThrow("연결이 바뀌었어");
+  expect(controller.getConnectionSummary()).toMatchObject({ state: "disconnected" });
+  expect(controller.getConnectionSummary().modelOptions).toBeUndefined();
+});
+
 it("auto-connects without API keys, uses the ready endpoint, and preserves stored history identity", async () => {
   const stored = structuredClone(defaultSettings);
   stored.connection.sessionId = "saved-session";

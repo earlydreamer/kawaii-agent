@@ -6,6 +6,7 @@ import type { ChatMessage } from "../types";
 import { characterStateLabel, profileDisplayName, toErrorMessage } from "../lib/format";
 import { Avatar } from "../components/Avatar";
 import { ContextUsageMeter } from "../components/ContextUsageMeter";
+import { ModelSelector } from "../components/ModelSelector";
 import { MarkdownMessage } from "../components/MarkdownMessage";
 import { SessionPill } from "../components/SessionPill";
 import { SettingsModal } from "../components/SettingsModal";
@@ -484,6 +485,7 @@ export function CharacterSurface({
         </div>
       ) : null}
 
+      <ModelSelector connection={connection} busy={Boolean(activeRunId)} />
       <footer className="composer-footer">
         <button
           className="activity-button"
@@ -632,6 +634,7 @@ export function CharacterSurface({
         <SettingsModal
           settings={settings}
           connection={connection}
+          busy={Boolean(activeRunId)}
           onClose={() => setSettingsOpen(false)}
           onSaved={async () => {
             setSettingsOpen(false);

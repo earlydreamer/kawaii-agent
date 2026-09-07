@@ -246,14 +246,15 @@ describe("SettingsModal model list", () => {
     expect(screen.getByRole("option", { name: "claude-sonnet-4 (anthropic)" })).toBeTruthy();
   });
 
-  it("shows the currently selected run model", () => {
+  it("shows the server session model instead of an old local preference", () => {
     render(
       <SettingsModal
-        settings={{ ...settings, preferredRunModel: "gpt-4.1", preferredRunProvider: "openai" }}
+        settings={{ ...settings, preferredRunModel: "old-model", preferredRunProvider: "openai" }}
         connection={{
           state: "connected",
           capabilities: { features: { model_options: true } },
-          modelOptions: { models: [{ id: "gpt-4.1", provider: "openai" }] },
+          model: "gpt-4.1",
+          modelOptions: { model: "gpt-4.1", provider: "openai", models: [{ id: "gpt-4.1", provider: "openai" }] },
         }}
         onClose={() => undefined}
         onSaved={async () => undefined}
@@ -277,7 +278,7 @@ describe("SettingsModal model list", () => {
     expect(screen.queryByText("gpt-4.1")).toBeNull();
   });
 
-  it("shows session lock when session_model_lock is enabled", () => {
+  it("explains session scope and preserves old lock settings without exposing the HTTP control", () => {
     render(
       <SettingsModal
         settings={{ ...settings, lockCurrentSessionModel: true }}
@@ -291,8 +292,8 @@ describe("SettingsModal model list", () => {
       />,
     );
 
-    const checkbox = screen.getByRole("checkbox", { name: "현재 세션에 모델 고정" });
-    expect(checkbox).toHaveProperty("checked", true);
+    expect(screen.queryByRole("checkbox", { name: "현재 세션에 모델 고정" })).toBeNull();
+    expect(screen.getByText(/모델 선택은 현재 세션에 바로 적용돼요/)).toBeTruthy();
   });
 
   it("hides session lock when the capability is missing", () => {
