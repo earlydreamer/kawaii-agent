@@ -75,3 +75,21 @@ it("retains the owned connection after a failed shutdown so quit can retry", asy
   await controller.prepareForQuit();
   expect(mocks.disconnect).toHaveBeenCalledTimes(2);
 });
+
+it("retries failed identity persistence before allowing a prompt submission", async () => {
+  const controller = new AgentController(vi.fn());
+  await controller.initialize();
+  await controller.connect();
+  mocks.save.mockRejectedValueOnce(new Error("disk busy")).mockResolvedValueOnce(undefined);
+  await expect(controller.sendMessage("hello")).rejects.toThrow("disk busy");
+  expect(mocks.request.mock.calls.some(([method]) => method === "prompt.submit")).toBe(false);
+  mocks.request.mockImplementation(async () => {
+    expect(mocks.save).toHaveBeenCalledTimes(2);
+    return { status: "streaming" };
+  });
+  await controller.sendMessage("hello");
+  expect(mocks.request).toHaveBeenLastCalledWith("prompt.submit", { session_id: "live-new", text: "hello" });
+  expect(mocks.save).toHaveBeenLastCalledWith(expect.objectContaining({ connection: expect.objectContaining({
+    sessionId: "stored-new", sessionProfileId: "charlotte", sessionBaseUrl: "http://127.0.0.1:32123",
+  }) }));
+});

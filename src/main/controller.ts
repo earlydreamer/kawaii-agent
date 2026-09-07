@@ -44,6 +44,7 @@ export class AgentController {
   private quitting = false;
   private readonly profileResolver = new HermesProfileResolver();
   private settings: StoredSettings = structuredClone(defaultSettings);
+  private persistedSessionIdentity?: string;
   private client?: HermesClient;
   private capabilities?: HermesCapabilities;
   private resolvedConnection?: ResolvedConnection;
@@ -63,6 +64,8 @@ export class AgentController {
 
   async initialize(): Promise<void> {
     this.settings = await this.settingsStore.load();
+    this.persistedSessionIdentity = JSON.stringify([this.settings.connection.sessionId,
+      this.settings.connection.sessionProfileId, this.settings.connection.sessionBaseUrl]);
     this.sessionId = this.settings.connection.sessionId;
 
     try {
@@ -363,12 +366,14 @@ export class AgentController {
     if (!identity.retain) return;
     const connection = this.settings.connection;
     const target = this.resolvedConnection!;
+    const persistenceKey = JSON.stringify([identity.storedId, target.profileId, target.baseUrl]);
     if (connection.sessionId === identity.storedId && connection.sessionProfileId === target.profileId
-      && connection.sessionBaseUrl === target.baseUrl) return;
+      && connection.sessionBaseUrl === target.baseUrl && this.persistedSessionIdentity === persistenceKey) return;
     connection.sessionId = identity.storedId;
     connection.sessionProfileId = target.profileId;
     connection.sessionBaseUrl = target.baseUrl;
     await this.settingsStore.save(this.settings);
+    this.persistedSessionIdentity = persistenceKey;
   }
 
   persistWindowState(role: PersistedWindowRole, bounds: WindowBounds): Promise<void> {
