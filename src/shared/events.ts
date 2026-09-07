@@ -61,6 +61,11 @@ export type HarnessEvent =
       text: string;
     }
   | {
+      type: "conversation.interim";
+      runId: string;
+      text: string;
+    }
+  | {
       type: "activity.started";
       runId: string;
       id: string;
@@ -88,7 +93,14 @@ export type HarnessEvent =
   | {
       type: "action.resolved";
       runId: string;
-      choice: ApprovalChoice;
+      choice?: ApprovalChoice;
+      actionId?: string;
+    }
+  | {
+      type: "clarify.required";
+      runId: string;
+      actionId: string;
+      questions: Array<{ id: string; question: string; choices: string[]; multiSelect: boolean }>;
     }
   | {
       type: "run.completed";

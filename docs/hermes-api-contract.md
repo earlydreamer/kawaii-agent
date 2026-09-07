@@ -4,7 +4,7 @@
 
 [CONFIRMED] 새 backend는 공식 Desktop의 `hermes serve` + TUI Gateway JSON-RPC/WebSocket을 사용한다. 인증·파일 조회의 공식 HTTP 경로는 허용한다. [재구현 계획](plans/2026-09-06-hermes-backend-reimplementation.md)과 [대응표](plans/2026-09-06-hermes-requirements-map.md)가 단계별 범위다.
 
-[REVISE] 현재 앱 소스는 아직 Runs/Session Chat prototype이다. 이 새 계약은 전환의 intended contract이며 source 변경·로컬/NAS live 성공을 의미하지 않는다.
+[CONFIRMED source] 앱 연결과 텍스트 대화·실행 제어는 Gateway를 소비한다. 모델·스킬·세션 관리·첨부는 후속 이슈의 범위이며, 남아 있는 HTTP helper는 #121에서 제거한다. source·로컬/NAS live·사용자 화면 증거는 각 검증 문서에서 구분한다.
 
 공식 [Programmatic Integration](https://hermes-agent.nousresearch.com/docs/developer-guide/programmatic-integration)과 [Desktop 문서](https://hermes-agent.nousresearch.com/docs/user-guide/desktop)를 재확인했다. clean 로컬 조사 기준 `057dcdf236f8a6a26721c10fcc6ccb72726e272a`에 아래 source가 있다. 최소 지원 버전·최신 버전 확정이 아니며 구현 PR은 실제 버전의 payload를 대조한다.
 
@@ -31,7 +31,17 @@
 
 `gateway-auth.ts`는 endpoint/profile별 비영속 Electron session과 safeStorage 암호문을 사용한다. 공식 `/login`은 명시적 로그인 호출에서만 열고, OAuth 연결마다 `/api/auth/ws-ticket`으로 새 ticket을 받는다. legacy Gateway token은 명시적으로 제공한 값만 사용하며 기존 API key 파일을 읽지 않는다. 원격 서비스 시작/정지는 이 모듈의 기능이 아니다.
 
-`gateway-connection.ts`가 위 모듈의 수명을 결합한다. **현재 앱 controller에는 아직 연결하지 않았다.** #116이 세션·대화 전환과 함께 이 서비스를 소비한다. 현재 package 성공은 기존 consumer의 회귀 증거다. 로컬 실제 Gateway와 원격 인증 fixture 검증은 [검증 기록](validation/2026-09-06-gateway-connection.md)에 구분한다.
+`gateway-connection.ts`가 위 모듈의 수명을 결합하고, 앱 controller가 시작·명시적 연결·종료에 소비한다. 로컬 실제 Gateway와 NAS 공식 인증·재접속 검증은 [연결 검증 기록](validation/2026-09-06-gateway-connection.md)에 구분한다.
+
+## #116 대화와 실행 제어
+
+`gateway-conversation.ts`는 선택한 세션 하나를 다룬다. `session.create`의 `session_id`는 현재 프로세스 RPC 대상이고, `stored_session_id`는 저장 ID다. `session.resume`의 `info.stored_session_id`·`stored_session_id`·`session_key`·`resumed`를 읽고, 압축 후 `session.info.stored_session_id`도 반영한다. 저장 ID는 연결 대상·프로필과 함께 보관한다. 빈 새 세션은 최초 제출 전까지 저장 재개 대상으로 기록하지 않는다. 재개 오류에 새 세션을 만드는 fallback은 없다.
+
+`session.status` 응답은 사람이 읽는 `output`이며 busy 판정에 문자열 파싱을 쓰지 않는다. 구조화된 실행 상태·진행 중 응답·대기 승인/질문은 `session.resume`의 `running`, `inflight`, `pending_approval`, `pending_clarify`에서 복원한다. 표시 history는 resume와 `session.history`의 서버 projection을 사용하며 모델 입력 history를 만들지 않는다. 서버가 전체 목록을 제공하므로 HTTP offset 페이지를 재해석하지 않는다.
+
+`prompt.submit`에는 실행 세션 ID와 `text`만 전송한다. 화면 `runId`는 임시 표시 ID이며 RPC idempotency 키나 영구 turn ID가 아니다. `streaming/queued` 응답은 접수다. `message.delta/interim/complete`와 `tool.start/complete`를 표시하고, `message.complete.status`의 `complete/interrupted/error`를 구분한다. 서버 요청 거절과 timeout/단절의 접수 불확실 상태도 구분하고 자동 재전송하지 않는다. 재접속은 저장 ID로 상태를 다시 조회한다.
+
+승인은 `approval.respond(session_id, request_id, choice, all:false)`의 실제 resolved 결과를 확인한다. 질문은 `clarify.respond`에 원래 request ID와 필요 시 question ID를 전송하며 expired 응답을 성공으로 숨기지 않는다. 승인·질문은 기존 별도 창을 사용한다. `session.interrupt`와 `session.steer`의 접수 응답은 실제 취소·모델 반영을 뜻하지 않는다. [대화 검증 기록](validation/2026-09-08-gateway-conversation.md)에 각 효과 증거를 남긴다.
 
 ## 역사 기록: 기존 HTTP prototype 계약
 

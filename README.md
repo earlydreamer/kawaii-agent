@@ -2,7 +2,7 @@
 
 > [CONFIRMED] 2026-09-06 확정 방향은 기존 디자인·요구사항을 유지하는 `hermes serve` + TUI Gateway 백엔드 재구현이다. [계획](docs/plans/2026-09-06-hermes-backend-reimplementation.md)과 [요구사항 대응표](docs/plans/2026-09-06-hermes-requirements-map.md), [Epic #113](https://github.com/earlydreamer/kawaii-agent-desktop/issues/113)을 따른다.
 >
-> [REVISE] 현재 제품 소스는 아직 아래 HTTP prototype을 소비한다. 문서 저장은 새 backend 연결·local/NAS live 성공을 뜻하지 않는다. 아래 과거 실행 방법은 현재 소스의 설명이며 Gateway 구현의 제약이 아니다.
+> [CONFIRMED source] 연결과 텍스트 대화·실행 제어는 Gateway를 소비한다. #115의 로컬/NAS 연결 검증과 #116의 대화 검증은 각각 검증 문서에 기록한다. 모델·스킬·세션 관리·첨부는 후속 이슈에서 연결하고, 아래 HTTP prototype 설명은 전환 전 기록이다.
 
 ## 새 백엔드 연결 계약
 
@@ -11,6 +11,8 @@
 원격은 사용자가 제공한 NAS 서버 주소와 공식 Gateway 로그인·WS ticket을 사용한다. 비밀은 main의 `safeStorage`에 두고 renderer·로그에 노출하지 않는다. NAS 설치·인증 설정 변경·서비스 재시작은 연결 범위에 포함하지 않는다.
 
 대화·이력·도구·승인·질문·중단·추가 지시·첨부는 같은 Gateway 세션에서 처리한다. 설정·로컬 활동 기록과 [DESIGN.md](DESIGN.md)의 캐릭터·색·타이포·창·입력·트레이 요구를 유지한다. 모델·사용량·스킬·세션 관리는 공식 Desktop consumer를 따른다. 전체 Desktop 관리 기능은 후속 단계다.
+
+현재 텍스트 대화는 `session.create/resume/history/status`와 `prompt.submit`을 사용한다. 재시작·재접속 때 저장 ID를 서버에 재개 요청하고, 없는 세션은 오류를 표시한다. 연결이 끊긴 메시지는 자동 재전송하지 않는다. 승인·질문 창은 서버의 요청 ID를 보존하며, 중단·조향 요청 접수와 실제 종료 결과를 구분한다. [대화 검증 기록](docs/validation/2026-09-08-gateway-conversation.md)을 참고한다.
 
 ## 아래는 전환 전 HTTP prototype 설명
 

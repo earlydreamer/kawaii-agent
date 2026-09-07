@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import "pretendard/dist/web/variable/pretendardvariable.css";
 import { useAgentEvents } from "./state/useAgentEvents";
-import { resolveWindowRole, toErrorMessage } from "./lib/format";
+import { resolveWindowRole } from "./lib/format";
 import { applyTheme, getTheme } from "./theme";
 import { CharacterSurface } from "./surfaces/CharacterSurface";
 import { ActivitySurface } from "./surfaces/ActivitySurface";
@@ -31,13 +31,8 @@ function App() {
     return (
       <ActionSurface
         action={state.pendingAction}
-        onResolve={async (choice) => {
-          try {
-            await window.agentClient.resolveApproval(choice);
-          } catch (reason) {
-            console.error(toErrorMessage(reason));
-          }
-        }}
+        onResolve={(choice, requestId) => window.agentClient.resolveApproval(choice, requestId)}
+        onClarify={(requestId, answers) => window.agentClient.resolveClarify(requestId, answers)}
       />
     );
   }

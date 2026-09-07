@@ -20,8 +20,9 @@ const api: AgentClientApi = {
   loadOlderMessages: () => ipcRenderer.invoke("session:load-older"),
   stopActiveRun: () => ipcRenderer.invoke("run:stop"),
   steerActiveRun: (input) => ipcRenderer.invoke("run:steer", input),
-  resolveApproval: (choice: ApprovalChoice, resolveAll = false) =>
-    ipcRenderer.invoke("run:approval", { choice, resolveAll }),
+  resolveApproval: (choice: ApprovalChoice, requestId: string) =>
+    ipcRenderer.invoke("run:approval", { choice, requestId }),
+  resolveClarify: (requestId, answers) => ipcRenderer.invoke("run:clarify", { requestId, answers }),
   openExternal: (url) => ipcRenderer.invoke("external:open", url),
   getActivityWindowState: () => ipcRenderer.invoke("window:activity-state"),
   toggleActivityWindow: () => ipcRenderer.invoke("window:activity-toggle"),

@@ -1,0 +1,346 @@
+import { randomUUID } from "node:crypto";
+import type { HarnessEvent } from "../../shared/events";
+import type { ApprovalChoice, HermesMessage } from "../../shared/protocol";
+import { GatewayRpcError, type GatewayEvent } from "./gateway-rpc";
+
+type Row = Record<string, unknown>;
+export type GatewayRequest = <T = unknown>(method: string, params?: Row) => Promise<T>;
+export interface ConversationIdentity {
+  liveId: string;
+  storedId: string;
+  info: Row;
+  retain: boolean;
+}
+
+/** One selected Gateway session. History and execution state belong to Hermes. */
+export class GatewayConversation {
+  identity?: ConversationIdentity;
+  runId?: string;
+  uncertain = false;
+  private opening = false;
+  private disposed = false;
+  private epoch = 0;
+  private revision = 0;
+  private buffered: GatewayEvent[] = [];
+  private readonly actions = new Map<string, { kind: "approval" | "clarify"; payload: Row }>();
+  private readonly responding = new Set<string>();
+
+  constructor(private readonly request: GatewayRequest,
+    private readonly emit: (event: HarnessEvent) => void,
+    private readonly onIdentity: (identity: ConversationIdentity) => Promise<void>,
+    private readonly profile?: string) {}
+
+  get busy(): boolean { return this.opening || Boolean(this.runId); }
+
+  async open(storedId?: string): Promise<void> {
+    if (this.disposed || this.opening) throw new Error("세션 연결을 먼저 기다려줘.");
+    if (this.runId && !this.uncertain) throw new Error("실행 중에는 세션을 바꿀 수 없어.");
+    const epoch = ++this.epoch;
+    this.opening = true;
+    this.buffered = [];
+    try {
+      const result = await this.request<Row>(storedId ? "session.resume" : "session.create", {
+        ...(storedId ? { session_id: storedId } : { source: "desktop" }),
+        ...(this.profile ? { profile: this.profile } : {}),
+      });
+      this.assertCurrent(epoch);
+      const snapshotBoundary = this.buffered.length;
+      const info = record(result.info);
+      const liveId = string(result.session_id);
+      const canonicalId = string(info.stored_session_id) || string(result.stored_session_id)
+        || string(result.session_key) || string(result.resumed);
+      if (!liveId || !canonicalId || result.hydrating === true || result.messages_omitted === true) {
+        throw new Error("Hermes 세션의 식별자와 기록을 확인하지 못했어. 다시 연결해.");
+      }
+      // status is the official human-readable status RPC; structured busy state
+      // comes from resume/info, never from parsing translated status text.
+      await this.request("session.status", { session_id: liveId });
+      this.assertCurrent(epoch);
+      this.identity = { liveId, storedId: canonicalId, info, retain: Boolean(storedId) };
+      await this.onIdentity(this.identity);
+      this.assertCurrent(epoch);
+      this.runId = undefined;
+      this.uncertain = false;
+      this.actions.clear();
+      this.emit({ type: "session.ready", sessionId: canonicalId });
+      this.emitHistory(result.messages);
+      const inflight = record(result.inflight);
+      if (result.running === true || info.running === true || inflight.streaming === true) {
+        this.beginTurn();
+        const user = string(inflight.user);
+        const rows = messages(result.messages);
+        const lastUser = [...rows].reverse().find((row) => row.role === "user");
+        if (user && lastUser?.content !== user) this.emit({ type: "conversation.user", runId: this.runId!, text: user });
+        if (string(inflight.assistant)) this.emit({ type: "conversation.delta", runId: this.runId!, text: string(inflight.assistant) });
+      } else if (string(inflight.error)) {
+        this.beginTurn();
+        this.finish("error", { error: inflight.error });
+      }
+      for (const [type, payload] of [["approval.request", result.pending_approval], ["clarify.request", result.pending_clarify]] as const) {
+        if (payload) this.handle({ type, session_id: liveId, payload });
+      }
+      this.opening = false;
+      const buffered = this.buffered;
+      this.buffered = [];
+      const snapshotText = string(inflight.assistant);
+      const beforeSnapshot = buffered.slice(0, snapshotBoundary);
+      const pendingText = beforeSnapshot.filter((event) => event.session_id === liveId && event.type === "message.delta")
+        .map((event) => string(record(event.payload).text)).join("");
+      let represented = suffixPrefixOverlap(snapshotText, pendingText);
+      for (const [index, event] of buffered.entries()) {
+        if (index < snapshotBoundary && represented && event.session_id === liveId && event.type === "message.delta") {
+          const text = string(record(event.payload).text);
+          const skip = Math.min(represented, text.length);
+          represented -= skip;
+          if (skip === text.length) continue;
+          this.handle({ ...event, payload: { ...record(event.payload), text: text.slice(skip) } });
+        } else this.handle(event);
+      }
+    } finally {
+      this.opening = false;
+      this.buffered = [];
+    }
+  }
+
+  async submit(text: string): Promise<void> {
+    if (!this.identity || this.disposed) throw new Error("Hermes 세션에 연결되지 않았어.");
+    if (this.busy) throw new Error("현재 실행 상태를 확인한 뒤 새 메시지를 보내줘.");
+    const epoch = this.epoch;
+    this.beginTurn();
+    const runId = this.runId!;
+    try {
+      this.identity.retain = true;
+      await this.onIdentity(this.identity);
+      this.assertCurrent(epoch);
+    } catch (error) {
+      if (!this.disposed && epoch === this.epoch) this.finish("error", { error: "세션 저장에 실패해서 메시지를 전송하지 않았어." });
+      throw error;
+    }
+    this.emit({ type: "conversation.user", runId, text });
+    try {
+      const response = await this.request<Row>("prompt.submit", { session_id: this.identity.liveId, text });
+      this.assertCurrent(epoch);
+      if (response.status !== "streaming" && response.status !== "queued") {
+        throw new Error("Hermes의 메시지 접수 상태를 확인하지 못했어.");
+      }
+      // Acceptance does not complete a turn. Events can arrive before this reply.
+    } catch (error) {
+      if (this.disposed || epoch !== this.epoch || this.runId !== runId) return;
+      if (error instanceof GatewayRpcError) {
+        this.finish("error", { error: "Hermes가 메시지 요청을 거부했어. 입력을 확인하고 다시 시도해." });
+      } else {
+        this.uncertain = true;
+        this.emit({ type: "run.connection-gap", runId,
+          message: "메시지 접수 여부가 불확실해. 다시 연결해서 서버 기록을 확인해. 자동으로 재전송하지 않았어." });
+      }
+      throw error;
+    }
+  }
+
+  async interrupt(): Promise<void> {
+    const identity = this.requireRunning();
+    const runId = this.runId!;
+    await this.request("session.interrupt", { session_id: identity.liveId });
+    if (this.runId === runId && !this.disposed) this.emit({ type: "run.connection-gap", runId, message: "중단 요청을 접수했어. 실제 종료를 기다리는 중이야." });
+  }
+
+  async steer(text: string): Promise<void> {
+    const identity = this.requireRunning();
+    const runId = this.runId!;
+    if (!text.trim()) throw new Error("조향할 내용을 입력해줘.");
+    const result = await this.request<Row>("session.steer", { session_id: identity.liveId, text: text.trim() });
+    if (result.status !== "queued") throw new Error("Hermes가 조향 요청을 받아들이지 않았어.");
+    if (this.runId === runId && !this.disposed) this.emit({ type: "run.connection-gap", runId, message: "조향 요청이 대기열에 들어갔어. 실제 반영은 다음 도구·응답에서 확인할 수 있어." });
+  }
+
+  async respondApproval(requestId: string, choice: ApprovalChoice): Promise<void> {
+    const action = this.requireAction(requestId, "approval");
+    if (!approvalChoices(action.payload.choices).includes(choice)) throw new Error("허용되지 않은 승인 선택이야.");
+    await this.respond(requestId, async () => {
+      const result = await this.request<Row>("approval.respond", {
+        session_id: this.identity!.liveId, request_id: requestId, choice, all: false,
+      });
+      if (result.resolved !== true && !(typeof result.resolved === "number" && result.resolved > 0)) {
+        throw new Error("승인 요청을 처리하지 못했어. 이미 만료되었는지 다시 연결해 확인해.");
+      }
+    });
+  }
+
+  async respondClarify(requestId: string, answers: Record<string, string>): Promise<void> {
+    const action = this.requireAction(requestId, "clarify");
+    const questions = clarifyQuestions(action.payload);
+    if (questions.some((q) => typeof answers[q.id] !== "string" || !answers[q.id].trim())) {
+      throw new Error("각 질문의 답을 입력해줘.");
+    }
+    await this.respond(requestId, async () => {
+      for (const question of questions) {
+        const result = await this.request<Row>("clarify.respond", {
+          session_id: this.identity!.liveId, request_id: requestId,
+          ...(question.id !== "single" ? { question_id: question.id } : {}),
+          answer: question.multiSelect ? JSON.stringify(answers[question.id].split("\n").filter(Boolean)) : answers[question.id],
+        });
+        if (result.status !== "ok") throw new Error("질문이 만료되어 답을 전달하지 못했어.");
+      }
+    });
+  }
+
+  private async respond(requestId: string, send: () => Promise<void>): Promise<void> {
+    if (this.responding.has(requestId)) throw new Error("응답을 전송 중이야.");
+    this.responding.add(requestId);
+    try {
+      await send();
+      this.actions.delete(requestId);
+      if (this.runId) this.emit({ type: "action.resolved", runId: this.runId, actionId: requestId });
+      this.showNextAction();
+    } finally { this.responding.delete(requestId); }
+  }
+
+  event(event: GatewayEvent): void {
+    if (this.disposed) return;
+    if (this.opening) { this.buffered.push(event); return; }
+    this.handle(event);
+  }
+
+  private handle(event: GatewayEvent): void {
+    if (!this.identity || event.session_id !== this.identity.liveId) return;
+    ++this.revision;
+    const payload = record(event.payload);
+    if (event.type === "session.info") {
+      const storedId = string(payload.stored_session_id) || this.identity.storedId;
+      this.identity = { ...this.identity, storedId, info: { ...this.identity.info, ...payload } };
+      void this.onIdentity(this.identity).catch(() => this.emit({ type: "diagnostic", message: "세션 식별자 저장에 실패했어. 앱을 종료하기 전에 설정 저장 상태를 확인해." }));
+      return;
+    }
+    if (event.type === "message.start") { if (!this.runId) this.beginTurn(); return; }
+    if (event.type === "approval.request" || event.type === "clarify.request") {
+      const id = string(payload.request_id);
+      if (!id) return;
+      if (!this.runId) this.beginTurn();
+      this.actions.set(id, { kind: event.type === "approval.request" ? "approval" : "clarify", payload });
+      this.showNextAction();
+      return;
+    }
+    if (event.type === "clarify.expire" || event.type === "approval.expire") {
+      const id = string(payload.request_id);
+      if (this.actions.delete(id) && this.runId) {
+        this.emit({ type: "action.resolved", runId: this.runId, actionId: id });
+        this.showNextAction();
+      }
+      return;
+    }
+    if (!this.runId) return;
+    const runId = this.runId;
+    if (event.type === "message.delta") {
+      this.emit({ type: "conversation.delta", runId, text: string(payload.text) });
+    } else if (event.type === "message.interim") {
+      this.emit({ type: "conversation.interim", runId, text: string(payload.text) });
+    } else if (event.type === "message.complete") {
+      this.finish(string(payload.status), payload);
+      void this.refreshHistory().catch(() => this.emit({ type: "diagnostic", message: "최신 대화 기록을 불러오지 못했어. 다시 연결해 확인해." }));
+    } else if (event.type === "tool.start" || event.type === "tool.complete") {
+      const id = string(payload.tool_id);
+      if (!id) return;
+      if (event.type === "tool.start") this.emit({ type: "activity.started", runId,
+        id: `${runId}:${id}:start`, tool: string(payload.name), preview: string(payload.context), args: payload.args });
+      else this.emit({ type: "activity.completed", runId, id: `${runId}:${id}:complete`,
+        tool: string(payload.name), duration: typeof payload.duration_s === "number" ? payload.duration_s * 1000 : undefined,
+        result: payload.result, error: record(payload.result).error === true || Boolean(record(payload.result).error) });
+    } else if (event.type === "error") {
+      this.finish("error", { error: string(payload.message) || "Hermes 실행 오류가 발생했어." });
+    }
+  }
+
+  async refreshHistory(): Promise<void> {
+    if (!this.identity || this.runId || this.disposed) return;
+    const epoch = this.epoch, revision = this.revision;
+    const result = await this.request<Row>("session.history", { session_id: this.identity.liveId });
+    if (this.disposed || epoch !== this.epoch || revision !== this.revision || this.runId) return;
+    this.emitHistory(result.messages);
+  }
+
+  detach(): void {
+    this.disposed = true;
+    ++this.epoch;
+    if (this.runId) this.emit({ type: "run.connection-gap", runId: this.runId,
+      message: "연결이 끊겨 실행 결과를 확인할 수 없어. 다시 연결하면 서버 상태를 조회해." });
+    this.actions.clear();
+  }
+
+  private beginTurn(): void {
+    this.runId = randomUUID(); // Display-only; never sent as a durable turn/idempotency ID.
+    this.emit({ type: "run.started", runId: this.runId, sessionId: this.identity!.storedId });
+  }
+
+  private finish(status: string, payload: Row): void {
+    if (!this.runId) return;
+    const runId = this.runId;
+    if (status === "complete") this.emit({ type: "run.completed", runId, output: string(payload.text) });
+    else if (status === "interrupted") this.emit({ type: "run.cancelled", runId });
+    else this.emit({ type: "run.failed", runId, message: string(payload.error) || "Hermes 실행 결과를 확인하지 못했어." });
+    this.runId = undefined;
+    this.uncertain = false;
+    this.actions.clear();
+  }
+
+  private emitHistory(value: unknown): void {
+    this.emit({ type: "session.history", sessionId: this.identity!.storedId, messages: messages(value), hasMore: false });
+  }
+
+  private showNextAction(): void {
+    const entry = this.actions.entries().next().value;
+    if (!entry || !this.runId) return;
+    const [actionId, action] = entry;
+    if (action.kind === "approval") this.emit({ type: "action.required", runId: this.runId, actionId,
+      kind: "approval", command: string(action.payload.command), choices: approvalChoices(action.payload.choices) });
+    else this.emit({ type: "clarify.required", runId: this.runId, actionId, questions: clarifyQuestions(action.payload) });
+  }
+
+  private requireRunning(): ConversationIdentity {
+    if (!this.identity || !this.runId || this.disposed || this.uncertain) throw new Error("현재 실행 상태를 다시 연결해서 확인해줘.");
+    return this.identity;
+  }
+  private requireAction(id: string, kind: "approval" | "clarify") {
+    this.requireRunning();
+    const action = this.actions.get(id);
+    if (!action || action.kind !== kind) throw new Error("현재 세션의 대기 요청이 아니야.");
+    return action;
+  }
+  private assertCurrent(epoch: number): void {
+    if (this.disposed || epoch !== this.epoch) throw new Error("세션 연결이 변경됐어.");
+  }
+}
+
+function record(value: unknown): Row { return value && typeof value === "object" ? value as Row : {}; }
+function string(value: unknown): string { return typeof value === "string" ? value : ""; }
+function messages(value: unknown): HermesMessage[] {
+  return Array.isArray(value) ? value.map((row) => ({ ...record(row), content: record(row).text })) : [];
+}
+function approvalChoices(value: unknown): ApprovalChoice[] {
+  return Array.isArray(value) ? value.filter((choice): choice is ApprovalChoice => ["once", "session", "always", "deny"].includes(choice)) : ["once", "deny"];
+}
+function clarifyQuestions(payload: Row) {
+  const rows = Array.isArray(payload.questions) ? payload.questions.map(record) : [{ ...payload, qid: "single" }];
+  return rows.map((row) => ({ id: string(row.qid), question: string(row.question),
+    choices: Array.isArray(row.choices) ? row.choices.filter((choice): choice is string => typeof choice === "string") : [],
+    multiSelect: row.multi_select === true,
+  }));
+}
+
+// A resume snapshot may already contain deltas received while its RPC was in
+// flight. Trim only their exact overlap; later frames remain live observations.
+function suffixPrefixOverlap(snapshot: string, pending: string): number {
+  if (!snapshot || !pending) return 0;
+  const prefix = new Array<number>(pending.length).fill(0);
+  for (let i = 1, matched = 0; i < pending.length; i++) {
+    while (matched && pending[i] !== pending[matched]) matched = prefix[matched - 1];
+    if (pending[i] === pending[matched]) matched++;
+    prefix[i] = matched;
+  }
+  let matched = 0;
+  for (let i = 0; i < snapshot.length; i++) {
+    const character = snapshot[i];
+    while (matched && (matched === pending.length || character !== pending[matched])) matched = prefix[matched - 1];
+    if (character === pending[matched]) matched++;
+  }
+  return matched;
+}

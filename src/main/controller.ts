@@ -17,6 +17,7 @@ import { parseModelChoice } from "../shared/model-options";
 import { readSessionUsage } from "../shared/session-usage";
 import { SESSION_HISTORY_PAGE_SIZE, type SessionListItem } from "../shared/session-list";
 import { GatewayConnection } from "./transport/gateway-connection";
+import { GatewayConversation, type ConversationIdentity } from "./transport/gateway-conversation";
 import { gatewayBaseUrl } from "./transport/gateway-auth";
 import { HermesProfileResolver } from "./profile-resolver";
 import { SettingsStore, defaultSettings, normalizeCloseBehavior } from "./settings";
@@ -37,6 +38,7 @@ interface ActiveRun {
 export class AgentController {
   private readonly settingsStore = new SettingsStore();
   private gateway?: GatewayConnection;
+  private conversation?: GatewayConversation;
   private connectionTask?: Promise<void>;
   private connectionGeneration = 0;
   private quitting = false;
@@ -208,7 +210,10 @@ export class AgentController {
       this.setSummary({ state: "error", message: toUserError(error) });
       throw error;
     }
-    if (this.gateway && this.summary.state === "connected" && this.isSameConnection(resolved)) return;
+    if (this.gateway && this.summary.state === "connected" && this.isSameConnection(resolved)) {
+      if (this.conversation?.uncertain) await this.conversation.open(this.conversation.identity?.storedId);
+      return;
+    }
     if (this.activeRun) throw new Error("실행 중에는 활성 프로필을 바꿀 수 없어.");
     const generation = this.connectionGeneration + 1;
     await this.disconnect();
@@ -216,9 +221,13 @@ export class AgentController {
     this.resolvedConnection = resolved;
     this.setSummary(withConnectionCapabilities(this.buildSummary("connecting", resolved)));
     const gateway = new GatewayConnection(
-      () => undefined, // Session events are connected by #116.
+      (event) => {
+        if (generation === this.connectionGeneration) this.conversation?.event(event);
+      },
       () => {
         if (generation !== this.connectionGeneration || this.quitting) return;
+        this.conversation?.detach();
+        this.activeRun = undefined;
         this.setSummary(withConnectionCapabilities({
           ...this.buildSummary("error", this.resolvedConnection),
           message: "Hermes Gateway 연결이 종료됐어. 다시 연결해.",
@@ -230,10 +239,31 @@ export class AgentController {
       const target = await gateway.connect(this.settings.connection, interactive);
       if (generation !== this.connectionGeneration || this.quitting) return;
       this.resolvedConnection = target;
+      this.capabilities = { features: {
+        run_submission: true, run_stop: true, run_steer: true, run_approval_response: true,
+        session_resources: true,
+      } };
       this.setSummary(withConnectionCapabilities({
         ...this.buildSummary("connected", target),
-        message: "Hermes에 연결됐어. 대화 기능은 아직 준비 중이야.",
+        message: "대화 기록을 불러오는 중이야.",
       }, { features: { run_submission: false } }));
+      this.conversation = new GatewayConversation(
+        (method, params) => gateway.request(method, params),
+        (event) => {
+          if (generation !== this.connectionGeneration) return;
+          if (event.type === "run.started") this.activeRun = { runId: event.runId, sessionId: event.sessionId };
+          if (["run.completed", "run.failed", "run.cancelled", "session.ready"].includes(event.type)) this.activeRun = undefined;
+          this.broadcast(event);
+        },
+        (identity) => this.updateGatewayIdentity(identity, generation),
+        target.profileId,
+      );
+      const stored = this.settings.connection;
+      const sameProfile = (stored.sessionProfileId ?? "") === (target.profileId ?? "");
+      const sameEndpoint = stored.mode === "local-attach" || stored.sessionBaseUrl === target.baseUrl;
+      await this.conversation.open(sameProfile && sameEndpoint ? stored.sessionId : undefined);
+      if (generation !== this.connectionGeneration || this.quitting) return;
+      this.setSummary(withConnectionCapabilities({ ...this.summary, message: undefined }, this.capabilities));
     } catch (error) {
       if (generation === this.connectionGeneration && !this.quitting) {
         this.setSummary(withConnectionCapabilities({
@@ -246,6 +276,9 @@ export class AgentController {
 
   async disconnect(): Promise<void> {
     const generation = ++this.connectionGeneration;
+    this.conversation?.detach();
+    this.conversation = undefined;
+    this.activeRun = undefined;
     this.cancelReconnect();
     this.client = undefined;
     this.capabilities = undefined;
@@ -260,227 +293,35 @@ export class AgentController {
 
   async createSession(): Promise<void> {
     this.requireIdleRun("세션을 바꿀");
-    if (!this.client || this.summary.state !== "connected") {
-      await this.connect();
-    }
-    if (!this.client) {
-      throw new Error("Hermes 세션에 연결되지 않았어.");
-    }
-    const client = this.client;
-    const session = await client.createSession();
-    this.sessionId = session.id;
-    this.settings.connection.sessionId = session.id;
-    const lock = await this.applySessionModelLock(client, session.id, this.summary.modelOptions);
+    await this.ensureConnectionCurrent();
+    if (!this.conversation) throw new Error("Hermes 세션에 연결되지 않았어.");
+    await this.conversation.open();
+    this.settings.connection.sessionId = undefined;
     await this.settingsStore.save(this.settings);
-    const sessions = await client.listSessions().catch(() => this.mergeSessionCatalog([{
-      id: session.id,
-      title: typeof session.title === "string" ? session.title : null,
-    }]));
-    const next = { ...this.summary, sessionId: session.id, sessions };
-    delete next.usage;
-    if (lock) {
-      next.sessionModelLock = lock;
-    } else {
-      delete next.sessionModelLock;
-    }
-    this.setSummary(next);
-    this.broadcast({ type: "session.ready", sessionId: session.id });
-    this.historyOffset = 0;
-    this.historyLiveExtra = 0;
-    this.historyHasMore = false;
-    this.broadcast({ type: "session.history", sessionId: session.id, messages: [], hasMore: false });
   }
 
   async loadOlderMessages(): Promise<void> {
-    if (!this.client || !this.sessionId || !this.historyHasMore || this.historyLoading) {
-      return;
-    }
-    this.historyLoading = true;
-    const sessionId = this.sessionId;
-    this.broadcast({
-      type: "session.history",
-      sessionId,
-      messages: [],
-      prepend: true,
-      hasMore: this.historyHasMore,
-      loading: true,
-    });
-    try {
-      await this.fetchHistoryPage(this.client, sessionId, true);
-    } catch {
-      if (this.sessionId === sessionId) {
-        this.broadcast({
-          type: "session.history",
-          sessionId,
-          messages: [],
-          prepend: true,
-          hasMore: this.historyHasMore,
-          loading: false,
-        });
-      }
-    } finally {
-      this.historyLoading = false;
-    }
+    await this.conversation?.refreshHistory();
   }
 
   async forkSession(): Promise<void> {
-    this.requireIdleRun("세션을 바꿀");
-    if (!this.client || !this.sessionId || this.summary.state !== "connected") {
-      throw new Error("Hermes 세션에 연결되지 않았어.");
-    }
-    if (!isHermesFeatureEnabled(this.capabilities, "session_fork")) {
-      throw new Error(UNSUPPORTED_HERMES_FEATURE_HINT);
-    }
-    const sourceId = this.sessionId;
-    const child = await this.client.forkSession(sourceId);
-    const sessions = await this.client.listSessions().catch(() => this.mergeSessionCatalog([{
-      id: child.id,
-      title: typeof child.title === "string" ? child.title : null,
-      parentSessionId: sourceId,
-    }]));
-    this.setSummary({ ...this.summary, sessions });
-    await this.switchSession(child.id);
+    throw new Error("Gateway 세션 포크 연결은 준비 중이야.");
   }
 
   async switchSession(sessionId: string): Promise<void> {
     this.requireIdleRun("세션을 바꿀");
-    if (!this.client || this.summary.state !== "connected") {
-      throw new Error("Hermes 세션에 연결되지 않았어.");
-    }
-    if (this.sessionId === sessionId) {
-      return;
-    }
-    const previousId = this.sessionId;
-    const client = this.client;
-    this.setSummary({ ...this.summary, message: "전환 중…" });
-    this.historyOffset = 0;
-    this.historyLiveExtra = 0;
-    this.historyHasMore = false;
-    try {
-      const session = await client.getSession(sessionId);
-      const messages = await this.fetchHistoryPage(client, session.id, false);
-      this.sessionId = session.id;
-      this.settings.connection.sessionId = session.id;
-      const lock = await this.applySessionModelLock(client, session.id, this.summary.modelOptions);
-      await this.settingsStore.save(this.settings);
-      const usage = readSessionUsage(session);
-      const next = { ...this.summary, sessionId: session.id, message: undefined };
-      if (usage) {
-        next.usage = usage;
-      } else {
-        delete next.usage;
-      }
-      if (lock) {
-        next.sessionModelLock = lock;
-      } else {
-        delete next.sessionModelLock;
-      }
-      this.setSummary(next);
-      this.broadcast({ type: "session.ready", sessionId: session.id });
-      this.broadcast({ type: "session.history", sessionId: session.id, messages, hasMore: this.historyHasMore });
-    } catch (error) {
-      this.sessionId = previousId;
-      this.setSummary({
-        ...this.summary,
-        sessionId: previousId,
-        message: toUserError(error),
-      });
-      throw error;
-    }
+    if (!sessionId.trim()) throw new Error("선택한 세션이 없어.");
+    await this.ensureConnectionCurrent();
+    if (!this.conversation) throw new Error("Hermes 세션에 연결되지 않았어.");
+    await this.conversation.open(sessionId);
   }
 
   async sendMessage(text: string, image?: ImageAttachment): Promise<void> {
-    const message = text.trim();
-    if (!message) {
-      return;
-    }
-    if (this.activeRun) {
-      throw new Error("현재 실행이 끝날 때까지 새 메시지를 보낼 수 없어.");
-    }
+    if (typeof text !== "string" || !text.trim()) return;
+    if (image) throw new Error("Gateway 이미지 전송 연결은 준비 중이야. 첨부를 제거하면 텍스트를 보낼 수 있어.");
     await this.ensureConnectionCurrent();
-    if (!this.client || !this.sessionId) {
-      throw new Error("Hermes 세션에 연결되지 않았어.");
-    }
-
-    const client = this.client;
-    const sessionId = this.sessionId;
-    if (image) {
-      if (!isSupportedImageType(image.mimeType) || image.size > MAX_IMAGE_BYTES || !image.dataUrl.startsWith(`data:${image.mimeType};base64,`)) {
-        throw new Error("PNG, JPEG, WebP, GIF 이미지만 10MB까지 첨부할 수 있어.");
-      }
-      if (!isHermesFeatureEnabled(this.capabilities, "session_chat")) {
-        throw new Error("현재 Hermes가 이미지 대화를 지원하지 않아.");
-      }
-      const chatId = `chat-${Date.now()}`;
-      this.broadcast({ type: "conversation.user", runId: chatId, text: message });
-      const output = await client.submitSessionChat(sessionId, message, image);
-      this.broadcast({ type: "conversation.delta", runId: chatId, text: output });
-      this.broadcast({ type: "run.completed", runId: chatId, output });
-      await this.refreshSessionUsage(client, sessionId);
-      return;
-    }
-    const run = await client.submitRun(
-      message,
-      sessionId,
-      resolveRunModel({
-        sessionId,
-        preferredRunModel: this.settings.preferredRunModel,
-        sessionModelLock: this.settings.sessionModelLock,
-      }),
-    );
-    this.activeRun = { runId: run.runId, sessionId };
-    this.broadcast({ type: "run.started", runId: run.runId, sessionId });
-    this.broadcast({ type: "conversation.user", runId: run.runId, text: message });
-    this.historyLiveExtra += 1;
-
-    const abortController = new AbortController();
-    this.activeRunAbortController = abortController;
-    const observation = await (async () => {
-      try {
-        return await client.observeRun(run.runId, (event) => {
-          const mapped = mapHermesRunEvent(event);
-          if (mapped) {
-            const forCurrentSession = this.sessionId === sessionId;
-            if (forCurrentSession) {
-              this.broadcast(mapped);
-            }
-            if (
-              mapped.type === "run.completed"
-              || mapped.type === "run.failed"
-              || mapped.type === "run.cancelled"
-            ) {
-              if (mapped.type === "run.completed") {
-                this.historyLiveExtra += 1;
-              }
-              this.activeRun = undefined;
-            }
-          }
-        }, abortController.signal);
-      } catch (error) {
-        if (abortController.signal.aborted) {
-          return undefined;
-        }
-        throw error;
-      } finally {
-        if (this.activeRunAbortController === abortController) {
-          this.activeRunAbortController = undefined;
-        }
-      }
-    })();
-
-    if (!observation || abortController.signal.aborted) {
-      return;
-    }
-
-    if (observation.streamGap && this.activeRun?.runId === run.runId) {
-      this.broadcast({
-        type: "run.connection-gap",
-        runId: run.runId,
-        message: "실행은 계속 확인 중이지만 일부 활동 이벤트가 누락됐을 수 있어.",
-      });
-      await this.recoverRun(client, run.runId);
-    }
-    await this.refreshSessionUsage(client, sessionId);
+    if (!this.conversation || this.summary.state !== "connected") throw new Error("Hermes 세션에 연결되지 않았어.");
+    await this.conversation.submit(text.trim());
   }
 
   async listSkills() {
@@ -495,29 +336,39 @@ export class AgentController {
   }
 
   async stopActiveRun(): Promise<void> {
-    if (!this.activeRun || !this.client) {
-      return;
-    }
-    await this.client.stopRun(this.activeRun.runId);
+    if (!this.conversation) throw new Error("현재 실행이 없어.");
+    await this.conversation.interrupt();
   }
 
   async steerActiveRun(input: string): Promise<void> {
-    if (!this.activeRun || !this.client) {
-      throw new Error("스티어링할 실행이 없어.");
-    }
-    if (!isHermesFeatureEnabled(this.capabilities, "run_steer")) {
-      throw new Error("현재 Hermes가 실행 중 스티어링을 지원하지 않아.");
-    }
-    await this.client.steerRun(this.activeRun.runId, input);
+    if (!this.conversation) throw new Error("현재 실행이 없어.");
+    await this.conversation.steer(input);
   }
 
-  async resolveApproval(choice: ApprovalChoice, resolveAll = false): Promise<void> {
-    if (!this.activeRun || !this.client) {
-      throw new Error("승인 대기 중인 실행이 없어.");
-    }
-    const runId = this.activeRun.runId;
-    await this.client.resolveApproval(runId, choice, resolveAll);
-    this.broadcast({ type: "action.resolved", runId, choice });
+  async resolveApproval(choice: ApprovalChoice, requestId: string): Promise<void> {
+    if (!this.conversation) throw new Error("승인 대기 중인 실행이 없어.");
+    await this.conversation.respondApproval(requestId, choice);
+  }
+
+  async resolveClarify(requestId: string, answers: Record<string, string>): Promise<void> {
+    if (!this.conversation) throw new Error("질문 대기 중인 실행이 없어.");
+    await this.conversation.respondClarify(requestId, answers);
+  }
+
+  private async updateGatewayIdentity(identity: ConversationIdentity, generation: number): Promise<void> {
+    if (generation !== this.connectionGeneration || this.quitting) return;
+    this.sessionId = identity.storedId;
+    this.setSummary({ ...this.summary, sessionId: identity.storedId,
+      model: typeof identity.info.model === "string" ? identity.info.model : this.summary.model });
+    if (!identity.retain) return;
+    const connection = this.settings.connection;
+    const target = this.resolvedConnection!;
+    if (connection.sessionId === identity.storedId && connection.sessionProfileId === target.profileId
+      && connection.sessionBaseUrl === target.baseUrl) return;
+    connection.sessionId = identity.storedId;
+    connection.sessionProfileId = target.profileId;
+    connection.sessionBaseUrl = target.baseUrl;
+    await this.settingsStore.save(this.settings);
   }
 
   persistWindowState(role: PersistedWindowRole, bounds: WindowBounds): Promise<void> {
@@ -612,7 +463,7 @@ export class AgentController {
 
   private async ensureConnectionCurrent(): Promise<void> {
     const resolved = this.resolveConnection();
-    if (this.client && this.summary.state === "connected" && this.isSameConnection(resolved)) {
+    if ((this.gateway || this.client) && this.summary.state === "connected" && this.isSameConnection(resolved)) {
       return;
     }
     if (this.activeRun) {

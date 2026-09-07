@@ -24,6 +24,9 @@ export interface ActivityItem {
 
 export interface PendingAction {
   runId: string;
+  actionId: string;
+  kind: "approval" | "clarify";
   command?: string;
   choices: ApprovalChoice[];
+  questions?: Array<{ id: string; question: string; choices: string[]; multiSelect: boolean }>;
 }

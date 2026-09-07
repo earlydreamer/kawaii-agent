@@ -3,6 +3,7 @@ import { defaultSettings } from "./settings";
 
 const mocks = vi.hoisted(() => ({
   connect: vi.fn(), disconnect: vi.fn(), load: vi.fn(), save: vi.fn(),
+  request: vi.fn(),
   profile: vi.fn(() => ({ name: "charlotte", source: "active-profile" })),
 }));
 vi.mock("electron", () => ({ app: { getPath: () => "C:/temp/controller-gateway" } }));
@@ -12,6 +13,7 @@ vi.mock("./settings", async (original) => ({ ...await original<object>(), Settin
 vi.mock("./profile-resolver", () => ({ HermesProfileResolver: class { resolveLocalProfile = mocks.profile; } }));
 vi.mock("./transport/gateway-connection", () => ({ GatewayConnection: class {
   connect = mocks.connect; disconnect = mocks.disconnect;
+  request = mocks.request;
 } }));
 import { AgentController } from "./controller";
 
@@ -20,6 +22,9 @@ beforeEach(() => {
   mocks.load.mockResolvedValue(structuredClone(defaultSettings));
   mocks.disconnect.mockResolvedValue(undefined);
   mocks.connect.mockResolvedValue({ baseUrl: "http://127.0.0.1:32123", profileId: "charlotte", source: "active-profile" });
+  mocks.request.mockImplementation(async (method: string) => method === "session.create"
+    ? { session_id: "live-new", stored_session_id: "stored-new", messages: [], info: {} }
+    : { output: "status" });
 });
 
 it("auto-connects without API keys, uses the ready endpoint, and preserves stored history identity", async () => {
@@ -33,8 +38,8 @@ it("auto-connects without API keys, uses the ready endpoint, and preserves store
   await Promise.all([controller.connect(), controller.connect()]);
   expect(mocks.connect).toHaveBeenCalledOnce();
   expect(mocks.connect).toHaveBeenCalledWith(stored.connection, false);
-  expect(controller.getConnectionSummary()).toMatchObject({ state: "connected", baseUrl: "http://127.0.0.1:32123", capabilities: { features: { run_submission: false } } });
-  expect(controller.getConnectionSummary().sessionId).toBeUndefined();
+  expect(controller.getConnectionSummary()).toMatchObject({ state: "connected", baseUrl: "http://127.0.0.1:32123", capabilities: { features: { run_submission: true } } });
+  expect(controller.getConnectionSummary().sessionId).toBe("stored-new");
   expect(controller.getSettings().connection).toEqual(stored.connection);
   expect(mocks.save).not.toHaveBeenCalled();
 });

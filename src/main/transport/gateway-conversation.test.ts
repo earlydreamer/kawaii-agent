@@ -1,0 +1,151 @@
+import { describe, expect, it, vi } from "vitest";
+import type { HarnessEvent } from "../../shared/events";
+import { GatewayConversation, type GatewayRequest } from "./gateway-conversation";
+import { GatewayRpcError } from "./gateway-rpc";
+
+function setup() {
+  const events: HarnessEvent[] = [];
+  const identity = vi.fn(async () => undefined);
+  const request = vi.fn(async (method: string): Promise<Record<string, unknown>> => {
+    if (method === "session.create") return { session_id: "live-1", stored_session_id: "stored-1", messages: [], info: {} };
+    if (method === "session.resume") return { session_id: "live-2", session_key: "stored-tip", messages: [{ role: "user", text: "previous" }], running: false, info: {} };
+    if (method === "session.history") return { messages: [{ role: "user", text: "hello" }, { role: "assistant", text: "done" }] };
+    return { status: "streaming" };
+  });
+  const conversation = new GatewayConversation(request as GatewayRequest, (event) => events.push(event), identity, "charlotte");
+  return { conversation, request, identity, events };
+}
+
+describe("Gateway conversation contract", () => {
+  it("uses runtime IDs for RPCs and server compression successors for retained identity", async () => {
+    const { conversation, request, identity, events } = setup();
+    await conversation.open("stored-original");
+    expect(request).toHaveBeenCalledWith("session.resume", { session_id: "stored-original", profile: "charlotte" });
+    expect(request).toHaveBeenCalledWith("session.status", { session_id: "live-2" });
+    expect(identity).toHaveBeenLastCalledWith(expect.objectContaining({ liveId: "live-2", storedId: "stored-tip", retain: true }));
+    expect(events).toContainEqual(expect.objectContaining({ type: "session.history", sessionId: "stored-tip", messages: [expect.objectContaining({ content: "previous" })] }));
+    conversation.event({ type: "session.info", session_id: "live-2", payload: { stored_session_id: "next-tip" } });
+    expect(identity).toHaveBeenLastCalledWith(expect.objectContaining({ storedId: "next-tip" }));
+    await conversation.submit("follow-up");
+    expect(request).toHaveBeenCalledWith("prompt.submit", { session_id: "live-2", text: "follow-up" });
+    expect(events.some((e) => e.type === "run.completed")).toBe(false);
+  });
+
+  it("does not create a replacement when the stored session is missing", async () => {
+    const { conversation, request } = setup();
+    request.mockRejectedValueOnce(new GatewayRpcError(4001));
+    await expect(conversation.open("missing")).rejects.toThrow();
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(conversation.identity).toBeUndefined();
+  });
+
+  it("keeps new empty sessions transient and serializes submissions before acceptance", async () => {
+    const { conversation, request, identity, events } = setup();
+    await conversation.open();
+    expect(identity).toHaveBeenLastCalledWith(expect.objectContaining({ retain: false }));
+    let accept!: (result: Record<string, unknown>) => void;
+    request.mockImplementationOnce(() => new Promise((resolve) => { accept = resolve; }));
+    const sending = conversation.submit("hello");
+    await vi.waitFor(() => expect(accept).toBeTypeOf("function"));
+    await expect(conversation.submit("duplicate")).rejects.toThrow();
+    const runId = conversation.runId;
+    conversation.event({ type: "message.start", session_id: "live-1" });
+    conversation.event({ type: "message.delta", session_id: "other-session", payload: { text: "foreign" } });
+    conversation.event({ type: "message.delta", session_id: "live-1", payload: { text: "done" } });
+    conversation.event({ type: "message.complete", session_id: "live-1", payload: { status: "complete", text: "done" } });
+    conversation.event({ type: "message.complete", session_id: "live-1", payload: { status: "complete", text: "duplicate" } });
+    accept({ status: "streaming" });
+    await sending;
+    expect(events.filter((e) => e.type === "run.started")).toHaveLength(1);
+    expect(events.filter((e) => e.type === "run.completed")).toEqual([{ type: "run.completed", runId, output: "done" }]);
+    expect(events).not.toContainEqual(expect.objectContaining({ text: "foreign" }));
+    expect(conversation.runId).toBeUndefined();
+  });
+
+  it("does not replay a timed-out submission and reconciles an idle server without claiming completion", async () => {
+    const { conversation, request, events } = setup();
+    await conversation.open();
+    request.mockRejectedValueOnce(new Error("timeout"));
+    await expect(conversation.submit("uncertain")).rejects.toThrow("timeout");
+    expect(conversation.uncertain).toBe(true);
+    await expect(conversation.submit("retry")).rejects.toThrow();
+    await conversation.open("stored-1");
+    expect(request.mock.calls.filter(([method]) => method === "prompt.submit")).toHaveLength(1);
+    expect(conversation.busy).toBe(false);
+    expect(events.some((e) => e.type === "run.completed")).toBe(false);
+  });
+
+  it("restores pending IDs from resume and does not resolve a different session's action", async () => {
+    const { conversation, request, events } = setup();
+    request.mockResolvedValueOnce({ session_id: "live-2", session_key: "stored-1", messages: [], running: true,
+      pending_approval: { request_id: "approve-1", command: "safe command", choices: ["once", "deny"] }, info: {} });
+    await conversation.open("stored-1");
+    await expect(conversation.respondApproval("wrong", "once")).rejects.toThrow();
+    await expect(conversation.respondApproval("approve-1", "always")).rejects.toThrow();
+    request.mockResolvedValueOnce({ resolved: true });
+    await conversation.respondApproval("approve-1", "deny");
+    expect(request).toHaveBeenLastCalledWith("approval.respond", { session_id: "live-2", request_id: "approve-1", choice: "deny", all: false });
+    expect(events).toContainEqual(expect.objectContaining({ type: "action.resolved", actionId: "approve-1" }));
+    expect(conversation.busy).toBe(true);
+  });
+
+  it("keeps rejected approval responses visible and sends clarify with each original question ID", async () => {
+    const { conversation, request, events } = setup();
+    await conversation.open();
+    conversation.event({ type: "approval.request", session_id: "live-1", payload: { request_id: "a", choices: ["deny"] } });
+    request.mockResolvedValueOnce({ resolved: false });
+    await expect(conversation.respondApproval("a", "deny")).rejects.toThrow();
+    expect(events.some((e) => e.type === "action.resolved")).toBe(false);
+    conversation.event({ type: "clarify.request", session_id: "live-1", payload: { request_id: "q", questions: [
+      { qid: "first", question: "Which?", choices: ["A", "B"] }, { qid: "second", question: "Why?" },
+    ] } });
+    request.mockResolvedValueOnce({ status: "ok", remaining: ["second"] }).mockResolvedValueOnce({ status: "ok", remaining: [] });
+    await conversation.respondClarify("q", { first: "A", second: "because" });
+    expect(request).toHaveBeenCalledWith("clarify.respond", { session_id: "live-1", request_id: "q", question_id: "first", answer: "A" });
+    expect(request).toHaveBeenLastCalledWith("clarify.respond", { session_id: "live-1", request_id: "q", question_id: "second", answer: "because" });
+  });
+
+  it("separates interrupt and steer acknowledgement from terminal effects", async () => {
+    const { conversation, request, events } = setup();
+    await conversation.open();
+    await conversation.submit("hello");
+    request.mockResolvedValueOnce({ status: "queued" });
+    await conversation.steer("correction");
+    expect(conversation.busy).toBe(true);
+    request.mockResolvedValueOnce({ status: "interrupted" });
+    await conversation.interrupt();
+    expect(events.some((e) => e.type === "run.cancelled")).toBe(false);
+    conversation.event({ type: "message.complete", session_id: "live-1", payload: { status: "interrupted" } });
+    expect(events.filter((e) => e.type === "run.cancelled")).toHaveLength(1);
+  });
+
+  it("ignores history that arrives after a new turn and late events after detach", async () => {
+    const { conversation, request, events } = setup();
+    await conversation.open();
+    let finish!: (value: Record<string, unknown>) => void;
+    request.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const loading = conversation.refreshHistory();
+    await conversation.submit("new");
+    const count = events.filter((e) => e.type === "session.history").length;
+    finish({ messages: [{ role: "assistant", text: "stale" }] });
+    await loading;
+    expect(events.filter((e) => e.type === "session.history")).toHaveLength(count);
+    conversation.detach();
+    const afterDetach = events.length;
+    conversation.event({ type: "message.complete", session_id: "live-1", payload: { status: "complete", text: "late" } });
+    expect(events).toHaveLength(afterDetach);
+  });
+
+  it("does not duplicate resumed streaming text when snapshot and live deltas overlap", async () => {
+    const { conversation, request, events } = setup();
+    let resume!: (result: Record<string, unknown>) => void;
+    request.mockImplementationOnce(() => new Promise((resolve) => { resume = resolve; }));
+    const opening = conversation.open("stored-1");
+    conversation.event({ type: "message.delta", session_id: "live-2", payload: { text: "안녕 🙂" } });
+    resume({ session_id: "live-2", session_key: "stored-1", messages: [], running: true,
+      inflight: { user: "hello", assistant: "안녕 🙂", streaming: true }, info: {} });
+    await opening;
+    conversation.event({ type: "message.delta", session_id: "live-2", payload: { text: " 다음" } });
+    expect(events.filter((event) => event.type === "conversation.delta").map((event) => event.text).join("")).toBe("안녕 🙂 다음");
+  });
+});

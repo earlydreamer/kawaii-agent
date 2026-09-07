@@ -84,6 +84,8 @@ export function useAgentEvents(role: "character" | "activity" | "action") {
               connectionEpoch: wasConnected === isConnected
                 ? current.connectionEpoch
                 : current.connectionEpoch + 1,
+              activeRunId: isConnected ? current.activeRunId : undefined,
+              pendingAction: isConnected ? current.pendingAction : undefined,
               connection: {
                 ...current.connection,
                 state: event.state,
@@ -145,6 +147,7 @@ export function useAgentEvents(role: "character" | "activity" | "action") {
           setState((current) => ({
             ...current,
             activeRunId: event.runId,
+            error: undefined,
             characterState: "thinking",
           }));
           break;
@@ -204,14 +207,29 @@ export function useAgentEvents(role: "character" | "activity" | "action") {
             ...current,
             pendingAction: {
               runId: event.runId,
+              actionId: event.actionId,
+              kind: "approval",
               command: event.command,
               choices: event.choices,
             },
             characterState: "awaiting-action",
           }));
           break;
+        case "conversation.interim":
+          setState((current) => ({ ...current,
+            messages: replaceAssistantFinal(current.messages, event.runId, event.text).map((message, index) =>
+              message.role === "assistant" && message.runId === event.runId
+                ? { ...message, id: `interim-${event.runId}-${index}`, runId: undefined } : message),
+          }));
+          break;
+        case "clarify.required":
+          setState((current) => ({ ...current,
+            pendingAction: { runId: event.runId, actionId: event.actionId, kind: "clarify", questions: event.questions, choices: [] },
+            characterState: "awaiting-action",
+          }));
+          break;
         case "action.resolved":
-          setState((current) => ({
+          setState((current) => event.actionId && current.pendingAction?.actionId !== event.actionId ? current : ({
             ...current,
             pendingAction: undefined,
             characterState: "working",
@@ -224,6 +242,7 @@ export function useAgentEvents(role: "character" | "activity" | "action") {
             activeRunId: undefined,
             pendingAction: undefined,
             characterState: "celebrating",
+            error: undefined,
           }));
           reactionTimer = setTimeout(() => {
             if (mounted) {
@@ -266,6 +285,7 @@ export function useAgentEvents(role: "character" | "activity" | "action") {
             activeRunId: undefined,
             pendingAction: undefined,
             characterState: "idle",
+            error: undefined,
           }));
           break;
         case "run.connection-gap":
@@ -276,7 +296,11 @@ export function useAgentEvents(role: "character" | "activity" | "action") {
           }));
           break;
         case "diagnostic":
+          break;
         case "session.ready":
+          if (reactionTimer) clearTimeout(reactionTimer);
+          setState((current) => ({ ...current, activeRunId: undefined, pendingAction: undefined,
+            characterState: "idle", error: undefined, messages: [], historyHasMore: false }));
           break;
       }
     }
