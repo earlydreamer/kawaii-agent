@@ -13,7 +13,7 @@ import type {
 } from "../shared/protocol";
 import { withConnectionCapabilities, isHermesFeatureEnabled, UNSUPPORTED_HERMES_FEATURE_HINT, MAX_IMAGE_BYTES, isSupportedImageType } from "../shared/protocol";
 import { isLockableModelId, providerForModel, resolveRunModel } from "../shared/model-lock";
-import { parseModelChoice } from "../shared/model-options";
+import { parseModelChoice, parseHermesModelOptions } from "../shared/model-options";
 import { readSessionUsage } from "../shared/session-usage";
 import { SESSION_HISTORY_PAGE_SIZE, type SessionListItem } from "../shared/session-list";
 import { GatewayConnection } from "./transport/gateway-connection";
@@ -45,6 +45,7 @@ export class AgentController {
   private readonly profileResolver = new HermesProfileResolver();
   private settings: StoredSettings = structuredClone(defaultSettings);
   private persistedSessionIdentity?: string;
+  private modelChanging = false;
   private client?: HermesClient;
   private capabilities?: HermesCapabilities;
   private resolvedConnection?: ResolvedConnection;
@@ -267,6 +268,7 @@ export class AgentController {
       await this.conversation.open(sameProfile && sameEndpoint ? stored.sessionId : undefined);
       if (generation !== this.connectionGeneration || this.quitting) return;
       this.setSummary(withConnectionCapabilities({ ...this.summary, message: undefined }, this.capabilities));
+      await this.refreshGatewayModels();
     } catch (error) {
       if (generation === this.connectionGeneration && !this.quitting) {
         this.setSummary(withConnectionCapabilities({
@@ -295,12 +297,15 @@ export class AgentController {
   }
 
   async createSession(): Promise<void> {
+    this.requireModelChangeComplete();
     this.requireIdleRun("세션을 바꿀");
     await this.ensureConnectionCurrent();
+    this.requireModelChangeComplete();
     if (!this.conversation) throw new Error("Hermes 세션에 연결되지 않았어.");
     await this.conversation.open();
     this.settings.connection.sessionId = undefined;
     await this.settingsStore.save(this.settings);
+    await this.refreshGatewayModels();
   }
 
   async loadOlderMessages(): Promise<void> {
@@ -312,17 +317,22 @@ export class AgentController {
   }
 
   async switchSession(sessionId: string): Promise<void> {
+    this.requireModelChangeComplete();
     this.requireIdleRun("세션을 바꿀");
     if (!sessionId.trim()) throw new Error("선택한 세션이 없어.");
     await this.ensureConnectionCurrent();
+    this.requireModelChangeComplete();
     if (!this.conversation) throw new Error("Hermes 세션에 연결되지 않았어.");
     await this.conversation.open(sessionId);
+    await this.refreshGatewayModels();
   }
 
   async sendMessage(text: string, image?: ImageAttachment): Promise<void> {
+    this.requireModelChangeComplete();
     if (typeof text !== "string" || !text.trim()) return;
     if (image) throw new Error("Gateway 이미지 전송 연결은 준비 중이야. 첨부를 제거하면 텍스트를 보낼 수 있어.");
     await this.ensureConnectionCurrent();
+    this.requireModelChangeComplete();
     if (!this.conversation || this.summary.state !== "connected") throw new Error("Hermes 세션에 연결되지 않았어.");
     await this.conversation.submit(text.trim());
   }
@@ -361,8 +371,12 @@ export class AgentController {
   private async updateGatewayIdentity(identity: ConversationIdentity, generation: number): Promise<void> {
     if (generation !== this.connectionGeneration || this.quitting) return;
     this.sessionId = identity.storedId;
+    const model = typeof identity.info.model === "string" ? identity.info.model : undefined;
+    const provider = typeof identity.info.provider === "string" ? identity.info.provider : undefined;
     this.setSummary({ ...this.summary, sessionId: identity.storedId,
-      model: typeof identity.info.model === "string" ? identity.info.model : this.summary.model });
+      model,
+      modelOptions: model && this.summary.modelOptions ? { ...this.summary.modelOptions,
+        ...(model ? { model } : {}), ...(provider ? { provider } : {}) } : undefined });
     if (!identity.retain) return;
     const connection = this.settings.connection;
     const target = this.resolvedConnection!;
@@ -374,6 +388,64 @@ export class AgentController {
     connection.sessionBaseUrl = target.baseUrl;
     await this.settingsStore.save(this.settings);
     this.persistedSessionIdentity = persistenceKey;
+  }
+
+  private requireModelChangeComplete(): void {
+    if (this.modelChanging) throw new Error("모델 변경이 끝난 뒤 다시 시도해줘.");
+  }
+
+  private async refreshGatewayModels(): Promise<void> {
+    const gateway = this.gateway;
+    const identity = this.conversation?.identity;
+    if (!gateway || !identity) return;
+    try {
+      const payload = await gateway.request("model.options", { session_id: identity.liveId, explicit_only: true });
+      if (this.gateway !== gateway || this.conversation?.identity?.liveId !== identity.liveId
+        || this.summary.state !== "connected") return;
+      const catalog = parseHermesModelOptions(payload);
+      // A newly created session can own an override before its agent is built.
+      // The catalog's profile default must not overwrite that live selection.
+      const info = this.conversation.identity.info;
+      if (typeof info.model === "string" && info.model) catalog.model = info.model;
+      if (typeof info.provider === "string" && info.provider) catalog.provider = info.provider;
+      this.capabilities = { ...this.capabilities, features: { ...this.capabilities?.features, model_options: true } };
+      this.setSummary({ ...this.summary, model: catalog.model, modelOptions: catalog, capabilities: this.capabilities });
+    } catch (error) {
+      if (this.gateway !== gateway || this.conversation?.identity?.liveId !== identity.liveId) return;
+      this.capabilities = { ...this.capabilities, features: { ...this.capabilities?.features, model_options: false } };
+      this.setSummary({ ...this.summary, modelOptions: undefined, capabilities: this.capabilities });
+      this.broadcast({ type: "diagnostic", message: `모델 목록을 불러오지 못했어. ${toUserError(error)}` });
+    }
+  }
+
+  async selectModel(value: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<void> {
+    this.requireModelChangeComplete();
+    this.modelChanging = true;
+    try {
+      await this.ensureConnectionCurrent();
+      const gateway = this.gateway;
+      const conversation = this.conversation;
+      const identity = conversation?.identity;
+      if (!gateway || !identity || this.summary.state !== "connected") throw new Error("Hermes 세션에 연결되지 않았어.");
+      if (!target || target.sessionId !== identity.storedId || target.baseUrl !== this.summary.baseUrl
+        || target.profileId !== this.summary.profileId) throw new Error("선택한 연결이나 세션이 바뀌었어. 현재 모델을 다시 확인해줘.");
+      if (conversation.busy || conversation.uncertain) throw new Error("실행 상태를 확인한 뒤 모델을 바꿔줘.");
+      const choice = typeof value === "string" ? parseModelChoice(value) : undefined;
+      if (!choice?.provider || !this.summary.modelOptions?.models.some((row) => row.id === choice.id && row.provider === choice.provider)
+        || [choice.id, choice.provider].some((part) => /^-/.test(part) || /[\s"'\\]/.test(part))) {
+        throw new Error("현재 서버 목록에 있는 모델을 선택해줘.");
+      }
+      const result = await gateway.request<{ value?: string; scope?: string; deferred?: boolean; confirm_required?: boolean; confirm_message?: string }>(
+        "config.set", { session_id: identity.liveId, key: "model", value: `${choice.id} --provider ${choice.provider} --session` });
+      if (this.gateway !== gateway || this.conversation !== conversation || conversation.identity?.liveId !== identity.liveId
+        || this.summary.state !== "connected") throw new Error("연결이 바뀌었어. 현재 세션 모델을 다시 확인해줘.");
+      if (result.confirm_required) throw new Error(result.confirm_message || "서버에서 추가 확인이 필요한 모델이야.");
+      if (result.deferred) throw new Error("서버가 모델 변경을 다음 턴으로 예약했어. 세션 상태가 갱신될 때까지 기다려줘.");
+      if (!result.value || result.scope !== "session") throw new Error("세션 모델 변경 결과를 확인하지 못했어.");
+      conversation.identity.info = { ...conversation.identity.info, model: result.value, provider: choice.provider };
+      await this.updateGatewayIdentity(conversation.identity, this.connectionGeneration);
+      await this.refreshGatewayModels();
+    } finally { this.modelChanging = false; }
   }
 
   persistWindowState(role: PersistedWindowRole, bounds: WindowBounds): Promise<void> {

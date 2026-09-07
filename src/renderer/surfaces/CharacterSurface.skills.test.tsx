@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useLayoutEffect } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentClientApi } from "../../shared/ipc";
@@ -77,7 +77,7 @@ describe("CharacterSurface skill autocomplete", () => {
 
     await waitFor(() => expect(getSkills).toHaveBeenCalledOnce());
     const listbox = await screen.findByRole("listbox", { name: "스킬 자동완성" });
-    const options = screen.getAllByRole("option");
+    const options = within(listbox).getAllByRole("option");
     expect(options).toHaveLength(2);
     expect(options[0].getAttribute("aria-selected")).toBe("true");
     expect(textarea.getAttribute("aria-controls")).toBe(listbox.id);
@@ -689,7 +689,8 @@ describe("CharacterSurface skill autocomplete", () => {
     try {
       const { textarea } = renderSurface(async () => longSkills);
       fireEvent.change(textarea, { target: { value: "/skill" } });
-      const options = await screen.findAllByRole("option");
+      const listbox = await screen.findByRole("listbox", { name: "스킬 자동완성" });
+      const options = await within(listbox).findAllByRole("option");
       expect(options).toHaveLength(longSkills.length);
       scrolledElements.length = 0;
       textarea.focus();

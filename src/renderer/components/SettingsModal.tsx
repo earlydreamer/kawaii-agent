@@ -1,19 +1,20 @@
 import { useEffect, useRef, useState } from "react";
 import type { ConnectionDraft, ConnectionSummary, StoredSettings } from "../../shared/protocol";
 import { toErrorMessage } from "../lib/format";
-import { encodeModelChoice } from "../../shared/model-options";
-import { useCapabilities } from "../state/useCapabilities";
+import { ModelSelector } from "./ModelSelector";
 import { getTheme, storeTheme, type Theme } from "../theme";
 import { CapabilityGate } from "./CapabilityGate";
 
 export function SettingsModal({
   settings,
   connection,
+  busy = false,
   onClose,
   onSaved,
 }: {
   settings: StoredSettings;
   connection?: ConnectionSummary;
+  busy?: boolean;
   onClose: () => void;
   onSaved: () => Promise<void>;
 }) {
@@ -23,7 +24,6 @@ export function SettingsModal({
   const [closeBehavior, setCloseBehavior] = useState(settings.closeBehavior);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
-  const { isEnabled } = useCapabilities(connection ?? { state: "disconnected" });
 
   useEffect(() => {
     const opener = document.activeElement;
@@ -61,15 +61,11 @@ export function SettingsModal({
     setSaveError(null);
     const form = new FormData(event.currentTarget);
     try {
-      const modelSectionVisible = isEnabled("model_options");
-      const lockVisible = modelSectionVisible && isEnabled("session_model_lock");
       const connection: ConnectionDraft = {
         baseUrl: String(form.get("baseUrl") ?? ""),
         mode,
         routing: String(form.get("routing") ?? "follow-active") as "follow-active" | "pinned",
         profileId: String(form.get("profileId") ?? "").trim() || undefined,
-        runModel: modelSectionVisible ? String(form.get("runModel") ?? "") : undefined,
-        lockCurrentSessionModel: lockVisible ? form.get("lockSession") === "on" : undefined,
         closeBehavior,
       };
       await window.agentClient.saveConnection(
@@ -179,42 +175,10 @@ export function SettingsModal({
             ? "확인 없이 창만 숨겨요. 실행 중인 작업은 트레이에서 계속 확인할 수 있어요."
             : "앱과 모든 창을 완전히 종료해요. 실행 중인 작업이 있으면 종료 전에 확인해요."}
         </p>
-        <CapabilityGate enabled={isEnabled("model_options")}>
+        <CapabilityGate enabled={connection?.capabilities?.features?.model_options === true}>
           <section className="model-options" role="region" aria-label="모델 목록">
-            <label>
-              실행 모델
-              <select
-                name="runModel"
-                defaultValue={
-                  settings.preferredRunModel && settings.preferredRunProvider
-                    ? encodeModelChoice({
-                      id: settings.preferredRunModel,
-                      provider: settings.preferredRunProvider,
-                    })
-                    : settings.preferredRunModel ?? ""
-                }
-              >
-                <option value="">서버 기본값</option>
-                {(connection?.modelOptions?.models ?? []).map((model) => (
-                  <option key={`${model.provider}:${model.id}`} value={encodeModelChoice(model)}>
-                    {model.id} ({model.provider})
-                  </option>
-                ))}
-              </select>
-            </label>
-            {connection?.modelOptions?.models.length ? null : (
-              <p className="muted">표시할 모델 후보가 없어요.</p>
-            )}
-            <CapabilityGate enabled={isEnabled("session_model_lock")}>
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  name="lockSession"
-                  defaultChecked={Boolean(settings.lockCurrentSessionModel)}
-                />
-                현재 세션에 모델 고정
-              </label>
-            </CapabilityGate>
+            <ModelSelector connection={connection!} busy={busy} />
+            <p className="muted">모델 선택은 현재 세션에 바로 적용돼요. 새 세션은 서버 기본값을 사용해요.</p>
           </section>
         </CapabilityGate>
         {saveError !== null ? (
