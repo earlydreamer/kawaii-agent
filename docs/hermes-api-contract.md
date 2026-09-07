@@ -4,7 +4,7 @@
 
 [CONFIRMED] 새 backend는 공식 Desktop의 `hermes serve` + TUI Gateway JSON-RPC/WebSocket을 사용한다. 인증·파일 조회의 공식 HTTP 경로는 허용한다. [재구현 계획](plans/2026-09-06-hermes-backend-reimplementation.md)과 [대응표](plans/2026-09-06-hermes-requirements-map.md)가 단계별 범위다.
 
-[CONFIRMED source] 앱 연결과 텍스트 대화·실행 제어는 Gateway를 소비한다. 모델·스킬·세션 관리·첨부는 후속 이슈의 범위이며, 남아 있는 HTTP helper는 #121에서 제거한다. source·로컬/NAS live·사용자 화면 증거는 각 검증 문서에서 구분한다.
+[CONFIRMED source] 앱 연결·텍스트 대화·실행 제어·세션 모델 선택·사용량 표시는 Gateway를 소비한다. 스킬·세션 관리·첨부는 후속 이슈의 범위이며, 남아 있는 HTTP helper는 #121에서 제거한다. source·로컬/NAS live·사용자 화면 증거는 각 검증 문서에서 구분한다.
 
 공식 [Programmatic Integration](https://hermes-agent.nousresearch.com/docs/developer-guide/programmatic-integration)과 [Desktop 문서](https://hermes-agent.nousresearch.com/docs/user-guide/desktop)를 재확인했다. clean 로컬 조사 기준 `057dcdf236f8a6a26721c10fcc6ccb72726e272a`에 아래 source가 있다. 최소 지원 버전·최신 버전 확정이 아니며 구현 PR은 실제 버전의 payload를 대조한다.
 
@@ -24,6 +24,10 @@
 모델·사용량·스킬·명령·세션 숨김은 같은 버전 Desktop consumer 의미를 따른다. HTTP endpoint 부재를 재개 조건으로 삼지 않는다. 첨부 보존·재생 한계는 동일 버전 Desktop과 비교하고 정상 텍스트 대화까지 전체 Hold하지 않는다.
 
 ## #115 연결 모듈 구현 경계
+
+모델 선택은 `model.options`와 세션 범위 `config.set --session`을 소비한다. 현재 연결/저장 ID를 IPC에서 확인하고 실행 ID로 요청한다. 컴포저와 설정창은 서버 응답을 함께 표시하며 전역 기본 모델은 수정하지 않는다.
+
+사용량은 `session.info.usage`, `session.usage` 이벤트와 `message.complete.usage`를 소비한다. 현재 컨텍스트의 `context_used/context_max`가 없으면 누적 `total`로 점유율을 만들지 않는다. `usage.bars`는 연결된 서버의 Nous 계정 잔여액이며 Codex 계정 한도가 아니다. 설치 기준 Desktop의 `/usage → slash.exec → _format_live_usage_output`도 세션 사용량만 제공한다. NAS의 `usage.bars` 미지원(-32601)은 확인 불가로 표시한다. 기존 `api_server` HTTP endpoint 부재를 현재 Gateway 기능의 blocker로 쓰지 않는다.
 
 `src/main/transport/gateway-process.ts`는 기존 .venv Python으로 `serve --isolated --host 127.0.0.1 --port 0`를 실행한다. `--isolated`는 머신 공용 서버에 붙지 않기 위한 공식 옵션이다. `HERMES_DESKTOP=1`로 예약 작업 scheduler까지 활성화하지 않는다. 자체 설치·dashboard fallback·`serve --stop`·RPC `process.stop`을 사용하지 않는다. Windows 종료는 공식 Desktop처럼 이 객체가 시작한 child의 process tree에만 적용한다.
 

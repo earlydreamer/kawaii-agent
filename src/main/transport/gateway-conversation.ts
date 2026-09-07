@@ -203,8 +203,13 @@ export class GatewayConversation {
 
   private handle(event: GatewayEvent): void {
     if (!this.identity || event.session_id !== this.identity.liveId) return;
-    ++this.revision;
     const payload = record(event.payload);
+    if (event.type === "session.usage" || (event.type === "message.complete" && payload.usage)) {
+      this.identity.info = { ...this.identity.info, usage: record(payload.usage) };
+      void this.onIdentity(this.identity).catch(() => this.emit({ type: "diagnostic", message: "세션 상태 저장을 확인하지 못했어." }));
+      if (event.type === "session.usage") return;
+    }
+    ++this.revision;
     if (event.type === "session.info") {
       const storedId = string(payload.stored_session_id) || this.identity.storedId;
       this.identity = { ...this.identity, storedId, info: { ...this.identity.info, ...payload } };

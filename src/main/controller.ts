@@ -14,9 +14,10 @@ import type {
 import { withConnectionCapabilities, isHermesFeatureEnabled, UNSUPPORTED_HERMES_FEATURE_HINT, MAX_IMAGE_BYTES, isSupportedImageType } from "../shared/protocol";
 import { isLockableModelId, providerForModel, resolveRunModel } from "../shared/model-lock";
 import { parseModelChoice, parseHermesModelOptions } from "../shared/model-options";
-import { readSessionUsage } from "../shared/session-usage";
+import { readSessionUsage, readGatewaySessionUsage, readGatewayAccountUsage } from "../shared/session-usage";
 import { SESSION_HISTORY_PAGE_SIZE, type SessionListItem } from "../shared/session-list";
 import { GatewayConnection } from "./transport/gateway-connection";
+import { GatewayRpcError } from "./transport/gateway-rpc";
 import { GatewayConversation, type ConversationIdentity } from "./transport/gateway-conversation";
 import { gatewayBaseUrl } from "./transport/gateway-auth";
 import { HermesProfileResolver } from "./profile-resolver";
@@ -374,6 +375,8 @@ export class AgentController {
     const model = typeof identity.info.model === "string" ? identity.info.model : undefined;
     const provider = typeof identity.info.provider === "string" ? identity.info.provider : undefined;
     this.setSummary({ ...this.summary, sessionId: identity.storedId,
+      usage: readGatewaySessionUsage(identity.info.usage),
+      accountUsage: this.summary.sessionId === identity.storedId ? this.summary.accountUsage : undefined,
       model,
       modelOptions: model && this.summary.modelOptions ? { ...this.summary.modelOptions,
         ...(model ? { model } : {}), ...(provider ? { provider } : {}) } : undefined });
@@ -392,6 +395,19 @@ export class AgentController {
 
   private requireModelChangeComplete(): void {
     if (this.modelChanging) throw new Error("모델 변경이 끝난 뒤 다시 시도해줘.");
+  }
+
+  async refreshAccountUsage(): Promise<void> {
+    await this.ensureConnectionCurrent();
+    const gateway = this.gateway;
+    const identity = this.conversation?.identity;
+    if (!gateway || !identity || this.summary.state !== "connected") throw new Error("Hermes 세션에 연결되지 않았어.");
+    let accountUsage;
+    try { accountUsage = readGatewayAccountUsage(await gateway.request("usage.bars")); }
+    catch (error) { accountUsage = { state: error instanceof GatewayRpcError && error.code === -32601 ? "unavailable" as const : "error" as const }; }
+    if (this.gateway !== gateway || this.conversation?.identity?.liveId !== identity.liveId
+      || this.summary.state !== "connected") return;
+    this.setSummary({ ...this.summary, accountUsage });
   }
 
   private async refreshGatewayModels(): Promise<void> {
@@ -650,6 +666,7 @@ export class AgentController {
       modelOptions: summary.modelOptions,
       sessionModelLock: summary.sessionModelLock,
       usage: summary.usage,
+      accountUsage: summary.accountUsage,
       sessionId: summary.sessionId,
       sessions: summary.sessions,
     });

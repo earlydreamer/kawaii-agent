@@ -6,6 +6,7 @@ import type { ChatMessage } from "../types";
 import { characterStateLabel, profileDisplayName, toErrorMessage } from "../lib/format";
 import { Avatar } from "../components/Avatar";
 import { ContextUsageMeter } from "../components/ContextUsageMeter";
+import { AccountUsagePanel } from "../components/AccountUsagePanel";
 import { ModelSelector } from "../components/ModelSelector";
 import { MarkdownMessage } from "../components/MarkdownMessage";
 import { SessionPill } from "../components/SessionPill";
@@ -396,6 +397,7 @@ export function CharacterSurface({
           </span>
           <p className="connection-meta">{connectionMeta}</p>
           {connected ? <ContextUsageMeter usage={connection.usage} /> : null}
+          {connected ? <AccountUsagePanel connection={connection} /> : null}
         </div>
       </section>
 

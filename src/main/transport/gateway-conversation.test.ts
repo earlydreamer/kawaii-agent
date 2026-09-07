@@ -16,6 +16,16 @@ function setup() {
   return { conversation, request, identity, events };
 }
 
+it("updates scoped usage ticks without treating them as turns", async () => {
+  const { conversation, identity, events } = setup();
+  await conversation.open();
+  conversation.event({ type: "session.usage", session_id: "other", payload: { usage: { total: 900 } } });
+  expect(identity).toHaveBeenCalledTimes(1);
+  conversation.event({ type: "session.usage", session_id: "live-1", payload: { usage: { total: 100, context_used: 40, context_max: 200 } } });
+  expect(identity).toHaveBeenLastCalledWith(expect.objectContaining({ info: { usage: { total: 100, context_used: 40, context_max: 200 } } }));
+  expect(events.some((event) => event.type === "run.started")).toBe(false);
+});
+
 describe("Gateway conversation contract", () => {
   it("uses runtime IDs for RPCs and server compression successors for retained identity", async () => {
     const { conversation, request, identity, events } = setup();
