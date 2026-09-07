@@ -51,6 +51,8 @@ it("uses the current Gateway catalog and dispatches a skill into the same live s
   expect(mocks.request).toHaveBeenCalledWith("command.dispatch", { session_id: "live-new", name: "review", arg: "task" });
   expect(mocks.request).toHaveBeenLastCalledWith("prompt.submit", { session_id: "live-new", text: "server-expanded-skill" });
   expect(emit).toHaveBeenCalledWith(expect.objectContaining({ type: "conversation.user", text: "/review task" }));
+  await expect(controller.steerActiveRun("/review another task")).rejects.toThrow("현재 실행이 끝난 뒤");
+  expect(mocks.request.mock.calls.some(([method]) => method === "session.steer")).toBe(false);
 });
 
 it("rejects stale catalogs and unknown slash invocations without dispatching", async () => {

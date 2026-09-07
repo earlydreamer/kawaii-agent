@@ -132,8 +132,8 @@ describe("CharacterSurface skill autocomplete", () => {
     expect(onSend).not.toHaveBeenCalled();
   });
 
-  it("keeps Ctrl+Enter steering while suggestions are open", async () => {
-    const onSteer = vi.fn(async () => undefined);
+  it("preserves skill input and shows the main-process rejection when steering during a run", async () => {
+    const onSteer = vi.fn(async () => { throw new Error("스킬은 현재 실행이 끝난 뒤 보내줘."); });
     const { onSend, textarea } = renderSurface(
       undefined,
       {
@@ -149,7 +149,8 @@ describe("CharacterSurface skill autocomplete", () => {
 
     await waitFor(() => expect(onSteer).toHaveBeenCalledWith("/res"));
     expect(onSend).not.toHaveBeenCalled();
-    expect(textarea.value).toBe("");
+    expect((await screen.findByRole("alert")).textContent).toContain("현재 실행이 끝난 뒤");
+    expect(textarea.value).toBe("/res");
   });
 
   it("closes autocomplete before a send promise settles", async () => {

@@ -48,6 +48,25 @@ it("does not send a prepared skill after detachment or treat preparation failure
   expect(request.mock.calls.some(([method]) => method === "prompt.submit")).toBe(false);
 });
 
+it("cancels a pending skill locally and ignores its late result without cancelling the next turn", async () => {
+  const { conversation, request, events } = setup();
+  await conversation.open();
+  let finish!: (text: string) => void;
+  const preparing = conversation.submit("/review", () => new Promise((resolve) => { finish = resolve; }));
+  const rejected = expect(preparing).rejects.toThrow("중단");
+  await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+  await conversation.interrupt();
+  expect(events.some((event) => event.type === "run.cancelled")).toBe(true);
+  expect(conversation.busy).toBe(false);
+  expect(request.mock.calls.some(([method]) => method === "session.interrupt")).toBe(false);
+  await conversation.submit("next");
+  const nextRunId = conversation.runId;
+  finish("cancelled scaffold"); await rejected;
+  expect(request.mock.calls.filter(([method]) => method === "prompt.submit")).toHaveLength(1);
+  expect(request).toHaveBeenLastCalledWith("prompt.submit", { session_id: "live-1", text: "next" });
+  expect(conversation.runId).toBe(nextRunId);
+});
+
 describe("Gateway conversation contract", () => {
   it("uses runtime IDs for RPCs and server compression successors for retained identity", async () => {
     const { conversation, request, identity, events } = setup();

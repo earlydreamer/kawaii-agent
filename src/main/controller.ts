@@ -340,8 +340,10 @@ export class AgentController {
     const gateway = this.gateway!;
     const conversation = this.conversation;
     await conversation.submit(text.trim(), invocation ? async (identity) => {
+      const runId = conversation.runId;
       const skills = await this.listSkills();
       if (gateway !== this.gateway || conversation !== this.conversation || this.summary.state !== "connected") throw new Error("연결이 바뀌었어. 다시 선택해줘.");
+      if (conversation.runId !== runId) throw new Error("스킬 전송 준비를 중단했어.");
       if (!skills.some((skill) => skill.name === invocation.name)) throw new Error("현재 서버 목록에 없는 스킬이야. 목록에서 다시 선택해줘.");
       return dispatchSkill((method, params) => gateway.request(method, params), identity.liveId, invocation);
     } : undefined);
@@ -369,6 +371,7 @@ export class AgentController {
 
   async steerActiveRun(input: string): Promise<void> {
     if (!this.conversation) throw new Error("현재 실행이 없어.");
+    if (skillInvocation(input.trim())) throw new Error("스킬은 현재 실행이 끝난 뒤 보내줘. 입력은 그대로 남겨 뒀어.");
     await this.conversation.steer(input);
   }
 
