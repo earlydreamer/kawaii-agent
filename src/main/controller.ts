@@ -423,6 +423,19 @@ export class AgentController {
 
   private async updateGatewayIdentity(identity: ConversationIdentity, generation: number): Promise<void> {
     if (generation !== this.connectionGeneration || this.quitting) return;
+    if (identity.retain) {
+      const connection = this.settings.connection;
+      const target = this.resolvedConnection!;
+      const persistenceKey = JSON.stringify([identity.storedId, target.profileId, target.baseUrl]);
+      if (connection.sessionId !== identity.storedId || connection.sessionProfileId !== target.profileId
+        || connection.sessionBaseUrl !== target.baseUrl || this.persistedSessionIdentity !== persistenceKey) {
+        const savedIdentity = { sessionId: identity.storedId, sessionProfileId: target.profileId, sessionBaseUrl: target.baseUrl };
+        await this.settingsStore.save({ ...this.settings, connection: { ...connection, ...savedIdentity } });
+        if (generation !== this.connectionGeneration || this.quitting) return;
+        this.settings.connection = { ...this.settings.connection, ...savedIdentity };
+        this.persistedSessionIdentity = persistenceKey;
+      }
+    }
     this.sessionId = identity.storedId;
     const model = typeof identity.info.model === "string" ? identity.info.model : undefined;
     const provider = typeof identity.info.provider === "string" ? identity.info.provider : undefined;
@@ -432,17 +445,6 @@ export class AgentController {
       model,
       modelOptions: model && this.summary.modelOptions ? { ...this.summary.modelOptions,
         ...(model ? { model } : {}), ...(provider ? { provider } : {}) } : undefined });
-    if (!identity.retain) return;
-    const connection = this.settings.connection;
-    const target = this.resolvedConnection!;
-    const persistenceKey = JSON.stringify([identity.storedId, target.profileId, target.baseUrl]);
-    if (connection.sessionId === identity.storedId && connection.sessionProfileId === target.profileId
-      && connection.sessionBaseUrl === target.baseUrl && this.persistedSessionIdentity === persistenceKey) return;
-    connection.sessionId = identity.storedId;
-    connection.sessionProfileId = target.profileId;
-    connection.sessionBaseUrl = target.baseUrl;
-    await this.settingsStore.save(this.settings);
-    this.persistedSessionIdentity = persistenceKey;
   }
 
   private requireModelChangeComplete(): void {

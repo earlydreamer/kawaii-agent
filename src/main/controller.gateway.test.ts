@@ -256,3 +256,26 @@ it("resumes a listed session by stored ID, follows its successor, and refreshes 
   await expect(controller.switchSession("stored-old", controller.getConnectionSummary())).rejects.toThrow("resume failed");
   expect(controller.getConnectionSummary().sessionId).toBe("draft");
 });
+
+it("keeps the prior identity, summary, and transcript when resume succeeds but persistence fails", async () => {
+  const emit = vi.fn();
+  const controller = new AgentController(emit);
+  await controller.initialize(); await controller.connect();
+  mocks.request.mockImplementation(async (method: string) => {
+    if (method === "session.list") return { sessions: [{ id: "other" }] };
+    if (method === "session.resume") return { session_id: "live-other", stored_session_id: "other", messages: [{ role: "user", content: "other history" }], info: {} };
+    if (method === "prompt.submit") return { status: "streaming" };
+    return {};
+  });
+  await controller.refreshSessions();
+  const previous = controller.getConnectionSummary();
+  const saved = controller.getSettings();
+  emit.mockClear();
+  mocks.save.mockRejectedValueOnce(new Error("disk full"));
+  await expect(controller.switchSession("other", previous)).rejects.toThrow("disk full");
+  expect(controller.getConnectionSummary()).toEqual(previous);
+  expect(controller.getSettings()).toEqual(saved);
+  expect(emit.mock.calls.some(([e]) => e.type === "session.ready" || e.type === "session.history")).toBe(false);
+  await controller.sendMessage("continue original");
+  expect(mocks.request).toHaveBeenLastCalledWith("prompt.submit", { session_id: "live-new", text: "continue original" });
+});
