@@ -37,6 +37,45 @@ function modelGateway() {
   });
 }
 
+it("uses the current Gateway catalog and dispatches a skill into the same live session", async () => {
+  const emit = vi.fn();
+  const controller = new AgentController(emit);
+  await controller.initialize(); await controller.connect();
+  mocks.request.mockImplementation(async (method: string) => {
+    if (method === "commands.catalog") return { skills: { "/review": {} }, canon: {}, pairs: [["/review", "Review"]] };
+    if (method === "command.dispatch") return { type: "skill", message: "server-expanded-skill", display: "/review task" };
+    return { status: "streaming" };
+  });
+  expect(await controller.listSkills()).toEqual([{ name: "review", description: "Review" }]);
+  await controller.sendMessage("/review task");
+  expect(mocks.request).toHaveBeenCalledWith("command.dispatch", { session_id: "live-new", name: "review", arg: "task" });
+  expect(mocks.request).toHaveBeenLastCalledWith("prompt.submit", { session_id: "live-new", text: "server-expanded-skill" });
+  expect(emit).toHaveBeenCalledWith(expect.objectContaining({ type: "conversation.user", text: "/review task" }));
+});
+
+it("rejects stale catalogs and unknown slash invocations without dispatching", async () => {
+  const controller = new AgentController(vi.fn());
+  await controller.initialize(); await controller.connect();
+  mocks.request.mockResolvedValue({ skills: {}, pairs: [], canon: {} });
+  await expect(controller.sendMessage("/missing args")).rejects.toThrow("목록에 없는");
+  expect(mocks.request.mock.calls.some(([method]) => method === "command.dispatch" || method === "prompt.submit")).toBe(false);
+  let finish!: (value: object) => void;
+  mocks.request.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const listing = controller.listSkills();
+  await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+  await controller.disconnect(); finish({ skills: { "/old": {} }, pairs: [], canon: {} });
+  await expect(listing).rejects.toThrow("연결이 바뀌었어");
+  await expect(controller.listSkills()).rejects.toThrow("연결되지");
+  expect(mocks.connect).toHaveBeenCalledOnce();
+});
+
+it("reports unsupported Gateway skill RPCs without returning a local catalog", async () => {
+  const controller = new AgentController(vi.fn());
+  await controller.initialize(); await controller.connect();
+  mocks.request.mockRejectedValueOnce(new GatewayRpcError(-32601));
+  await expect(controller.listSkills()).rejects.toThrow("스킬 목록·프로필 조회를 지원하지 않아");
+});
+
 it("discards a billing reply after disconnect instead of leaking it into the next target", async () => {
   const controller = new AgentController(vi.fn());
   await controller.initialize(); await controller.connect();

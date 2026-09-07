@@ -19,6 +19,7 @@ import { SESSION_HISTORY_PAGE_SIZE, type SessionListItem } from "../shared/sessi
 import { GatewayConnection } from "./transport/gateway-connection";
 import { GatewayRpcError } from "./transport/gateway-rpc";
 import { GatewayConversation, type ConversationIdentity } from "./transport/gateway-conversation";
+import { gatewaySkills, skillInvocation, dispatchSkill } from "./transport/gateway-skills";
 import { gatewayBaseUrl } from "./transport/gateway-auth";
 import { HermesProfileResolver } from "./profile-resolver";
 import { SettingsStore, defaultSettings, normalizeCloseBehavior } from "./settings";
@@ -246,7 +247,7 @@ export class AgentController {
       this.resolvedConnection = target;
       this.capabilities = { features: {
         run_submission: true, run_stop: true, run_steer: true, run_approval_response: true,
-        session_resources: true,
+        session_resources: true, skills_api: true,
       } };
       this.setSummary(withConnectionCapabilities({
         ...this.buildSummary("connected", target),
@@ -335,18 +336,30 @@ export class AgentController {
     await this.ensureConnectionCurrent();
     this.requireModelChangeComplete();
     if (!this.conversation || this.summary.state !== "connected") throw new Error("Hermes 세션에 연결되지 않았어.");
-    await this.conversation.submit(text.trim());
+    const invocation = skillInvocation(text.trim());
+    const gateway = this.gateway!;
+    const conversation = this.conversation;
+    await conversation.submit(text.trim(), invocation ? async (identity) => {
+      const skills = await this.listSkills();
+      if (gateway !== this.gateway || conversation !== this.conversation || this.summary.state !== "connected") throw new Error("연결이 바뀌었어. 다시 선택해줘.");
+      if (!skills.some((skill) => skill.name === invocation.name)) throw new Error("현재 서버 목록에 없는 스킬이야. 목록에서 다시 선택해줘.");
+      return dispatchSkill((method, params) => gateway.request(method, params), identity.liveId, invocation);
+    } : undefined);
   }
 
   async listSkills() {
-    if (!this.client || this.summary.state !== "connected") {
-      return [];
-    }
+    if (!this.gateway || this.summary.state !== "connected") throw new Error("Hermes 세션에 연결되지 않았어.");
     await this.ensureConnectionCurrent();
-    if (!isHermesFeatureEnabled(this.capabilities, "skills_api")) {
-      return [];
-    }
-    return this.client.listSkills();
+    const gateway = this.gateway;
+    const conversation = this.conversation;
+    if (!gateway || !conversation || this.summary.state !== "connected") throw new Error("Hermes 세션에 연결되지 않았어.");
+    const skills = await gatewaySkills((method, params) => gateway.request(method, params),
+      this.settings.connection.mode === "remote" ? this.summary.profileId : undefined).catch((error) => {
+      if (error instanceof GatewayRpcError && error.code === -32601) throw new Error("이 서버는 스킬 목록·프로필 조회를 지원하지 않아. 서버의 Gateway 지원 버전을 확인해줘.");
+      throw error;
+    });
+    if (gateway !== this.gateway || conversation !== this.conversation || this.summary.state !== "connected") throw new Error("연결이 바뀌었어. 스킬 목록을 다시 열어줘.");
+    return skills;
   }
 
   async stopActiveRun(): Promise<void> {

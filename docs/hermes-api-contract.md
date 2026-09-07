@@ -4,7 +4,9 @@
 
 [CONFIRMED] 새 backend는 공식 Desktop의 `hermes serve` + TUI Gateway JSON-RPC/WebSocket을 사용한다. 인증·파일 조회의 공식 HTTP 경로는 허용한다. [재구현 계획](plans/2026-09-06-hermes-backend-reimplementation.md)과 [대응표](plans/2026-09-06-hermes-requirements-map.md)가 단계별 범위다.
 
-[CONFIRMED source] 앱 연결·텍스트 대화·실행 제어·세션 모델 선택·사용량 표시는 Gateway를 소비한다. 스킬·세션 관리·첨부는 후속 이슈의 범위이며, 남아 있는 HTTP helper는 #121에서 제거한다. source·로컬/NAS live·사용자 화면 증거는 각 검증 문서에서 구분한다.
+[CONFIRMED source] 앱 연결·텍스트 대화·실행 제어·세션 모델 선택·사용량·스킬은 Gateway를 소비한다. 세션 관리·첨부는 후속 이슈의 범위이며, 남아 있는 HTTP helper는 #121에서 제거한다. source·로컬/NAS live·사용자 화면 증거는 각 검증 문서에서 구분한다.
+
+스킬 목록은 `commands.catalog`의 `skills`와 `pairs`를 사용하고 일반 명령·별칭·quick command와 충돌하는 항목은 제외한다. 전송 시 현재 목록을 확인한 뒤 `command.dispatch`의 `type: skill` 입력만 같은 runtime session의 `prompt.submit`으로 보낸다. 화면에는 사용자가 입력한 호출만 표시하며 스킬 본문은 main의 전송 값으로만 사용한다. 목록에 인자 schema가 없어 별도 schema preview를 만들지 않는다. 목록/dispatch는 서버 프로세스 프로필을 사용하므로 명시적 원격 프로필은 `config.get(profile)`의 home과 `profiles.list`의 path가 일치해야 한다. 필요한 RPC가 없으면 미지원 안내를 표시하며 로컬 목록으로 대체하지 않는다.
 
 공식 [Programmatic Integration](https://hermes-agent.nousresearch.com/docs/developer-guide/programmatic-integration)과 [Desktop 문서](https://hermes-agent.nousresearch.com/docs/user-guide/desktop)를 재확인했다. clean 로컬 조사 기준 `057dcdf236f8a6a26721c10fcc6ccb72726e272a`에 아래 source가 있다. 최소 지원 버전·최신 버전 확정이 아니며 구현 PR은 실제 버전의 payload를 대조한다.
 

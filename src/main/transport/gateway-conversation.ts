@@ -102,7 +102,7 @@ export class GatewayConversation {
     }
   }
 
-  async submit(text: string): Promise<void> {
+  async submit(text: string, prepare?: (identity: ConversationIdentity) => Promise<string>): Promise<void> {
     if (!this.identity || this.disposed) throw new Error("Hermes 세션에 연결되지 않았어.");
     if (this.busy) throw new Error("현재 실행 상태를 확인한 뒤 새 메시지를 보내줘.");
     const epoch = this.epoch;
@@ -116,9 +116,19 @@ export class GatewayConversation {
       if (!this.disposed && epoch === this.epoch) this.finish("error", { error: "세션 저장에 실패해서 메시지를 전송하지 않았어." });
       throw error;
     }
+    let prompt = text;
+    if (prepare) {
+      try {
+        prompt = await prepare(this.identity);
+        this.assertCurrent(epoch);
+      } catch (error) {
+        if (!this.disposed && epoch === this.epoch) this.finish("error", { error: "스킬 입력을 준비하지 못해서 메시지를 전송하지 않았어." });
+        throw error;
+      }
+    }
     this.emit({ type: "conversation.user", runId, text });
     try {
-      const response = await this.request<Row>("prompt.submit", { session_id: this.identity.liveId, text });
+      const response = await this.request<Row>("prompt.submit", { session_id: this.identity.liveId, text: prompt });
       this.assertCurrent(epoch);
       if (response.status !== "streaming" && response.status !== "queued") {
         throw new Error("Hermes의 메시지 접수 상태를 확인하지 못했어.");

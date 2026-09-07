@@ -114,34 +114,36 @@ describe("AgentController quit lifecycle", () => {
   });
 
   it("refreshes skills after a follow-active profile changes", async () => {
-    const oldClient = { listSkills: vi.fn(async () => [{ name: "old" }]) };
-    const newClient = { listSkills: vi.fn(async () => [{ name: "new" }]) };
+    const oldClient = { request: vi.fn(async () => ({ skills: { "/old": {} }, pairs: [] })) };
+    const newClient = { request: vi.fn(async () => ({ skills: { "/new": {} }, pairs: [] })) };
     const oldConnection = { baseUrl: "http://127.0.0.1:8642", profileId: "old" };
     const newConnection = { baseUrl: "http://127.0.0.1:9122", profileId: "new" };
     const controller = new AgentController(() => undefined);
     const resolveLocalProfile = vi.fn(() => ({ name: "new", source: "active-profile" }));
     const internals = controller as unknown as {
-      client?: typeof oldClient;
+      gateway?: { request: typeof newClient.request | typeof oldClient.request };
+      conversation?: object;
       capabilities?: { features: { skills_api: boolean } };
       summary: { state: "connected" };
       resolvedConnection?: typeof oldConnection;
       profileResolver: { resolveLocalProfile: typeof resolveLocalProfile };
     };
-    internals.client = oldClient;
+    internals.gateway = oldClient;
+    internals.conversation = {};
     internals.capabilities = { features: { skills_api: true } };
     internals.summary = { state: "connected" };
     internals.resolvedConnection = oldConnection;
     internals.profileResolver = { resolveLocalProfile };
     vi.spyOn(controller, "connect").mockImplementation(async () => {
-      internals.client = newClient;
+      internals.gateway = newClient;
       internals.resolvedConnection = newConnection;
     });
 
     await expect(controller.listSkills()).resolves.toEqual([{ name: "new" }]);
     expect(resolveLocalProfile).toHaveBeenCalledWith(expect.objectContaining({ routing: "follow-active" }));
     expect(controller.connect).toHaveBeenCalledOnce();
-    expect(oldClient.listSkills).not.toHaveBeenCalled();
-    expect(newClient.listSkills).toHaveBeenCalledOnce();
+    expect(oldClient.request).not.toHaveBeenCalled();
+    expect(newClient.request).toHaveBeenCalledExactlyOnceWith("commands.catalog", undefined);
   });
 
   it("keeps both window roles in the latest settings snapshot", async () => {
