@@ -279,3 +279,24 @@ it("keeps the prior identity, summary, and transcript when resume succeeds but p
   await controller.sendMessage("continue original");
   expect(mocks.request).toHaveBeenLastCalledWith("prompt.submit", { session_id: "live-new", text: "continue original" });
 });
+
+it("forks the exact selected live session and refreshes model, usage, and saved list", async () => {
+  const controller = new AgentController(vi.fn());
+  await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  mocks.request.mockImplementation(async (method: string) => {
+    if (method === "session.branch") return { session_id: "live-child", stored_session_id: "stored-child", messages: [], info: { model: "gpt-5.6-luna", usage: { total: 50 } } };
+    if (method === "model.options") return { model: "gpt-5.6-luna", provider: "p", providers: [{ slug: "p", models: ["gpt-5.6-luna"] }] };
+    if (method === "session.list") return { sessions: [{ id: "stored-child", title: "포크" }] };
+    return {};
+  });
+  await expect(controller.forkSession({ ...target, sessionId: "stale" })).rejects.toThrow("다시 포크");
+  await controller.forkSession(target);
+  expect(mocks.request).toHaveBeenCalledWith("session.branch", { session_id: "live-new" });
+  expect(controller.getConnectionSummary()).toMatchObject({ sessionId: "stored-child", model: "gpt-5.6-luna", usage: { total: 50 }, sessions: [{ id: "stored-child" }] });
+  expect(controller.getSettings().connection.sessionId).toBe("stored-child");
+  const current = controller.getConnectionSummary();
+  mocks.request.mockRejectedValueOnce(new GatewayRpcError(-32601));
+  await expect(controller.forkSession(current)).rejects.toThrow("포크를 지원하지");
+  expect(controller.getConnectionSummary()).toEqual(current);
+});

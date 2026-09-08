@@ -248,7 +248,7 @@ export class AgentController {
       this.resolvedConnection = target;
       this.capabilities = { features: {
         run_submission: true, run_stop: true, run_steer: true, run_approval_response: true,
-        session_resources: true, skills_api: true,
+        session_resources: true, skills_api: true, session_fork: true,
       } };
       this.setSummary(withConnectionCapabilities({
         ...this.buildSummary("connected", target),
@@ -321,8 +321,24 @@ export class AgentController {
     await this.conversation?.refreshHistory();
   }
 
-  async forkSession(): Promise<void> {
-    throw new Error("Gateway 세션 포크 연결은 준비 중이야.");
+  async forkSession(target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<void> {
+    this.requireModelChangeComplete();
+    this.requireIdleRun("세션을 포크할");
+    await this.ensureConnectionCurrent();
+    this.requireModelChangeComplete();
+    const conversation = this.conversation;
+    if (!conversation || this.summary.state !== "connected") throw new Error("Hermes 세션에 연결되지 않았어.");
+    if (!target || target.sessionId !== conversation.identity?.storedId || target.baseUrl !== this.summary.baseUrl
+      || target.profileId !== this.summary.profileId) throw new Error("현재 연결과 세션을 확인한 뒤 다시 포크해줘.");
+    try { await conversation.fork(); }
+    catch (error) {
+      if (error instanceof GatewayRpcError && error.code === -32601) throw new Error("이 서버는 세션 포크를 지원하지 않아.");
+      if (conversation === this.conversation && this.summary.state === "connected") await this.refreshGatewaySessions();
+      throw error;
+    }
+    if (conversation !== this.conversation || this.summary.state !== "connected") throw new Error("연결이 바뀌었어. 목록에서 포크 결과를 확인해줘.");
+    await this.refreshGatewayModels();
+    await this.refreshGatewaySessions();
   }
 
   async switchSession(sessionId: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<void> {

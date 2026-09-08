@@ -35,7 +35,7 @@ export interface AgentClientApi {
   createSession(): Promise<void>;
   switchSession(sessionId: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<void>;
   refreshSessions(): Promise<void>;
-  forkSession(): Promise<void>;
+  forkSession(target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<void>;
   loadOlderMessages(): Promise<void>;
   stopActiveRun(): Promise<void>;
   steerActiveRun(input: string): Promise<void>;
