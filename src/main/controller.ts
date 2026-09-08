@@ -50,6 +50,7 @@ export class AgentController {
   private modelChanging = false;
   private sessionListRequest = 0;
   private titleChanging = false;
+  private visibilityChanging = false;
   private client?: HermesClient;
   private capabilities?: HermesCapabilities;
   private resolvedConnection?: ResolvedConnection;
@@ -343,11 +344,13 @@ export class AgentController {
   }
 
   async renameSession(title: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<void> {
+    this.requireModelChangeComplete();
     if (typeof title !== "string" || !title.trim() || title.trim().length > 120) throw new Error("제목은 1~120자로 입력해줘.");
     if (this.titleChanging) throw new Error("제목 저장이 끝난 뒤 다시 시도해줘.");
     this.titleChanging = true;
     try {
       await this.ensureConnectionCurrent();
+      this.requireModelChangeComplete();
       const gateway = this.gateway;
       const conversation = this.conversation;
       const identity = conversation?.identity;
@@ -371,6 +374,50 @@ export class AgentController {
     } finally { this.titleChanging = false; }
   }
 
+  async setSessionHidden(hidden: boolean, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<void> {
+    this.requireModelChangeComplete();
+    if (typeof hidden !== "boolean") throw new Error("숨김 상태를 확인해줘.");
+    await this.ensureConnectionCurrent();
+    this.requireModelChangeComplete();
+    const gateway = this.gateway;
+    const conversation = this.conversation;
+    const identity = conversation?.identity;
+    if (!gateway || !identity || this.summary.state !== "connected") throw new Error("Hermes 세션에 연결되지 않았어.");
+    if (this.titleChanging || conversation.busy || conversation.uncertain) throw new Error("현재 작업이 끝난 뒤 숨김 상태를 바꿔줘.");
+    if (!target || !identity.storedId || target.sessionId !== identity.storedId || target.baseUrl !== this.summary.baseUrl
+      || target.profileId !== this.summary.profileId || !this.summary.sessions?.some((session) => session.id === identity.storedId)) {
+      throw new Error("현재 연결의 저장된 세션을 선택해줘.");
+    }
+    this.visibilityChanging = true;
+    const { liveId, storedId } = identity;
+    const current = () => gateway === this.gateway && conversation === this.conversation
+      && conversation.identity?.liveId === liveId && conversation.identity?.storedId === storedId && this.summary.state === "connected";
+    try {
+      const result = await gateway.request<{ hidden?: boolean; session_key?: string }>("session.set_hidden", { session_id: liveId, hidden });
+      if (!current()) throw new Error("연결이나 선택이 바뀌었어. 목록을 새로고침해서 숨김 상태를 확인해줘.");
+      if (result.hidden !== hidden || result.session_key !== storedId) throw new Error("서버의 숨김 상태 변경을 확인하지 못했어. 목록을 새로고침해줘.");
+      ++this.sessionListRequest;
+      if (hidden && !this.summary.sessionListIncludesHidden) this.setSummary({ ...this.summary,
+        sessions: this.summary.sessions?.filter((session) => session.id !== storedId) });
+      if (hidden) {
+        try {
+          await conversation.open();
+          if (conversation !== this.conversation || this.summary.state !== "connected") throw new Error("연결이 바뀌었어.");
+          this.settings.connection.sessionId = undefined;
+          await this.settingsStore.save(this.settings);
+          await this.refreshGatewayModels();
+        } catch (error) {
+          if (conversation === this.conversation) await this.refreshGatewaySessions();
+          throw new Error(`세션은 숨겼지만 새 대화 전환·선택 저장을 마치지 못했어. 다시 시작하면 숨긴 세션이 열릴 수 있어. 숨긴 세션 포함으로 다시 선택할 수 있어. ${toUserError(error)}`);
+        }
+      }
+      await this.refreshGatewaySessions();
+    } catch (error) {
+      if (error instanceof GatewayRpcError && error.code === -32601) throw new Error("이 서버는 세션 숨김·복원을 지원하지 않아.");
+      throw error;
+    } finally { this.visibilityChanging = false; }
+  }
+
   async switchSession(sessionId: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<void> {
     this.requireModelChangeComplete();
     this.requireIdleRun("세션을 바꿀");
@@ -385,13 +432,13 @@ export class AgentController {
     await this.refreshGatewaySessions();
   }
 
-  async refreshSessions(): Promise<void> {
+  async refreshSessions(includeHidden?: boolean): Promise<void> {
     if (!this.gateway || this.summary.state !== "connected") throw new Error("Hermes 세션에 연결되지 않았어.");
     await this.ensureConnectionCurrent();
-    await this.refreshGatewaySessions();
+    await this.refreshGatewaySessions(typeof includeHidden === "boolean" ? includeHidden : undefined);
   }
 
-  private async refreshGatewaySessions(): Promise<void> {
+  private async refreshGatewaySessions(includeHidden = this.summary.sessionListIncludesHidden ?? false): Promise<void> {
     const gateway = this.gateway;
     const generation = this.connectionGeneration;
     if (!gateway || this.summary.state !== "connected") return;
@@ -401,9 +448,9 @@ export class AgentController {
     this.setSummary({ ...this.summary, sessionListLoading: true, sessionListError: undefined });
     try {
       const sessions = parseGatewaySessionList(await gateway.request("session.list", {
-        ...(this.summary.profileId ? { profile: this.summary.profileId } : {}), limit: 200, include_hidden: false,
+        ...(this.summary.profileId ? { profile: this.summary.profileId } : {}), limit: 200, include_hidden: includeHidden,
       }));
-      if (current()) this.setSummary({ ...this.summary, sessions, sessionListLoading: false, sessionListError: undefined });
+      if (current()) this.setSummary({ ...this.summary, sessions, sessionListIncludesHidden: includeHidden, sessionListLoading: false, sessionListError: undefined });
     } catch (error) {
       if (current()) this.setSummary({ ...this.summary, sessionListLoading: false,
         sessionListError: error instanceof GatewayRpcError && error.code === -32601
@@ -494,6 +541,7 @@ export class AgentController {
   }
 
   private requireModelChangeComplete(): void {
+    if (this.visibilityChanging) throw new Error("숨김 상태 변경이 끝난 뒤 다시 시도해줘.");
     if (this.modelChanging) throw new Error("모델 변경이 끝난 뒤 다시 시도해줘.");
   }
 
@@ -769,6 +817,7 @@ export class AgentController {
       accountUsage: summary.accountUsage,
       sessionId: summary.sessionId,
       sessions: summary.sessions,
+      sessionListIncludesHidden: summary.sessionListIncludesHidden,
       sessionListLoading: summary.sessionListLoading,
       sessionListError: summary.sessionListError,
     });

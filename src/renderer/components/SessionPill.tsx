@@ -34,14 +34,14 @@ export function SessionPill({ connection }: { connection: ConnectionSummary }) {
     optionRefs.current[selected]?.focus();
   }, [open, editing, connection.sessions, connection.sessionId]);
 
-  async function act(action: () => Promise<void>, close = false) {
+  async function act(action: () => Promise<void>, close = false, errorFollowsScope = false) {
     if (switching) return;
     setSwitching(true); setError(undefined);
     try {
       await action();
       if (scopeRef.current === scope && close) { setOpen(false); triggerRef.current?.focus(); }
     } catch (reason) {
-      if (selectionRef.current === selection) setError(reason instanceof Error ? reason.message : "세션 요청을 처리하지 못했어.");
+      if (errorFollowsScope ? scopeRef.current === scope : selectionRef.current === selection) setError(reason instanceof Error ? reason.message : "세션 요청을 처리하지 못했어.");
     } finally { setSwitching(false); }
   }
 
@@ -72,6 +72,10 @@ export function SessionPill({ connection }: { connection: ConnectionSummary }) {
       {open ? <div className="session-pill-menu">
         <button type="button" disabled={connection.sessionListLoading || switching}
           onClick={() => void act(() => window.agentClient.refreshSessions())}>세션 새로고침</button>
+        <label><input type="checkbox" checked={connection.sessionListIncludesHidden ?? false}
+          disabled={switching || connection.sessionListLoading}
+          onChange={(event) => { const checked = event.target.checked; void act(() => window.agentClient.refreshSessions(checked)); }} />숨긴 세션 포함</label>
+        {connection.sessionListIncludesHidden ? <p>숨긴 세션도 함께 보여. 선택한 뒤 목록에 복원할 수 있어.</p> : null}
         {connection.sessionListLoading ? <p role="status">세션 목록을 불러오는 중…</p> : null}
         {!sessions.length && !connection.sessionListLoading && !connection.sessionListError
           ? <p>저장된 대화가 없어. 메시지를 보내면 목록에 나타나.</p> : null}
@@ -106,6 +110,10 @@ export function SessionPill({ connection }: { connection: ConnectionSummary }) {
         </form> : <button type="button" disabled={switching || !current} onClick={() => {
           setTitle(current?.title ?? ""); setError(undefined); setEditing(true);
         }}>세션 이름 변경</button>}
+        <button type="button" disabled={switching || !current}
+          onClick={() => void act(() => window.agentClient.setSessionHidden(true, connection), true, true)}>현재 세션 숨기기</button>
+        {connection.sessionListIncludesHidden ? <button type="button" disabled={switching || !current}
+          onClick={() => void act(() => window.agentClient.setSessionHidden(false, connection))}>목록에 복원</button> : null}
         {error || connection.sessionListError ? <p className="session-pill-error" role="alert">{error || connection.sessionListError}</p> : null}
       </div> : null}
     </div>

@@ -174,6 +174,7 @@ export interface ConnectionSummary {
   usage?: SessionUsage;
   accountUsage?: import("./session-usage").AccountUsage;
   sessions?: SessionListItem[];
+  sessionListIncludesHidden?: boolean;
   sessionListLoading?: boolean;
   sessionListError?: string;
   sessionId?: string;
