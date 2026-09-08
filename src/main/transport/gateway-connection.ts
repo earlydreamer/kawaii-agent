@@ -69,6 +69,12 @@ export class GatewayConnection {
     return this.auth.requestJson("/api/profiles", "GET", true);
   }
 
+  async listToolsets(profileId?: string): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    const query = profileId ? `?profile=${encodeURIComponent(profileId)}` : "";
+    return this.auth.requestJson(`/api/tools/toolsets${query}`, "GET", true);
+  }
+
   async readFile(path: string): Promise<unknown> {
     if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
     return this.auth.requestJson(`/api/fs/read-text?path=${encodeURIComponent(path)}`, "GET", true);

@@ -3,6 +3,7 @@ import type { ConnectionDraft, ConnectionSummary, StoredSettings } from "../../s
 import { toErrorMessage } from "../lib/format";
 import { ModelSelector } from "./ModelSelector";
 import { ProfilePicker } from "./ProfilePicker";
+import { ToolsetsPanel } from "./ToolsetsPanel";
 import { getTheme, storeTheme, type Theme } from "../theme";
 import { CapabilityGate } from "./CapabilityGate";
 
@@ -31,6 +32,8 @@ export function SettingsModal({
   const [profileId, setProfileId] = useState(settings.connection.profileId ?? "");
   const sameServer = connection?.state === "connected" && mode === settings.connection.mode
     && (mode === "local-attach" || baseUrl.trim().replace(/\/+$/, "") === connection.baseUrl?.replace(/\/+$/, ""));
+  const sameProfile = sameServer && (routing === "pinned"
+    ? profileId.trim() === (connection?.profileId ?? "") : routing === settings.connection.routing);
 
   useEffect(() => {
     const opener = document.activeElement;
@@ -196,6 +199,9 @@ export function SettingsModal({
             <p className="muted">모델 선택은 현재 세션에 바로 적용돼요. 새 세션은 서버 기본값을 사용해요.</p>
           </section>
         </CapabilityGate>
+        {sameProfile && connection ? <ToolsetsPanel key={JSON.stringify(["toolsets", connection.baseUrl, connection.profileId])}
+          target={connection} disabled={busy || isSaving} />
+          : <p className="muted">도구 구성은 선택한 서버와 프로필에 연결한 뒤 조회할 수 있어.</p>}
         {saveError !== null ? (
           <p className="error-banner" role="alert">
             설정 저장을 완료하지 못했어요. {saveError}
