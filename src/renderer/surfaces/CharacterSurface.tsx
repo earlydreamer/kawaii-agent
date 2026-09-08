@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import type { ActivityWindowState, AgentClientApi } from "../../shared/ipc";
 import type { ConnectionSummary, HermesSkill, ImageAttachment, StoredSettings, SupportedImageType } from "../../shared/protocol";
 import { MessageImage } from "../components/MessageImage";
+import { MessageFile } from "../components/MessageFile";
+import { sessionFileLinks } from "../../shared/session-file-links";
 import { MAX_IMAGE_BYTES, isSupportedImageType } from "../../shared/protocol";
 import type { ChatMessage } from "../types";
 import { characterStateLabel, profileDisplayName, toErrorMessage } from "../lib/format";
@@ -493,6 +495,9 @@ export function CharacterSurface({
                 {message.role === "user" ? "나" : message.role === "assistant" ? companionName : "상태"}
               </span>
               {message.role === "assistant" ? <MarkdownMessage text={message.text} /> : <p>{message.text}</p>}
+              {message.role === "assistant" ? sessionFileLinks(message.text).map((file) => (
+                <MessageFile key={`${targetKey}:${connectionEpoch}:${file.path}`} file={file} target={connection} busy={Boolean(activeRunId)} />
+              )) : null}
               {message.images?.map((attachment) => (
                 <MessageImage key={`${targetKey}:${connectionEpoch}:${attachment.path}`} image={attachment} target={connection} />
               ))}

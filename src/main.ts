@@ -105,6 +105,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle("connection:disconnect", () => controller.disconnect());
   ipcMain.handle("run:send", (_event, text: string, image) => controller.sendMessage(text, image));
   ipcMain.handle("session:image", (_event, path: string, target) => controller.readSessionImage(path, target));
+  ipcMain.handle("session:file", (_event, path: string, target) => controller.readSessionFile(path, target));
   ipcMain.handle("skills:list", () => controller.listSkills());
   ipcMain.handle("usage:refresh", () => controller.refreshAccountUsage());
   ipcMain.handle("model:select", (_event, value: string, target) => controller.selectModel(value, target));

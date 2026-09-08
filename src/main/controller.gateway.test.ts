@@ -5,7 +5,7 @@ import { GatewayAuthError } from "./transport/gateway-auth";
 
 const mocks = vi.hoisted(() => ({
   connect: vi.fn(), disconnect: vi.fn(), load: vi.fn(), save: vi.fn(),
-  request: vi.fn(), readImage: vi.fn(),
+  request: vi.fn(), readImage: vi.fn(), readFile: vi.fn(),
   profile: vi.fn(() => ({ name: "charlotte", source: "active-profile" })),
   event: (_event: { type: string; session_id?: string; payload?: unknown }) => {},
 }));
@@ -19,6 +19,7 @@ vi.mock("./transport/gateway-connection", () => ({ GatewayConnection: class {
   connect = mocks.connect; disconnect = mocks.disconnect;
   request = mocks.request;
   readImage = mocks.readImage;
+  readFile = mocks.readFile;
 } }));
 import { AgentController } from "./controller";
 
@@ -133,6 +134,34 @@ it("reads only the selected session's server image references and discards a rep
   const reading = controller.readSessionImage("/server/a.png", target);
   const rejected = expect(reading).rejects.toThrow("세션이 바뀌었어");
   await controller.disconnect(); finish({ dataUrl: "data:image/png;base64,YWJj" }); await rejected;
+});
+
+it("reads only current assistant file references, validates previews and discards switched replies", async () => {
+  mocks.request.mockImplementation(async (method: string) => method === "session.create"
+    ? { session_id: "live-new", stored_session_id: "stored-new", messages: [
+      { role: "assistant", text: "[보고서](/server/report.md)" }, { role: "user", text: "[private](/server/private.txt)" },
+    ], info: {} } : {});
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  await expect(controller.readSessionFile("/server/private.txt", target)).rejects.toThrow("현재 대화");
+  await expect(controller.readSessionFile("/server/report.md", { ...target, profileId: "other" })).rejects.toThrow("현재 대화");
+  expect(mocks.readFile).not.toHaveBeenCalled();
+  const preview = { binary: false, text: "<script>not executed</script>", byteSize: 700000, truncated: true };
+  mocks.readFile.mockResolvedValueOnce(preview);
+  await expect(controller.readSessionFile("/server/report.md", target)).resolves.toEqual({ text: preview.text, byteSize: 700000, truncated: true });
+  mocks.readFile.mockResolvedValueOnce({ ...preview, binary: true });
+  await expect(controller.readSessionFile("/server/report.md", target)).rejects.toThrow("바이너리");
+  mocks.readFile.mockResolvedValueOnce({ ...preview, truncated: undefined });
+  await expect(controller.readSessionFile("/server/report.md", target)).rejects.toThrow("응답 형식");
+  for (const [status, message] of [[404, "없거나"], [403, "권한"], [413, "크기 제한"]] as const) {
+    mocks.readFile.mockRejectedValueOnce(new GatewayAuthError(status));
+    await expect(controller.readSessionFile("/server/report.md", target)).rejects.toThrow(message);
+  }
+  let finish!: (value: object) => void;
+  mocks.readFile.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const reading = controller.readSessionFile("/server/report.md", target);
+  const rejected = expect(reading).rejects.toThrow("세션이 바뀌었어");
+  await controller.disconnect(); finish(preview); await rejected;
 });
 
 function modelGateway() {
