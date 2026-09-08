@@ -13,7 +13,7 @@ import {
 declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string | undefined;
 declare const MAIN_WINDOW_VITE_NAME: string | undefined;
 
-export type WindowRole = "character" | "activity" | "action";
+export type WindowRole = "character" | "activity" | "action" | "history";
 
 const WINDOW_BOUNDS_DEBOUNCE_MS = 300;
 const WINDOW_MINIMUMS = {
@@ -25,6 +25,7 @@ export class WindowManager {
   private characterWindow?: BrowserWindow;
   private activityWindow?: BrowserWindow;
   private actionWindow?: BrowserWindow;
+  private historyWindow?: BrowserWindow;
   private clickThrough = false;
   private closeBehavior: CloseBehavior = "tray";
   private allowCharacterClose = false;
@@ -121,6 +122,18 @@ export class WindowManager {
     return this.activityWindow.isVisible() ? "visible" : "hidden";
   }
 
+  showHistoryWindow(): void {
+    if (this.allowAuxiliaryClose) return;
+    if (!this.historyWindow || this.historyWindow.isDestroyed()) {
+      this.historyWindow = this.createAuxiliaryWindow("history", "세션 히스토리");
+      this.historyWindow.on("closed", () => {
+        this.historyWindow = undefined;
+      });
+    }
+    this.historyWindow.show();
+    this.historyWindow.focus();
+  }
+
   showActionWindow(): void {
     if (!this.actionWindow || this.actionWindow.isDestroyed()) {
       this.actionWindow = this.createAuxiliaryWindow("action", "Action Required");
@@ -184,7 +197,7 @@ export class WindowManager {
   }
 
   getAllWindows(): BrowserWindow[] {
-    return [this.characterWindow, this.activityWindow, this.actionWindow].filter(
+    return [this.characterWindow, this.activityWindow, this.actionWindow, this.historyWindow].filter(
       (window): window is BrowserWindow => Boolean(window && !window.isDestroyed()),
     );
   }
@@ -255,12 +268,13 @@ export class WindowManager {
     this.onWindowBoundsChanged(role, bounds);
   }
 
-  private createAuxiliaryWindow(role: "activity" | "action", title: string): BrowserWindow {
+  private createAuxiliaryWindow(role: "activity" | "action" | "history", title: string): BrowserWindow {
     const activityBounds = role === "activity"
       ? safeBounds(this.activityWindowBounds, "activity")
       : undefined;
     const window = new BrowserWindow({
       ...(activityBounds ?? { width: 440, height: 360 }),
+      ...(role === "history" ? { width: 560, height: 680, minWidth: 360, minHeight: 420 } : {}),
       ...(role === "activity"
         ? {
             minWidth: WINDOW_MINIMUMS.activity.width,

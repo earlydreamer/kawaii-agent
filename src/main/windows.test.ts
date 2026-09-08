@@ -127,6 +127,29 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe("WindowManager history lifecycle", () => {
+  it("reuses a separate window, closes and recreates it, and stops opening on quit", () => {
+    const manager = new WindowManager();
+    const character = manager.createCharacterWindow(settings);
+    manager.showHistoryWindow();
+    const history = electronMock.MockBrowserWindow.instances[1];
+    manager.showHistoryWindow();
+    expect(electronMock.MockBrowserWindow.instances).toHaveLength(2);
+    expect(history.showCalls).toBe(2);
+    expect(history.options.title).toBe("세션 히스토리");
+    expect(manager.getAllWindows()).toContain(history);
+    expect(manager.getActivityWindowState()).toBe("closed");
+    manager.closeCurrentWindow(history as unknown as Electron.BrowserWindow);
+    expect(history.destroyed).toBe(true);
+    expect(character.isDestroyed()).toBe(false);
+    manager.showHistoryWindow();
+    expect(electronMock.MockBrowserWindow.instances).toHaveLength(3);
+    manager.prepareForQuit();
+    manager.showHistoryWindow();
+    expect(electronMock.MockBrowserWindow.instances[2].showCalls).toBe(1);
+  });
+});
+
 describe("WindowManager character close lifecycle", () => {
   it("hides tray-mode windows and can show them again", () => {
     let quitRequests = 0;

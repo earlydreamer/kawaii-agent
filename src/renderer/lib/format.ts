@@ -3,7 +3,7 @@ import type { ChatMessage, WindowRole } from "../types";
 
 export function resolveWindowRole(): WindowRole {
   const value = new URLSearchParams(window.location.search).get("window");
-  return value === "activity" || value === "action" ? value : "character";
+  return value === "activity" || value === "action" || value === "history" ? value : "character";
 }
 
 export function toErrorMessage(error: unknown): string {

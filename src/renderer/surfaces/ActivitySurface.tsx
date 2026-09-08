@@ -63,6 +63,9 @@ export function ActivitySurface({
           ))}
         </select>
       </label>
+      <button className="quiet-button history-link" onClick={() => void window.agentClient.showHistoryWindow()}>
+        세션 히스토리 열기
+      </button>
       <section className="activity-list" aria-label="활동 목록">
         {visible.length === 0 ? <p className="empty-state">아직 받은 작업 활동이 없어.</p> : null}
         {visible.map((activity) => {
