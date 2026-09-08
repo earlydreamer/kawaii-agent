@@ -390,7 +390,7 @@ export class GatewayConversation {
       if (event.type === "tool.start") this.emit({ type: "activity.started", runId,
         id: `${runId}:${id}:start`, tool: string(payload.name), preview: string(payload.context), args: displayMedia(payload.args) });
       else this.emit({ type: "activity.completed", runId, id: `${runId}:${id}:complete`,
-        tool: string(payload.name), duration: typeof payload.duration_s === "number" ? payload.duration_s * 1000 : undefined,
+        tool: string(payload.name), duration: typeof payload.duration_s === "number" ? payload.duration_s : undefined,
         result: displayMedia(payload.result), error: record(payload.result).error === true || Boolean(record(payload.result).error) });
     } else if (event.type === "error") {
       this.finish("error", { error: string(payload.message) || "Hermes 실행 오류가 발생했어." });
