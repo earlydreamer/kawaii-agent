@@ -29,6 +29,7 @@ export interface AgentClientApi {
   saveConnection(connection: ConnectionDraft, apiKey?: string): Promise<void>;
   getConnectionSummary(): Promise<ConnectionSummary>;
   getSkills(): Promise<HermesSkill[]>;
+  getProfiles(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<string[]>;
   refreshAccountUsage(): Promise<void>;
   selectModel(value: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<void>;
   connect(): Promise<void>;

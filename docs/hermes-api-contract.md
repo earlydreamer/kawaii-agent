@@ -2,6 +2,8 @@
 
 ## 현재 전환 결정과 증거 경계
 
+#162 서버 프로필 선택은 공식 Desktop `apps/desktop/src/api/profiles.ts`와 설치 source `057dcdf`의 `hermes_cli/web_routers/profiles.py`에 맞춰 인증된 `GET /api/profiles`의 `{ profiles: [{ name, ... }] }`를 소비한다. main은 현재 Gateway·주소·프로필을 요청 전후 확인하고 이름만 renderer로 전달한다. 선택은 설정 초안의 `routing: pinned`와 `profileId`만 변경하며 기존 저장·연결 경로로 적용한다. 401/403은 권한 오류, 404/405는 목록 미지원으로 표시하고 직접 입력을 유지한다. 프로필 관리 mutation은 없다.
+
 #160 텍스트 파일 미리보기는 현재 대화의 assistant Markdown 절대 경로 참조만 허용한다. main에서 요청 전후 현재 Gateway·세션·주소·프로필과 참조를 확인하고, 기존 인증 컨텍스트로 `GET /api/fs/read-text?path=...`를 요청한다. 공식 Desktop `desktop-fs.ts`와 설치 source `057dcdf`의 `web_server.py`가 소비·제공하는 `binary`, `text`, `byteSize`, `truncated`를 확인한다. 서버 미리보기 한도는 512KiB이며 binary는 텍스트로 표시하지 않는다. HTML도 일반 텍스트로만 렌더한다. [로컬/NAS 실제 검증](validation/2026-09-08-session-file-preview.md)은 파일 쓰기·다운로드·외부 실행을 포함하지 않는다.
 
 [CONFIRMED] 새 backend는 공식 Desktop의 `hermes serve` + TUI Gateway JSON-RPC/WebSocket을 사용한다. 인증·파일 조회의 공식 HTTP 경로는 허용한다. [재구현 계획](plans/2026-09-06-hermes-backend-reimplementation.md)과 [대응표](plans/2026-09-06-hermes-requirements-map.md)가 단계별 범위다.

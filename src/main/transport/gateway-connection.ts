@@ -64,6 +64,11 @@ export class GatewayConnection {
     return this.auth.requestJson(`/api/fs/read-data-url?path=${encodeURIComponent(path)}`, "GET", true);
   }
 
+  async listProfiles(): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    return this.auth.requestJson("/api/profiles", "GET", true);
+  }
+
   async readFile(path: string): Promise<unknown> {
     if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
     return this.auth.requestJson(`/api/fs/read-text?path=${encodeURIComponent(path)}`, "GET", true);

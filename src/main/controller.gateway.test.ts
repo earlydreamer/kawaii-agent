@@ -5,7 +5,7 @@ import { GatewayAuthError } from "./transport/gateway-auth";
 
 const mocks = vi.hoisted(() => ({
   connect: vi.fn(), disconnect: vi.fn(), load: vi.fn(), save: vi.fn(),
-  request: vi.fn(), readImage: vi.fn(), readFile: vi.fn(),
+  request: vi.fn(), readImage: vi.fn(), readFile: vi.fn(), listProfiles: vi.fn(),
   profile: vi.fn(() => ({ name: "charlotte", source: "active-profile" })),
   event: (_event: { type: string; session_id?: string; payload?: unknown }) => {},
 }));
@@ -20,8 +20,32 @@ vi.mock("./transport/gateway-connection", () => ({ GatewayConnection: class {
   request = mocks.request;
   readImage = mocks.readImage;
   readFile = mocks.readFile;
+  listProfiles = mocks.listProfiles;
 } }));
 import { AgentController } from "./controller";
+
+it("projects profile names only, validates the response and rejects a changed connection", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  await expect(controller.listProfiles({ ...target, baseUrl: "https://other.example" })).rejects.toThrow("연결된 서버");
+  expect(mocks.listProfiles).not.toHaveBeenCalled();
+  mocks.listProfiles.mockResolvedValueOnce({ profiles: [{ name: "charlotte", path: "/private", has_env: true }, { name: "default" }, { name: "charlotte" }] });
+  await expect(controller.listProfiles(target)).resolves.toEqual(["charlotte", "default"]);
+  mocks.listProfiles.mockResolvedValueOnce({ profiles: [] });
+  await expect(controller.listProfiles(target)).resolves.toEqual([]);
+  mocks.listProfiles.mockResolvedValueOnce({ profiles: [{ name: 3 }] });
+  await expect(controller.listProfiles(target)).rejects.toThrow("응답 형식");
+  mocks.listProfiles.mockRejectedValueOnce(new GatewayAuthError(404));
+  await expect(controller.listProfiles(target)).rejects.toThrow("지원하지 않아");
+  mocks.listProfiles.mockRejectedValueOnce(new GatewayAuthError(403));
+  await expect(controller.listProfiles(target)).rejects.toThrow("권한");
+  let finish!: (value: unknown) => void;
+  mocks.listProfiles.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const pending = controller.listProfiles(target);
+  const rejected = expect(pending).rejects.toThrow("연결이 바뀌었어");
+  await controller.disconnect();
+  finish({ profiles: [{ name: "stale" }] }); await rejected;
+});
 
 it.each([true, false])("serializes a late identity behind settings and rechecks its connection (new target=%s)", async (changeTarget) => {
   const emit = vi.fn(), controller = new AgentController(emit); await controller.initialize(); await controller.connect();
