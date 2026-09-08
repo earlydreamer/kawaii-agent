@@ -7,6 +7,7 @@ import { applyTheme, getTheme } from "./theme";
 import { CharacterSurface } from "./surfaces/CharacterSurface";
 import { ActivitySurface } from "./surfaces/ActivitySurface";
 import { ActionSurface } from "./surfaces/ActionSurface";
+import { HistorySurface } from "./surfaces/HistorySurface";
 import "../renderer.css";
 import "./markdown.css";
 
@@ -17,6 +18,10 @@ function App() {
     applyTheme(getTheme());
   }, []);
 
+  return role === "history" ? <HistorySurface /> : <AgentApp role={role} />;
+}
+
+function AgentApp({ role }: { role: "character" | "activity" | "action" }) {
   const state = useAgentEvents(role);
 
   if (role === "activity") {

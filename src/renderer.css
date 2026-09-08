@@ -1227,6 +1227,23 @@ button { cursor: pointer; }
 .activity-error .activity-mark { color: var(--error); }
 
 /* ── action 창 ───────────────────────────────────────────────────────── */
+.history-link { align-self: flex-start; margin-top: var(--space-2); }
+.history-note { margin: var(--space-2) 0; color: var(--ink-2); font-size: 12px; line-height: 1.6; }
+.history-toolbar { display: flex; align-items: center; gap: var(--space-2); }
+.history-toolbar .activity-filter { flex: 1; min-width: 0; margin: 0; }
+.history-toolbar select { flex: 1; min-width: 0; width: 100%; }
+.history-toolbar button { flex-shrink: 0; }
+.history-count { margin: var(--space-3) 0 0; font-size: 12px; color: var(--ink-3); }
+.history-timeline { margin-top: var(--space-2); padding: 0 2px 2px; }
+.history-entry { border-left: 2px solid var(--hairline-strong); padding: var(--space-3); background: var(--surface-1); border-radius: 0 var(--radius-md) var(--radius-md) 0; }
+.history-entry summary { display: flex; gap: var(--space-3); cursor: pointer; list-style: none; }
+.history-entry summary::after { content: "+"; margin-left: auto; color: var(--ink-3); }
+.history-entry[open] summary::after { content: "−"; }
+.history-entry-content { display: flex; flex-direction: column; gap: 4px; min-width: 0; color: var(--ink-2); font-size: 12px; overflow-wrap: anywhere; }
+.history-entry-content strong { color: var(--ink-1); font-size: 14px; }
+.history-entry time { color: var(--ink-3); font-size: 11px; font-variant-numeric: tabular-nums; }
+.history-entry .activity-detail { max-height: none; overflow-wrap: anywhere; }
+
 .action-surface {
   height: calc(100vh - 24px);
   margin: 12px;

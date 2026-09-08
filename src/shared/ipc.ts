@@ -23,6 +23,7 @@ export interface AgentClientApi {
     args?: unknown;
     result?: unknown;
     sessionId?: string;
+    recordedAt?: number;
   }>>;
   saveConnection(connection: ConnectionDraft, apiKey?: string): Promise<void>;
   getConnectionSummary(): Promise<ConnectionSummary>;
@@ -48,6 +49,7 @@ export interface AgentClientApi {
   openExternal(url: string): Promise<void>;
   getActivityWindowState(): Promise<ActivityWindowState>;
   toggleActivityWindow(): Promise<void>;
+  showHistoryWindow(): Promise<void>;
   onActivityWindowStateChanged(listener: (state: ActivityWindowState) => void): () => void;
   closeCurrentWindow(): Promise<void>;
   setClickThrough(enabled: boolean): Promise<void>;
