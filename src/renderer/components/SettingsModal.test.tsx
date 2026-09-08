@@ -454,3 +454,85 @@ describe("SettingsModal model list", () => {
     expect(screen.queryByRole("checkbox", { name: "현재 세션에 모델 고정" })).toBeNull();
   });
 });
+
+describe("SettingsModal profile skills", () => {
+  const skill = { name: "web-search", description: "검색 스킬", enabled: true, category: "research", provenance: "hub" };
+  const remote = { ...settings, connection: { ...settings.connection, mode: "remote" as const, transport: "gateway" as const, routing: "pinned" as const, profileId: "current" } };
+  const connection = { state: "connected", baseUrl: settings.connection.baseUrl, profileId: "current" } as ConnectionSummary;
+
+  it("loads skills explicitly and clears them when the draft profile or server changes", async () => {
+    const getProfileSkills = vi.fn().mockResolvedValue({ skills: [skill], skipped: 1 });
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getProfileSkills } });
+    render(<SettingsModal settings={remote} connection={connection} onClose={() => undefined} onSaved={async () => undefined} />);
+    expect(getProfileSkills).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "스킬 설정 불러오기" }));
+    await screen.findByText("web-search · 켜짐");
+    expect(screen.getByText("research · 허브 설치")).toBeTruthy();
+    expect(screen.getByText(/스킬 1개 · 켜짐 1개 · 이름·상태를 읽지 못한 항목 1개는 건너뛰었어\./)).toBeTruthy();
+    expect(getProfileSkills).toHaveBeenCalledWith(connection);
+    fireEvent.change(screen.getByLabelText(/고정 profile ID/), { target: { value: "other" } });
+    expect(screen.queryByText("web-search · 켜짐")).toBeNull();
+    expect(screen.queryByRole("button", { name: "스킬 설정 불러오기" })).toBeNull();
+    fireEvent.change(screen.getByLabelText(/고정 profile ID/), { target: { value: "current" } });
+    expect(screen.queryByText("web-search · 켜짐")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Hermes 주소"), { target: { value: "https://other.example" } });
+    expect(screen.queryByRole("button", { name: "스킬 설정 불러오기" })).toBeNull();
+  });
+
+  it("toggles one skill, prevents duplicate clicks, and reloads the same profile before confirming", async () => {
+    const getProfileSkills = vi.fn().mockResolvedValueOnce({ skills: [skill], skipped: 0 })
+      .mockResolvedValueOnce({ skills: [{ ...skill, enabled: false }], skipped: 0 });
+    let finish!: (value: unknown) => void;
+    const setProfileSkillEnabled = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getProfileSkills, setProfileSkillEnabled } });
+    render(<SettingsModal settings={remote} connection={connection} onClose={() => undefined} onSaved={async () => undefined} />);
+    fireEvent.click(screen.getByRole("button", { name: "스킬 설정 불러오기" }));
+    await screen.findByText("web-search · 켜짐");
+
+    const toggle = screen.getByRole("checkbox", { name: "web-search 스킬 사용" });
+    fireEvent.click(toggle);
+    fireEvent.click(toggle);
+    expect(setProfileSkillEnabled).toHaveBeenCalledOnce();
+    expect(toggle).toHaveProperty("disabled", true);
+    finish({ ok: true, name: "web-search", enabled: false });
+
+    await waitFor(() => expect(getProfileSkills).toHaveBeenCalledTimes(2));
+    await screen.findByText(/현재 대화에 반영되는지는 확인하지 않았어/);
+    expect(toggle).toHaveProperty("checked", false);
+    expect(setProfileSkillEnabled).toHaveBeenCalledWith("web-search", false, connection);
+  });
+
+  it("keeps the server-confirmed state visible after a failed toggle and retries through reload", async () => {
+    const getProfileSkills = vi.fn().mockResolvedValue({ skills: [skill], skipped: 0 });
+    const setProfileSkillEnabled = vi.fn().mockRejectedValue(new Error("변경할 권한이 없어"));
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getProfileSkills, setProfileSkillEnabled } });
+    render(<SettingsModal settings={settings} connection={connection} onClose={() => undefined} onSaved={async () => undefined} />);
+    fireEvent.click(screen.getByRole("button", { name: "스킬 설정 불러오기" }));
+    await screen.findByRole("checkbox", { name: "web-search 스킬 사용" });
+    fireEvent.click(screen.getByRole("checkbox", { name: "web-search 스킬 사용" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("변경할 권한이 없어");
+    expect(screen.getByRole("checkbox", { name: "web-search 스킬 사용" })).toHaveProperty("checked", true);
+    expect(getProfileSkills).toHaveBeenCalledTimes(2);
+  });
+
+  it("discards a late skill response after reconnecting and supports retry after error or empty results", async () => {
+    let finish!: (value: unknown) => void;
+    const getProfileSkills = vi.fn().mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }))
+      .mockRejectedValueOnce(new Error("스킬 설정 조회 실패")).mockResolvedValueOnce({ skills: [], skipped: 2 });
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getProfileSkills } });
+    const props = { settings, onClose: () => undefined, onSaved: async () => undefined };
+    const { rerender } = render(<SettingsModal {...props} connection={connection} />);
+    fireEvent.click(screen.getByRole("button", { name: "스킬 설정 불러오기" }));
+    expect(screen.getByRole("button", { name: "스킬 설정 불러오는 중…" })).toHaveProperty("disabled", true);
+    rerender(<SettingsModal {...props} connection={{ ...connection, state: "disconnected" }} />);
+    finish({ skills: [{ name: "stale-skill", description: "", enabled: true }], skipped: 0 });
+    rerender(<SettingsModal {...props} connection={{ ...connection, baseUrl: "http://127.0.0.1:33333" }} />);
+    expect(screen.queryByText(/stale-skill/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "스킬 설정 불러오기" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("스킬 설정 조회 실패");
+    fireEvent.click(screen.getByRole("button", { name: "스킬 설정 불러오기" }));
+    await screen.findByText("표시할 수 있는 스킬이 없어. 이름·상태를 읽지 못한 항목 2개는 건너뛰었어.");
+    expect(screen.queryByText("서버가 반환한 스킬이 없어.")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});

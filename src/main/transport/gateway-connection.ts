@@ -81,6 +81,18 @@ export class GatewayConnection {
     return this.auth.requestJson(`/api/tools/toolsets/${encodeURIComponent(name)}${query}`, "PUT", true, { enabled });
   }
 
+  async listProfileSkills(profileId?: string): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    const query = profileId ? `?profile=${encodeURIComponent(profileId)}` : "";
+    return this.auth.requestJson(`/api/skills${query}`, "GET", true);
+  }
+
+  async setProfileSkillEnabled(name: string, enabled: boolean, profileId?: string): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    const query = profileId ? `?profile=${encodeURIComponent(profileId)}` : "";
+    return this.auth.requestJson(`/api/skills/toggle${query}`, "PUT", true, { name, enabled });
+  }
+
   async readFile(path: string): Promise<unknown> {
     if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
     return this.auth.requestJson(`/api/fs/read-text?path=${encodeURIComponent(path)}`, "GET", true);

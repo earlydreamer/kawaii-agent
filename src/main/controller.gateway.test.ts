@@ -6,6 +6,7 @@ import { GatewayAuthError } from "./transport/gateway-auth";
 const mocks = vi.hoisted(() => ({
   connect: vi.fn(), disconnect: vi.fn(), load: vi.fn(), save: vi.fn(),
   request: vi.fn(), readImage: vi.fn(), readFile: vi.fn(), listProfiles: vi.fn(), listToolsets: vi.fn(), setToolsetEnabled: vi.fn(),
+  listProfileSkills: vi.fn(), setProfileSkillEnabled: vi.fn(),
   profile: vi.fn(() => ({ name: "charlotte", source: "active-profile" })),
   event: (_event: { type: string; session_id?: string; payload?: unknown }) => {},
 }));
@@ -23,6 +24,8 @@ vi.mock("./transport/gateway-connection", () => ({ GatewayConnection: class {
   listProfiles = mocks.listProfiles;
   listToolsets = mocks.listToolsets;
   setToolsetEnabled = mocks.setToolsetEnabled;
+  listProfileSkills = mocks.listProfileSkills;
+  setProfileSkillEnabled = mocks.setProfileSkillEnabled;
 } }));
 import { AgentController } from "./controller";
 
@@ -81,6 +84,79 @@ it("changes only the current profile toolset, reports post-setup, and guards sta
   await expect(controller.setToolsetEnabled("web", false, target)).rejects.toThrow("도구 구성 변경");
   await controller.disconnect();
   finish({ ok: true, name: "web", enabled: true });
+  await expect(changing).rejects.toThrow("연결이 바뀌었어");
+});
+
+it("reads profile skills, projects only listed fields and rejects a changed connection", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  await expect(controller.listProfileSkills({ ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
+  expect(mocks.listProfileSkills).not.toHaveBeenCalled();
+  const row = { name: "web-search", description: "검색", enabled: true, category: "research", provenance: "hub" };
+  mocks.listProfileSkills.mockResolvedValueOnce([{ ...row, usage: 7, path: "C:/private/SKILL.md" },
+    { name: "local", description: "", enabled: false, category: null, provenance: null }]);
+  await expect(controller.listProfileSkills(target)).resolves.toEqual({
+    skills: [row, { name: "local", description: "", enabled: false }], skipped: 0,
+  });
+  expect(mocks.listProfileSkills).toHaveBeenCalledWith(target.profileId);
+  mocks.listProfileSkills.mockResolvedValueOnce([]);
+  await expect(controller.listProfileSkills(target)).resolves.toEqual({ skills: [], skipped: 0 });
+
+  // 사용자·Hub가 쓴 frontmatter에서 나오는 값이라 어긋난 항목만 건너뛰고 나머지는 유지한다.
+  mocks.listProfileSkills.mockResolvedValueOnce([{ ...row, name: "" }, { ...row, name: "dup" },
+    { ...row, name: "dup" }, { ...row, name: "no-flag", enabled: undefined }, "broken"]);
+  await expect(controller.listProfileSkills(target)).resolves.toEqual({
+    skills: [{ ...row, name: "dup" }], skipped: 4,
+  });
+
+  // 이름과 상태를 읽을 수 있으면 행을 남긴다. 설명·분류만 어긋난 항목은 건너뛴 수에 넣지 않는다.
+  mocks.listProfileSkills.mockResolvedValueOnce([{ ...row, description: ["첫 줄", "둘째 줄"] },
+    { ...row, name: "odd-category", category: 3, provenance: "" }]);
+  await expect(controller.listProfileSkills(target)).resolves.toEqual({
+    skills: [{ ...row, description: "" },
+      { name: "odd-category", description: row.description, enabled: row.enabled }], skipped: 0,
+  });
+  mocks.listProfileSkills.mockResolvedValueOnce({ skills: [] });
+  await expect(controller.listProfileSkills(target)).rejects.toThrow("응답 형식");
+  for (const status of [404, 405, 401, 403]) {
+    mocks.listProfileSkills.mockRejectedValueOnce(new GatewayAuthError(status));
+    await expect(controller.listProfileSkills(target)).rejects.toThrow(status === 404 || status === 405 ? "지원하지 않아" : "권한");
+  }
+  let finish!: (value: unknown) => void;
+  mocks.listProfileSkills.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const pending = controller.listProfileSkills(target), rejected = expect(pending).rejects.toThrow("연결이 바뀌었어");
+  await controller.disconnect(); finish([row]); await rejected;
+});
+
+it("changes only the current profile skill and guards stale or duplicate replies", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  await expect(controller.setProfileSkillEnabled("web-search", false, { ...target, profileId: "other" }))
+    .rejects.toThrow("서버와 프로필");
+  expect(mocks.setProfileSkillEnabled).not.toHaveBeenCalled();
+
+  mocks.setProfileSkillEnabled.mockResolvedValueOnce({ ok: true, name: "web-search", enabled: false });
+  await expect(controller.setProfileSkillEnabled("web-search", false, target))
+    .resolves.toEqual({ ok: true, name: "web-search", enabled: false });
+  expect(mocks.setProfileSkillEnabled).toHaveBeenCalledWith("web-search", false, target.profileId);
+
+  for (const invalid of [{ ok: true, name: "other", enabled: false }, { ok: true, name: "web-search", enabled: "false" },
+    { ok: false, name: "web-search", enabled: false }]) {
+    mocks.setProfileSkillEnabled.mockResolvedValueOnce(invalid);
+    await expect(controller.setProfileSkillEnabled("web-search", false, target)).rejects.toThrow("응답 형식");
+  }
+  for (const [status, message] of [[405, "지원하지 않아"], [401, "변경할 권한"], [422, "거부했어"]] as const) {
+    mocks.setProfileSkillEnabled.mockRejectedValueOnce(new GatewayAuthError(status));
+    await expect(controller.setProfileSkillEnabled("web-search", false, target)).rejects.toThrow(message);
+  }
+
+  let finish!: (value: unknown) => void;
+  mocks.setProfileSkillEnabled.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const changing = controller.setProfileSkillEnabled("web-search", true, target);
+  await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+  await expect(controller.setProfileSkillEnabled("web-search", false, target)).rejects.toThrow("스킬 설정 변경");
+  await controller.disconnect();
+  finish({ ok: true, name: "web-search", enabled: true });
   await expect(changing).rejects.toThrow("연결이 바뀌었어");
 });
 
