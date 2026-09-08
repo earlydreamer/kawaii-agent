@@ -49,6 +49,7 @@ export class AgentController {
   private persistedSessionIdentity?: string;
   private modelChanging = false;
   private sessionListRequest = 0;
+  private titleChanging = false;
   private client?: HermesClient;
   private capabilities?: HermesCapabilities;
   private resolvedConnection?: ResolvedConnection;
@@ -339,6 +340,35 @@ export class AgentController {
     if (conversation !== this.conversation || this.summary.state !== "connected") throw new Error("연결이 바뀌었어. 목록에서 포크 결과를 확인해줘.");
     await this.refreshGatewayModels();
     await this.refreshGatewaySessions();
+  }
+
+  async renameSession(title: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<void> {
+    if (typeof title !== "string" || !title.trim() || title.trim().length > 120) throw new Error("제목은 1~120자로 입력해줘.");
+    if (this.titleChanging) throw new Error("제목 저장이 끝난 뒤 다시 시도해줘.");
+    this.titleChanging = true;
+    try {
+      await this.ensureConnectionCurrent();
+      const gateway = this.gateway;
+      const conversation = this.conversation;
+      const identity = conversation?.identity;
+      if (!gateway || !identity || this.summary.state !== "connected") throw new Error("Hermes 세션에 연결되지 않았어.");
+      if (conversation.busy || conversation.uncertain) throw new Error("현재 실행이 끝난 뒤 제목을 바꿔줘.");
+      if (!target || target.sessionId !== identity.storedId || target.baseUrl !== this.summary.baseUrl
+        || target.profileId !== this.summary.profileId) throw new Error("현재 연결과 세션을 확인한 뒤 제목을 바꿔줘.");
+      const { liveId, storedId } = identity;
+      const result = await gateway.request<{ title?: string; pending?: boolean }>("session.title", { session_id: liveId, title: title.trim() });
+      if (gateway !== this.gateway || conversation !== this.conversation || conversation.identity?.liveId !== liveId
+        || conversation.identity?.storedId !== storedId || this.summary.state !== "connected") throw new Error("선택한 연결이나 세션이 바뀌었어. 목록에서 제목을 확인해줘.");
+      if (result.pending !== false || typeof result.title !== "string" || !result.title.trim()) throw new Error("서버의 제목 저장 완료를 확인하지 못했어. 메시지를 보낸 뒤 목록을 새로고침해줘.");
+      // Invalidate any older list reply before broadcasting the confirmed title.
+      ++this.sessionListRequest;
+      this.setSummary({ ...this.summary, sessions: (this.summary.sessions ?? []).map((session) =>
+        session.id === storedId ? { ...session, title: result.title } : session) });
+      await this.refreshGatewaySessions();
+    } catch (error) {
+      if (error instanceof GatewayRpcError && error.code === -32601) throw new Error("이 서버는 세션 이름 변경을 지원하지 않아.");
+      throw error;
+    } finally { this.titleChanging = false; }
   }
 
   async switchSession(sessionId: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<void> {

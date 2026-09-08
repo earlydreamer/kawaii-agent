@@ -111,6 +111,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle("session:switch", (_event, sessionId: string, target) => controller.switchSession(sessionId, target));
   ipcMain.handle("session:refresh", () => controller.refreshSessions());
   ipcMain.handle("session:fork", (_event, target) => controller.forkSession(target));
+  ipcMain.handle("session:rename", (_event, title, target) => controller.renameSession(title, target));
   ipcMain.handle("session:load-older", () => controller.loadOlderMessages());
   ipcMain.handle("run:stop", () => controller.stopActiveRun());
   ipcMain.handle("run:steer", (_event, input: string) => controller.steerActiveRun(input));

@@ -20,6 +20,7 @@ const api: AgentClientApi = {
   switchSession: (sessionId, target) => ipcRenderer.invoke("session:switch", sessionId, target),
   refreshSessions: () => ipcRenderer.invoke("session:refresh"),
   forkSession: (target) => ipcRenderer.invoke("session:fork", target),
+  renameSession: (title, target) => ipcRenderer.invoke("session:rename", title, target),
   loadOlderMessages: () => ipcRenderer.invoke("session:load-older"),
   stopActiveRun: () => ipcRenderer.invoke("run:stop"),
   steerActiveRun: (input) => ipcRenderer.invoke("run:steer", input),

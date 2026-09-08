@@ -478,3 +478,5 @@ event queue 공유를 뜻하지 않는다.
 9. `/api/sessions/{session_id}/chat/stream`은 자체 `run_id`와 control
    registry를 갖지만 Runs approval callback/mapping은 없다. Issue #66 판정은
    `no full-mode transport`이며 #67을 차단한다.
+
+현재 Gateway 이름 변경은 session.title에 선택한 runtime session_id와 trim된 1~120자 title을 보내고 pending:false 확인 뒤 세션 목록·현재 표시를 갱신한다. pending/실패는 완료로 표시하지 않으며 연결·선택 전환 뒤 늦은 결과는 폐기한다.

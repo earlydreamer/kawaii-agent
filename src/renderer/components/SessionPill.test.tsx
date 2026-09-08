@@ -8,6 +8,51 @@ afterEach(() => {
   cleanup();
 });
 
+it("edits with cancel/Escape, trims input, prevents duplicates, and preserves title on failure", async () => {
+  let fail!: (error: Error) => void;
+  const renameSession = vi.fn(() => new Promise<void>((_resolve, reject) => { fail = reject; }));
+  window.agentClient = { renameSession } as unknown as typeof window.agentClient;
+  const connection = { state: "connected" as const, sessionId: "a", sessions: [{ id: "a", title: "현재" }] };
+  render(<SessionPill connection={connection} />);
+  fireEvent.click(screen.getByRole("button", { name: "현재" }));
+  fireEvent.click(screen.getByRole("button", { name: "세션 이름 변경" }));
+  expect(document.activeElement).toBe(screen.getByLabelText("세션 이름"));
+  fireEvent.change(screen.getByLabelText("세션 이름"), { target: { value: "취소할 제목" } });
+  fireEvent.click(screen.getByRole("button", { name: "취소" }));
+  expect(renameSession).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "세션 이름 변경" }));
+  fireEvent.keyDown(screen.getByLabelText("세션 이름"), { key: "Escape" });
+  expect(screen.queryByLabelText("세션 이름")).toBeNull();
+  expect(screen.getByRole("listbox")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "세션 이름 변경" }));
+  fireEvent.change(screen.getByLabelText("세션 이름"), { target: { value: "   " } });
+  expect((screen.getByRole("button", { name: "저장" }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText("세션 이름"), { target: { value: "  바꿀 제목  " } });
+  const save = screen.getByRole("button", { name: "저장" });
+  fireEvent.click(save); fireEvent.click(save);
+  expect(renameSession).toHaveBeenCalledOnce();
+  expect(renameSession).toHaveBeenCalledWith("바꿀 제목", connection);
+  fail(new Error("저장 실패"));
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("저장 실패"));
+  expect(screen.getByRole("button", { name: "현재" })).toBeTruthy();
+  expect((screen.getByLabelText("세션 이름") as HTMLInputElement).value).toBe("  바꿀 제목  ");
+});
+
+it("closes the editor when selection changes and ignores the previous save error", async () => {
+  let fail!: (error: Error) => void;
+  window.agentClient = { renameSession: () => new Promise<void>((_resolve, reject) => { fail = reject; }) } as unknown as typeof window.agentClient;
+  const connection = { state: "connected" as const, sessionId: "a", sessions: [{ id: "a", title: "이전" }, { id: "b", title: "다음" }] };
+  const { rerender } = render(<SessionPill connection={connection} />);
+  fireEvent.click(screen.getByRole("button", { name: "이전" }));
+  fireEvent.click(screen.getByRole("button", { name: "세션 이름 변경" }));
+  fireEvent.click(screen.getByRole("button", { name: "저장" }));
+  rerender(<SessionPill connection={{ ...connection, sessionId: "b" }} />);
+  fail(new Error("이전 요청 실패"));
+  await waitFor(() => expect(screen.getByRole("button", { name: "다음" })).toBeTruthy());
+  expect(screen.queryByLabelText("세션 이름")).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
 describe("SessionPill", () => {
   it("shows the current session title", () => {
     render(

@@ -273,6 +273,9 @@ button { cursor: pointer; }
   color: var(--accent-text);
 }
 .session-pill-menu ul { margin: 0; padding: 0; list-style: none; }
+.session-title-form { padding: 8px 12px; }
+.session-title-form label { display: block; margin-bottom: 6px; font-size: 12px; }
+.session-title-form input { box-sizing: border-box; width: 100%; min-width: 0; padding: 6px; color: var(--ink-1); background: transparent; border: 1px solid var(--ink-3); border-radius: 6px; }
 .session-pill-menu p { padding: 4px 12px; font-size: 12px; }
 .session-pill-menu button span, .session-pill-menu button small {
   display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
