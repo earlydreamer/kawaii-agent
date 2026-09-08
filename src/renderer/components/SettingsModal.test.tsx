@@ -536,3 +536,107 @@ describe("SettingsModal profile skills", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 });
+
+describe("SettingsModal MCP servers", () => {
+  const server = { name: "files", transport: "stdio", enabled: true, toolFilter: { include: ["read_file", "list_*"] } };
+  const remote = { ...settings, connection: { ...settings.connection, mode: "remote" as const, transport: "gateway" as const, routing: "pinned" as const, profileId: "current" } };
+  const connection = { state: "connected", baseUrl: settings.connection.baseUrl, profileId: "current" } as ConnectionSummary;
+
+  it("loads MCP servers explicitly and clears them when the draft profile or server changes", async () => {
+    const getMcpServers = vi.fn().mockResolvedValue({ servers: [server], skipped: 1 });
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getMcpServers } });
+    render(<SettingsModal settings={remote} connection={connection} onClose={() => undefined} onSaved={async () => undefined} />);
+    expect(getMcpServers).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
+    await screen.findByText("files · 켜짐");
+    expect(screen.getByText("로컬 프로세스")).toBeTruthy();
+    expect(screen.getByText("도구 이름 필터 · 지정한 이름·패턴 2개로 제한: read_file, list_*")).toBeTruthy();
+    expect(screen.getByText(/MCP 서버 1개 · 켜짐 1개 · 이름·상태를 읽지 못한 항목 1개는 건너뛰었어\./)).toBeTruthy();
+    expect(getMcpServers).toHaveBeenCalledWith(connection);
+    fireEvent.change(screen.getByLabelText(/고정 profile ID/), { target: { value: "other" } });
+    expect(screen.queryByText("files · 켜짐")).toBeNull();
+    expect(screen.queryByRole("button", { name: "MCP 서버 불러오기" })).toBeNull();
+    fireEvent.change(screen.getByLabelText(/고정 profile ID/), { target: { value: "current" } });
+    expect(screen.queryByText("files · 켜짐")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Hermes 주소"), { target: { value: "https://other.example" } });
+    expect(screen.queryByRole("button", { name: "MCP 서버 불러오기" })).toBeNull();
+  });
+
+  it("toggles one server, prevents duplicate clicks, and reloads the same profile before confirming", async () => {
+    const getMcpServers = vi.fn().mockResolvedValueOnce({ servers: [server], skipped: 0 })
+      .mockResolvedValueOnce({ servers: [{ ...server, enabled: false }], skipped: 0 });
+    let finish!: (value: unknown) => void;
+    const setMcpServerEnabled = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getMcpServers, setMcpServerEnabled } });
+    render(<SettingsModal settings={remote} connection={connection} onClose={() => undefined} onSaved={async () => undefined} />);
+    fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
+    await screen.findByText("files · 켜짐");
+
+    const toggle = screen.getByRole("checkbox", { name: "files MCP 서버 사용" });
+    fireEvent.click(toggle);
+    fireEvent.click(toggle);
+    expect(setMcpServerEnabled).toHaveBeenCalledOnce();
+    expect(toggle).toHaveProperty("disabled", true);
+    finish({ ok: true, name: "files", enabled: false });
+
+    await waitFor(() => expect(getMcpServers).toHaveBeenCalledTimes(2));
+    await screen.findByText(/서버 계약상 다음 세션·Gateway부터 적용돼\./);
+    expect(toggle).toHaveProperty("checked", false);
+    expect(setMcpServerEnabled).toHaveBeenCalledWith("files", false, connection);
+  });
+
+  it("keeps the server-confirmed state visible after a failed toggle and retries through reload", async () => {
+    const getMcpServers = vi.fn().mockResolvedValue({ servers: [server], skipped: 0 });
+    const setMcpServerEnabled = vi.fn().mockRejectedValue(new Error("변경할 권한이 없어"));
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getMcpServers, setMcpServerEnabled } });
+    render(<SettingsModal settings={settings} connection={connection} onClose={() => undefined} onSaved={async () => undefined} />);
+    fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
+    await screen.findByRole("checkbox", { name: "files MCP 서버 사용" });
+    fireEvent.click(screen.getByRole("checkbox", { name: "files MCP 서버 사용" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("변경할 권한이 없어");
+    expect(screen.getByRole("checkbox", { name: "files MCP 서버 사용" })).toHaveProperty("checked", true);
+    expect(getMcpServers).toHaveBeenCalledTimes(2);
+  });
+
+  it("discards a late response after reconnecting and distinguishes empty from skipped-only results", async () => {
+    let finish!: (value: unknown) => void;
+    const getMcpServers = vi.fn().mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }))
+      .mockRejectedValueOnce(new Error("MCP 서버 조회 실패"))
+      .mockResolvedValueOnce({ servers: [], skipped: 0 })
+      .mockResolvedValueOnce({ servers: [], skipped: 2 });
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getMcpServers } });
+    const props = { settings, onClose: () => undefined, onSaved: async () => undefined };
+    const { rerender } = render(<SettingsModal {...props} connection={connection} />);
+    fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
+    expect(screen.getByRole("button", { name: "MCP 서버 불러오는 중…" })).toHaveProperty("disabled", true);
+    rerender(<SettingsModal {...props} connection={{ ...connection, state: "disconnected" }} />);
+    finish({ servers: [{ name: "stale-server", transport: "http", enabled: true }], skipped: 0 });
+    rerender(<SettingsModal {...props} connection={{ ...connection, baseUrl: "http://127.0.0.1:33333" }} />);
+    expect(screen.queryByText(/stale-server/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("MCP 서버 조회 실패");
+    fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
+    await screen.findByText("등록된 MCP 서버가 없어.");
+    fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
+    await screen.findByText("표시할 수 있는 MCP 서버가 없어. 이름·상태를 읽지 못한 항목 2개는 건너뛰었어.");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("SettingsModal MCP tool filter", () => {
+  const connection = { state: "connected", baseUrl: settings.connection.baseUrl, profileId: "current" } as ConnectionSummary;
+
+  it("states the actual filter mode instead of claiming every tool is used", async () => {
+    const getMcpServers = vi.fn().mockResolvedValue({ servers: [
+      { name: "guarded", transport: "http", enabled: true, auth: "oauth", toolFilter: { exclude: ["delete_*"] } },
+      { name: "open", transport: "http", enabled: true },
+    ], skipped: 0 });
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getMcpServers } });
+    render(<SettingsModal settings={settings} connection={connection} onClose={() => undefined} onSaved={async () => undefined} />);
+    fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
+    await screen.findByText("guarded · 켜짐");
+    expect(screen.getByText("도구 이름 필터 · 제외한 이름·패턴 1개: delete_*")).toBeTruthy();
+    expect(screen.getByText("HTTP · 인증 oauth")).toBeTruthy();
+    expect(screen.getAllByText("도구 이름 필터가 없어.")).toHaveLength(1);
+  });
+});

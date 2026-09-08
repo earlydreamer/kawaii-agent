@@ -1,0 +1,129 @@
+import { useEffect, useRef, useState } from "react";
+import type { ConnectionSummary, McpServerList, McpServerSummary } from "../../shared/protocol";
+import { toErrorMessage } from "../lib/format";
+
+const TRANSPORT_LABELS: Record<string, string> = { http: "HTTP", stdio: "로컬 프로세스", unknown: "확인 불가" };
+
+/**
+ * `include`가 `exclude`보다 우선하고 항목은 이름 또는 fnmatch glob이다. 이 필터는 서버가
+ * 노출하는 도구에만 적용되고, 리소스·프롬프트 유틸리티 도구는 `tools.resources`·
+ * `tools.prompts`를 따로 따르므로 "이것만 쓴다"고 단정하지 않는다.
+ */
+function toolFilterLabel(filter: McpServerSummary["toolFilter"]): string {
+  if (filter?.include) return `도구 이름 필터 · 지정한 이름·패턴 ${filter.include.length}개로 제한: ${filter.include.join(", ")}`;
+  if (filter?.exclude) return `도구 이름 필터 · 제외한 이름·패턴 ${filter.exclude.length}개: ${filter.exclude.join(", ")}`;
+  return "도구 이름 필터가 없어.";
+}
+
+export function McpServersPanel({ target, disabled }: {
+  target: Pick<ConnectionSummary, "baseUrl" | "profileId">;
+  disabled: boolean;
+}) {
+  const [list, setList] = useState<McpServerList>();
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string>();
+  const [togglingName, setTogglingName] = useState<string>();
+  const [notice, setNotice] = useState<string>();
+  const mounted = useRef(true);
+  const epoch = useRef(0);
+  const requestId = useRef(0);
+  const activeLoadId = useRef<number | undefined>(undefined);
+  const activeToggleId = useRef<number | undefined>(undefined);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  useEffect(() => {
+    ++epoch.current;
+    activeLoadId.current = undefined;
+    activeToggleId.current = undefined;
+    setList(undefined);
+    setError(undefined);
+    setNotice(undefined);
+    setLoading(false);
+    setTogglingName(undefined);
+  }, [target.baseUrl, target.profileId]);
+
+  async function load({ clear = true } = {}): Promise<string | undefined> {
+    if (activeLoadId.current !== undefined) return;
+    const id = ++requestId.current;
+    const requestEpoch = epoch.current;
+    activeLoadId.current = id;
+    setLoading(true);
+    setError(undefined);
+    setNotice(undefined);
+    if (clear) setList(undefined);
+    try {
+      const result = await window.agentClient.getMcpServers(target);
+      if (mounted.current && requestEpoch === epoch.current) setList(result);
+    } catch (reason) {
+      const message = toErrorMessage(reason);
+      if (mounted.current && requestEpoch === epoch.current) setError(message);
+      return message;
+    } finally {
+      if (activeLoadId.current === id) activeLoadId.current = undefined;
+      if (mounted.current && requestEpoch === epoch.current) setLoading(false);
+    }
+  }
+
+  async function toggle(server: McpServerSummary, enabled: boolean) {
+    if (disabled || activeLoadId.current !== undefined || activeToggleId.current !== undefined) return;
+    const id = ++requestId.current;
+    const requestEpoch = epoch.current;
+    activeToggleId.current = id;
+    setTogglingName(server.name);
+    setError(undefined);
+    setNotice(undefined);
+    let actionError: string | undefined;
+    try {
+      await window.agentClient.setMcpServerEnabled(server.name, enabled, target);
+    } catch (reason) {
+      actionError = toErrorMessage(reason);
+    }
+    if (!(mounted.current && requestEpoch === epoch.current)) return;
+    const reloadError = await load({ clear: false });
+    if (!(mounted.current && requestEpoch === epoch.current)) return;
+    if (actionError) {
+      setError(`${actionError}${reloadError ? ` 서버 상태도 다시 조회하지 못했어. ${reloadError}` : ""}`);
+    } else if (!reloadError) {
+      setNotice(`MCP 서버를 ${enabled ? "켰" : "껐"}고 서버에서 같은 프로필의 설정을 다시 확인했어. 서버 계약상 다음 세션·Gateway부터 적용돼.`);
+    }
+    if (activeToggleId.current === id) activeToggleId.current = undefined;
+    if (mounted.current && requestEpoch === epoch.current) setTogglingName(undefined);
+  }
+
+  return <section className="mcp-servers-panel" aria-label="MCP 서버">
+    <h3>MCP 서버</h3>
+    <p className="muted">{target.profileId ? `${target.profileId} 프로필` : "서버 기본 프로필"}에 등록된 MCP 서버의 사용 설정을 조회해요.
+      켜짐·꺼짐은 서버 설정 상태이며 변경은 다음 세션·Gateway부터 적용돼요. 주소·실행 명령·환경변수 같은 연결 설정값은 가져오지 않아요.
+      도구 이름 필터는 서버가 노출하는 도구에만 적용되고, 리소스·프롬프트 유틸리티 도구는 별도 설정을 따라요.</p>
+    <button className="quiet-button" type="button" disabled={disabled || loading || togglingName !== undefined} onClick={() => void load()}>
+      {loading ? "MCP 서버 불러오는 중…" : "MCP 서버 불러오기"}
+    </button>
+    {error ? <p className="error-banner" role="alert">{error}</p> : null}
+    {notice ? <p className="muted" role="status">{notice}</p> : null}
+    {list?.servers.length === 0 ? <p className="muted" role="status">
+      {list.skipped > 0
+        ? `표시할 수 있는 MCP 서버가 없어. 이름·상태를 읽지 못한 항목 ${list.skipped}개는 건너뛰었어.`
+        : "등록된 MCP 서버가 없어."}</p> : null}
+    {list && list.servers.length > 0 ? <>
+      <p className="muted" role="status">MCP 서버 {list.servers.length}개 · 켜짐 {list.servers.filter((server) => server.enabled).length}개
+        {list.skipped > 0 ? ` · 이름·상태를 읽지 못한 항목 ${list.skipped}개는 건너뛰었어.` : ""}</p>
+      <div className="mcp-servers-list">
+        {list.servers.map((server) => <div key={server.name} className="mcp-server-row">
+          <div className="mcp-server-head">
+            <span>{server.name} · {server.enabled ? "켜짐" : "꺼짐"}</span>
+            <label className="toolset-toggle">
+              <input type="checkbox" checked={server.enabled} disabled={disabled || togglingName !== undefined}
+                aria-label={`${server.name} MCP 서버 사용`}
+                onChange={(event) => void toggle(server, event.target.checked)} />
+              {togglingName === server.name ? "변경 중…" : server.enabled ? "끄기" : "켜기"}
+            </label>
+          </div>
+          <p className="muted">
+            {TRANSPORT_LABELS[server.transport] ?? server.transport}
+            {server.auth ? ` · 인증 ${server.auth}` : ""}
+          </p>
+          <p className="muted">{toolFilterLabel(server.toolFilter)}</p>
+        </div>)}
+      </div>
+    </> : null}
+  </section>;
+}

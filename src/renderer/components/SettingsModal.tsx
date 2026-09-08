@@ -5,6 +5,7 @@ import { ModelSelector } from "./ModelSelector";
 import { ProfilePicker } from "./ProfilePicker";
 import { ToolsetsPanel } from "./ToolsetsPanel";
 import { ProfileSkillsPanel } from "./ProfileSkillsPanel";
+import { McpServersPanel } from "./McpServersPanel";
 import { getTheme, storeTheme, type Theme } from "../theme";
 import { CapabilityGate } from "./CapabilityGate";
 
@@ -206,6 +207,9 @@ export function SettingsModal({
         {sameProfile && connection ? <ProfileSkillsPanel key={JSON.stringify(["profile-skills", connection.baseUrl, connection.profileId])}
           target={connection} disabled={busy || isSaving} />
           : <p className="muted">스킬 설정은 선택한 서버와 프로필에 연결한 뒤 조회할 수 있어.</p>}
+        {sameProfile && connection ? <McpServersPanel key={JSON.stringify(["mcp-servers", connection.baseUrl, connection.profileId])}
+          target={connection} disabled={busy || isSaving} />
+          : <p className="muted">MCP 서버는 선택한 서버와 프로필에 연결한 뒤 조회할 수 있어.</p>}
         {saveError !== null ? (
           <p className="error-banner" role="alert">
             설정 저장을 완료하지 못했어요. {saveError}
