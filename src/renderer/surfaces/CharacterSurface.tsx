@@ -56,6 +56,10 @@ export function CharacterSurface({
   const [sessionCreating, setSessionCreating] = useState(false);
   const [image, setImage] = useState<ImageAttachment>();
   const [imageError, setImageError] = useState<string>();
+  const [sending, setSending] = useState(false);
+  const sendingRef = useRef(false);
+  const imageReadVersion = useRef(0);
+  const composerTarget = useRef("");
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [skillsOpen, setSkillsOpen] = useState(false);
   const [skills, setSkills] = useState<HermesSkill[]>([]);
@@ -151,15 +155,27 @@ export function CharacterSurface({
         ? `${companionName} · 연결 필요`
         : `${companionName} 연결 필요`;
 
+  const targetKey = JSON.stringify([connection.baseUrl, connection.profileId, connection.sessionId]);
+  composerTarget.current = targetKey;
+  useEffect(() => {
+    ++imageReadVersion.current;
+    setImage(undefined);
+    setImageError(undefined);
+  }, [targetKey]);
+
   async function submitMessage(event: React.FormEvent) {
     event.preventDefault();
     if (isComposingRef.current) return;
     if (conversationUnavailable) return;
-    if (!input.trim()) return;
+    if (sendingRef.current || (!input.trim() && !image)) return;
+    if (activeRunId && image) { setLocalError("이미지는 현재 실행이 끝난 뒤 새 메시지로 보내줘."); return; }
     if (skillsSelectionPendingRef.current) {
       skillsSelectionValidationKeyRef.current = undefined;
     }
     const value = input;
+    const target = composerTarget.current;
+    sendingRef.current = true;
+    setSending(true);
     setAutocompleteOpen(false);
     setLocalError(undefined);
     try {
@@ -169,14 +185,18 @@ export function CharacterSurface({
       } else {
         await onSend(value, image);
       }
-      setInput("");
-      if (!activeRunId) setImage(undefined);
+      if (target === composerTarget.current) {
+        setInput("");
+        if (!activeRunId) setImage(undefined);
+      }
     } catch (reason) {
-      setLocalError(toErrorMessage(reason));
-    }
+      if (target === composerTarget.current) setLocalError(toErrorMessage(reason));
+    } finally { sendingRef.current = false; setSending(false); }
   }
 
   function selectImage(file: File | undefined) {
+    if (sendingRef.current || activeRunId) return;
+    const readVersion = ++imageReadVersion.current;
     setImageError(undefined);
     if (!file) return;
     if (!isSupportedImageType(file.type) || file.size > MAX_IMAGE_BYTES) {
@@ -187,16 +207,32 @@ export function CharacterSurface({
     const mimeType: SupportedImageType = file.type;
     const reader = new FileReader();
     reader.onerror = () => {
+      if (readVersion !== imageReadVersion.current) return;
       setImage(undefined);
       setImageError("이미지 미리보기를 읽지 못했어.");
     };
     reader.onload = () => {
+      if (readVersion !== imageReadVersion.current) return;
       if (typeof reader.result !== "string" || !reader.result.startsWith(`data:${mimeType};base64,`)) {
         setImage(undefined);
         setImageError("이미지 미리보기를 만들지 못했어.");
         return;
       }
-      setImage({ name: file.name, mimeType, dataUrl: reader.result, size: file.size });
+      const attachment = { name: file.name, mimeType, dataUrl: reader.result, size: file.size };
+      if (mimeType === "image/gif" || mimeType === "image/webp") {
+        const decoded = new Image();
+        decoded.onerror = () => { if (readVersion === imageReadVersion.current) { setImage(undefined); setImageError("이미지를 읽지 못했어."); } };
+        decoded.onload = () => {
+          if (readVersion !== imageReadVersion.current) return;
+          const scale = Math.min(1, 320 / Math.max(decoded.naturalWidth, decoded.naturalHeight));
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.max(1, Math.round(decoded.naturalWidth * scale));
+          canvas.height = Math.max(1, Math.round(decoded.naturalHeight * scale));
+          canvas.getContext("2d")?.drawImage(decoded, 0, 0, canvas.width, canvas.height);
+          setImage({ ...attachment, previewDataUrl: canvas.toDataURL("image/jpeg", 0.75) });
+        };
+        decoded.src = attachment.dataUrl;
+      } else setImage(attachment);
     };
     reader.readAsDataURL(file);
   }
@@ -447,6 +483,13 @@ export function CharacterSurface({
                 {message.role === "user" ? "나" : message.role === "assistant" ? companionName : "상태"}
               </span>
               {message.role === "assistant" ? <MarkdownMessage text={message.text} /> : <p>{message.text}</p>}
+              {message.images?.map((attachment) => (
+                <figure className="message-image" key={attachment.path}>
+                  {attachment.previewUrl ? <img src={attachment.previewUrl} alt={attachment.name} />
+                    : <span>이미지 · 원본을 아직 불러오지 않았어</span>}
+                  <figcaption>{attachment.name}</figcaption>
+                </figure>
+              ))}
             </article>
           ))
         )}
@@ -518,7 +561,7 @@ export function CharacterSurface({
             className="attach-button"
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            disabled={Boolean(activeRunId)}
+            disabled={Boolean(activeRunId) || sending}
             aria-label="이미지 첨부"
           >
             +
@@ -540,7 +583,7 @@ export function CharacterSurface({
                 isComposingRef.current = false;
               }}
               placeholder={activeRunId ? "추가 지시를 입력해줘" : "메시지를 입력해줘"}
-              disabled={Boolean(activeRunId) && !isEnabled("run_steer")}
+              disabled={sending || (Boolean(activeRunId) && !isEnabled("run_steer"))}
               rows={1}
               aria-label="메시지 입력"
               aria-autocomplete="list"
@@ -616,7 +659,7 @@ export function CharacterSurface({
               <button className="stop-button" type="button" onClick={onStop}>중단</button>
             </>
           ) : (
-            <button className="send-button" type="submit" disabled={!input.trim() || conversationUnavailable} aria-label="보내기">
+            <button className="send-button" type="submit" disabled={sending || (!input.trim() && !image) || conversationUnavailable} aria-label={sending ? "전송 중" : "보내기"}>
               <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                 <path d="M8 13V3.5M4.2 7.3L8 3.5l3.8 3.8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
@@ -630,7 +673,7 @@ export function CharacterSurface({
             <>
               <img src={image.dataUrl} alt={image.name} />
               <span>{image.name}</span>
-              <button type="button" className="quiet-button" onClick={() => setImage(undefined)}>제거</button>
+              <button type="button" className="quiet-button" disabled={sending} onClick={() => { ++imageReadVersion.current; setImage(undefined); }}>제거</button>
             </>
           ) : null}
           {imageError ? <p className="error-text" role="alert">{imageError}</p> : null}

@@ -50,8 +50,8 @@ export function toChatMessages(messages: HermesMessage[], keyPrefix = "history")
       const text = contentToText(message.content);
       const role = message.role === "user" || message.role === "assistant" ? message.role : undefined;
       const hermesId = typeof message.id === "string" && message.id.trim() ? message.id.trim() : undefined;
-      return role && text
-        ? { id: hermesId ?? `${keyPrefix}-${index}`, role, text }
+      return role && (text || message.images?.length)
+        ? { id: hermesId ?? `${keyPrefix}-${index}`, role, text, ...(message.images ? { images: message.images } : {}) }
         : undefined;
     })
     .filter((message): message is ChatMessage => Boolean(message));

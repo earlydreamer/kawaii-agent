@@ -160,7 +160,7 @@ export function useAgentEvents(role: "character" | "activity" | "action") {
             ...current,
             messages: [
               ...current.messages,
-              { id: `user-${event.runId}`, role: "user", text: event.text, runId: event.runId },
+              { id: `user-${event.runId}`, role: "user", text: event.text, runId: event.runId, images: event.images },
             ],
           }));
           break;

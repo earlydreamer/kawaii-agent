@@ -7,6 +7,7 @@ export interface ChatMessage {
   role: "user" | "assistant" | "system";
   text: string;
   runId?: string;
+  images?: import("../shared/protocol").MessageImage[];
 }
 
 export interface ActivityItem {

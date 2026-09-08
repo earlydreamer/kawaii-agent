@@ -16,6 +16,93 @@ function setup() {
   return { conversation, request, identity, events };
 }
 
+const image = { contentBase64: "c2Vuc2l0aXZl", filename: "attachment.png", name: "example.png", previewUrl: "data:image/jpeg;base64,dGlueQ==" };
+
+it.each(['look\n@image:"/server/images/a.png"', 'look\n\n[Image attached at: /server/images/a.png]\n[screenshot]'])("uploads before the same-session prompt and reconciles its thumbnail with canonical refs: %s", async (historyText) => {
+  const { conversation, request, events } = setup(); await conversation.open();
+  request.mockResolvedValueOnce({ attached: true, path: "/server/images/a.png" });
+  await conversation.submit("look", undefined, image);
+  expect(request.mock.calls.slice(-2)).toEqual([
+    ["image.attach_bytes", { session_id: "live-1", content_base64: image.contentBase64, filename: image.filename }],
+    ["prompt.submit", { session_id: "live-1", text: "look" }],
+  ]);
+  expect(events).toContainEqual(expect.objectContaining({ type: "conversation.user", images: [{ path: "/server/images/a.png", name: image.name, previewUrl: image.previewUrl }] }));
+  request.mockResolvedValueOnce({ messages: [{ role: "user", text: historyText }] });
+  conversation.event({ type: "message.complete", session_id: "live-1", payload: { status: "complete", text: "done" } });
+  await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ type: "session.history", messages: [{ content: "look", images: [{ previewUrl: image.previewUrl }] }] }));
+  expect(JSON.stringify(events)).not.toContain(image.contentBase64);
+});
+
+it("reserves image staging against duplicate sends, switching, interruption and steering", async () => {
+  const { conversation, request } = setup(); await conversation.open();
+  let finish!: (value: Record<string, unknown>) => void;
+  request.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const submit = conversation.submit("look", undefined, image);
+  await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+  await expect(conversation.submit("duplicate")).rejects.toThrow();
+  await expect(conversation.open("other")).rejects.toThrow();
+  await expect(conversation.interrupt()).rejects.toThrow("업로드");
+  await expect(conversation.steer("steer")).rejects.toThrow("준비");
+  conversation.detach(); finish({ attached: true, path: "/server/a.png" });
+  await expect(submit).rejects.toThrow("연결이 바뀌었어");
+  expect(request.mock.calls.some(([method]) => method === "prompt.submit")).toBe(false);
+});
+
+it("allows retry after explicit upload rejection but blocks unknown upload outcomes without exposing bytes", async () => {
+  const { conversation, request, events } = setup(); await conversation.open();
+  request.mockRejectedValueOnce(new GatewayRpcError(-32601));
+  await expect(conversation.submit("look", undefined, image)).rejects.toThrow("지원하지");
+  expect(conversation.busy).toBe(false);
+  request.mockRejectedValueOnce(new Error(image.contentBase64));
+  await expect(conversation.submit("look", undefined, image)).rejects.toThrow("불확실");
+  expect(conversation.uncertain).toBe(true);
+  await expect(conversation.submit("next")).rejects.toThrow();
+  expect(events.some((event) => event.type === "conversation.user")).toBe(false);
+  expect(JSON.stringify(events)).not.toContain(image.contentBase64);
+});
+
+it.each([true, false])("detaches a rejected prompt's staged image before allowing retry (cleanup=%s)", async (cleanup) => {
+  const { conversation, request } = setup(); await conversation.open();
+  request.mockResolvedValueOnce({ attached: true, path: "/server/a.png" }).mockRejectedValueOnce(new GatewayRpcError(4008));
+  if (cleanup) request.mockResolvedValueOnce({ detached: true, count: 0 });
+  else request.mockRejectedValueOnce(new Error("lost cleanup"));
+  await expect(conversation.submit("look", undefined, image)).rejects.toThrow();
+  expect(request).toHaveBeenLastCalledWith("image.detach", { session_id: "live-1", path: "/server/a.png" });
+  expect(conversation.uncertain).toBe(!cleanup);
+  expect(conversation.busy).toBe(!cleanup);
+});
+
+it("does not detach or retry after a lost prompt response which may already have consumed the image", async () => {
+  const { conversation, request } = setup(); await conversation.open();
+  request.mockResolvedValueOnce({ attached: true, path: "/server/a.png" }).mockRejectedValueOnce(new Error("lost prompt"));
+  await expect(conversation.submit("look", undefined, image)).rejects.toThrow();
+  expect(conversation.uncertain).toBe(true);
+  expect(request.mock.calls.some(([method]) => method === "image.detach")).toBe(false);
+});
+
+it("closes an uncertain upload's old live record before a resume can reuse its queue", async () => {
+  const { conversation, request } = setup(); await conversation.open();
+  request.mockRejectedValueOnce(new Error("lost upload"));
+  await expect(conversation.submit("look", undefined, image)).rejects.toThrow();
+  request.mockResolvedValueOnce({ closed: true });
+  await conversation.open("stored-1");
+  expect(request.mock.calls.slice(-3).map(([method]) => method)).toEqual(["session.close", "session.resume", "session.status"]);
+  expect(conversation.uncertain).toBe(false);
+  await conversation.submit("next text");
+  expect(request).toHaveBeenLastCalledWith("prompt.submit", { session_id: "live-2", text: "next text" });
+});
+
+it("removes echoed multimodal source bytes before tool results can enter activity logs", async () => {
+  const { conversation, events } = setup(); await conversation.open(); await conversation.submit("look");
+  conversation.event({ type: "tool.complete", session_id: "live-1", payload: { tool_id: "vision", name: "vision_analyze", result: {
+    _multimodal: true, text_summary: "red", content: [{ type: "image_url", image_url: { url: "data:image/png;base64,cHJpdmF0ZQ==" } },
+      { type: "image", source: { type: "base64", media_type: "image/png", data: "sensitive" } }],
+  } } });
+  const result = events.at(-1);
+  expect(result).toMatchObject({ type: "activity.completed", result: { text_summary: "red" } });
+  expect(JSON.stringify(result)).not.toMatch(/cHJpdmF0ZQ|sensitive/);
+});
+
 it("updates scoped usage ticks without treating them as turns", async () => {
   const { conversation, identity, events } = setup();
   await conversation.open();
