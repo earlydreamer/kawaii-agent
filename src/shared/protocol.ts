@@ -105,6 +105,20 @@ export interface ToolsetToggleResult {
   postSetupStarted?: string;
 }
 
+export interface ProfileSkillSummary {
+  name: string;
+  description: string;
+  enabled: boolean;
+  category?: string;
+  provenance?: string;
+}
+
+export interface SkillToggleResult {
+  ok: true;
+  name: string;
+  enabled: boolean;
+}
+
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 export const SUPPORTED_IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"] as const;
 export type SupportedImageType = (typeof SUPPORTED_IMAGE_TYPES)[number];

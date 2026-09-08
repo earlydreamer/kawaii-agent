@@ -8,6 +8,8 @@ import type {
   PersistedWindowRole,
   ResolvedConnection,
   StoredSettings,
+  ProfileSkillSummary,
+  SkillToggleResult,
   ToolsetSummary,
   ToolsetToggleResult,
   WindowBounds,
@@ -50,6 +52,7 @@ export class AgentController {
   private titleChanging = false;
   private visibilityChanging = false;
   private toolsetChanging = false;
+  private profileSkillChanging = false;
   private sessionDeleting = false;
   private deletingLiveId?: string;
   private capabilities?: HermesCapabilities;
@@ -639,6 +642,72 @@ export class AgentController {
     } finally { this.toolsetChanging = false; }
   }
 
+  async listProfileSkills(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<ProfileSkillSummary[]> {
+    const gateway = this.gateway;
+    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 스킬 설정을 다시 불러와줘.");
+    let value: unknown;
+    try { value = await gateway!.listProfileSkills(this.summary.profileId); } catch (error) {
+      if (error instanceof GatewayAuthError) {
+        if (error.status === 404 || error.status === 405) throw new Error("이 서버는 스킬 설정 조회를 지원하지 않아.");
+        if (error.status === 401 || error.status === 403) throw new Error("스킬 설정을 읽을 권한이 없어. Gateway 로그인을 확인해줘.");
+      }
+      throw new Error("서버에서 스킬 설정을 불러오지 못했어. 다시 시도해줘.");
+    }
+    if (!current()) throw new Error("스킬 설정을 불러오는 동안 연결이 바뀌었어. 다시 불러와줘.");
+    if (!Array.isArray(value)) throw new Error("스킬 설정 응답 형식을 확인하지 못했어.");
+    const names = new Set<string>();
+    return value.map((row: unknown): ProfileSkillSummary => {
+      const item = row && typeof row === "object" ? row as Record<string, unknown> : {};
+      if (typeof item.name !== "string" || !item.name.trim() || names.has(item.name)
+        || typeof item.description !== "string" || typeof item.enabled !== "boolean"
+        || (item.category !== undefined && item.category !== null && typeof item.category !== "string")
+        || (item.provenance !== undefined && item.provenance !== null && typeof item.provenance !== "string")) {
+        throw new Error("스킬 설정 응답 형식을 확인하지 못했어.");
+      }
+      names.add(item.name);
+      return { name: item.name, description: item.description, enabled: item.enabled,
+        ...(typeof item.category === "string" && item.category.trim() ? { category: item.category } : {}),
+        ...(typeof item.provenance === "string" && item.provenance.trim() ? { provenance: item.provenance } : {}) };
+    });
+  }
+
+  async setProfileSkillEnabled(
+    name: string,
+    enabled: boolean,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<SkillToggleResult> {
+    this.requireModelChangeComplete();
+    if (typeof name !== "string" || !name.trim()) throw new Error("스킬 이름을 확인해줘.");
+    if (typeof enabled !== "boolean") throw new Error("스킬 활성화 상태를 확인해줘.");
+    if (this.activeRun || this.conversation?.busy || this.conversation?.uncertain) {
+      throw new Error("실행 상태를 확인한 뒤 스킬 설정을 바꿔줘.");
+    }
+    this.profileSkillChanging = true;
+    try {
+      const gateway = this.gateway;
+      const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+        && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+      if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 스킬 설정을 다시 불러와줘.");
+      let value: unknown;
+      try { value = await gateway!.setProfileSkillEnabled(name, enabled, target.profileId); } catch (error) {
+        if (error instanceof GatewayAuthError) {
+          if (error.status === 404 || error.status === 405) throw new Error("이 서버는 스킬 설정 변경을 지원하지 않아.");
+          if (error.status === 401 || error.status === 403) throw new Error("스킬 설정을 변경할 권한이 없어. Gateway 로그인을 확인해줘.");
+          if (error.status === 400 || error.status === 422) throw new Error("스킬 이름이나 변경 형식을 서버가 거부했어. 현재 서버의 스킬 목록을 다시 확인해줘.");
+        }
+        throw new Error("스킬 설정 변경 여부를 확인하지 못했어. 자동으로 다시 보내지 않았어. 스킬 설정 조회로 상태를 확인해줘.");
+      }
+      if (!current()) throw new Error("스킬 설정 변경 중 연결이 바뀌었어. 서버 상태를 다시 조회해줘.");
+      const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
+      if (item.ok !== true || item.name !== name || item.enabled !== enabled) {
+        throw new Error("스킬 설정 변경 응답 형식을 확인하지 못했어.");
+      }
+      return { ok: true, name, enabled };
+    } finally { this.profileSkillChanging = false; }
+  }
+
   async listSkills() {
     if (!this.gateway || this.summary.state !== "connected") throw new Error("Hermes 세션에 연결되지 않았어.");
     await this.ensureConnectionCurrent();
@@ -709,6 +778,7 @@ export class AgentController {
     if (this.visibilityChanging) throw new Error("숨김 상태 변경이 끝난 뒤 다시 시도해줘.");
     if (this.modelChanging) throw new Error("모델 변경이 끝난 뒤 다시 시도해줘.");
     if (this.toolsetChanging) throw new Error("도구 구성 변경이 끝난 뒤 다시 시도해줘.");
+    if (this.profileSkillChanging) throw new Error("스킬 설정 변경이 끝난 뒤 다시 시도해줘.");
   }
 
   async refreshAccountUsage(): Promise<void> {

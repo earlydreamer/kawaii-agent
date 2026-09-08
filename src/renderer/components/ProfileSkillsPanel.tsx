@@ -1,0 +1,113 @@
+import { useEffect, useRef, useState } from "react";
+import type { ConnectionSummary, ProfileSkillSummary } from "../../shared/protocol";
+import { toErrorMessage } from "../lib/format";
+
+const PROVENANCE_LABELS: Record<string, string> = { hub: "허브 설치", bundled: "기본 제공", agent: "직접·에이전트 작성" };
+
+export function ProfileSkillsPanel({ target, disabled }: {
+  target: Pick<ConnectionSummary, "baseUrl" | "profileId">;
+  disabled: boolean;
+}) {
+  const [skills, setSkills] = useState<ProfileSkillSummary[]>();
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string>();
+  const [togglingName, setTogglingName] = useState<string>();
+  const [notice, setNotice] = useState<string>();
+  const mounted = useRef(true);
+  const epoch = useRef(0);
+  const requestId = useRef(0);
+  const activeLoadId = useRef<number | undefined>(undefined);
+  const activeToggleId = useRef<number | undefined>(undefined);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  useEffect(() => {
+    ++epoch.current;
+    activeLoadId.current = undefined;
+    activeToggleId.current = undefined;
+    setSkills(undefined);
+    setError(undefined);
+    setNotice(undefined);
+    setLoading(false);
+    setTogglingName(undefined);
+  }, [target.baseUrl, target.profileId]);
+
+  async function load({ clear = true } = {}): Promise<string | undefined> {
+    if (activeLoadId.current !== undefined) return;
+    const id = ++requestId.current;
+    const requestEpoch = epoch.current;
+    activeLoadId.current = id;
+    setLoading(true);
+    setError(undefined);
+    setNotice(undefined);
+    if (clear) setSkills(undefined);
+    try {
+      const result = await window.agentClient.getProfileSkills(target);
+      if (mounted.current && requestEpoch === epoch.current) setSkills(result);
+    } catch (reason) {
+      const message = toErrorMessage(reason);
+      if (mounted.current && requestEpoch === epoch.current) setError(message);
+      return message;
+    } finally {
+      if (activeLoadId.current === id) activeLoadId.current = undefined;
+      if (mounted.current && requestEpoch === epoch.current) setLoading(false);
+    }
+  }
+
+  async function toggle(skill: ProfileSkillSummary, enabled: boolean) {
+    if (disabled || activeLoadId.current !== undefined || activeToggleId.current !== undefined) return;
+    const id = ++requestId.current;
+    const requestEpoch = epoch.current;
+    activeToggleId.current = id;
+    setTogglingName(skill.name);
+    setError(undefined);
+    setNotice(undefined);
+    let actionError: string | undefined;
+    try {
+      await window.agentClient.setProfileSkillEnabled(skill.name, enabled, target);
+    } catch (reason) {
+      actionError = toErrorMessage(reason);
+    }
+    if (!(mounted.current && requestEpoch === epoch.current)) return;
+    const reloadError = await load({ clear: false });
+    if (!(mounted.current && requestEpoch === epoch.current)) return;
+    if (actionError) {
+      setError(`${actionError}${reloadError ? ` 서버 상태도 다시 조회하지 못했어. ${reloadError}` : ""}`);
+    } else if (!reloadError) {
+      setNotice(`스킬을 ${enabled ? "켰" : "껐"}고 서버에서 같은 프로필의 설정을 다시 확인했어. 현재 대화에 반영되는지는 확인하지 않았어.`);
+    }
+    if (activeToggleId.current === id) activeToggleId.current = undefined;
+    if (mounted.current && requestEpoch === epoch.current) setTogglingName(undefined);
+  }
+
+  return <section className="profile-skills-panel" aria-label="스킬 설정">
+    <h3>스킬 설정</h3>
+    <p className="muted">{target.profileId ? `${target.profileId} 프로필` : "서버 기본 프로필"}의 스킬 사용 설정을 조회해요.
+      켜짐·꺼짐은 서버 설정 상태이며 현재 대화에 이미 제공된 스킬 목록이나 실행 성공을 보장하지 않아요.</p>
+    <button className="quiet-button" type="button" disabled={disabled || loading || togglingName !== undefined} onClick={() => void load()}>
+      {loading ? "스킬 설정 불러오는 중…" : "스킬 설정 불러오기"}
+    </button>
+    {error ? <p className="error-banner" role="alert">{error}</p> : null}
+    {notice ? <p className="muted" role="status">{notice}</p> : null}
+    {skills?.length === 0 ? <p className="muted" role="status">서버가 반환한 스킬이 없어.</p> : null}
+    {skills && skills.length > 0 ? <>
+      <p className="muted" role="status">스킬 {skills.length}개 · 켜짐 {skills.filter((skill) => skill.enabled).length}개</p>
+      <div className="profile-skills-list">
+        {skills.map((skill) => <div key={skill.name} className="profile-skill-row">
+          <div className="profile-skill-head">
+            <span>{skill.name} · {skill.enabled ? "켜짐" : "꺼짐"}</span>
+            <label className="toolset-toggle" >
+              <input type="checkbox" checked={skill.enabled} disabled={disabled || togglingName !== undefined}
+                aria-label={`${skill.name} 스킬 사용`}
+                onChange={(event) => void toggle(skill, event.target.checked)} />
+              {togglingName === skill.name ? "변경 중…" : skill.enabled ? "끄기" : "켜기"}
+            </label>
+          </div>
+          {skill.category || skill.provenance ? <p className="muted">
+            {[skill.category, skill.provenance ? PROVENANCE_LABELS[skill.provenance] ?? skill.provenance : undefined]
+              .filter(Boolean).join(" · ")}
+          </p> : null}
+          <p>{skill.description || "설명이 없어."}</p>
+        </div>)}
+      </div>
+    </> : null}
+  </section>;
+}

@@ -74,3 +74,15 @@ describe("toolset preload IPC", () => {
     );
   });
 });
+
+describe("profile skill preload IPC", () => {
+  it("forwards a scoped skill list and toggle", async () => {
+    const target = { baseUrl: "https://nas.example", profileId: "charlotte" };
+    await electronMock.exposed.api?.getProfileSkills(target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("profile-skills:list", target);
+    await electronMock.exposed.api?.setProfileSkillEnabled("web/search", true, target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith(
+      "profile-skills:set-enabled", "web/search", true, target,
+    );
+  });
+});

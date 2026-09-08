@@ -1066,9 +1066,9 @@ button { cursor: pointer; }
 }
 .settings-foot { margin-top: var(--space-1); }
 
-.toolsets-panel, .toolsets-list { display: grid; gap: var(--space-2); }
-.toolsets-panel h3 { margin: 0; font-size: 13px; color: var(--ink-1); }
-.toolsets-panel p { margin: 0; }
+.toolsets-panel, .toolsets-list, .profile-skills-panel, .profile-skills-list { display: grid; gap: var(--space-2); }
+.toolsets-panel h3, .profile-skills-panel h3 { margin: 0; font-size: 13px; color: var(--ink-1); }
+.toolsets-panel p, .profile-skills-panel p { margin: 0; }
 .toolset-row { padding: var(--space-2); border: 1px solid var(--hairline); border-radius: var(--radius-sm); overflow-wrap: anywhere; }
 .toolset-row summary { display: flex; align-items: center; gap: var(--space-2); cursor: pointer; font-size: 12px; color: var(--ink-1); }
 .toolset-row summary > span { min-width: 0; }
@@ -1076,6 +1076,10 @@ button { cursor: pointer; }
 .settings-card .toolset-toggle input { width: 16px; height: 16px; padding: 0; }
 .toolset-row[open] summary { margin-bottom: var(--space-2); }
 .toolset-row p, .toolset-row ul { font-size: 11px; }
+.profile-skill-row { padding: var(--space-2); border: 1px solid var(--hairline); border-radius: var(--radius-sm); overflow-wrap: anywhere; display: grid; gap: 4px; }
+.profile-skill-head { display: flex; align-items: center; gap: var(--space-2); font-size: 12px; color: var(--ink-1); }
+.profile-skill-head > span { min-width: 0; }
+.profile-skill-row p { font-size: 11px; }
 .toolset-row ul { margin: var(--space-2) 0 0; padding-left: 20px; }
 
 .model-options {
