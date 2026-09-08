@@ -48,6 +48,46 @@ describe("SettingsModal model list", () => {
     expect(screen.queryByRole("button", { name: "도구 구성 불러오기" })).toBeNull();
   });
 
+  it("toggles one toolset, prevents duplicate clicks, and reloads the same profile before confirming", async () => {
+    const row = { name: "web", label: "Web", description: "Search", enabled: true, configured: false, tools: ["web_search"], platform: "cli" };
+    const getToolsets = vi.fn().mockResolvedValueOnce([row]).mockResolvedValueOnce([{ ...row, enabled: false }]);
+    let finish!: (value: unknown) => void;
+    const setToolsetEnabled = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getToolsets, setToolsetEnabled } });
+    const connection = { state: "connected", baseUrl: settings.connection.baseUrl, profileId: "current" } as ConnectionSummary;
+    const remote = { ...settings, connection: { ...settings.connection, mode: "remote" as const, transport: "gateway" as const, routing: "pinned" as const, profileId: "current" } };
+    render(<SettingsModal settings={remote} connection={connection} onClose={() => undefined} onSaved={async () => undefined} />);
+    fireEvent.click(screen.getByRole("button", { name: "도구 구성 불러오기" }));
+    await screen.findByText("Web · 설정 켜짐 · 설정 필요");
+
+    const toggle = screen.getByRole("checkbox", { name: "Web 도구 묶음 사용" });
+    fireEvent.click(toggle);
+    fireEvent.click(toggle);
+    expect(setToolsetEnabled).toHaveBeenCalledOnce();
+    expect(toggle).toHaveProperty("disabled", true);
+    finish({ ok: true, name: "web", enabled: false, postSetupStarted: "cua_driver" });
+
+    await waitFor(() => expect(getToolsets).toHaveBeenCalledTimes(2));
+    await screen.findByText(/추가 설치 작업\(cua_driver\)/);
+    expect(toggle).toHaveProperty("checked", false);
+    expect(setToolsetEnabled).toHaveBeenCalledWith("web", false, connection);
+  });
+
+  it("keeps the server-confirmed state visible after a failed toggle and retries through reload", async () => {
+    const row = { name: "web", label: "Web", description: "Search", enabled: true, configured: false, tools: ["web_search"], platform: "cli" };
+    const getToolsets = vi.fn().mockResolvedValue([row]);
+    const setToolsetEnabled = vi.fn().mockRejectedValue(new Error("변경 권한이 없어"));
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getToolsets, setToolsetEnabled } });
+    const connection = { state: "connected", baseUrl: settings.connection.baseUrl, profileId: "current" } as ConnectionSummary;
+    render(<SettingsModal settings={settings} connection={connection} onClose={() => undefined} onSaved={async () => undefined} />);
+    fireEvent.click(screen.getByRole("button", { name: "도구 구성 불러오기" }));
+    await screen.findByRole("checkbox", { name: "Web 도구 묶음 사용" });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Web 도구 묶음 사용" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("변경 권한이 없어");
+    expect(screen.getByRole("checkbox", { name: "Web 도구 묶음 사용" })).toHaveProperty("checked", true);
+    expect(getToolsets).toHaveBeenCalledTimes(2);
+  });
+
   it("discards a late toolset response after reconnecting and supports retry after error or empty results", async () => {
     let finish!: (value: unknown) => void;
     const getToolsets = vi.fn().mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }))

@@ -5,7 +5,7 @@ import { GatewayAuthError } from "./transport/gateway-auth";
 
 const mocks = vi.hoisted(() => ({
   connect: vi.fn(), disconnect: vi.fn(), load: vi.fn(), save: vi.fn(),
-  request: vi.fn(), readImage: vi.fn(), readFile: vi.fn(), listProfiles: vi.fn(), listToolsets: vi.fn(),
+  request: vi.fn(), readImage: vi.fn(), readFile: vi.fn(), listProfiles: vi.fn(), listToolsets: vi.fn(), setToolsetEnabled: vi.fn(),
   profile: vi.fn(() => ({ name: "charlotte", source: "active-profile" })),
   event: (_event: { type: string; session_id?: string; payload?: unknown }) => {},
 }));
@@ -22,6 +22,7 @@ vi.mock("./transport/gateway-connection", () => ({ GatewayConnection: class {
   readFile = mocks.readFile;
   listProfiles = mocks.listProfiles;
   listToolsets = mocks.listToolsets;
+  setToolsetEnabled = mocks.setToolsetEnabled;
 } }));
 import { AgentController } from "./controller";
 
@@ -48,6 +49,39 @@ it("reads toolsets from the current profile and projects only public configurati
   mocks.listToolsets.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
   const pending = controller.listToolsets(target), rejected = expect(pending).rejects.toThrow("연결이 바뀌었어");
   await controller.disconnect(); finish([row]); await rejected;
+});
+
+it("changes only the current profile toolset, reports post-setup, and guards stale or duplicate replies", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  await expect(controller.setToolsetEnabled("web", false, { ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
+  expect(mocks.setToolsetEnabled).not.toHaveBeenCalled();
+
+  mocks.setToolsetEnabled.mockResolvedValueOnce({
+    ok: true, name: "web", enabled: false, platform: "cli", post_setup_started: "cua_driver",
+  });
+  await expect(controller.setToolsetEnabled("web", false, target)).resolves.toEqual({
+    ok: true, name: "web", enabled: false, platform: "cli", postSetupStarted: "cua_driver",
+  });
+  expect(mocks.setToolsetEnabled).toHaveBeenCalledWith("web", false, target.profileId);
+
+  for (const invalid of [{ ok: true, name: "wrong", enabled: false }, { ok: true, name: "web", enabled: "false" }]) {
+    mocks.setToolsetEnabled.mockResolvedValueOnce(invalid);
+    await expect(controller.setToolsetEnabled("web", false, target)).rejects.toThrow("응답 형식");
+  }
+  for (const [status, message] of [[404, "지원하지 않아"], [403, "변경할 권한"]] as const) {
+    mocks.setToolsetEnabled.mockRejectedValueOnce(new GatewayAuthError(status));
+    await expect(controller.setToolsetEnabled("web", false, target)).rejects.toThrow(message);
+  }
+
+  let finish!: (value: unknown) => void;
+  mocks.setToolsetEnabled.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const changing = controller.setToolsetEnabled("web", true, target);
+  await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+  await expect(controller.setToolsetEnabled("web", false, target)).rejects.toThrow("도구 구성 변경");
+  await controller.disconnect();
+  finish({ ok: true, name: "web", enabled: true });
+  await expect(changing).rejects.toThrow("연결이 바뀌었어");
 });
 
 it("projects profile names only, validates the response and rejects a changed connection", async () => {

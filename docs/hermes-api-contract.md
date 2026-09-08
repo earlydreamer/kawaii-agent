@@ -2,7 +2,9 @@
 
 ## 현재 전환 결정과 증거 경계
 
-#164 도구 구성은 공식 Desktop `apps/desktop/src/api/toolsets.ts`의 `getToolsets`와 설치 source `057dcdf`의 `hermes_cli/web_routers/tools.py`를 따른다. 현재 연결의 인증으로 `GET /api/tools/toolsets?profile=<현재 프로필>`을 읽으며, 프로필이 명시되지 않은 연결만 query 없이 서버 기본 범위를 사용한다. 요청 전후 Gateway·주소·프로필을 확인하고 `name`, `label`, `description`, `enabled`, `configured`, `tools`, 선택적 `platform`만 renderer로 전달한다. `enabled`와 `configured`는 서버 설정 상태이며 실행 성공이나 현재 세션의 도구 주입을 뜻하지 않는다. 설정 초안의 서버·프로필이 다르면 패널을 폐기하고 재연결 뒤 다시 조회한다. 도구 toggle·설정·환경변수 mutation은 없다. [실제 조회 검증](validation/2026-09-08-gateway-toolsets.md).
+#164 도구 구성은 공식 Desktop `apps/desktop/src/api/toolsets.ts`의 `getToolsets`와 설치 source `057dcdf`의 `hermes_cli/web_routers/tools.py`를 따른다. 현재 연결의 인증으로 `GET /api/tools/toolsets?profile=<현재 프로필>`을 읽으며, 프로필이 명시되지 않은 연결만 query 없이 서버 기본 범위를 사용한다. 요청 전후 Gateway·주소·프로필을 확인하고 `name`, `label`, `description`, `enabled`, `configured`, `tools`, 선택적 `platform`만 renderer로 전달한다. `enabled`와 `configured`는 서버 설정 상태이며 실행 성공이나 현재 세션의 도구 주입을 뜻하지 않는다. 설정 초안의 서버·프로필이 다르면 패널을 폐기하고 재연결 뒤 다시 조회한다. [실제 조회 검증](validation/2026-09-08-gateway-toolsets.md).
+
+#166은 같은 공식 router의 `PUT /api/tools/toolsets/{name}?profile=<현재 프로필>`에 `{ enabled: boolean }`을 인증 JSON body로 보낸다. 실행 중·불확실한 상태와 설정/모델/세션 등 동시 mutation을 막고, 응답의 `ok`, 이름, 활성화 상태, 선택적 플랫폼·설치 시작 신호를 확인한다. 같은 프로필을 다시 GET한 결과로 checkbox를 표시하며 불확실한 실패를 자동 재전송하지 않는다. `post_setup_started`는 서버가 설치 후처리를 시작했다는 신호이며 완료 증거가 아니다. provider·환경변수·키·설치 후처리 직접 실행은 추가하지 않았다. [임시 프로필의 실제 토글 검증](validation/2026-09-08-gateway-toolsets-toggle.md).
 
 #162 서버 프로필 선택은 공식 Desktop `apps/desktop/src/api/profiles.ts`와 설치 source `057dcdf`의 `hermes_cli/web_routers/profiles.py`에 맞춰 인증된 `GET /api/profiles`의 `{ profiles: [{ name, ... }] }`를 소비한다. main은 현재 Gateway·주소·프로필을 요청 전후 확인하고 이름만 renderer로 전달한다. 선택은 설정 초안의 `routing: pinned`와 `profileId`만 변경하며 기존 저장·연결 경로로 적용한다. 401/403은 권한 오류, 404/405는 목록 미지원으로 표시하고 직접 입력을 유지한다. 프로필 관리 mutation은 없다.
 

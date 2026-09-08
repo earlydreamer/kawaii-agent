@@ -85,15 +85,22 @@ export class GatewayAuth {
     await writeFile(this.credentialPath, encrypted);
   }
 
-  async requestJson<T>(path: string, method = "GET", useToken = false): Promise<T> {
+  async requestJson<T>(path: string, method = "GET", useToken = false, body?: unknown): Promise<T> {
     await this.initialize();
     if (!path.startsWith("/api/")) throw new Error("지원하지 않는 Gateway 경로야.");
     let response: Response;
     try {
-      response = await this.partition.fetch(`${this.baseUrl}${path}`, {
+      const headers: Record<string, string> = {};
+      if (useToken && this.token) headers["X-Hermes-Session-Token"] = this.token;
+      const options: RequestInit = {
         method, redirect: "error", signal: AbortSignal.timeout(10_000),
-        ...(useToken && this.token ? { headers: { "X-Hermes-Session-Token": this.token } } : {}),
-      });
+      };
+      if (body !== undefined) {
+        headers["Content-Type"] = "application/json";
+        options.body = JSON.stringify(body);
+      }
+      if (Object.keys(headers).length > 0) options.headers = headers;
+      response = await this.partition.fetch(`${this.baseUrl}${path}`, options);
     } catch { throw new Error("Gateway에 연결하지 못했어. 주소와 네트워크를 확인해."); }
     if (!response.ok) throw new GatewayAuthError(response.status);
     try { return await response.json() as T; } catch { throw new Error("Gateway 응답 형식이 올바르지 않아."); }

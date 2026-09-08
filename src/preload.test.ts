@@ -64,3 +64,13 @@ describe("activity window preload IPC", () => {
     );
   });
 });
+
+describe("toolset preload IPC", () => {
+  it("forwards a scoped toolset toggle", async () => {
+    const target = { baseUrl: "https://nas.example", profileId: "charlotte" };
+    await electronMock.exposed.api?.setToolsetEnabled("web/tools", false, target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith(
+      "toolsets:set-enabled", "web/tools", false, target,
+    );
+  });
+});
