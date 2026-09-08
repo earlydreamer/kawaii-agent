@@ -8,6 +8,7 @@ import type {
   PersistedWindowRole,
   ResolvedConnection,
   StoredSettings,
+  ToolsetSummary,
   WindowBounds,
 } from "../shared/protocol";
 import { withConnectionCapabilities, MAX_IMAGE_BYTES, isSupportedImageType } from "../shared/protocol";
@@ -559,6 +560,36 @@ export class AgentController {
     if (!Array.isArray(profiles) || profiles.some((profile) => !profile || typeof profile !== "object"
       || typeof profile.name !== "string" || !profile.name.trim())) throw new Error("프로필 목록 응답 형식을 확인하지 못했어.");
     return [...new Set(profiles.map((profile) => profile.name as string))];
+  }
+
+  async listToolsets(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<ToolsetSummary[]> {
+    const gateway = this.gateway;
+    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 도구 구성을 다시 불러와줘.");
+    let value: unknown;
+    try { value = await gateway!.listToolsets(this.summary.profileId); } catch (error) {
+      if (error instanceof GatewayAuthError) {
+        if (error.status === 404 || error.status === 405) throw new Error("이 서버는 도구 구성 조회를 지원하지 않아.");
+        if (error.status === 401 || error.status === 403) throw new Error("도구 구성을 읽을 권한이 없어. Gateway 로그인을 확인해줘.");
+      }
+      throw new Error("서버에서 도구 구성을 불러오지 못했어. 다시 시도해줘.");
+    }
+    if (!current()) throw new Error("도구 구성을 불러오는 동안 연결이 바뀌었어. 다시 불러와줘.");
+    if (!Array.isArray(value)) throw new Error("도구 구성 응답 형식을 확인하지 못했어.");
+    const names = new Set<string>();
+    return value.map((row: unknown): ToolsetSummary => {
+      const item = row && typeof row === "object" ? row as Record<string, unknown> : {};
+      if (typeof item.name !== "string" || !item.name.trim() || names.has(item.name)
+        || typeof item.label !== "string" || typeof item.description !== "string"
+        || typeof item.enabled !== "boolean" || typeof item.configured !== "boolean"
+        || !Array.isArray(item.tools) || item.tools.some((tool) => typeof tool !== "string" || !tool.trim())
+        || (item.platform !== undefined && typeof item.platform !== "string")) throw new Error("도구 구성 응답 형식을 확인하지 못했어.");
+      names.add(item.name);
+      return { name: item.name, label: item.label, description: item.description,
+        enabled: item.enabled, configured: item.configured, tools: [...new Set(item.tools as string[])],
+        ...(item.platform ? { platform: item.platform as string } : {}) };
+    });
   }
 
   async listSkills() {

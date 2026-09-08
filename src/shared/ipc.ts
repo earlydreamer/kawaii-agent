@@ -6,6 +6,7 @@ import type {
   ConnectionSummary,
   StoredSettings,
   HermesSkill,
+  ToolsetSummary,
   ImageAttachment,
 } from "./protocol";
 
@@ -30,6 +31,7 @@ export interface AgentClientApi {
   getConnectionSummary(): Promise<ConnectionSummary>;
   getSkills(): Promise<HermesSkill[]>;
   getProfiles(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<string[]>;
+  getToolsets(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<ToolsetSummary[]>;
   refreshAccountUsage(): Promise<void>;
   selectModel(value: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<void>;
   connect(): Promise<void>;

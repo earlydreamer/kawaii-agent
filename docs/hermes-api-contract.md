@@ -2,6 +2,8 @@
 
 ## 현재 전환 결정과 증거 경계
 
+#164 도구 구성은 공식 Desktop `apps/desktop/src/api/toolsets.ts`의 `getToolsets`와 설치 source `057dcdf`의 `hermes_cli/web_routers/tools.py`를 따른다. 현재 연결의 인증으로 `GET /api/tools/toolsets?profile=<현재 프로필>`을 읽으며, 프로필이 명시되지 않은 연결만 query 없이 서버 기본 범위를 사용한다. 요청 전후 Gateway·주소·프로필을 확인하고 `name`, `label`, `description`, `enabled`, `configured`, `tools`, 선택적 `platform`만 renderer로 전달한다. `enabled`와 `configured`는 서버 설정 상태이며 실행 성공이나 현재 세션의 도구 주입을 뜻하지 않는다. 설정 초안의 서버·프로필이 다르면 패널을 폐기하고 재연결 뒤 다시 조회한다. 도구 toggle·설정·환경변수 mutation은 없다. [실제 조회 검증](validation/2026-09-08-gateway-toolsets.md).
+
 #162 서버 프로필 선택은 공식 Desktop `apps/desktop/src/api/profiles.ts`와 설치 source `057dcdf`의 `hermes_cli/web_routers/profiles.py`에 맞춰 인증된 `GET /api/profiles`의 `{ profiles: [{ name, ... }] }`를 소비한다. main은 현재 Gateway·주소·프로필을 요청 전후 확인하고 이름만 renderer로 전달한다. 선택은 설정 초안의 `routing: pinned`와 `profileId`만 변경하며 기존 저장·연결 경로로 적용한다. 401/403은 권한 오류, 404/405는 목록 미지원으로 표시하고 직접 입력을 유지한다. 프로필 관리 mutation은 없다.
 
 #160 텍스트 파일 미리보기는 현재 대화의 assistant Markdown 절대 경로 참조만 허용한다. main에서 요청 전후 현재 Gateway·세션·주소·프로필과 참조를 확인하고, 기존 인증 컨텍스트로 `GET /api/fs/read-text?path=...`를 요청한다. 공식 Desktop `desktop-fs.ts`와 설치 source `057dcdf`의 `web_server.py`가 소비·제공하는 `binary`, `text`, `byteSize`, `truncated`를 확인한다. 서버 미리보기 한도는 512KiB이며 binary는 텍스트로 표시하지 않는다. HTML도 일반 텍스트로만 렌더한다. [로컬/NAS 실제 검증](validation/2026-09-08-session-file-preview.md)은 파일 쓰기·다운로드·외부 실행을 포함하지 않는다.

@@ -5,7 +5,7 @@ import { GatewayAuthError } from "./transport/gateway-auth";
 
 const mocks = vi.hoisted(() => ({
   connect: vi.fn(), disconnect: vi.fn(), load: vi.fn(), save: vi.fn(),
-  request: vi.fn(), readImage: vi.fn(), readFile: vi.fn(), listProfiles: vi.fn(),
+  request: vi.fn(), readImage: vi.fn(), readFile: vi.fn(), listProfiles: vi.fn(), listToolsets: vi.fn(),
   profile: vi.fn(() => ({ name: "charlotte", source: "active-profile" })),
   event: (_event: { type: string; session_id?: string; payload?: unknown }) => {},
 }));
@@ -21,8 +21,34 @@ vi.mock("./transport/gateway-connection", () => ({ GatewayConnection: class {
   readImage = mocks.readImage;
   readFile = mocks.readFile;
   listProfiles = mocks.listProfiles;
+  listToolsets = mocks.listToolsets;
 } }));
 import { AgentController } from "./controller";
+
+it("reads toolsets from the current profile and projects only public configuration fields", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  await expect(controller.listToolsets({ ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
+  expect(mocks.listToolsets).not.toHaveBeenCalled();
+  const row = { name: "web", label: "Web", description: "Search", enabled: true, configured: false, tools: ["web_search", "web_search"], platform: "cli" };
+  mocks.listToolsets.mockResolvedValueOnce([{ ...row, api_key: "private", config: { env: "private" }, available: true }]);
+  await expect(controller.listToolsets(target)).resolves.toEqual([{ ...row, tools: ["web_search"] }]);
+  expect(mocks.listToolsets).toHaveBeenCalledWith(target.profileId);
+  mocks.listToolsets.mockResolvedValueOnce([]);
+  await expect(controller.listToolsets(target)).resolves.toEqual([]);
+  for (const invalid of [{ toolsets: [] }, [{ ...row, configured: undefined }], [{ ...row, tools: [3] }], [row, row]]) {
+    mocks.listToolsets.mockResolvedValueOnce(invalid);
+    await expect(controller.listToolsets(target)).rejects.toThrow("응답 형식");
+  }
+  for (const status of [404, 405, 401, 403]) {
+    mocks.listToolsets.mockRejectedValueOnce(new GatewayAuthError(status));
+    await expect(controller.listToolsets(target)).rejects.toThrow(status === 404 || status === 405 ? "지원하지 않아" : "권한");
+  }
+  let finish!: (value: unknown) => void;
+  mocks.listToolsets.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const pending = controller.listToolsets(target), rejected = expect(pending).rejects.toThrow("연결이 바뀌었어");
+  await controller.disconnect(); finish([row]); await rejected;
+});
 
 it("projects profile names only, validates the response and rejects a changed connection", async () => {
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();

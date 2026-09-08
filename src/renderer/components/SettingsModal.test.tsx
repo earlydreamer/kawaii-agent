@@ -24,6 +24,51 @@ afterEach(() => {
 });
 
 describe("SettingsModal model list", () => {
+  it("loads tool configuration explicitly and clears it when the draft profile or server changes", async () => {
+    const getToolsets = vi.fn().mockResolvedValue([{ name: "web", label: "Web", description: "Search", enabled: true, configured: false, tools: ["web_search"], platform: "cli" }]);
+    const saveConnection = vi.fn();
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getToolsets, saveConnection } });
+    const remote = { ...settings, connection: { ...settings.connection, mode: "remote" as const, transport: "gateway" as const, routing: "pinned" as const, profileId: "current" } };
+    const connection = { state: "connected", baseUrl: remote.connection.baseUrl, profileId: "current" } as ConnectionSummary;
+    render(<SettingsModal settings={remote} connection={connection} onClose={() => undefined} onSaved={async () => undefined} />);
+    expect(getToolsets).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "도구 구성 불러오기" }));
+    await screen.findByText("Web · 설정 켜짐 · 설정 필요");
+    expect(screen.getByText(/실제 실행 성공/)).toBeTruthy();
+    expect(screen.getByText("web_search")).toBeTruthy();
+    expect(getToolsets).toHaveBeenCalledWith(connection);
+    expect(saveConnection).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText(/고정 profile ID/), { target: { value: "other" } });
+    expect(screen.queryByText("web_search")).toBeNull();
+    expect(screen.queryByRole("button", { name: "도구 구성 불러오기" })).toBeNull();
+    fireEvent.change(screen.getByLabelText(/고정 profile ID/), { target: { value: "current" } });
+    expect(screen.queryByText("web_search")).toBeNull();
+    expect(screen.getByRole("button", { name: "도구 구성 불러오기" })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Hermes 주소"), { target: { value: "https://other.example" } });
+    expect(screen.queryByRole("button", { name: "도구 구성 불러오기" })).toBeNull();
+  });
+
+  it("discards a late toolset response after reconnecting and supports retry after error or empty results", async () => {
+    let finish!: (value: unknown) => void;
+    const getToolsets = vi.fn().mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }))
+      .mockRejectedValueOnce(new Error("도구 구성 조회 실패")).mockResolvedValueOnce([]);
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getToolsets } });
+    const connection = { state: "connected", baseUrl: settings.connection.baseUrl, profileId: "current" } as ConnectionSummary;
+    const props = { settings, onClose: () => undefined, onSaved: async () => undefined };
+    const { rerender } = render(<SettingsModal {...props} connection={connection} />);
+    fireEvent.click(screen.getByRole("button", { name: "도구 구성 불러오기" }));
+    expect(screen.getByRole("button", { name: "도구 구성 불러오는 중…" })).toHaveProperty("disabled", true);
+    rerender(<SettingsModal {...props} connection={{ ...connection, state: "disconnected" }} />);
+    finish([{ name: "stale", label: "Stale", description: "", configured: true, enabled: true, tools: [] }]);
+    rerender(<SettingsModal {...props} connection={{ ...connection, baseUrl: "http://127.0.0.1:33333" }} />);
+    expect(screen.queryByText(/Stale/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "도구 구성 불러오기" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("도구 구성 조회 실패");
+    fireEvent.click(screen.getByRole("button", { name: "도구 구성 불러오기" }));
+    await screen.findByText("서버가 반환한 도구 묶음이 없어.");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("loads profiles explicitly and saves the selected name only on submit", async () => {
     const getProfiles = vi.fn().mockResolvedValue(["charlotte", "other"]), saveConnection = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(window, "agentClient", { configurable: true, value: { getProfiles, saveConnection } });
