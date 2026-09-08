@@ -142,3 +142,36 @@ it("sends the selected fork target once while pending and shows failure without 
   await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("포크 실패"));
   expect(screen.getByRole("listbox")).toBeTruthy();
 });
+
+it("toggles inclusive listing and restores the selected session with pending/error handling", async () => {
+  const refreshSessions = vi.fn().mockResolvedValue(undefined);
+  let fail!: (error: Error) => void;
+  const setSessionHidden = vi.fn(() => new Promise<void>((_resolve, reject) => { fail = reject; }));
+  window.agentClient = { refreshSessions, setSessionHidden } as unknown as typeof window.agentClient;
+  const connection = { state: "connected" as const, sessionId: "a", sessions: [{ id: "a", title: "seed" }] };
+  const { rerender } = render(<SessionPill connection={connection} />);
+  fireEvent.click(screen.getByRole("button", { name: "seed" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "숨긴 세션 포함" }));
+  await waitFor(() => expect(refreshSessions).toHaveBeenCalledWith(true));
+  rerender(<SessionPill connection={{ ...connection, sessionListIncludesHidden: true }} />);
+  const restore = screen.getByRole("button", { name: "목록에 복원" });
+  await waitFor(() => expect((restore as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(restore); fireEvent.click(restore);
+  expect(setSessionHidden).toHaveBeenCalledOnce();
+  expect(setSessionHidden).toHaveBeenCalledWith(false, { ...connection, sessionListIncludesHidden: true });
+  fail(new Error("미지원"));
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("미지원"));
+  expect(screen.getByRole("option", { name: "seed" }).getAttribute("aria-selected")).toBe("true");
+});
+
+it("shows a hide persistence error after its own draft transition changes the selection", async () => {
+  let fail!: (error: Error) => void;
+  window.agentClient = { setSessionHidden: () => new Promise<void>((_resolve, reject) => { fail = reject; }) } as unknown as typeof window.agentClient;
+  const connection = { state: "connected" as const, sessionId: "a", sessions: [{ id: "a", title: "seed" }] };
+  const { rerender } = render(<SessionPill connection={connection} />);
+  fireEvent.click(screen.getByRole("button", { name: "seed" }));
+  fireEvent.click(screen.getByRole("button", { name: "현재 세션 숨기기" }));
+  rerender(<SessionPill connection={{ ...connection, sessionId: "draft", sessions: [] }} />);
+  fail(new Error("숨김 완료, 선택 저장 실패"));
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("숨김 완료, 선택 저장 실패"));
+});

@@ -337,3 +337,76 @@ it("forks the exact selected live session and refreshes model, usage, and saved 
   await expect(controller.forkSession(current)).rejects.toThrow("포크를 지원하지");
   expect(controller.getConnectionSummary()).toEqual(current);
 });
+
+async function visibilityController() {
+  const controller = new AgentController(vi.fn());
+  await controller.initialize(); await controller.connect();
+  mocks.request.mockResolvedValueOnce({ sessions: [{ id: "stored-new", title: "seed" }] });
+  await controller.refreshSessions();
+  return controller;
+}
+
+it("hides a stored session, opens a new draft, includes hidden sessions and restores the selected one", async () => {
+  const controller = await visibilityController();
+  mocks.request.mockImplementation(async (method, params) => {
+    if (method === "session.set_hidden") return { hidden: params.hidden, session_key: "stored-new" };
+    if (method === "session.create") return { session_id: "draft", stored_session_id: "draft-key", messages: [], info: {} };
+    if (method === "session.resume") return { session_id: "resumed", stored_session_id: "stored-new", messages: [], info: {} };
+    if (method === "session.list") return { sessions: params.include_hidden ? [{ id: "stored-new", title: "seed" }] : [] };
+    return {};
+  });
+  await controller.setSessionHidden(true, controller.getConnectionSummary());
+  expect(mocks.request).toHaveBeenCalledWith("session.set_hidden", { session_id: "live-new", hidden: true });
+  expect(controller.getConnectionSummary()).toMatchObject({ sessionId: "draft-key", sessions: [] });
+  await controller.refreshSessions(true);
+  expect(controller.getConnectionSummary()).toMatchObject({ sessionListIncludesHidden: true, sessions: [{ id: "stored-new" }] });
+  await controller.switchSession("stored-new", controller.getConnectionSummary());
+  await controller.setSessionHidden(false, controller.getConnectionSummary());
+  expect(mocks.request).toHaveBeenCalledWith("session.set_hidden", { session_id: "resumed", hidden: false });
+  expect(controller.getConnectionSummary().sessionId).toBe("stored-new");
+});
+
+it("preserves selection on unsupported/invalid replies and reports a confirmed hide separately from draft failure", async () => {
+  const controller = await visibilityController(); const target = controller.getConnectionSummary();
+  await expect(controller.setSessionHidden(true, { ...target, sessionId: "stale" })).rejects.toThrow("저장된 세션");
+  mocks.request.mockRejectedValueOnce(new GatewayRpcError(-32601));
+  await expect(controller.setSessionHidden(true, target)).rejects.toThrow("숨김·복원을 지원하지");
+  mocks.request.mockResolvedValueOnce({ hidden: true, session_key: "wrong" });
+  await expect(controller.setSessionHidden(true, target)).rejects.toThrow("변경을 확인하지");
+  expect(controller.getConnectionSummary()).toMatchObject({ sessionId: "stored-new", sessions: [{ id: "stored-new" }] });
+  mocks.request.mockResolvedValueOnce({ hidden: true, session_key: "stored-new" }).mockRejectedValueOnce(new Error("create offline"));
+  await expect(controller.setSessionHidden(true, target)).rejects.toThrow("세션은 숨겼지만 새 대화 전환·선택 저장");
+});
+
+it("reserves visibility changes against duplicate/send/switch/model/title actions and discards a disconnected reply", async () => {
+  const controller = await visibilityController(); const target = controller.getConnectionSummary();
+  let finish!: (value: object) => void;
+  mocks.request.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const hiding = controller.setSessionHidden(true, target);
+  await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+  for (const action of [() => controller.setSessionHidden(true, target), () => controller.createSession(),
+    () => controller.switchSession("stored-new", target), () => controller.forkSession(target),
+    () => controller.selectModel("a", target), () => controller.renameSession("b", target), () => controller.sendMessage("x")]) {
+    await expect(action()).rejects.toThrow("숨김 상태 변경이 끝난");
+  }
+  await controller.disconnect(); finish({ hidden: true, session_key: "stored-new" });
+  await expect(hiding).rejects.toThrow("연결이나 선택이 바뀌었어");
+  expect(controller.getConnectionSummary()).toMatchObject({ state: "disconnected" });
+});
+
+it("does not hide a running conversation", async () => {
+  const controller = await visibilityController();
+  mocks.request.mockResolvedValueOnce({ status: "streaming" });
+  await controller.sendMessage("running");
+  await expect(controller.setSessionHidden(true, controller.getConnectionSummary())).rejects.toThrow("현재 작업이 끝난");
+  expect(mocks.request.mock.calls.some(([method]) => method === "session.set_hidden")).toBe(false);
+});
+
+it("reports selection persistence failure after the hide and new draft have already succeeded", async () => {
+  const controller = await visibilityController();
+  mocks.request.mockResolvedValueOnce({ hidden: true, session_key: "stored-new" })
+    .mockResolvedValueOnce({ session_id: "draft", stored_session_id: "draft-key", messages: [], info: {} });
+  mocks.save.mockRejectedValueOnce(new Error("disk full"));
+  await expect(controller.setSessionHidden(true, controller.getConnectionSummary())).rejects.toThrow("다시 시작하면 숨긴 세션이 열릴 수 있어");
+  expect(controller.getConnectionSummary().sessionId).toBe("draft-key");
+});

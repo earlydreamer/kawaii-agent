@@ -33,6 +33,7 @@ export type HarnessEvent =
       accountUsage?: import("./session-usage").AccountUsage;
       sessionId?: string;
       sessions?: import("./session-list").SessionListItem[];
+      sessionListIncludesHidden?: boolean;
       sessionListLoading?: boolean;
       sessionListError?: string;
     }

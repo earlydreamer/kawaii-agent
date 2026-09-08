@@ -102,6 +102,7 @@ export function useAgentEvents(role: "character" | "activity" | "action") {
                 accountUsage: event.accountUsage,
                 sessionId: event.sessionId,
                 sessions: event.sessions,
+                sessionListIncludesHidden: event.sessionListIncludesHidden,
                 sessionListLoading: event.sessionListLoading,
                 sessionListError: event.sessionListError,
               },

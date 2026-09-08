@@ -39,8 +39,9 @@ it("clears the previous explicit profile and session list when the connection sc
   } });
   const { result } = renderHook(() => useAgentEvents("character"));
   await act(async () => undefined);
-  await act(async () => emit({ type: "connection.changed", state: "connected", baseUrl: "https://new", sessions: [], sessionListLoading: false }));
+  await act(async () => emit({ type: "connection.changed", state: "connected", baseUrl: "https://new", sessions: [], sessionListIncludesHidden: true, sessionListLoading: false }));
   expect(result.current.connection.profileId).toBeUndefined();
   expect(result.current.connection.sessions).toEqual([]);
+  expect(result.current.connection.sessionListIncludesHidden).toBe(true);
   expect(result.current.connection.sessionListLoading).toBe(false);
 });
