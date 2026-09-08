@@ -550,7 +550,7 @@ describe("SettingsModal MCP servers", () => {
     fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
     await screen.findByText("files · 켜짐");
     expect(screen.getByText("로컬 프로세스")).toBeTruthy();
-    expect(screen.getByText("도구 이름 필터 · 지정한 이름·패턴 2개로 제한: read_file, list_*")).toBeTruthy();
+    expect(screen.getByText('도구 이름 필터 · 지정한 이름·패턴 2개로 제한: "read_file", "list_*"')).toBeTruthy();
     expect(screen.getByText(/MCP 서버 1개 · 켜짐 1개 · 이름·상태를 읽지 못한 항목 1개는 건너뛰었어\./)).toBeTruthy();
     expect(getMcpServers).toHaveBeenCalledWith(connection);
     fireEvent.change(screen.getByLabelText(/고정 profile ID/), { target: { value: "other" } });
@@ -635,8 +635,28 @@ describe("SettingsModal MCP tool filter", () => {
     render(<SettingsModal settings={settings} connection={connection} onClose={() => undefined} onSaved={async () => undefined} />);
     fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
     await screen.findByText("guarded · 켜짐");
-    expect(screen.getByText("도구 이름 필터 · 제외한 이름·패턴 1개: delete_*")).toBeTruthy();
+    expect(screen.getByText('도구 이름 필터 · 제외한 이름·패턴 1개: "delete_*"')).toBeTruthy();
     expect(screen.getByText("HTTP · 인증 oauth")).toBeTruthy();
     expect(screen.getAllByText("도구 이름 필터가 없어.")).toHaveLength(1);
+  });
+});
+
+describe("SettingsModal MCP filter label edge cases", () => {
+  const connection = { state: "connected", baseUrl: settings.connection.baseUrl, profileId: "current" } as ConnectionSummary;
+
+  it("keeps an empty pattern visible, says exclude is ignored, and warns about coerced entries", async () => {
+    const getMcpServers = vi.fn().mockResolvedValue({ servers: [
+      { name: "blank", transport: "http", enabled: true, toolFilter: { include: [""] } },
+      { name: "both", transport: "http", enabled: true, toolFilter: { include: ["read_*"], exclude: ["delete_all"] } },
+      { name: "typed", transport: "http", enabled: true, toolFilter: { include: ["null"], coerced: true } },
+    ], skipped: 0 });
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getMcpServers } });
+    render(<SettingsModal settings={settings} connection={connection} onClose={() => undefined} onSaved={async () => undefined} />);
+    fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
+    await screen.findByText("blank · 켜짐");
+    expect(screen.getByText('도구 이름 필터 · 지정한 이름·패턴 1개로 제한: ""')).toBeTruthy();
+    expect(screen.getByText('도구 이름 필터 · 지정한 이름·패턴 1개로 제한: "read_*" · exclude는 include가 있어 서버가 무시해')).toBeTruthy();
+    expect(screen.getByText(/"null" · 문자열이 아닌 항목은 앱이 텍스트로 바꿔 보여줘\. 서버 표기와 다를 수 있어/)).toBeTruthy();
+    expect(screen.queryByText("도구 이름 필터가 없어.")).toBeNull();
   });
 });

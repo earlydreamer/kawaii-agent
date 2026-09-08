@@ -132,6 +132,12 @@ export interface SkillToggleResult {
 export interface McpToolFilter {
   include?: string[];
   exclude?: string[];
+  /**
+   * 문자열이 아닌 항목이 있어 앱이 텍스트로 바꿨다. 서버는 Python `str()`을 쓰므로
+   * `null`·`true`·소수·중첩 구조에서 표기가 갈린다. 필터 유무와 개수 판정에는 영향이
+   * 없고 표시에만 붙이는 경고다.
+   */
+  coerced?: true;
 }
 
 export interface McpServerSummary {

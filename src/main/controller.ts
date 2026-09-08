@@ -1090,18 +1090,29 @@ export class AgentController {
  * 사용"으로 반대 표시된다. `include: [123]`처럼 아무 도구도 못 맞추는 필터가 특히 그렇다.
  */
 function readMcpToolFilter(value: unknown): McpToolFilter | undefined {
+  // `tools`가 매핑이 아니면 서버는 `tools_filter.get(...)`에서 AttributeError를 내고
+  // `_discover_all`의 `return_exceptions=True`가 삼켜 그 서버는 도구를 0개 등록한다.
+  // 필터가 없는 것과는 다르지만 앱은 런타임 상태를 표시하지 않으므로 여기서는 구분하지
+  // 않는다. 공식 쓰기 경로는 이 형태를 만들지 않는다.
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  let coerced = false;
   const patterns = (entry: unknown): string[] | undefined => {
     if (typeof entry === "string") return [entry];
     if (!Array.isArray(entry)) return undefined;
-    const kept = [...new Set(entry.map((name) => String(name)))];
+    const kept = [...new Set(entry.map((name) => {
+      if (typeof name === "string") return name;
+      // 서버는 `str(item)`을 쓴다. 정수 말고는 결과가 갈리므로 표시에 경고를 붙인다.
+      coerced = true;
+      return String(name);
+    }))];
     return kept.length > 0 ? kept : undefined;
   };
   const source = value as Record<string, unknown>;
   const include = patterns(source.include);
   const exclude = patterns(source.exclude);
   if (!include && !exclude) return undefined;
-  return { ...(include ? { include } : {}), ...(exclude ? { exclude } : {}) };
+  return { ...(include ? { include } : {}), ...(exclude ? { exclude } : {}),
+    ...(coerced ? { coerced: true as const } : {}) };
 }
 
 function toUserError(error: unknown): string {
