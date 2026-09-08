@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 vi.mock("electron", () => ({
   app: { getPath: () => "C:\\temp\\agent-chat-test" },
@@ -12,43 +12,7 @@ vi.mock("electron", () => ({
 import { AgentController } from "./controller";
 import { defaultSettings } from "./settings";
 
-afterEach(() => {
-  vi.useRealTimers();
-});
-
 describe("AgentController quit lifecycle", () => {
-  it("cancels local timers and active observation state", async () => {
-    vi.useFakeTimers();
-    const controller = new AgentController(() => undefined);
-    const abortController = new AbortController();
-    let timerFired = false;
-    const internals = controller as unknown as {
-      retryTimer?: ReturnType<typeof setTimeout>;
-      retryAttempts: number;
-      activeRunAbortController?: AbortController;
-      activeRun?: { runId: string; sessionId: string };
-      client?: object;
-      capabilities?: object;
-    };
-    internals.retryTimer = setTimeout(() => { timerFired = true; }, 1000);
-    internals.retryAttempts = 2;
-    internals.activeRunAbortController = abortController;
-    internals.activeRun = { runId: "run-1", sessionId: "session-1" };
-    internals.client = {};
-    internals.capabilities = {};
-
-    await controller.prepareForQuit();
-    vi.runAllTimers();
-
-    expect(timerFired).toBe(false);
-    expect(abortController.signal.aborted).toBe(true);
-    expect(controller.getActiveRunId()).toBeUndefined();
-    expect(internals.retryTimer).toBeUndefined();
-    expect(internals.retryAttempts).toBe(0);
-    expect(internals.client).toBeUndefined();
-    expect(internals.capabilities).toBeUndefined();
-  });
-
   it("saves a close-policy-only change during an active run", async () => {
     const broadcast = vi.fn();
     const controller = new AgentController(broadcast);
@@ -62,7 +26,6 @@ describe("AgentController quit lifecycle", () => {
 
     await controller.saveConnection({
       ...defaultSettings.connection,
-      lockCurrentSessionModel: false,
       closeBehavior: "quit",
     });
 

@@ -16,7 +16,7 @@
 
 ## 아래는 전환 전 HTTP prototype 설명
 
-아래의 프로세스 관리·TUI Gateway·첨부 제외와 production 대기 조건은 새 구현에서 대체됐다. 이전 실행 경로는 #121에서 새 Gateway 검증 뒤 제거한다.
+아래의 프로세스 관리·TUI Gateway·첨부 제외와 production 대기 조건은 새 구현에서 대체됐다. 이전 Runs/Session Chat/SSE 실행 경로는 #151에서 제거했다. Gateway의 공식 인증·이미지 파일 조회 HTTP는 유지하며, 과거 설정·활동·자격 파일은 삭제하지 않는다.
 
 Agent Surface는 Hermes 에이전트를 위한 가벼운 Electron 데스크톱 표면이다.
 Hermes는 에이전트 루프, 메모리, 도구, 스킬, 권한, 트랜스크립트를 소유하고,

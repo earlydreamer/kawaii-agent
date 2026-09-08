@@ -4,7 +4,7 @@
 
 [CONFIRMED] 새 backend는 공식 Desktop의 `hermes serve` + TUI Gateway JSON-RPC/WebSocket을 사용한다. 인증·파일 조회의 공식 HTTP 경로는 허용한다. [재구현 계획](plans/2026-09-06-hermes-backend-reimplementation.md)과 [대응표](plans/2026-09-06-hermes-requirements-map.md)가 단계별 범위다.
 
-[CONFIRMED source] 앱 연결·대화·실행 제어·세션 관리·모델 선택·사용량·스킬·이미지 업로드는 Gateway를 소비한다. 과거 이미지 원본은 공식 인증 파일 조회를 사용하며, 남아 있는 이전 실행용 HTTP helper는 #121에서 제거한다. source·로컬/NAS live·사용자 화면 증거는 각 검증 문서에서 구분한다.
+[CONFIRMED source] 앱 연결·대화·실행 제어·세션 관리·모델 선택·사용량·스킬·이미지 업로드는 Gateway를 소비한다. 과거 이미지 원본은 공식 인증 파일 조회를 사용한다. #151에서 이전 Runs/Session Chat/SSE 실행 모듈과 controller의 복구·pagination·API 모델 잠금 분기, profile API endpoint/key 해석과 전용 매핑을 제거했다. 기존 설정의 모델 선호/잠금 데이터 타입은 파일 보존용이며 실행에 소비하지 않는다. source·로컬/NAS live·사용자 화면 증거는 각 검증 문서에서 구분한다.
 
 이미지는 기존 PNG/JPEG/WebP/GIF 10MB 입력을 유지하며 `image.attach_bytes({session_id, content_base64, filename})`의 attached/path를 확인한 뒤 같은 runtime ID의 `prompt.submit`으로 보낸다. client 경로를 서버 경로로 사용하지 않는다. main에서 형식·크기를 검증하고 GIF/WebP 미리보기는 Chromium에서 생성해 main에서 검증한다. 현재 턴과 canonical history의 `@image:` 또는 실제 NAS `[Image attached at: ...]` 참조를 작은 썸네일에 연결한다. 서버 이미지 data URL/base64 source가 도구 결과에 반복돼도 활동 로그와 history 표시 이벤트에서는 생략한다.
 
@@ -67,7 +67,7 @@
 
 ## 역사 기록: 기존 HTTP prototype 계약
 
-아래 원문 전체는 이전 구현의 조사·회귀 참고 자료다. HTTP-only·구현 금지·production 차단·대기 문구는 새 Gateway 구현에 적용하지 않는다. 과거 결과를 삭제하거나 Gateway 성공 증거로 재해석하지 않는다. 기존 실행 코드는 #121에서 새 경로 검증 뒤 제거한다.
+아래 원문 전체는 이전 구현의 조사·회귀 참고 자료다. HTTP-only·구현 금지·production 차단·대기 문구는 새 Gateway 구현에 적용하지 않는다. 과거 결과를 삭제하거나 Gateway 성공 증거로 재해석하지 않는다. 기존 실행 코드는 #151에서 제거했고 아래 HTTP 계약은 현재 앱 consumer가 아니다.
 
 # 전환 전 Agent Surface에서 사용하는 Hermes API 계약
 

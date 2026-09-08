@@ -37,24 +37,6 @@ export function readGatewayAccountUsage(value: unknown): AccountUsage {
     topupRemaining: text(row.topup_remaining_display), renews: text(row.renews_display) };
 }
 
-export function readSessionUsage(session: {
-  input_tokens?: unknown;
-  output_tokens?: unknown;
-} | undefined): SessionUsage | undefined {
-  const input = asNonNegativeNumber(session?.input_tokens);
-  const output = asNonNegativeNumber(session?.output_tokens);
-  if (input === undefined && output === undefined) {
-    return undefined;
-  }
-  const safeInput = input ?? 0;
-  const safeOutput = output ?? 0;
-  return {
-    input: safeInput,
-    output: safeOutput,
-    total: safeInput + safeOutput,
-  };
-}
-
 export function formatTokenCount(value: number): string {
   if (value < 1000) {
     return String(Math.round(value));
