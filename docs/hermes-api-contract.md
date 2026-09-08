@@ -4,7 +4,9 @@
 
 [CONFIRMED] 새 backend는 공식 Desktop의 `hermes serve` + TUI Gateway JSON-RPC/WebSocket을 사용한다. 인증·파일 조회의 공식 HTTP 경로는 허용한다. [재구현 계획](plans/2026-09-06-hermes-backend-reimplementation.md)과 [대응표](plans/2026-09-06-hermes-requirements-map.md)가 단계별 범위다.
 
-[CONFIRMED source] 앱 연결·텍스트 대화·실행 제어·세션 모델 선택·사용량·스킬은 Gateway를 소비한다. 세션 관리·첨부는 후속 이슈의 범위이며, 남아 있는 HTTP helper는 #121에서 제거한다. source·로컬/NAS live·사용자 화면 증거는 각 검증 문서에서 구분한다.
+[CONFIRMED source] 앱 연결·텍스트 대화·실행 제어·세션 목록/선택·모델 선택·사용량·스킬은 Gateway를 소비한다. 세션 포크/수정·첨부는 후속 이슈의 범위이며, 남아 있는 HTTP helper는 #121에서 제거한다. source·로컬/NAS live·사용자 화면 증거는 각 검증 문서에서 구분한다.
+
+세션 메뉴는 현재 endpoint·profile의 `session.list({profile, limit:200, include_hidden:false})` 결과를 교체해서 표시한다. 서버의 압축 tip projection을 따르며 `resolved_id`가 있으면 그것을 선택 ID로 쓴다. 제목과 preview를 표시하고 빈 새 대화는 첫 제출 전에 목록에 합성하지 않는다. 연결·새 세션·전환·실행 종료·수동 새로고침 뒤 갱신한다. 실패는 기존 목록과 함께 별도로 표시하고, 이전 연결/이전 요청 응답은 버린다. 선택 IPC는 현재 연결과 목록 소속을 확인한 뒤 저장 ID를 `session.resume`에 전달한다. 별도의 offset 페이지는 서버 계약에 없어 만들지 않는다. [세션 목록 검증](validation/2026-09-08-gateway-session-list.md).
 
 스킬 목록은 `commands.catalog`의 `skills`와 `pairs`를 사용하고 일반 명령·별칭·quick command와 충돌하는 항목은 제외한다. 전송 시 현재 목록을 확인한 뒤 `command.dispatch`의 `type: skill` 입력만 같은 runtime session의 `prompt.submit`으로 보낸다. 화면에는 사용자가 입력한 호출만 표시하며 스킬 본문은 main의 전송 값으로만 사용한다. 목록에 인자 schema가 없어 별도 schema preview를 만들지 않는다. 목록/dispatch는 서버 프로세스 프로필을 사용하므로 명시적 원격 프로필은 `config.get(profile)`의 home과 `profiles.list`의 path가 일치해야 한다. 필요한 RPC가 없으면 미지원 안내를 표시하며 로컬 목록으로 대체하지 않는다.
 

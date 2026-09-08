@@ -30,3 +30,17 @@ it("keeps interim text, correlates action resolution, and clears live state on s
   expect(result.current.activeRunId).toBeUndefined();
   expect(result.current.messages).toEqual([]);
 });
+
+it("clears the previous explicit profile and session list when the connection scope changes", async () => {
+  let emit!: (event: HarnessEvent) => void;
+  Object.defineProperty(window, "agentClient", { configurable: true, value: {
+    getSettings: async () => ({}), getConnectionSummary: async () => ({ state: "connected", profileId: "old", sessions: [{ id: "old" }] }),
+    onHarnessEvent: (handler: typeof emit) => { emit = handler; return () => undefined; },
+  } });
+  const { result } = renderHook(() => useAgentEvents("character"));
+  await act(async () => undefined);
+  await act(async () => emit({ type: "connection.changed", state: "connected", baseUrl: "https://new", sessions: [], sessionListLoading: false }));
+  expect(result.current.connection.profileId).toBeUndefined();
+  expect(result.current.connection.sessions).toEqual([]);
+  expect(result.current.connection.sessionListLoading).toBe(false);
+});

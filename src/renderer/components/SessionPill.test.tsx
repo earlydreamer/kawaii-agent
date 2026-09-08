@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionPill } from "./SessionPill";
 
 afterEach(() => {
@@ -45,4 +45,39 @@ describe("SessionPill", () => {
     render(<SessionPill connection={{ state: "disconnected", sessions: [{ id: "sess-1" }] }} />);
     expect(screen.queryByRole("button")).toBeNull();
   });
+});
+
+it("keeps empty lists accessible with refresh and reports list errors", async () => {
+  const refreshSessions = vi.fn().mockResolvedValue(undefined);
+  window.agentClient = { refreshSessions } as unknown as typeof window.agentClient;
+  const { rerender } = render(<SessionPill connection={{ state: "connected", sessions: [] }} />);
+  fireEvent.click(screen.getByRole("button", { name: "새 대화" }));
+  expect(screen.getByText(/저장된 대화가 없어/)).toBeTruthy();
+  fireEvent.keyDown(screen.getByRole("button", { name: "세션 새로고침" }), { key: "ArrowDown" });
+  fireEvent.click(screen.getByRole("button", { name: "세션 새로고침" }));
+  await waitFor(() => expect(refreshSessions).toHaveBeenCalledOnce());
+  rerender(<SessionPill connection={{ state: "connected", sessions: [], sessionListError: "목록 실패" }} />);
+  expect(screen.getByRole("alert").textContent).toBe("목록 실패");
+});
+
+it("moves keyboard focus without changing selection and keeps the menu on failed switch", async () => {
+  const switchSession = vi.fn().mockRejectedValue(new Error("전환 실패"));
+  window.agentClient = { switchSession } as unknown as typeof window.agentClient;
+  const connection = { state: "connected" as const, baseUrl: "https://nas", profileId: "p", sessionId: "a",
+    sessions: [{ id: "a", title: "현재", preview: "내용" }, { id: "b", title: "둘째" }, { id: "c", title: "셋째" }] };
+  render(<SessionPill connection={connection} />);
+  fireEvent.click(screen.getByRole("button", { name: "현재" }));
+  const options = screen.getAllByRole("option");
+  fireEvent.keyDown(options[0], { key: "ArrowDown" });
+  expect(document.activeElement).toBe(options[1]);
+  fireEvent.keyDown(options[1], { key: "ArrowDown" });
+  expect(document.activeElement).toBe(options[2]);
+  expect(options[0].getAttribute("aria-selected")).toBe("true");
+  expect(options[2].getAttribute("aria-selected")).toBe("false");
+  fireEvent.click(options[2]);
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("전환 실패"));
+  expect(switchSession).toHaveBeenCalledWith("c", connection);
+  expect(screen.getByRole("listbox")).toBeTruthy();
+  fireEvent.keyDown(options[2], { key: "Escape" });
+  expect(screen.queryByRole("listbox")).toBeNull();
 });

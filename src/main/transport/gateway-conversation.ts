@@ -57,9 +57,10 @@ export class GatewayConversation {
       // comes from resume/info, never from parsing translated status text.
       await this.request("session.status", { session_id: liveId });
       this.assertCurrent(epoch);
-      this.identity = { liveId, storedId: canonicalId, info, retain: Boolean(storedId) };
-      await this.onIdentity(this.identity);
+      const identity = { liveId, storedId: canonicalId, info, retain: Boolean(storedId) };
+      await this.onIdentity(identity);
       this.assertCurrent(epoch);
+      this.identity = identity;
       this.runId = undefined;
       this.uncertain = false;
       this.actions.clear();

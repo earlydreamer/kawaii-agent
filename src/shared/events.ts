@@ -33,6 +33,8 @@ export type HarnessEvent =
       accountUsage?: import("./session-usage").AccountUsage;
       sessionId?: string;
       sessions?: import("./session-list").SessionListItem[];
+      sessionListLoading?: boolean;
+      sessionListError?: string;
     }
   | {
       type: "session.ready";

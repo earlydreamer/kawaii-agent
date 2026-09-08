@@ -6,141 +6,83 @@ import { CapabilityGate } from "./CapabilityGate";
 export function SessionPill({ connection }: { connection: ConnectionSummary }) {
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
+  const [switching, setSwitching] = useState(false);
+  const [error, setError] = useState<string>();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const scope = `${connection.state}\n${connection.baseUrl}\n${connection.profileId}`;
+  const scopeRef = useRef(scope);
+  scopeRef.current = scope;
   const sessions = connection.sessions ?? [];
   const current = sessions.find((session) => session.id === connection.sessionId);
   const parent = sessions.find((session) => session.id === current?.parentSessionId);
-  const switching = connection.message === "전환 중…";
-  const error = connection.message && connection.message !== "전환 중…" ? connection.message : undefined;
   const canFork = isHermesFeatureEnabled(connection.capabilities, "session_fork");
 
+  useEffect(() => { setOpen(false); setError(undefined); }, [scope]);
   useEffect(() => {
-    if (!open) {
-      return;
-    }
+    if (!open) return;
     const selected = Math.max(0, sessions.findIndex((session) => session.id === connection.sessionId));
     setActiveIndex(selected);
     optionRefs.current[selected]?.focus();
+  }, [open, connection.sessions, connection.sessionId]);
 
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        setOpen(false);
-        triggerRef.current?.focus();
-        return;
-      }
-      if (event.key === "ArrowDown") {
-        event.preventDefault();
-        setActiveIndex((value) => {
-          const next = (value + 1) % sessions.length;
-          optionRefs.current[next]?.focus();
-          return next;
-        });
-        return;
-      }
-      if (event.key === "ArrowUp") {
-        event.preventDefault();
-        setActiveIndex((value) => {
-          const next = (value - 1 + sessions.length) % sessions.length;
-          optionRefs.current[next]?.focus();
-          return next;
-        });
-        return;
-      }
-      if (event.key === "Home") {
-        event.preventDefault();
-        setActiveIndex(0);
-        optionRefs.current[0]?.focus();
-        return;
-      }
-      if (event.key === "End") {
-        event.preventDefault();
-        const last = sessions.length - 1;
-        setActiveIndex(last);
-        optionRefs.current[last]?.focus();
-        return;
-      }
-      if (event.key === "Enter" && sessions[activeIndex]) {
-        event.preventDefault();
-        setOpen(false);
-        triggerRef.current?.focus();
-        void window.agentClient.switchSession(sessions[activeIndex].id);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, sessions, connection.sessionId, activeIndex]);
-
-  if (connection.state !== "connected" || sessions.length === 0) {
-    return null;
+  async function act(action: () => Promise<void>, close = false) {
+    if (switching) return;
+    setSwitching(true); setError(undefined);
+    try {
+      await action();
+      if (scopeRef.current === scope && close) { setOpen(false); triggerRef.current?.focus(); }
+    } catch (reason) {
+      if (scopeRef.current === scope) setError(reason instanceof Error ? reason.message : "세션 요청을 처리하지 못했어.");
+    } finally { setSwitching(false); }
   }
 
-  const label = switching
-    ? "전환 중…"
-    : current?.title?.trim() || current?.id || "세션";
-  const origin = current?.parentSessionId
-    ? parent?.title?.trim() || parent?.id || current.parentSessionId
-    : undefined;
-
+  if (connection.state !== "connected") return null;
+  const label = switching ? "전환 중…" : current?.title?.trim() || current?.preview?.trim() || current?.id || (connection.sessionId ? "현재 대화" : "새 대화");
+  const origin = current?.parentSessionId ? parent?.title?.trim() || parent?.id || current.parentSessionId : undefined;
   return (
-    <div className="session-pill no-drag">
-      <button
-        ref={triggerRef}
-        type="button"
-        className="session-pill-trigger"
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        aria-busy={switching || undefined}
-        onClick={() => setOpen((value) => !value)}
-      >
+    <div className="session-pill no-drag" onKeyDown={(event) => {
+      if (!open) return;
+      if (event.key === "Escape") {
+        event.preventDefault(); setOpen(false); triggerRef.current?.focus(); return;
+      }
+      if (!sessions.length || switching || !optionRefs.current.includes(event.target as HTMLButtonElement)) return;
+      let next = activeIndex;
+      if (event.key === "ArrowDown") next = (activeIndex + 1) % sessions.length;
+      else if (event.key === "ArrowUp") next = (activeIndex - 1 + sessions.length) % sessions.length;
+      else if (event.key === "Home") next = 0;
+      else if (event.key === "End") next = sessions.length - 1;
+      else return;
+      event.preventDefault(); setActiveIndex(next); optionRefs.current[next]?.focus();
+    }}>
+      <button ref={triggerRef} type="button" className="session-pill-trigger" aria-haspopup="listbox"
+        aria-expanded={open} aria-busy={switching || undefined} onClick={() => setOpen((value) => !value)}>
         {label}
       </button>
       {origin ? <p className="session-pill-origin">원본: {origin}</p> : null}
-      {open ? (
-        <ul className="session-pill-menu" role="listbox" aria-label="세션">
-          {sessions.map((session, index) => {
-            const selected = session.id === connection.sessionId;
-            return (
-              <li key={session.id}>
-                <button
-                  ref={(node) => {
-                    optionRefs.current[index] = node;
-                  }}
-                  type="button"
-                  role="option"
-                  aria-current={selected ? "true" : undefined}
-                  aria-selected={selected || index === activeIndex}
-                  disabled={switching}
-                  onClick={() => {
-                    setOpen(false);
-                    triggerRef.current?.focus();
-                    void window.agentClient.switchSession(session.id);
-                  }}
-                >
-                  {session.title?.trim() || session.id}
-                </button>
-              </li>
-            );
-          })}
-          <li>
-            <CapabilityGate enabled={canFork}>
-              <button
-                type="button"
-                disabled={switching}
-                onClick={() => {
-                  setOpen(false);
-                  triggerRef.current?.focus();
-                  void window.agentClient.forkSession();
-                }}
-              >
-                이 세션 포크
-              </button>
-            </CapabilityGate>
-          </li>
-          {error ? <li className="session-pill-error">{error}</li> : null}
+      {open ? <div className="session-pill-menu">
+        <button type="button" disabled={connection.sessionListLoading || switching}
+          onClick={() => void act(() => window.agentClient.refreshSessions())}>세션 새로고침</button>
+        {connection.sessionListLoading ? <p role="status">세션 목록을 불러오는 중…</p> : null}
+        {!sessions.length && !connection.sessionListLoading && !connection.sessionListError
+          ? <p>저장된 대화가 없어. 메시지를 보내면 목록에 나타나.</p> : null}
+        <ul role="listbox" aria-label="세션">
+          {sessions.map((session, index) => <li key={session.id}>
+            <button ref={(node) => { optionRefs.current[index] = node; }} type="button" role="option"
+              aria-current={session.id === connection.sessionId ? "true" : undefined}
+              aria-selected={session.id === connection.sessionId} tabIndex={index === activeIndex ? 0 : -1}
+              disabled={switching} onFocus={() => setActiveIndex(index)}
+              onClick={() => void act(() => window.agentClient.switchSession(session.id, connection), true)}>
+              <span>{session.title?.trim() || session.preview?.trim() || session.id}</span>
+              {session.title?.trim() && session.preview?.trim() ? <small>{session.preview}</small> : null}
+            </button>
+          </li>)}
         </ul>
-      ) : null}
+        <CapabilityGate enabled={canFork}>
+          <button type="button" disabled={switching} onClick={() => void act(() => window.agentClient.forkSession(), true)}>이 세션 포크</button>
+        </CapabilityGate>
+        {error || connection.sessionListError ? <p className="session-pill-error" role="alert">{error || connection.sessionListError}</p> : null}
+      </div> : null}
     </div>
   );
 }

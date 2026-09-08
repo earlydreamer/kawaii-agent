@@ -91,7 +91,7 @@ export function useAgentEvents(role: "character" | "activity" | "action") {
                 state: event.state,
                 baseUrl: event.baseUrl ?? current.connection.baseUrl,
                 routing: event.routing ?? current.connection.routing,
-                profileId: event.profileId ?? current.connection.profileId,
+                profileId: event.profileId,
                 profileSource: event.profileSource ?? current.connection.profileSource,
                 model: event.model,
                 message: event.message,
@@ -102,6 +102,8 @@ export function useAgentEvents(role: "character" | "activity" | "action") {
                 accountUsage: event.accountUsage,
                 sessionId: event.sessionId,
                 sessions: event.sessions,
+                sessionListLoading: event.sessionListLoading,
+                sessionListError: event.sessionListError,
               },
               error:
                 event.state === "connected"

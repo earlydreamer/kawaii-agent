@@ -199,3 +199,83 @@ it("retries failed identity persistence before allowing a prompt submission", as
     sessionId: "stored-new", sessionProfileId: "charlotte", sessionBaseUrl: "http://127.0.0.1:32123",
   }) }));
 });
+
+it("replaces the scoped server list, preserves rows on errors, and drops obsolete replies", async () => {
+  const controller = new AgentController(vi.fn());
+  await controller.initialize(); await controller.connect();
+  mocks.request.mockResolvedValueOnce({ sessions: [{ id: "old", title: "기존" }] });
+  await controller.refreshSessions();
+  expect(mocks.request).toHaveBeenLastCalledWith("session.list", { profile: "charlotte", limit: 200, include_hidden: false });
+  mocks.request.mockRejectedValueOnce(new GatewayRpcError(5006));
+  await controller.refreshSessions();
+  expect(controller.getConnectionSummary()).toMatchObject({ state: "connected", sessions: [{ id: "old" }], sessionListLoading: false });
+  expect(controller.getConnectionSummary().sessionListError).toContain("목록");
+  let finish!: (value: object) => void;
+  mocks.request.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const old = controller.refreshSessions();
+  await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+  mocks.request.mockResolvedValueOnce({ sessions: [] });
+  await controller.refreshSessions();
+  finish({ sessions: [{ id: "stale" }] }); await old;
+  expect(controller.getConnectionSummary()).toMatchObject({ sessions: [], sessionListLoading: false });
+  expect(controller.getConnectionSummary().sessionListError).toBeUndefined();
+  mocks.request.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const disconnected = controller.refreshSessions();
+  await vi.waitFor(() => expect(controller.getConnectionSummary().sessionListLoading).toBe(true));
+  await controller.disconnect(); finish({ sessions: [{ id: "wrong-server" }] }); await disconnected;
+  expect(controller.getConnectionSummary().sessions).toBeUndefined();
+  await expect(controller.refreshSessions()).rejects.toThrow("연결되지");
+  expect(mocks.connect).toHaveBeenCalledOnce();
+});
+
+it("resumes a listed session by stored ID, follows its successor, and refreshes after creating a transient draft", async () => {
+  const emit = vi.fn();
+  const controller = new AgentController(emit);
+  await controller.initialize(); await controller.connect();
+  mocks.request.mockImplementation(async (method: string) => {
+    if (method === "session.list") return { sessions: [{ id: "stored-old", title: "이전" }] };
+    if (method === "session.resume") return { session_id: "live-tip", stored_session_id: "stored-tip", messages: [{ role: "user", content: "history" }], info: {} };
+    if (method === "session.create") return { session_id: "live-draft", stored_session_id: "draft", messages: [], info: {} };
+    return {};
+  });
+  await controller.refreshSessions();
+  const target = controller.getConnectionSummary();
+  await expect(controller.switchSession("stored-old", { ...target, profileId: "other" })).rejects.toThrow("다시 선택");
+  await expect(controller.switchSession("unlisted", target)).rejects.toThrow("다시 선택");
+  await controller.switchSession("stored-old", target);
+  expect(mocks.request).toHaveBeenCalledWith("session.resume", { session_id: "stored-old", profile: "charlotte" });
+  expect(controller.getConnectionSummary().sessionId).toBe("stored-tip");
+  expect(controller.getSettings().connection.sessionId).toBe("stored-tip");
+  expect(emit).toHaveBeenCalledWith(expect.objectContaining({ type: "session.history", sessionId: "stored-tip" }));
+  await controller.createSession();
+  expect(controller.getConnectionSummary().sessionId).toBe("draft");
+  expect(controller.getSettings().connection.sessionId).toBeUndefined();
+  expect(controller.getConnectionSummary().sessions?.some((s) => s.id === "draft")).toBe(false);
+  expect(mocks.request).toHaveBeenLastCalledWith("session.list", { profile: "charlotte", limit: 200, include_hidden: false });
+  mocks.request.mockRejectedValueOnce(new Error("resume failed"));
+  await expect(controller.switchSession("stored-old", controller.getConnectionSummary())).rejects.toThrow("resume failed");
+  expect(controller.getConnectionSummary().sessionId).toBe("draft");
+});
+
+it("keeps the prior identity, summary, and transcript when resume succeeds but persistence fails", async () => {
+  const emit = vi.fn();
+  const controller = new AgentController(emit);
+  await controller.initialize(); await controller.connect();
+  mocks.request.mockImplementation(async (method: string) => {
+    if (method === "session.list") return { sessions: [{ id: "other" }] };
+    if (method === "session.resume") return { session_id: "live-other", stored_session_id: "other", messages: [{ role: "user", content: "other history" }], info: {} };
+    if (method === "prompt.submit") return { status: "streaming" };
+    return {};
+  });
+  await controller.refreshSessions();
+  const previous = controller.getConnectionSummary();
+  const saved = controller.getSettings();
+  emit.mockClear();
+  mocks.save.mockRejectedValueOnce(new Error("disk full"));
+  await expect(controller.switchSession("other", previous)).rejects.toThrow("disk full");
+  expect(controller.getConnectionSummary()).toEqual(previous);
+  expect(controller.getSettings()).toEqual(saved);
+  expect(emit.mock.calls.some(([e]) => e.type === "session.ready" || e.type === "session.history")).toBe(false);
+  await controller.sendMessage("continue original");
+  expect(mocks.request).toHaveBeenLastCalledWith("prompt.submit", { session_id: "live-new", text: "continue original" });
+});
