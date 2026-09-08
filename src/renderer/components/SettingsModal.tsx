@@ -24,6 +24,7 @@ export function SettingsModal({
   const [closeBehavior, setCloseBehavior] = useState(settings.closeBehavior);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const unconfirmedRemote = settings.connection.mode === "remote" && settings.connection.transport !== "gateway";
 
   useEffect(() => {
     const opener = document.activeElement;
@@ -105,8 +106,11 @@ export function SettingsModal({
         </header>
         <label>
           Hermes 주소
-          <input name="baseUrl" defaultValue={settings.connection.baseUrl} spellCheck={false} />
+          <input name="baseUrl" defaultValue={unconfirmedRemote ? "" : settings.connection.baseUrl} required={mode === "remote"} spellCheck={false} />
         </label>
+        {unconfirmedRemote ? <p className="muted" role="status">
+          이전 원격 주소: {settings.connection.baseUrl}. Gateway 주소를 확인해서 입력해줘. 기존 API key는 사용하지 않고 연결할 때 서버 로그인으로 인증해.
+        </p> : null}
         <label>
           연결 모드
           <select

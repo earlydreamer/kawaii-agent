@@ -4,6 +4,8 @@ const fsMock = vi.hoisted(() => ({
   mkdir: vi.fn(),
   readFile: vi.fn(),
   writeFile: vi.fn(),
+  rename: vi.fn(),
+  rm: vi.fn(),
 }));
 
 vi.mock("electron", () => ({
@@ -24,9 +26,19 @@ beforeEach(() => {
   fsMock.mkdir.mockReset().mockResolvedValue(undefined);
   fsMock.readFile.mockReset();
   fsMock.writeFile.mockReset().mockResolvedValue(undefined);
+  fsMock.rename.mockReset().mockResolvedValue(undefined);
+  fsMock.rm.mockReset().mockResolvedValue(undefined);
 });
 
 describe("close behavior settings", () => {
+  it("preserves an old remote address without labelling it Gateway and retains an explicit Gateway marker", () => {
+    const old = { ...structuredClone(defaultSettings), connection: { ...connection, mode: "remote" as const, routing: "pinned" as const,
+      baseUrl: "https://old-api.example", sessionId: "old-session" } };
+    const normalized = normalizeSettings(old);
+    expect(normalized.settings).toEqual(old);
+    expect(normalized.settings.connection.transport).toBeUndefined();
+    expect(normalizeSettings({ ...old, connection: { ...old.connection, transport: "gateway" } }).settings.connection.transport).toBe("gateway");
+  });
   it("defaults new settings to tray", () => {
     expect(defaultSettings.closeBehavior).toBe("tray");
   });
