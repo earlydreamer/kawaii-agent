@@ -31,7 +31,7 @@ export interface AgentClientApi {
   selectModel(value: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<void>;
   connect(): Promise<void>;
   disconnect(): Promise<void>;
-  sendMessage(text: string, image?: ImageAttachment): Promise<void>;
+  sendMessage(text: string, image?: ImageAttachment): Promise<{ runId: string } | void>;
   readSessionImage(path: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<string>;
   createSession(): Promise<void>;
   switchSession(sessionId: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<void>;

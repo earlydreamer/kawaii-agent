@@ -158,11 +158,16 @@ export function useAgentEvents(role: "character" | "activity" | "action") {
         case "conversation.user":
           setState((current) => ({
             ...current,
-            messages: [
+            messages: uniqueMessages([
               ...current.messages,
-              { id: `user-${event.runId}`, role: "user", text: event.text, runId: event.runId, images: event.images },
-            ],
+              { id: `user-${event.runId}`, role: "user", text: event.text, runId: event.runId, images: event.images, delivery: event.delivery },
+            ]),
           }));
+          break;
+        case "conversation.delivery":
+          setState((current) => ({ ...current, messages: current.messages.map((message) =>
+            message.role === "user" && message.runId === event.runId
+              ? { ...message, delivery: event.status, ...(event.images ? { images: event.images } : {}) } : message) }));
           break;
         case "conversation.delta":
           setState((current) => ({

@@ -7,6 +7,7 @@ export interface ChatMessage {
   role: "user" | "assistant" | "system";
   text: string;
   runId?: string;
+  delivery?: import("../shared/events").DeliveryStatus;
   images?: import("../shared/protocol").MessageImage[];
 }
 

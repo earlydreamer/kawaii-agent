@@ -16,6 +16,8 @@ export type ConnectionState =
   | "reconnecting"
   | "error";
 
+export type DeliveryStatus = "sending" | "accepted" | "failed" | "uncertain";
+
 export type HarnessEvent =
   | {
       type: "connection.changed";
@@ -53,6 +55,13 @@ export type HarnessEvent =
       type: "conversation.user";
       runId: string;
       text: string;
+      images?: import("./protocol").MessageImage[];
+      delivery?: DeliveryStatus;
+    }
+  | {
+      type: "conversation.delivery";
+      runId: string;
+      status: DeliveryStatus;
       images?: import("./protocol").MessageImage[];
     }
   | {

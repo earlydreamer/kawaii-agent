@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { ActivityWindowState } from "../../shared/ipc";
+import type { ActivityWindowState, AgentClientApi } from "../../shared/ipc";
 import type { ConnectionSummary, HermesSkill, ImageAttachment, StoredSettings, SupportedImageType } from "../../shared/protocol";
 import { MessageImage } from "../components/MessageImage";
 import { MAX_IMAGE_BYTES, isSupportedImageType } from "../../shared/protocol";
@@ -47,7 +47,7 @@ export function CharacterSurface({
   error?: string;
   historyHasMore?: boolean;
   historyLoading?: boolean;
-  onSend: (text: string, image?: ImageAttachment) => Promise<void>;
+  onSend: AgentClientApi["sendMessage"];
   onStop: () => void;
   onSteer: (text: string) => Promise<void>;
 }) {
@@ -58,6 +58,7 @@ export function CharacterSurface({
   const [image, setImage] = useState<ImageAttachment>();
   const [imageError, setImageError] = useState<string>();
   const [sending, setSending] = useState(false);
+  const [lastSubmitted, setLastSubmitted] = useState<{ runId: string; text: string; image?: ImageAttachment }>();
   const sendingRef = useRef(false);
   const imageReadVersion = useRef(0);
   const composerTarget = useRef("");
@@ -162,7 +163,14 @@ export function CharacterSurface({
     ++imageReadVersion.current;
     setImage(undefined);
     setImageError(undefined);
+    setLastSubmitted(undefined);
   }, [targetKey]);
+
+  useEffect(() => {
+    if (lastSubmitted && messages.some((message) => message.runId === lastSubmitted.runId && message.delivery === "accepted")) {
+      setLastSubmitted(undefined);
+    }
+  }, [messages, lastSubmitted]);
 
   async function submitMessage(event: React.FormEvent) {
     event.preventDefault();
@@ -184,7 +192,8 @@ export function CharacterSurface({
         if (!isEnabled("run_steer")) return;
         await onSteer(value);
       } else {
-        await onSend(value, image);
+        const receipt = await onSend(value, image);
+        if (receipt && target === composerTarget.current) setLastSubmitted({ runId: receipt.runId, text: value, image });
       }
       if (target === composerTarget.current) {
         setInput("");
@@ -487,6 +496,15 @@ export function CharacterSurface({
               {message.images?.map((attachment) => (
                 <MessageImage key={`${targetKey}:${connectionEpoch}:${attachment.path}`} image={attachment} target={connection} />
               ))}
+              {message.delivery ? <div className="message-delivery" role="status">
+                <span>{({ sending: "전송 중…", accepted: "서버 접수됨", failed: "전송 실패", uncertain: "접수 여부 불명 · 다시 연결해서 서버 기록을 확인해줘." })[message.delivery]}</span>
+                {message.delivery === "failed" && lastSubmitted?.runId === message.runId ? (
+                  <button type="button" className="quiet-button" disabled={sending || Boolean(input || image)} onClick={() => {
+                    if (!lastSubmitted) return;
+                    setInput(lastSubmitted.text); setImage(lastSubmitted.image); setLastSubmitted(undefined); composerRef.current?.focus();
+                  }}>입력 복원</button>
+                ) : null}
+              </div> : null}
             </article>
           ))
         )}
