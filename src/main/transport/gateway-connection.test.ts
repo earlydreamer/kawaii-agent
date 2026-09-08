@@ -53,11 +53,14 @@ it("remote disconnect closes only the socket, never starts or stops a NAS proces
     baseUrl: "https://nas.example", profileId: undefined, source: "remote",
   });
   await connection.readImage("/server/a b.png");
+  await connection.listProfiles();
+  expect(mocks.requestJson).toHaveBeenCalledWith("/api/profiles", "GET", true);
   expect(mocks.requestJson).toHaveBeenCalledWith("/api/fs/read-data-url?path=%2Fserver%2Fa%20b.png", "GET", true);
   await connection.readFile("/server/report a.md");
   expect(mocks.requestJson).toHaveBeenCalledWith("/api/fs/read-text?path=%2Fserver%2Freport%20a.md", "GET", true);
   await connection.disconnect();
   await expect(connection.readImage("/server/a.png")).rejects.toThrow("연결");
+  await expect(connection.listProfiles()).rejects.toThrow("연결");
   await expect(connection.readFile("/server/report a.md")).rejects.toThrow("연결");
   expect(mocks.close).toHaveBeenCalledTimes(1);
   expect(mocks.start).not.toHaveBeenCalled();

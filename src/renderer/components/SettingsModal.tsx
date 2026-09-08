@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ConnectionDraft, ConnectionSummary, StoredSettings } from "../../shared/protocol";
 import { toErrorMessage } from "../lib/format";
 import { ModelSelector } from "./ModelSelector";
+import { ProfilePicker } from "./ProfilePicker";
 import { getTheme, storeTheme, type Theme } from "../theme";
 import { CapabilityGate } from "./CapabilityGate";
 
@@ -25,6 +26,11 @@ export function SettingsModal({
   const [saveError, setSaveError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const unconfirmedRemote = settings.connection.mode === "remote" && settings.connection.transport !== "gateway";
+  const [baseUrl, setBaseUrl] = useState(unconfirmedRemote ? "" : settings.connection.baseUrl);
+  const [routing, setRouting] = useState(settings.connection.routing);
+  const [profileId, setProfileId] = useState(settings.connection.profileId ?? "");
+  const sameServer = connection?.state === "connected" && mode === settings.connection.mode
+    && (mode === "local-attach" || baseUrl.trim().replace(/\/+$/, "") === connection.baseUrl?.replace(/\/+$/, ""));
 
   useEffect(() => {
     const opener = document.activeElement;
@@ -106,7 +112,7 @@ export function SettingsModal({
         </header>
         <label>
           Hermes 주소
-          <input name="baseUrl" defaultValue={unconfirmedRemote ? "" : settings.connection.baseUrl} required={mode === "remote"} spellCheck={false} />
+          <input name="baseUrl" value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} required={mode === "remote"} spellCheck={false} />
         </label>
         {unconfirmedRemote ? <p className="muted" role="status">
           이전 원격 주소: {settings.connection.baseUrl}. Gateway 주소를 확인해서 입력해줘. 기존 API key는 사용하지 않고 연결할 때 서버 로그인으로 인증해.
@@ -124,7 +130,7 @@ export function SettingsModal({
         </label>
         <label>
           프로필 연결 방식
-          <select name="routing" defaultValue={settings.connection.routing}>
+          <select name="routing" value={routing} onChange={(event) => setRouting(event.target.value as "follow-active" | "pinned")}>
             <option value="follow-active">활성 프로필 따라가기</option>
             <option value="pinned">프로필 고정</option>
           </select>
@@ -133,11 +139,16 @@ export function SettingsModal({
           고정 profile ID <span className="muted">(고정 모드에서만 사용)</span>
           <input
             name="profileId"
-            defaultValue={settings.connection.profileId ?? ""}
+            value={profileId}
+            onChange={(event) => setProfileId(event.target.value)}
             placeholder="charlotte"
             spellCheck={false}
           />
         </label>
+        {sameServer && connection ? <ProfilePicker key={JSON.stringify([connection.baseUrl, connection.profileId])}
+          target={connection} value={profileId} disabled={busy || isSaving}
+          onSelect={(name) => { setProfileId(name); setRouting("pinned"); }} />
+          : <p className="muted">서버에 연결하면 프로필 목록을 불러올 수 있어. profile ID를 직접 입력할 수도 있어.</p>}
         {mode === "local-attach" ? (
           <p className="muted" role="status">
             선택된 Hermes profile로 앱 전용 서버를 자동 시작해요.

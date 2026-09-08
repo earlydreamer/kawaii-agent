@@ -541,6 +541,26 @@ export class AgentController {
     return { text: result.text, byteSize: result.byteSize, truncated: result.truncated };
   }
 
+  async listProfiles(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<string[]> {
+    const gateway = this.gateway;
+    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+    if (!current()) throw new Error("연결된 서버를 확인하고 프로필 목록을 다시 불러와줘.");
+    let value: unknown;
+    try { value = await gateway!.listProfiles(); } catch (error) {
+      if (error instanceof GatewayAuthError) {
+        if (error.status === 404 || error.status === 405) throw new Error("이 서버는 프로필 목록 조회를 지원하지 않아. profile ID를 직접 입력해줘.");
+        if (error.status === 401 || error.status === 403) throw new Error("프로필 목록을 읽을 권한이 없어. Gateway 로그인을 확인해줘.");
+      }
+      throw new Error("서버에서 프로필 목록을 불러오지 못했어. 다시 시도하거나 profile ID를 직접 입력해줘.");
+    }
+    if (!current()) throw new Error("목록을 불러오는 동안 연결이 바뀌었어. 다시 불러와줘.");
+    const profiles = value && typeof value === "object" ? (value as { profiles?: unknown }).profiles : undefined;
+    if (!Array.isArray(profiles) || profiles.some((profile) => !profile || typeof profile !== "object"
+      || typeof profile.name !== "string" || !profile.name.trim())) throw new Error("프로필 목록 응답 형식을 확인하지 못했어.");
+    return [...new Set(profiles.map((profile) => profile.name as string))];
+  }
+
   async listSkills() {
     if (!this.gateway || this.summary.state !== "connected") throw new Error("Hermes 세션에 연결되지 않았어.");
     await this.ensureConnectionCurrent();

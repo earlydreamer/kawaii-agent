@@ -24,6 +24,47 @@ afterEach(() => {
 });
 
 describe("SettingsModal model list", () => {
+  it("loads profiles explicitly and saves the selected name only on submit", async () => {
+    const getProfiles = vi.fn().mockResolvedValue(["charlotte", "other"]), saveConnection = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getProfiles, saveConnection } });
+    const connection = { state: "connected", baseUrl: settings.connection.baseUrl, profileId: "charlotte" } as ConnectionSummary;
+    render(<SettingsModal settings={settings} connection={connection} onClose={() => undefined} onSaved={async () => undefined} />);
+    expect(getProfiles).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "서버 프로필 목록 불러오기" }));
+    fireEvent.change(await screen.findByLabelText("서버 프로필 선택"), { target: { value: "other" } });
+    expect(getProfiles).toHaveBeenCalledWith(connection);
+    expect(screen.getByLabelText(/고정 profile ID/)).toHaveProperty("value", "other");
+    expect(screen.getByLabelText("프로필 연결 방식")).toHaveProperty("value", "pinned");
+    expect(saveConnection).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "저장하고 연결" }));
+    await waitFor(() => expect(saveConnection).toHaveBeenCalledWith(expect.objectContaining({ profileId: "other", routing: "pinned" }), undefined));
+  });
+
+  it("discards pending profiles when the draft server changes and keeps manual input on empty or failed reads", async () => {
+    let finish!: (names: string[]) => void;
+    const getProfiles = vi.fn().mockImplementationOnce(() => new Promise<string[]>((resolve) => { finish = resolve; }))
+      .mockResolvedValueOnce([]).mockRejectedValueOnce(new Error("프로필 조회 실패"));
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getProfiles } });
+    const remote = { ...settings, connection: { ...settings.connection, mode: "remote" as const, transport: "gateway" as const, profileId: "manual" } };
+    const connection = { state: "connected", baseUrl: remote.connection.baseUrl, profileId: "manual" } as ConnectionSummary;
+    render(<SettingsModal settings={remote} connection={connection} onClose={() => undefined} onSaved={async () => undefined} />);
+    fireEvent.click(screen.getByRole("button", { name: "서버 프로필 목록 불러오기" }));
+    expect(screen.getByRole("button", { name: "프로필 불러오는 중…" })).toHaveProperty("disabled", true);
+    fireEvent.change(screen.getByLabelText("Hermes 주소"), { target: { value: "https://other.example" } });
+    finish(["stale"]);
+    expect(screen.queryByLabelText("서버 프로필 선택")).toBeNull();
+    expect(screen.queryByRole("button", { name: "서버 프로필 목록 불러오기" })).toBeNull();
+    fireEvent.change(screen.getByLabelText("Hermes 주소"), { target: { value: remote.connection.baseUrl } });
+    fireEvent.click(screen.getByRole("button", { name: "서버 프로필 목록 불러오기" }));
+    await screen.findByText(/서버가 반환한 프로필이 없어/);
+    expect(screen.getByLabelText(/고정 profile ID/)).toHaveProperty("value", "manual");
+    fireEvent.click(screen.getByRole("button", { name: "서버 프로필 목록 불러오기" }));
+    await screen.findByRole("alert");
+    expect(screen.getByLabelText(/고정 profile ID/)).toHaveProperty("value", "manual");
+    fireEvent.change(screen.getByLabelText("연결 모드"), { target: { value: "local-attach" } });
+    expect(screen.queryByRole("button", { name: "서버 프로필 목록 불러오기" })).toBeNull();
+  });
+
   it("shows the previous remote address separately and requires entering the confirmed Gateway address", async () => {
     const saveConnection = vi.fn(async () => undefined);
     Object.defineProperty(window, "agentClient", { configurable: true, value: { saveConnection } });
