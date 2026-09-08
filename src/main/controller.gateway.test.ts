@@ -185,18 +185,31 @@ it("reads MCP servers, drops connection settings and rejects a changed connectio
   ], skipped: 0 });
   expect(mocks.listMcpServers).toHaveBeenCalledWith(target.profileId);
 
-  // include가 exclude보다 우선한다. 빈 목록·비문자열·배열 형태는 필터 없음으로 본다.
+  // 값 해석은 런타임 `_normalize_name_filter`를 따른다. 문자열 하나도 패턴 하나이고, 배열
+  // 항목은 비문자열이어도 패턴으로 남는다. 앱이 더 엄격히 걸러 비우면 도구를 제한한 서버가
+  // "필터 없음"으로 반대 표시된다. 빈 배열과 그 외 타입만 서버에서도 필터가 아니다.
   mocks.listMcpServers.mockResolvedValueOnce({ servers: [
     { name: "both", transport: "http", enabled: true, tools: { include: ["a"], exclude: ["b"] } },
+    { name: "scalar", transport: "http", enabled: true, tools: { include: "read_*" } },
+    { name: "scalar-both", transport: "http", enabled: true, tools: { include: "read_*", exclude: ["delete_all"] } },
+    { name: "blocking", transport: "http", enabled: true, tools: { include: [123] } },
+    { name: "blank", transport: "http", enabled: true, tools: { include: [""] } },
     { name: "empty", transport: "http", enabled: true, tools: { include: [], exclude: [] } },
-    { name: "noisy", transport: "http", enabled: true, tools: { include: [3, "", "ok"] } },
+    { name: "noisy", transport: "http", enabled: true, tools: { include: [3, "", "ok", "ok"] } },
     { name: "legacy-array", transport: "http", enabled: true, tools: ["read_file"] },
+    { name: "odd-type", transport: "http", enabled: true, tools: { include: 7 } },
   ] });
   await expect(controller.listMcpServers(target)).resolves.toEqual({ servers: [
     { name: "both", transport: "http", enabled: true, toolFilter: { include: ["a"], exclude: ["b"] } },
+    { name: "scalar", transport: "http", enabled: true, toolFilter: { include: ["read_*"] } },
+    { name: "scalar-both", transport: "http", enabled: true,
+      toolFilter: { include: ["read_*"], exclude: ["delete_all"] } },
+    { name: "blocking", transport: "http", enabled: true, toolFilter: { include: ["123"] } },
+    { name: "blank", transport: "http", enabled: true, toolFilter: { include: [""] } },
     { name: "empty", transport: "http", enabled: true },
-    { name: "noisy", transport: "http", enabled: true, toolFilter: { include: ["ok"] } },
+    { name: "noisy", transport: "http", enabled: true, toolFilter: { include: ["3", "", "ok"] } },
     { name: "legacy-array", transport: "http", enabled: true },
+    { name: "odd-type", transport: "http", enabled: true },
   ], skipped: 0 });
 
   mocks.listMcpServers.mockResolvedValueOnce({ servers: [] });

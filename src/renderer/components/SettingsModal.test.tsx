@@ -550,7 +550,7 @@ describe("SettingsModal MCP servers", () => {
     fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
     await screen.findByText("files · 켜짐");
     expect(screen.getByText("로컬 프로세스")).toBeTruthy();
-    expect(screen.getByText("지정한 이름·패턴 2개만 사용: read_file, list_*")).toBeTruthy();
+    expect(screen.getByText("도구 이름 필터 · 지정한 이름·패턴 2개로 제한: read_file, list_*")).toBeTruthy();
     expect(screen.getByText(/MCP 서버 1개 · 켜짐 1개 · 이름·상태를 읽지 못한 항목 1개는 건너뛰었어\./)).toBeTruthy();
     expect(getMcpServers).toHaveBeenCalledWith(connection);
     fireEvent.change(screen.getByLabelText(/고정 profile ID/), { target: { value: "other" } });
@@ -635,8 +635,8 @@ describe("SettingsModal MCP tool filter", () => {
     render(<SettingsModal settings={settings} connection={connection} onClose={() => undefined} onSaved={async () => undefined} />);
     fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
     await screen.findByText("guarded · 켜짐");
-    expect(screen.getByText("제외한 이름·패턴 1개를 뺀 나머지 사용: delete_*")).toBeTruthy();
+    expect(screen.getByText("도구 이름 필터 · 제외한 이름·패턴 1개: delete_*")).toBeTruthy();
     expect(screen.getByText("HTTP · 인증 oauth")).toBeTruthy();
-    expect(screen.getAllByText("이 서버의 모든 도구를 사용해.")).toHaveLength(1);
+    expect(screen.getAllByText("도구 이름 필터가 없어.")).toHaveLength(1);
   });
 });

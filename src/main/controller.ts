@@ -734,7 +734,7 @@ export class AgentController {
     if (!current()) throw new Error("MCP 서버 목록을 불러오는 동안 연결이 바뀌었어. 다시 불러와줘.");
     const rows = value && typeof value === "object" ? (value as { servers?: unknown }).servers : undefined;
     if (!Array.isArray(rows)) throw new Error("MCP 서버 목록 응답 형식을 확인하지 못했어.");
-    // 응답에는 url·command·args·env·headers 같은 연결 설정값도 들어 있다. 서버가 env를 가려도
+    // 응답에는 url·command·args·env 같은 연결 설정값도 들어 있다. 서버가 env를 가려도
     // 목록·활성화에 필요 없는 값은 renderer로 넘기지 않는다. 이름이나 활성화 상태를 읽지 못한
     // 항목만 건너뛰고 그 수를 알린다.
     const names = new Set<string>();
@@ -1082,20 +1082,24 @@ export class AgentController {
 /**
  * `mcp_servers.<name>.tools`를 읽는다. 공식 서버는 이 값을 가공 없이 그대로 돌려주고
  * `_mcp_server_summary`의 "list of enabled tool names" 주석은 stale하다. 실제 스키마는
- * `{ include?: string[]; exclude?: string[] }` 매핑이며 항목은 이름 또는 fnmatch glob이다.
- * 배열로 오해하고 버리면 도구를 제한해 둔 서버가 "전부 사용"으로 반대로 보인다.
+ * `{ include?, exclude? }` 매핑이며 항목은 이름 또는 fnmatch glob이다.
+ *
+ * 값 해석은 런타임의 `_normalize_name_filter`를 그대로 따른다. 문자열 하나도 패턴 하나로
+ * 받아들이고, 배열 항목은 문자열이 아니어도 `str()`로 바꿔 패턴으로 남긴다. 그 외 타입만
+ * 경고 후 무시한다. 앱이 더 엄격하게 걸러 비우면 서버는 도구를 제한하는데 화면은 "전부
+ * 사용"으로 반대 표시된다. `include: [123]`처럼 아무 도구도 못 맞추는 필터가 특히 그렇다.
  */
 function readMcpToolFilter(value: unknown): McpToolFilter | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
-  const names = (entry: unknown): string[] | undefined => {
+  const patterns = (entry: unknown): string[] | undefined => {
+    if (typeof entry === "string") return [entry];
     if (!Array.isArray(entry)) return undefined;
-    const kept = [...new Set(entry.filter(
-      (name): name is string => typeof name === "string" && Boolean(name.trim())))];
+    const kept = [...new Set(entry.map((name) => String(name)))];
     return kept.length > 0 ? kept : undefined;
   };
   const source = value as Record<string, unknown>;
-  const include = names(source.include);
-  const exclude = names(source.exclude);
+  const include = patterns(source.include);
+  const exclude = patterns(source.exclude);
   if (!include && !exclude) return undefined;
   return { ...(include ? { include } : {}), ...(exclude ? { exclude } : {}) };
 }
