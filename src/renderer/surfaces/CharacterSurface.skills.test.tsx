@@ -382,6 +382,7 @@ describe("CharacterSurface skill autocomplete", () => {
     );
 
     fireEvent.change(textarea, { target: { value: "/res" } });
+    await screen.findByRole("option", { name: /research/ });
     fireEvent.keyDown(textarea, { key: "Enter" });
     await waitFor(() => expect(requestSkills).toHaveBeenCalledTimes(2));
 

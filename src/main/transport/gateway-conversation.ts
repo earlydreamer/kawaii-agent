@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { HarnessEvent } from "../../shared/events";
-import type { ApprovalChoice, HermesMessage } from "../../shared/protocol";
+import type { ApprovalChoice, HermesMessage, MessageImage } from "../../shared/protocol";
+import type { GatewayImage } from "./gateway-image";
 import { GatewayRpcError, type GatewayEvent } from "./gateway-rpc";
 
 type Row = Record<string, unknown>;
@@ -25,11 +26,14 @@ export class GatewayConversation {
   private readonly actions = new Map<string, { kind: "approval" | "clarify"; payload: Row }>();
   private readonly responding = new Set<string>();
   private preparingRunId?: string;
+  private uploading = false;
+  private currentImage?: MessageImage;
 
   constructor(private readonly request: GatewayRequest,
     private readonly emit: (event: HarnessEvent) => void,
     private readonly onIdentity: (identity: ConversationIdentity) => Promise<void>,
-    private readonly profile?: string) {}
+    private readonly profile?: string,
+    private readonly pendingImages = new Map<string, string | undefined>()) {}
 
   get busy(): boolean { return this.opening || Boolean(this.runId); }
 
@@ -67,6 +71,16 @@ export class GatewayConversation {
     this.opening = true;
     this.buffered = [];
     try {
+      // A resume may reuse the live record, including its unconsumed image queue.
+      for (const [liveId, path] of this.pendingImages) {
+        if (path) await this.detachImage(liveId, path);
+        else {
+          const closed = await this.request<Row>("session.close", { session_id: liveId });
+          if (typeof closed.closed !== "boolean") throw new Error("이전 이미지 업로드 상태를 정리하지 못했어. 다시 연결해줘.");
+        }
+        this.pendingImages.delete(liveId);
+        this.assertCurrent(epoch);
+      }
       const result = await this.request<Row>(method, params);
       this.assertCurrent(epoch);
       const snapshotBoundary = this.buffered.length;
@@ -86,6 +100,7 @@ export class GatewayConversation {
       await this.onIdentity(identity);
       this.assertCurrent(epoch);
       this.identity = identity;
+      this.currentImage = undefined;
       this.runId = undefined;
       this.uncertain = false;
       this.actions.clear();
@@ -129,7 +144,7 @@ export class GatewayConversation {
     }
   }
 
-  async submit(text: string, prepare?: (identity: ConversationIdentity) => Promise<string>): Promise<void> {
+  async submit(text: string, prepare?: (identity: ConversationIdentity) => Promise<string>, image?: GatewayImage): Promise<void> {
     if (!this.identity || this.disposed) throw new Error("Hermes 세션에 연결되지 않았어.");
     if (this.busy) throw new Error("현재 실행 상태를 확인한 뒤 새 메시지를 보내줘.");
     const epoch = this.epoch;
@@ -156,18 +171,54 @@ export class GatewayConversation {
         throw error;
       }
     }
+    const liveId = this.identity.liveId;
+    let attachedPath: string | undefined;
+    if (image) {
+      this.uploading = true;
+      this.pendingImages.set(liveId, undefined);
+      try {
+        const result = await this.request<Row>("image.attach_bytes", { session_id: liveId, content_base64: image.contentBase64, filename: image.filename });
+        this.assertCurrent(epoch);
+        if (result.attached !== true || !string(result.path)) throw new Error("첨부 접수 상태를 확인하지 못했어.");
+        attachedPath = string(result.path);
+        this.pendingImages.set(liveId, attachedPath);
+        this.currentImage = { path: attachedPath, name: image.name, previewUrl: image.previewUrl };
+      } catch (error) {
+        if (this.disposed || epoch !== this.epoch) throw new Error("이미지 업로드 중 연결이 바뀌었어. 서버 기록을 확인해줘.");
+        const message = error instanceof GatewayRpcError
+          ? error.code === -32601 ? "이 서버는 이미지 업로드를 지원하지 않아." : "Hermes가 이미지 업로드를 거부했어. 이미지와 서버 상태를 확인해줘."
+          : "이미지 첨부 여부가 불확실해. 다시 연결해서 서버 상태를 확인해. 자동으로 재전송하지 않았어.";
+        if (error instanceof GatewayRpcError) { this.pendingImages.delete(liveId); this.finish("error", { error: message }); }
+        else { this.uncertain = true; this.emit({ type: "run.connection-gap", runId, message }); }
+        throw new Error(message);
+      } finally { this.uploading = false; }
+    }
     this.preparingRunId = undefined;
-    this.emit({ type: "conversation.user", runId, text });
+    this.emit({ type: "conversation.user", runId, text, ...(attachedPath ? { images: [this.currentImage!] } : {}) });
     try {
       const response = await this.request<Row>("prompt.submit", { session_id: this.identity.liveId, text: prompt });
       this.assertCurrent(epoch);
       if (response.status !== "streaming" && response.status !== "queued") {
         throw new Error("Hermes의 메시지 접수 상태를 확인하지 못했어.");
       }
+      this.pendingImages.delete(liveId);
       // Acceptance does not complete a turn. Events can arrive before this reply.
     } catch (error) {
       if (this.disposed || epoch !== this.epoch || this.runId !== runId) return;
       if (error instanceof GatewayRpcError) {
+        if (attachedPath) {
+          try {
+            await this.detachImage(liveId, attachedPath);
+            this.assertCurrent(epoch);
+            this.pendingImages.delete(liveId);
+          } catch {
+            if (!this.disposed && epoch === this.epoch && this.runId === runId) {
+              this.uncertain = true;
+              this.emit({ type: "run.connection-gap", runId, message: "전송은 거부됐지만 이미지 첨부 해제를 확인하지 못했어. 다시 연결해서 확인해줘." });
+            }
+            throw new Error("전송 실패 후 이미지 첨부 해제를 확인하지 못했어. 다시 연결해줘.");
+          }
+        }
         this.finish("error", { error: "Hermes가 메시지 요청을 거부했어. 입력을 확인하고 다시 시도해." });
       } else {
         this.uncertain = true;
@@ -179,6 +230,7 @@ export class GatewayConversation {
   }
 
   async interrupt(): Promise<void> {
+    if (this.uploading) throw new Error("이미지 업로드가 끝난 뒤 중단해줘.");
     const identity = this.requireRunning();
     const runId = this.runId!;
     if (this.preparingRunId === runId) {
@@ -189,7 +241,17 @@ export class GatewayConversation {
     if (this.runId === runId && !this.disposed) this.emit({ type: "run.connection-gap", runId, message: "중단 요청을 접수했어. 실제 종료를 기다리는 중이야." });
   }
 
+  private async detachImage(liveId: string, path: string): Promise<void> {
+    try {
+      const result = await this.request<Row>("image.detach", { session_id: liveId, path });
+      if (typeof result.detached !== "boolean") throw new Error("첨부 해제 확인 실패");
+    } catch (error) {
+      if (!(error instanceof GatewayRpcError && error.code === 4001)) throw error;
+    }
+  }
+
   async steer(text: string): Promise<void> {
+    if (this.preparingRunId) throw new Error("메시지 전송 준비가 끝난 뒤 조향해줘.");
     const identity = this.requireRunning();
     const runId = this.runId!;
     if (!text.trim()) throw new Error("조향할 내용을 입력해줘.");
@@ -291,10 +353,10 @@ export class GatewayConversation {
       const id = string(payload.tool_id);
       if (!id) return;
       if (event.type === "tool.start") this.emit({ type: "activity.started", runId,
-        id: `${runId}:${id}:start`, tool: string(payload.name), preview: string(payload.context), args: payload.args });
+        id: `${runId}:${id}:start`, tool: string(payload.name), preview: string(payload.context), args: displayMedia(payload.args) });
       else this.emit({ type: "activity.completed", runId, id: `${runId}:${id}:complete`,
         tool: string(payload.name), duration: typeof payload.duration_s === "number" ? payload.duration_s * 1000 : undefined,
-        result: payload.result, error: record(payload.result).error === true || Boolean(record(payload.result).error) });
+        result: displayMedia(payload.result), error: record(payload.result).error === true || Boolean(record(payload.result).error) });
     } else if (event.type === "error") {
       this.finish("error", { error: string(payload.message) || "Hermes 실행 오류가 발생했어." });
     }
@@ -334,7 +396,16 @@ export class GatewayConversation {
   }
 
   private emitHistory(value: unknown): void {
-    this.emit({ type: "session.history", sessionId: this.identity!.storedId, messages: messages(value), hasMore: false });
+    this.emit({ type: "session.history", sessionId: this.identity!.storedId, messages: messages(value).map((message) => {
+      if (message.role !== "user" || typeof message.content !== "string") return message;
+      const images: MessageImage[] = [];
+      const content = message.content.replace(/(?:^|\n)@image:(?:"([^"\n]+)"|'([^'\n]+)'|([^\n]+))|\[Image attached at: ([^\]\n]+)\](?:\s*\[screenshot\])?/g, (_match, double, single, plain, legacy) => {
+        const path = String(double || single || plain || legacy).trim();
+        images.push(this.currentImage?.path === path ? this.currentImage : { path, name: path.split(/[\\/]/).at(-1) || "이미지" });
+        return "";
+      }).trim();
+      return { ...message, content, ...(images.length ? { images } : {}) };
+    }), hasMore: false });
   }
 
   private showNextAction(): void {
@@ -364,7 +435,19 @@ export class GatewayConversation {
 function record(value: unknown): Row { return value && typeof value === "object" ? value as Row : {}; }
 function string(value: unknown): string { return typeof value === "string" ? value : ""; }
 function messages(value: unknown): HermesMessage[] {
-  return Array.isArray(value) ? value.map((row) => ({ ...record(row), content: record(row).text })) : [];
+  return Array.isArray(value) ? value.map((row) => ({ ...record(displayMedia(row)), content: displayMedia(record(row).text) })) : [];
+}
+// Multimodal tool replies/history can echo the uploaded original. Keep their
+// text useful without persisting source image bytes in the activity log.
+function displayMedia(value: unknown): unknown {
+  if (typeof value === "string") return value.replace(/data:image\/[a-z0-9.+-]+;base64,[a-z0-9+/=]+/gi, "[이미지 데이터 생략]");
+  if (Array.isArray(value)) return value.map(displayMedia);
+  if (value && typeof value === "object") {
+    const row = record(value);
+    if (row.type === "base64" && typeof row.media_type === "string" && row.media_type.startsWith("image/")) return { ...row, data: "[이미지 데이터 생략]" };
+    return Object.fromEntries(Object.entries(row).map(([key, item]) => [key, displayMedia(item)]));
+  }
+  return value;
 }
 function approvalChoices(value: unknown): ApprovalChoice[] {
   return Array.isArray(value) ? value.filter((choice): choice is ApprovalChoice => ["once", "session", "always", "deny"].includes(choice)) : ["once", "deny"];

@@ -53,6 +53,7 @@ export type HarnessEvent =
       type: "conversation.user";
       runId: string;
       text: string;
+      images?: import("./protocol").MessageImage[];
     }
   | {
       type: "run.started";

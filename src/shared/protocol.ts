@@ -86,6 +86,7 @@ export interface HermesSession {
 }
 
 export interface HermesMessage {
+  images?: MessageImage[];
   role?: string;
   content?: unknown;
   [key: string]: unknown;
@@ -106,6 +107,13 @@ export interface ImageAttachment {
   mimeType: SupportedImageType;
   dataUrl: string;
   size: number;
+  previewDataUrl?: string;
+}
+
+export interface MessageImage {
+  path: string;
+  name: string;
+  previewUrl?: string;
 }
 
 export function isSupportedImageType(value: string): value is SupportedImageType {

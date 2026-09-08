@@ -19,6 +19,7 @@ import { SESSION_HISTORY_PAGE_SIZE, parseGatewaySessionList, type SessionListIte
 import { GatewayConnection } from "./transport/gateway-connection";
 import { GatewayRpcError } from "./transport/gateway-rpc";
 import { GatewayConversation, type ConversationIdentity } from "./transport/gateway-conversation";
+import { prepareGatewayImage } from "./transport/gateway-image";
 import { gatewaySkills, skillInvocation, dispatchSkill } from "./transport/gateway-skills";
 import { gatewayBaseUrl } from "./transport/gateway-auth";
 import { HermesProfileResolver } from "./profile-resolver";
@@ -67,6 +68,7 @@ export class AgentController {
   private historyLiveExtra = 0;
   private historyHasMore = false;
   private historyLoading = false;
+  private readonly pendingImages = new Map<string, Map<string, string | undefined>>();
 
   constructor(private readonly broadcast: Broadcast) {}
 
@@ -258,6 +260,9 @@ export class AgentController {
         ...this.buildSummary("connected", target),
         message: "대화 기록을 불러오는 중이야.",
       }, { features: { run_submission: false } }));
+      const imageScope = JSON.stringify([target.baseUrl, target.profileId]);
+      const pendingImages = this.pendingImages.get(imageScope) ?? new Map<string, string | undefined>();
+      this.pendingImages.set(imageScope, pendingImages);
       this.conversation = new GatewayConversation(
         (method, params) => gateway.request(method, params),
         (event) => {
@@ -269,6 +274,7 @@ export class AgentController {
         },
         (identity) => this.updateGatewayIdentity(identity, generation),
         target.profileId,
+        pendingImages,
       );
       const stored = this.settings.connection;
       const sameProfile = (stored.sessionProfileId ?? "") === (target.profileId ?? "");
@@ -525,8 +531,9 @@ export class AgentController {
 
   async sendMessage(text: string, image?: ImageAttachment): Promise<void> {
     this.requireModelChangeComplete();
-    if (typeof text !== "string" || !text.trim()) return;
-    if (image) throw new Error("Gateway 이미지 전송 연결은 준비 중이야. 첨부를 제거하면 텍스트를 보낼 수 있어.");
+    if (typeof text !== "string" || (!text.trim() && !image)) return;
+    const attachment = image ? prepareGatewayImage(image) : undefined;
+    text = text.trim() || "이 이미지에 무엇이 보이는지 알려줘.";
     await this.ensureConnectionCurrent();
     this.requireModelChangeComplete();
     if (!this.conversation || this.summary.state !== "connected") throw new Error("Hermes 세션에 연결되지 않았어.");
@@ -540,7 +547,7 @@ export class AgentController {
       if (conversation.runId !== runId) throw new Error("스킬 전송 준비를 중단했어.");
       if (!skills.some((skill) => skill.name === invocation.name)) throw new Error("현재 서버 목록에 없는 스킬이야. 목록에서 다시 선택해줘.");
       return dispatchSkill((method, params) => gateway.request(method, params), identity.liveId, invocation);
-    } : undefined);
+    } : undefined, attachment);
   }
 
   async listSkills() {
