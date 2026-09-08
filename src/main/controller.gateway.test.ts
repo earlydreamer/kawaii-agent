@@ -188,8 +188,9 @@ it("reads MCP servers, drops connection settings and rejects a changed connectio
   // 값 해석은 런타임 `_normalize_name_filter`를 따른다. 문자열 하나도 패턴 하나이고, 배열
   // 항목은 비문자열이어도 패턴으로 남는다. 앱이 더 엄격히 걸러 비우면 도구를 제한한 서버가
   // "필터 없음"으로 반대 표시된다. 서버가 필터로 보지 않는 것은 빈 배열과 그 외 타입이다.
-  // `tools` 자체가 매핑이 아니면 서버는 필터가 없는 게 아니라 AttributeError로 그 서버의
-  // 도구를 0개 등록한다. 앱은 런타임 상태를 표시하지 않으므로 필터 없음으로 둔다.
+  // `tools` 자체가 비어 있지 않은 비매핑이면 서버는 필터가 없는 게 아니라 AttributeError로
+  // 그 서버의 도구를 0개 등록한다. falsy 비매핑은 `or {}`로 대체돼 정상적으로 필터가 없다.
+  // 앱은 런타임 연결 상태를 표시하지 않으므로 둘 다 필터 없음으로 둔다.
   mocks.listMcpServers.mockResolvedValueOnce({ servers: [
     { name: "both", transport: "http", enabled: true, tools: { include: ["a"], exclude: ["b"] } },
     { name: "scalar", transport: "http", enabled: true, tools: { include: "read_*" } },
@@ -203,6 +204,10 @@ it("reads MCP servers, drops connection settings and rejects a changed connectio
     { name: "typed", transport: "http", enabled: true, tools: { include: [null, true, 1.5, {}] } },
     { name: "legacy-array", transport: "http", enabled: true, tools: ["read_file"] },
     { name: "legacy-string", transport: "http", enabled: true, tools: "read_file" },
+    { name: "falsy-array", transport: "http", enabled: true, tools: [] },
+    { name: "falsy-string", transport: "http", enabled: true, tools: "" },
+    { name: "exclude-coerced", transport: "http", enabled: true, tools: { include: ["a"], exclude: [1.5] } },
+    { name: "int-only", transport: "http", enabled: true, tools: { include: [7, -8] } },
     { name: "odd-type", transport: "http", enabled: true, tools: { include: 7 } },
     { name: "object-scalar", transport: "http", enabled: true, tools: { include: {} } },
   ] });
@@ -211,16 +216,23 @@ it("reads MCP servers, drops connection settings and rejects a changed connectio
     { name: "scalar", transport: "http", enabled: true, toolFilter: { include: ["read_*"] } },
     { name: "scalar-both", transport: "http", enabled: true,
       toolFilter: { include: ["read_*"], exclude: ["delete_all"] } },
-    { name: "blocking", transport: "http", enabled: true, toolFilter: { include: ["123"], coerced: true } },
+    { name: "blocking", transport: "http", enabled: true, toolFilter: { include: ["123"] } },
     { name: "blank", transport: "http", enabled: true, toolFilter: { include: [""] } },
     { name: "blank-scalar", transport: "http", enabled: true, toolFilter: { include: [""] } },
     { name: "exclude-scalar", transport: "http", enabled: true, toolFilter: { exclude: ["delete_*"] } },
     { name: "empty", transport: "http", enabled: true },
-    { name: "noisy", transport: "http", enabled: true, toolFilter: { include: ["3", "", "ok"], coerced: true } },
+    { name: "noisy", transport: "http", enabled: true, toolFilter: { include: ["3", "", "ok"] } },
     { name: "typed", transport: "http", enabled: true,
       toolFilter: { include: ["null", "true", "1.5", "[object Object]"], coerced: true } },
     { name: "legacy-array", transport: "http", enabled: true },
     { name: "legacy-string", transport: "http", enabled: true },
+    { name: "falsy-array", transport: "http", enabled: true },
+    { name: "falsy-string", transport: "http", enabled: true },
+    // 화면에는 include만 나오므로 exclude에만 있는 변환은 경고를 붙이지 않는다.
+    { name: "exclude-coerced", transport: "http", enabled: true,
+      toolFilter: { include: ["a"], exclude: ["1.5"] } },
+    // 안전한 정수는 str()과 String() 결과가 같아 경고가 없다.
+    { name: "int-only", transport: "http", enabled: true, toolFilter: { include: ["7", "-8"] } },
     { name: "odd-type", transport: "http", enabled: true },
     { name: "object-scalar", transport: "http", enabled: true },
   ], skipped: 0 });

@@ -1090,29 +1090,34 @@ export class AgentController {
  * 사용"으로 반대 표시된다. `include: [123]`처럼 아무 도구도 못 맞추는 필터가 특히 그렇다.
  */
 function readMcpToolFilter(value: unknown): McpToolFilter | undefined {
-  // `tools`가 매핑이 아니면 서버는 `tools_filter.get(...)`에서 AttributeError를 내고
-  // `_discover_all`의 `return_exceptions=True`가 삼켜 그 서버는 도구를 0개 등록한다.
-  // 필터가 없는 것과는 다르지만 앱은 런타임 상태를 표시하지 않으므로 여기서는 구분하지
-  // 않는다. 공식 쓰기 경로는 이 형태를 만들지 않는다.
+  // 서버는 `config.get("tools") or {}`를 쓴다. falsy 비매핑(`[]`, `""`, `0`, `null`)은
+  // `{}`로 대체돼 정상적으로 필터가 없다. 비어 있지 않은 비매핑만 `tools_filter.get(...)`
+  // 에서 AttributeError를 내고, `_discover_all`의 `return_exceptions=True`가 삼켜 그 서버는
+  // 도구를 0개 등록한다. 필터가 없는 것과는 다르지만 앱은 런타임 연결 상태를 표시하지
+  // 않으므로 여기서는 구분하지 않는다. 구조화된 쓰기 경로는 이 형태를 만들지 않지만
+  // 대시보드의 raw JSON 편집기(`PUT /api/mcp/servers`)는 `tools` 형태를 검사하지 않는다.
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
-  let coerced = false;
-  const patterns = (entry: unknown): string[] | undefined => {
-    if (typeof entry === "string") return [entry];
+  // 서버는 `str(item)`을 쓴다. 안전한 정수만 `String()`과 결과가 같으므로 나머지에는
+  // 표시 경고를 붙인다. 경고는 실제로 화면에 나오는 목록에 대해서만 의미가 있다.
+  const patterns = (entry: unknown): { names: string[]; coerced: boolean } | undefined => {
+    if (typeof entry === "string") return { names: [entry], coerced: false };
     if (!Array.isArray(entry)) return undefined;
-    const kept = [...new Set(entry.map((name) => {
+    let coerced = false;
+    const names = [...new Set(entry.map((name) => {
       if (typeof name === "string") return name;
-      // 서버는 `str(item)`을 쓴다. 정수 말고는 결과가 갈리므로 표시에 경고를 붙인다.
-      coerced = true;
+      if (!Number.isSafeInteger(name)) coerced = true;
       return String(name);
     }))];
-    return kept.length > 0 ? kept : undefined;
+    return names.length > 0 ? { names, coerced } : undefined;
   };
   const source = value as Record<string, unknown>;
   const include = patterns(source.include);
   const exclude = patterns(source.exclude);
   if (!include && !exclude) return undefined;
-  return { ...(include ? { include } : {}), ...(exclude ? { exclude } : {}),
-    ...(coerced ? { coerced: true as const } : {}) };
+  // `include`가 있으면 서버가 `exclude`를 무시하고 화면도 `include`만 보여준다.
+  const shown = include ?? exclude!;
+  return { ...(include ? { include: include.names } : {}), ...(exclude ? { exclude: exclude.names } : {}),
+    ...(shown.coerced ? { coerced: true as const } : {}) };
 }
 
 function toUserError(error: unknown): string {
