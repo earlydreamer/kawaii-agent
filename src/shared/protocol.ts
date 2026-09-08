@@ -47,8 +47,6 @@ export interface ConnectionDraft {
   mode: ConnectionMode;
   routing: ProfileRouting;
   profileId?: string;
-  runModel?: string;
-  lockCurrentSessionModel?: boolean;
   closeBehavior?: CloseBehavior;
 }
 
@@ -74,16 +72,6 @@ export interface HermesCapabilities {
   };
   features?: Record<string, unknown>;
   endpoints?: Record<string, { method: string; path: string }>;
-}
-
-export interface HermesSession {
-  id: string;
-  source?: string;
-  model?: string;
-  title?: string | null;
-  input_tokens?: number;
-  output_tokens?: number;
-  [key: string]: unknown;
 }
 
 export interface HermesMessage {
@@ -121,52 +109,6 @@ export function isSupportedImageType(value: string): value is SupportedImageType
   return (SUPPORTED_IMAGE_TYPES as readonly string[]).includes(value);
 }
 
-export interface Usage {
-  input_tokens?: number;
-  output_tokens?: number;
-  total_tokens?: number;
-}
-
-export interface RunHandle {
-  runId: string;
-  status: string;
-}
-
-export interface RunStatus {
-  object?: string;
-  run_id: string;
-  status: string;
-  output?: string;
-  error?: string;
-  usage?: Usage;
-  last_event?: string;
-  created_at?: number;
-  updated_at?: number;
-  session_id?: string;
-  [key: string]: unknown;
-}
-
-export interface HermesRunEventBase {
-  event?: string;
-  run_id?: string;
-  timestamp?: number;
-  [key: string]: unknown;
-}
-
-export type HermesRunEvent = HermesRunEventBase & {
-  event:
-    | "message.delta"
-    | "tool.started"
-    | "tool.completed"
-    | "reasoning.available"
-    | "approval.request"
-    | "approval.responded"
-    | "run.completed"
-    | "run.failed"
-    | "run.cancelled"
-    | string;
-};
-
 export interface ConnectionSummary {
   state: "disconnected" | "connecting" | "connected" | "reconnecting" | "error";
   baseUrl?: string;
@@ -179,7 +121,6 @@ export interface ConnectionSummary {
   message?: string;
   capabilities?: HermesCapabilities;
   modelOptions?: HermesModelCatalog;
-  sessionModelLock?: SessionModelLock;
   usage?: SessionUsage;
   accountUsage?: import("./session-usage").AccountUsage;
   sessions?: SessionListItem[];
@@ -203,31 +144,7 @@ export interface StoredSettings {
   activityWindowBounds?: WindowBounds;
 }
 
-export const REQUIRED_HERMES_FEATURES = [
-  "run_submission",
-  "run_status",
-  "run_events_sse",
-  "run_stop",
-  "run_approval_response",
-  "session_resources",
-] as const;
-
-export const OPTIONAL_HERMES_FEATURES = [
-  "model_options",
-  "session_model_lock",
-  "session_fork",
-  "session_chat",
-  "skills_api",
-  "run_steer",
-] as const;
-
 export const UNSUPPORTED_HERMES_FEATURE_HINT = "이 Hermes 버전 미지원";
-
-export function hasRequiredHermesFeatures(capabilities: HermesCapabilities): boolean {
-  return REQUIRED_HERMES_FEATURES.every(
-    (feature) => capabilities.features?.[feature] === true,
-  );
-}
 
 export function isHermesFeatureEnabled(
   capabilities: HermesCapabilities | undefined,
@@ -246,7 +163,6 @@ export function withConnectionCapabilities(
   const next = { ...summary };
   delete next.capabilities;
   delete next.modelOptions;
-  delete next.sessionModelLock;
   delete next.usage;
   delete next.accountUsage;
   delete next.sessions;

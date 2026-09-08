@@ -4,10 +4,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import type {
   ConnectionProfile,
   ProfileResolutionSource,
-  ResolvedConnection,
 } from "../shared/protocol";
-import { normalizeApiKey } from "./api-key";
-import { normalizeBaseUrl } from "./transport/hermes-client";
 
 const PROFILE_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
@@ -24,9 +21,8 @@ export interface ActiveProfile {
 }
 
 /**
- * Resolves a Hermes connection without making the client own Hermes runtime
- * state. Local attach follows the same active-profile precedence as Hermes
- * Desktop; remote connections remain explicit URL-based connections.
+ * Resolves the local Gateway profile and installation root using the same
+ * active-profile precedence as Hermes Desktop. No API endpoint/key is read.
  */
 export class HermesProfileResolver {
   private readonly options: Required<Pick<ProfileResolverOptions, "homeDir" | "env" | "platform">> &
@@ -38,25 +34,6 @@ export class HermesProfileResolver {
       homeDir: options.homeDir ?? homedir(),
       env: options.env ?? process.env,
       platform: options.platform ?? process.platform,
-    };
-  }
-
-  resolve(connection: ConnectionProfile): ResolvedConnection {
-    if (connection.mode === "remote") {
-      return {
-        baseUrl: normalizeBaseUrl(connection.baseUrl),
-        profileId: connection.profileId,
-        source: "remote",
-      };
-    }
-
-    const active = this.resolveLocalProfile(connection);
-    const baseUrl = this.resolveLocalBaseUrl(active.name);
-
-    return {
-      baseUrl,
-      profileId: active.name,
-      source: active.source,
     };
   }
 
@@ -86,11 +63,6 @@ export class HermesProfileResolver {
     return { name: "charlotte", source: "fallback" };
   }
 
-  resolveLocalApiKey(profileId: string | undefined): string | undefined {
-    const profileName = requireProfileName(profileId);
-    return normalizeApiKey(readDotEnv(this.profileEnvPath(profileName)).API_SERVER_KEY);
-  }
-
   findRuntimeRoot(): string {
     const candidates = uniquePaths([
       this.options.runtimeRoot,
@@ -109,26 +81,7 @@ export class HermesProfileResolver {
     return root;
   }
 
-  private resolveLocalBaseUrl(profileName: string): string {
-    const envPath = this.profileEnvPath(profileName);
-    const values = readDotEnv(envPath);
-    const host = normalizeHost(values.API_SERVER_HOST ?? "127.0.0.1");
-    const port = parsePort(values.API_SERVER_PORT, envPath);
 
-    if (values.API_SERVER_ENABLED?.toLowerCase() === "false") {
-      throw new Error(`Hermes profile '${profileName}'의 API server가 비활성화되어 있어.`);
-    }
-
-    return normalizeBaseUrl(`http://${host}:${port}`);
-  }
-
-  private profileEnvPath(profileName: string): string {
-    const runtimeRoot = this.findRuntimeRoot();
-    const profileRoot = profileName === "default"
-      ? runtimeRoot
-      : join(runtimeRoot, "profiles", profileName);
-    return join(profileRoot, ".env");
-  }
 }
 
 function requireProfileName(value: string | undefined): string {
@@ -159,50 +112,6 @@ function readTextProfile(path: string): string | undefined {
 function normalizeProfileValue(value: unknown): string | undefined {
   const name = typeof value === "string" ? value.trim() : "";
   return name && (name === "default" || PROFILE_NAME_RE.test(name)) ? name : undefined;
-}
-
-function readDotEnv(path: string): Record<string, string> {
-  if (!existsSync(path)) {
-    throw new Error(`Hermes profile 설정을 찾지 못했어: ${path}`);
-  }
-
-  const values: Record<string, string> = {};
-  for (const line of readFileSync(path, "utf8").split(/\r?\n/)) {
-    const match = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/);
-    if (!match) continue;
-    values[match[1]] = stripQuotes(match[2]);
-  }
-  return values;
-}
-
-function stripQuotes(value: string): string {
-  if (value.length >= 2) {
-    const first = value[0];
-    const last = value[value.length - 1];
-    if ((first === "'" && last === "'") || (first === '"' && last === '"')) {
-      return value.slice(1, -1);
-    }
-  }
-  return value;
-}
-
-function normalizeHost(value: string): string {
-  const host = value.trim();
-  if (!host || host === "0.0.0.0" || host === "::" || host === "::0") {
-    return "127.0.0.1";
-  }
-  if (/[^a-zA-Z0-9.:[\]-]/.test(host)) {
-    throw new Error("Hermes API host 설정이 올바르지 않아.");
-  }
-  return host;
-}
-
-function parsePort(value: string | undefined, envPath: string): number {
-  const port = Number.parseInt(value ?? "", 10);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    throw new Error(`Hermes API port 설정이 올바르지 않아: ${envPath}`);
-  }
-  return port;
 }
 
 function inferRuntimeRoot(value: string | undefined): string | undefined {
