@@ -8,6 +8,7 @@ import type {
   PersistedWindowRole,
   ResolvedConnection,
   StoredSettings,
+  ProfileSkillList,
   ProfileSkillSummary,
   SkillToggleResult,
   ToolsetSummary,
@@ -642,7 +643,7 @@ export class AgentController {
     } finally { this.toolsetChanging = false; }
   }
 
-  async listProfileSkills(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<ProfileSkillSummary[]> {
+  async listProfileSkills(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<ProfileSkillList> {
     const gateway = this.gateway;
     const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
       && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
@@ -657,20 +658,22 @@ export class AgentController {
     }
     if (!current()) throw new Error("스킬 설정을 불러오는 동안 연결이 바뀌었어. 다시 불러와줘.");
     if (!Array.isArray(value)) throw new Error("스킬 설정 응답 형식을 확인하지 못했어.");
+    // 이름·설명은 사용자와 Hub가 쓴 SKILL.md frontmatter에서 그대로 나온다. 항목 하나가
+    // 어긋났다고 목록 전체를 버리면 정상 스킬의 켜기·끄기까지 막히므로 건너뛰고 수를 알린다.
     const names = new Set<string>();
-    return value.map((row: unknown): ProfileSkillSummary => {
+    const skills: ProfileSkillSummary[] = [];
+    let skipped = 0;
+    for (const row of value) {
       const item = row && typeof row === "object" ? row as Record<string, unknown> : {};
       if (typeof item.name !== "string" || !item.name.trim() || names.has(item.name)
-        || typeof item.description !== "string" || typeof item.enabled !== "boolean"
-        || (item.category !== undefined && item.category !== null && typeof item.category !== "string")
-        || (item.provenance !== undefined && item.provenance !== null && typeof item.provenance !== "string")) {
-        throw new Error("스킬 설정 응답 형식을 확인하지 못했어.");
-      }
+        || typeof item.enabled !== "boolean") { ++skipped; continue; }
       names.add(item.name);
-      return { name: item.name, description: item.description, enabled: item.enabled,
+      skills.push({ name: item.name, description: typeof item.description === "string" ? item.description : "",
+        enabled: item.enabled,
         ...(typeof item.category === "string" && item.category.trim() ? { category: item.category } : {}),
-        ...(typeof item.provenance === "string" && item.provenance.trim() ? { provenance: item.provenance } : {}) };
-    });
+        ...(typeof item.provenance === "string" && item.provenance.trim() ? { provenance: item.provenance } : {}) });
+    }
+    return { skills, skipped };
   }
 
   async setProfileSkillEnabled(

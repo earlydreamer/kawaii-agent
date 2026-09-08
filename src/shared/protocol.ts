@@ -113,6 +113,12 @@ export interface ProfileSkillSummary {
   provenance?: string;
 }
 
+export interface ProfileSkillList {
+  skills: ProfileSkillSummary[];
+  /** 표시할 수 없는 형식이라 건너뛴 항목 수. 사용자에게 그대로 알린다. */
+  skipped: number;
+}
+
 export interface SkillToggleResult {
   ok: true;
   name: string;

@@ -95,16 +95,22 @@ it("reads profile skills, projects only listed fields and rejects a changed conn
   const row = { name: "web-search", description: "검색", enabled: true, category: "research", provenance: "hub" };
   mocks.listProfileSkills.mockResolvedValueOnce([{ ...row, usage: 7, path: "C:/private/SKILL.md" },
     { name: "local", description: "", enabled: false, category: null, provenance: null }]);
-  await expect(controller.listProfileSkills(target)).resolves.toEqual([row,
-    { name: "local", description: "", enabled: false }]);
+  await expect(controller.listProfileSkills(target)).resolves.toEqual({
+    skills: [row, { name: "local", description: "", enabled: false }], skipped: 0,
+  });
   expect(mocks.listProfileSkills).toHaveBeenCalledWith(target.profileId);
   mocks.listProfileSkills.mockResolvedValueOnce([]);
-  await expect(controller.listProfileSkills(target)).resolves.toEqual([]);
-  for (const invalid of [{ skills: [] }, [{ ...row, enabled: undefined }], [{ ...row, description: 3 }],
-    [{ ...row, category: 3 }], [row, row]]) {
-    mocks.listProfileSkills.mockResolvedValueOnce(invalid);
-    await expect(controller.listProfileSkills(target)).rejects.toThrow("응답 형식");
-  }
+  await expect(controller.listProfileSkills(target)).resolves.toEqual({ skills: [], skipped: 0 });
+
+  // 사용자·Hub가 쓴 frontmatter에서 나오는 값이라 어긋난 항목만 건너뛰고 나머지는 유지한다.
+  mocks.listProfileSkills.mockResolvedValueOnce([{ ...row, description: ["첫 줄", "둘째 줄"] },
+    { ...row, name: "" }, { ...row, name: "dup" }, { ...row, name: "dup" },
+    { ...row, name: "no-flag", enabled: undefined }, "broken"]);
+  await expect(controller.listProfileSkills(target)).resolves.toEqual({
+    skills: [{ ...row, description: "" }, { ...row, name: "dup" }], skipped: 4,
+  });
+  mocks.listProfileSkills.mockResolvedValueOnce({ skills: [] });
+  await expect(controller.listProfileSkills(target)).rejects.toThrow("응답 형식");
   for (const status of [404, 405, 401, 403]) {
     mocks.listProfileSkills.mockRejectedValueOnce(new GatewayAuthError(status));
     await expect(controller.listProfileSkills(target)).rejects.toThrow(status === 404 || status === 405 ? "지원하지 않아" : "권한");

@@ -461,14 +461,14 @@ describe("SettingsModal profile skills", () => {
   const connection = { state: "connected", baseUrl: settings.connection.baseUrl, profileId: "current" } as ConnectionSummary;
 
   it("loads skills explicitly and clears them when the draft profile or server changes", async () => {
-    const getProfileSkills = vi.fn().mockResolvedValue([skill]);
+    const getProfileSkills = vi.fn().mockResolvedValue({ skills: [skill], skipped: 1 });
     Object.defineProperty(window, "agentClient", { configurable: true, value: { getProfileSkills } });
     render(<SettingsModal settings={remote} connection={connection} onClose={() => undefined} onSaved={async () => undefined} />);
     expect(getProfileSkills).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "스킬 설정 불러오기" }));
     await screen.findByText("web-search · 켜짐");
     expect(screen.getByText("research · 허브 설치")).toBeTruthy();
-    expect(screen.getByText("스킬 1개 · 켜짐 1개")).toBeTruthy();
+    expect(screen.getByText(/스킬 1개 · 켜짐 1개 · 표시할 수 없는 형식의 항목 1개는 건너뛰었어\./)).toBeTruthy();
     expect(getProfileSkills).toHaveBeenCalledWith(connection);
     fireEvent.change(screen.getByLabelText(/고정 profile ID/), { target: { value: "other" } });
     expect(screen.queryByText("web-search · 켜짐")).toBeNull();
@@ -480,7 +480,8 @@ describe("SettingsModal profile skills", () => {
   });
 
   it("toggles one skill, prevents duplicate clicks, and reloads the same profile before confirming", async () => {
-    const getProfileSkills = vi.fn().mockResolvedValueOnce([skill]).mockResolvedValueOnce([{ ...skill, enabled: false }]);
+    const getProfileSkills = vi.fn().mockResolvedValueOnce({ skills: [skill], skipped: 0 })
+      .mockResolvedValueOnce({ skills: [{ ...skill, enabled: false }], skipped: 0 });
     let finish!: (value: unknown) => void;
     const setProfileSkillEnabled = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
     Object.defineProperty(window, "agentClient", { configurable: true, value: { getProfileSkills, setProfileSkillEnabled } });
@@ -502,7 +503,7 @@ describe("SettingsModal profile skills", () => {
   });
 
   it("keeps the server-confirmed state visible after a failed toggle and retries through reload", async () => {
-    const getProfileSkills = vi.fn().mockResolvedValue([skill]);
+    const getProfileSkills = vi.fn().mockResolvedValue({ skills: [skill], skipped: 0 });
     const setProfileSkillEnabled = vi.fn().mockRejectedValue(new Error("변경할 권한이 없어"));
     Object.defineProperty(window, "agentClient", { configurable: true, value: { getProfileSkills, setProfileSkillEnabled } });
     render(<SettingsModal settings={settings} connection={connection} onClose={() => undefined} onSaved={async () => undefined} />);
@@ -517,20 +518,20 @@ describe("SettingsModal profile skills", () => {
   it("discards a late skill response after reconnecting and supports retry after error or empty results", async () => {
     let finish!: (value: unknown) => void;
     const getProfileSkills = vi.fn().mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }))
-      .mockRejectedValueOnce(new Error("스킬 설정 조회 실패")).mockResolvedValueOnce([]);
+      .mockRejectedValueOnce(new Error("스킬 설정 조회 실패")).mockResolvedValueOnce({ skills: [], skipped: 2 });
     Object.defineProperty(window, "agentClient", { configurable: true, value: { getProfileSkills } });
     const props = { settings, onClose: () => undefined, onSaved: async () => undefined };
     const { rerender } = render(<SettingsModal {...props} connection={connection} />);
     fireEvent.click(screen.getByRole("button", { name: "스킬 설정 불러오기" }));
     expect(screen.getByRole("button", { name: "스킬 설정 불러오는 중…" })).toHaveProperty("disabled", true);
     rerender(<SettingsModal {...props} connection={{ ...connection, state: "disconnected" }} />);
-    finish([{ name: "stale-skill", description: "", enabled: true }]);
+    finish({ skills: [{ name: "stale-skill", description: "", enabled: true }], skipped: 0 });
     rerender(<SettingsModal {...props} connection={{ ...connection, baseUrl: "http://127.0.0.1:33333" }} />);
     expect(screen.queryByText(/stale-skill/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "스킬 설정 불러오기" }));
     expect((await screen.findByRole("alert")).textContent).toContain("스킬 설정 조회 실패");
     fireEvent.click(screen.getByRole("button", { name: "스킬 설정 불러오기" }));
-    await screen.findByText("서버가 반환한 스킬이 없어.");
+    await screen.findByText(/서버가 반환한 스킬이 없어\. 표시할 수 없는 형식의 항목 2개는 건너뛰었어\./);
     expect(screen.queryByRole("alert")).toBeNull();
   });
 });

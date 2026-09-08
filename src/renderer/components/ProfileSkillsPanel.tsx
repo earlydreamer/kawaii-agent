@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { ConnectionSummary, ProfileSkillSummary } from "../../shared/protocol";
+import type { ConnectionSummary, ProfileSkillList, ProfileSkillSummary } from "../../shared/protocol";
 import { toErrorMessage } from "../lib/format";
 
 const PROVENANCE_LABELS: Record<string, string> = { hub: "허브 설치", bundled: "기본 제공", agent: "직접·에이전트 작성" };
@@ -8,7 +8,7 @@ export function ProfileSkillsPanel({ target, disabled }: {
   target: Pick<ConnectionSummary, "baseUrl" | "profileId">;
   disabled: boolean;
 }) {
-  const [skills, setSkills] = useState<ProfileSkillSummary[]>();
+  const [list, setList] = useState<ProfileSkillList>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>();
   const [togglingName, setTogglingName] = useState<string>();
@@ -23,7 +23,7 @@ export function ProfileSkillsPanel({ target, disabled }: {
     ++epoch.current;
     activeLoadId.current = undefined;
     activeToggleId.current = undefined;
-    setSkills(undefined);
+    setList(undefined);
     setError(undefined);
     setNotice(undefined);
     setLoading(false);
@@ -38,10 +38,10 @@ export function ProfileSkillsPanel({ target, disabled }: {
     setLoading(true);
     setError(undefined);
     setNotice(undefined);
-    if (clear) setSkills(undefined);
+    if (clear) setList(undefined);
     try {
       const result = await window.agentClient.getProfileSkills(target);
-      if (mounted.current && requestEpoch === epoch.current) setSkills(result);
+      if (mounted.current && requestEpoch === epoch.current) setList(result);
     } catch (reason) {
       const message = toErrorMessage(reason);
       if (mounted.current && requestEpoch === epoch.current) setError(message);
@@ -87,11 +87,13 @@ export function ProfileSkillsPanel({ target, disabled }: {
     </button>
     {error ? <p className="error-banner" role="alert">{error}</p> : null}
     {notice ? <p className="muted" role="status">{notice}</p> : null}
-    {skills?.length === 0 ? <p className="muted" role="status">서버가 반환한 스킬이 없어.</p> : null}
-    {skills && skills.length > 0 ? <>
-      <p className="muted" role="status">스킬 {skills.length}개 · 켜짐 {skills.filter((skill) => skill.enabled).length}개</p>
+    {list?.skills.length === 0 ? <p className="muted" role="status">서버가 반환한 스킬이 없어.
+      {list.skipped > 0 ? ` 표시할 수 없는 형식의 항목 ${list.skipped}개는 건너뛰었어.` : ""}</p> : null}
+    {list && list.skills.length > 0 ? <>
+      <p className="muted" role="status">스킬 {list.skills.length}개 · 켜짐 {list.skills.filter((skill) => skill.enabled).length}개
+        {list.skipped > 0 ? ` · 표시할 수 없는 형식의 항목 ${list.skipped}개는 건너뛰었어.` : ""}</p>
       <div className="profile-skills-list">
-        {skills.map((skill) => <div key={skill.name} className="profile-skill-row">
+        {list.skills.map((skill) => <div key={skill.name} className="profile-skill-row">
           <div className="profile-skill-head">
             <span>{skill.name} · {skill.enabled ? "켜짐" : "꺼짐"}</span>
             <label className="toolset-toggle" >
