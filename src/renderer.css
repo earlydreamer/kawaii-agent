@@ -1227,6 +1227,16 @@ button { cursor: pointer; }
 .activity-error .activity-mark { color: var(--error); }
 
 /* ── action 창 ───────────────────────────────────────────────────────── */
+.message-file { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-3); padding: var(--space-3); border: 1px solid var(--hairline); border-radius: var(--radius-md); background: var(--surface-2); }
+.message-file > button { align-self: flex-start; }
+.message-file-path { color: var(--ink-2); font-size: 11px; overflow-wrap: anywhere; }
+.file-preview { width: calc(100vw - 32px); max-width: 720px; max-height: calc(100vh - 32px); padding: var(--space-4); border: 1px solid var(--hairline-strong); border-radius: var(--radius-lg); background: var(--canvas); color: var(--ink-1); }
+.file-preview::backdrop { background: rgba(0, 0, 0, 0.4); }
+.file-preview header { display: flex; justify-content: space-between; align-items: center; gap: var(--space-2); }
+.file-preview header strong { min-width: 0; overflow-wrap: anywhere; }
+.file-preview-size { color: var(--ink-3); font-size: 11px; }
+.file-preview pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.6; user-select: text; }
+
 .history-link { align-self: flex-start; margin-top: var(--space-2); }
 .history-note { margin: var(--space-2) 0; color: var(--ink-2); font-size: 12px; line-height: 1.6; }
 .history-toolbar { display: flex; align-items: center; gap: var(--space-2); }

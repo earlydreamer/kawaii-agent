@@ -18,6 +18,23 @@ function setup() {
 
 const image = { contentBase64: "c2Vuc2l0aXZl", filename: "attachment.png", name: "example.png", previewUrl: "data:image/jpeg;base64,dGlueQ==" };
 
+it("tracks completed and resumed assistant files, clearing them with new history or session", async () => {
+  const { conversation, request } = setup();
+  await conversation.open(); await conversation.submit("write report");
+  request.mockImplementationOnce(() => new Promise(() => {}));
+  conversation.event({ type: "message.complete", session_id: "live-1", payload: { status: "complete", text: "[report](/server/report.md)" } });
+  expect(conversation.hasFile("/server/report.md")).toBe(true);
+  expect(conversation.hasFile("/server/not-mentioned.md")).toBe(false);
+  request.mockResolvedValueOnce({ messages: [{ role: "assistant", text: "[new](C:/output/new.txt)" }] });
+  await conversation.refreshHistory();
+  expect(conversation.hasFile("/server/report.md")).toBe(false);
+  expect(conversation.hasFile("C:/output/new.txt")).toBe(true);
+  await conversation.open("other-session");
+  expect(conversation.hasFile("C:/output/new.txt")).toBe(false);
+  conversation.detach();
+  expect(conversation.hasFile("C:/output/new.txt")).toBe(false);
+});
+
 it("preserves Gateway duration seconds for the activity log and seconds-labelled renderer", async () => {
   const { conversation, events } = setup();
   await conversation.open();

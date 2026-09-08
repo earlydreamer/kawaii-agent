@@ -1,4 +1,5 @@
 import type { HarnessEvent } from "./events";
+import type { SessionFilePreview } from "./session-file-links";
 import type {
   ApprovalChoice,
   ConnectionDraft,
@@ -34,6 +35,7 @@ export interface AgentClientApi {
   disconnect(): Promise<void>;
   sendMessage(text: string, image?: ImageAttachment): Promise<{ runId: string } | void>;
   readSessionImage(path: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<string>;
+  readSessionFile(path: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<SessionFilePreview>;
   createSession(): Promise<void>;
   switchSession(sessionId: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<void>;
   refreshSessions(includeHidden?: boolean): Promise<void>;

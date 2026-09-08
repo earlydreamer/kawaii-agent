@@ -14,6 +14,7 @@ import { withConnectionCapabilities, MAX_IMAGE_BYTES, isSupportedImageType } fro
 import { parseModelChoice, parseHermesModelOptions } from "../shared/model-options";
 import { readGatewaySessionUsage, readGatewayAccountUsage } from "../shared/session-usage";
 import { parseGatewaySessionList } from "../shared/session-list";
+import type { SessionFilePreview } from "../shared/session-file-links";
 import { GatewayConnection } from "./transport/gateway-connection";
 import { GatewayRpcError } from "./transport/gateway-rpc";
 import { GatewayConversation, type ConversationIdentity } from "./transport/gateway-conversation";
@@ -513,6 +514,31 @@ export class AgentController {
     const size = Buffer.from(dataUrl.slice(dataUrl.indexOf(",") + 1), "base64").length;
     prepareGatewayImage({ name: "원본", mimeType, dataUrl, size });
     return dataUrl;
+  }
+
+  async readSessionFile(path: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<SessionFilePreview> {
+    const gateway = this.gateway, conversation = this.conversation;
+    const current = () => gateway && gateway === this.gateway && conversation && conversation === this.conversation
+      && this.summary.state === "connected" && target?.sessionId === this.summary.sessionId
+      && target.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId
+      && typeof path === "string" && conversation.hasFile(path);
+    if (!current()) throw new Error("현재 대화가 참조한 파일이 아니야. 세션을 다시 확인해줘.");
+    let value: unknown;
+    try { value = await gateway!.readFile(path); } catch (error) {
+      if (error instanceof GatewayAuthError) {
+        if (error.status === 404 || error.status === 410) throw new Error("파일이 없거나 서버가 파일 미리보기를 지원하지 않아.");
+        if (error.status === 401 || error.status === 403) throw new Error("파일을 읽을 권한이 없어. Gateway 로그인을 확인해줘.");
+        if (error.status === 413) throw new Error("이 파일은 서버의 텍스트 미리보기 크기 제한을 넘었어.");
+      }
+      throw new Error("서버에서 파일 미리보기를 불러오지 못했어.");
+    }
+    if (!current()) throw new Error("파일을 읽는 동안 세션이 바뀌었어.");
+    const result = value && typeof value === "object" ? value as Record<string, unknown> : {};
+    if (result.binary === true) throw new Error("바이너리 파일은 텍스트로 미리 볼 수 없어.");
+    if (result.binary !== false || typeof result.text !== "string" || result.text.length > 512 * 1024
+      || typeof result.byteSize !== "number" || !Number.isSafeInteger(result.byteSize) || result.byteSize < 0
+      || typeof result.truncated !== "boolean") throw new Error("파일 미리보기 응답 형식을 확인하지 못했어.");
+    return { text: result.text, byteSize: result.byteSize, truncated: result.truncated };
   }
 
   async listSkills() {

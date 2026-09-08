@@ -3,6 +3,7 @@ import type { DeliveryStatus, HarnessEvent } from "../../shared/events";
 import type { ApprovalChoice, HermesMessage, MessageImage } from "../../shared/protocol";
 import type { GatewayImage } from "./gateway-image";
 import { GatewayRpcError, type GatewayEvent } from "./gateway-rpc";
+import { sessionFileLinks } from "../../shared/session-file-links";
 
 type Row = Record<string, unknown>;
 export type GatewayRequest = <T = unknown>(method: string, params?: Row) => Promise<T>;
@@ -30,6 +31,7 @@ export class GatewayConversation {
   private currentImage?: MessageImage;
   private delivery?: { runId: string; status: DeliveryStatus };
   private readonly imagePaths = new Set<string>();
+  private readonly filePaths = new Set<string>();
 
   constructor(private readonly request: GatewayRequest,
     private readonly emit: (event: HarnessEvent) => void,
@@ -39,6 +41,7 @@ export class GatewayConversation {
 
   get busy(): boolean { return this.opening || Boolean(this.runId); }
   hasImage(path: string): boolean { return !this.disposed && !this.opening && this.imagePaths.has(path); }
+  hasFile(path: string): boolean { return !this.disposed && !this.opening && Boolean(this.identity) && this.filePaths.has(path); }
 
   async open(storedId?: string): Promise<void> {
     await this.select(storedId ? "session.resume" : "session.create", {
@@ -379,6 +382,7 @@ export class GatewayConversation {
     if (event.type === "message.delta") {
       this.emit({ type: "conversation.delta", runId, text: string(payload.text) });
     } else if (event.type === "message.interim") {
+      this.rememberFiles(string(payload.text));
       this.emit({ type: "conversation.interim", runId, text: string(payload.text) });
     } else if (event.type === "message.complete") {
       this.reportDelivery(runId, "accepted");
@@ -432,6 +436,7 @@ export class GatewayConversation {
   private finish(status: string, payload: Row): void {
     if (!this.runId) return;
     const runId = this.runId;
+    if (status === "complete") this.rememberFiles(string(payload.text));
     if (status === "complete") this.emit({ type: "run.completed", runId, output: string(payload.text) });
     else if (status === "interrupted") this.emit({ type: "run.cancelled", runId });
     else this.emit({ type: "run.failed", runId, message: string(payload.error) || "Hermes 실행 결과를 확인하지 못했어." });
@@ -443,7 +448,9 @@ export class GatewayConversation {
 
   private emitHistory(value: unknown): void {
     this.imagePaths.clear();
+    this.filePaths.clear();
     this.emit({ type: "session.history", sessionId: this.identity!.storedId, messages: messages(value).map((message) => {
+      if (message.role === "assistant" && typeof message.content === "string") this.rememberFiles(message.content);
       if (message.role !== "user" || typeof message.content !== "string") return message;
       const images: MessageImage[] = [];
       const content = message.content.replace(/(?:^|\n)@image:(?:"([^"\n]+)"|'([^'\n]+)'|([^\n]+))|\[Image attached at: ([^\]\n]+)\](?:\s*\[screenshot\])?/g, (_match, double, single, plain, legacy) => {
@@ -454,6 +461,10 @@ export class GatewayConversation {
       }).trim();
       return { ...message, content, ...(images.length ? { images } : {}) };
     }), hasMore: false });
+  }
+
+  private rememberFiles(text: string): void {
+    for (const link of sessionFileLinks(text)) this.filePaths.add(link.path);
   }
 
   private showNextAction(): void {
