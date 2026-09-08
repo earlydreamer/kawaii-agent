@@ -125,6 +125,15 @@ export interface SkillToggleResult {
   enabled: boolean;
 }
 
+/**
+ * `mcp_servers.<name>.tools` 필터. 항목은 정확한 이름이거나 fnmatch glob이며
+ * `include`가 `exclude`보다 우선한다. 둘 다 없으면 서버의 모든 도구를 등록한다.
+ */
+export interface McpToolFilter {
+  include?: string[];
+  exclude?: string[];
+}
+
 export interface McpServerSummary {
   name: string;
   /** 서버가 판정한 전송 방식. `http`·`stdio`·`unknown` 외 값도 그대로 표시한다. */
@@ -132,8 +141,8 @@ export interface McpServerSummary {
   enabled: boolean;
   /** 인증 방식 표시용. 없으면 서버가 인증 설정을 보고하지 않은 것이다. */
   auth?: string;
-  /** 활성화된 도구 이름 목록. 없으면 서버의 모든 도구를 사용한다는 뜻이다. */
-  tools?: string[];
+  /** 도구 필터. 없으면 필터가 걸려 있지 않다는 뜻이다. */
+  toolFilter?: McpToolFilter;
 }
 
 export interface McpServerList {

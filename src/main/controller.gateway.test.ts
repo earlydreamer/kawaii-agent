@@ -169,17 +169,35 @@ it("reads MCP servers, drops connection settings and rejects a changed connectio
   await expect(controller.listMcpServers({ ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
   expect(mocks.listMcpServers).not.toHaveBeenCalled();
 
-  // 서버는 url·command·args·env·headers도 함께 돌려준다. 목록·활성화에 필요한 값만 남긴다.
+  // 서버는 url·command·args·env도 함께 돌려준다. 목록·활성화에 필요한 값만 남긴다.
+  // tools는 배열이 아니라 include/exclude 매핑이며 항목은 이름 또는 fnmatch glob이다.
   mocks.listMcpServers.mockResolvedValueOnce({ servers: [{
-    name: "files", transport: "stdio", enabled: true, auth: "header", tools: ["read", "read", "write"],
-    url: null, command: "npx", args: ["-y", "server", "--token=secret"],
-    env: { API_KEY: "sk-***" }, headers: { Authorization: "Bearer secret" },
-  }, { name: "web", transport: "http", enabled: false, auth: null, tools: null }] });
+    name: "files", transport: "stdio", enabled: true, auth: null,
+    tools: { include: ["read_file", "read_file", "list_*"] },
+    url: null, command: "npx", args: ["-y", "server", "--token=secret"], env: { API_KEY: "sk-***" },
+  }, { name: "web", transport: "http", enabled: false, auth: "oauth",
+    tools: { exclude: ["delete_*"] }, url: "https://mcp.example", command: null, args: [], env: {} },
+  { name: "plain", transport: "http", enabled: true, auth: null, tools: null }] });
   await expect(controller.listMcpServers(target)).resolves.toEqual({ servers: [
-    { name: "files", transport: "stdio", enabled: true, auth: "header", tools: ["read", "write"] },
-    { name: "web", transport: "http", enabled: false },
+    { name: "files", transport: "stdio", enabled: true, toolFilter: { include: ["read_file", "list_*"] } },
+    { name: "web", transport: "http", enabled: false, auth: "oauth", toolFilter: { exclude: ["delete_*"] } },
+    { name: "plain", transport: "http", enabled: true },
   ], skipped: 0 });
   expect(mocks.listMcpServers).toHaveBeenCalledWith(target.profileId);
+
+  // include가 exclude보다 우선한다. 빈 목록·비문자열·배열 형태는 필터 없음으로 본다.
+  mocks.listMcpServers.mockResolvedValueOnce({ servers: [
+    { name: "both", transport: "http", enabled: true, tools: { include: ["a"], exclude: ["b"] } },
+    { name: "empty", transport: "http", enabled: true, tools: { include: [], exclude: [] } },
+    { name: "noisy", transport: "http", enabled: true, tools: { include: [3, "", "ok"] } },
+    { name: "legacy-array", transport: "http", enabled: true, tools: ["read_file"] },
+  ] });
+  await expect(controller.listMcpServers(target)).resolves.toEqual({ servers: [
+    { name: "both", transport: "http", enabled: true, toolFilter: { include: ["a"], exclude: ["b"] } },
+    { name: "empty", transport: "http", enabled: true },
+    { name: "noisy", transport: "http", enabled: true, toolFilter: { include: ["ok"] } },
+    { name: "legacy-array", transport: "http", enabled: true },
+  ], skipped: 0 });
 
   mocks.listMcpServers.mockResolvedValueOnce({ servers: [] });
   await expect(controller.listMcpServers(target)).resolves.toEqual({ servers: [], skipped: 0 });
@@ -188,10 +206,10 @@ it("reads MCP servers, drops connection settings and rejects a changed connectio
   mocks.listMcpServers.mockResolvedValueOnce({ servers: [{ name: "", transport: "http", enabled: true },
     { name: "dup", transport: "http", enabled: true }, { name: "dup", transport: "http", enabled: false },
     { name: "no-flag", transport: "http" }, "broken",
-    { name: "odd", transport: 3, enabled: true, tools: ["ok", 5] }] });
+    { name: "odd", transport: 3, enabled: true, tools: { exclude: ["x"] } }] });
   await expect(controller.listMcpServers(target)).resolves.toEqual({ servers: [
     { name: "dup", transport: "http", enabled: true },
-    { name: "odd", transport: "unknown", enabled: true, tools: ["ok"] },
+    { name: "odd", transport: "unknown", enabled: true, toolFilter: { exclude: ["x"] } },
   ], skipped: 4 });
 
   for (const invalid of [[], { servers: {} }, { items: [] }]) {

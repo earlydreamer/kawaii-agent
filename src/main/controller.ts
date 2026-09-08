@@ -10,6 +10,7 @@ import type {
   StoredSettings,
   McpServerList,
   McpServerSummary,
+  McpToolFilter,
   McpServerToggleResult,
   ProfileSkillList,
   ProfileSkillSummary,
@@ -744,15 +745,13 @@ export class AgentController {
       if (typeof item.name !== "string" || !item.name.trim() || names.has(item.name)
         || typeof item.enabled !== "boolean") { ++skipped; continue; }
       names.add(item.name);
-      const tools = Array.isArray(item.tools)
-        ? item.tools.filter((tool): tool is string => typeof tool === "string" && Boolean(tool.trim()))
-        : undefined;
+      const toolFilter = readMcpToolFilter(item.tools);
       servers.push({
         name: item.name,
         transport: typeof item.transport === "string" && item.transport.trim() ? item.transport : "unknown",
         enabled: item.enabled,
         ...(typeof item.auth === "string" && item.auth.trim() ? { auth: item.auth } : {}),
-        ...(tools ? { tools: [...new Set(tools)] } : {}),
+        ...(toolFilter ? { toolFilter } : {}),
       });
     }
     return { servers, skipped };
@@ -1078,6 +1077,27 @@ export class AgentController {
   }
 
 
+}
+
+/**
+ * `mcp_servers.<name>.tools`를 읽는다. 공식 서버는 이 값을 가공 없이 그대로 돌려주고
+ * `_mcp_server_summary`의 "list of enabled tool names" 주석은 stale하다. 실제 스키마는
+ * `{ include?: string[]; exclude?: string[] }` 매핑이며 항목은 이름 또는 fnmatch glob이다.
+ * 배열로 오해하고 버리면 도구를 제한해 둔 서버가 "전부 사용"으로 반대로 보인다.
+ */
+function readMcpToolFilter(value: unknown): McpToolFilter | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const names = (entry: unknown): string[] | undefined => {
+    if (!Array.isArray(entry)) return undefined;
+    const kept = [...new Set(entry.filter(
+      (name): name is string => typeof name === "string" && Boolean(name.trim())))];
+    return kept.length > 0 ? kept : undefined;
+  };
+  const source = value as Record<string, unknown>;
+  const include = names(source.include);
+  const exclude = names(source.exclude);
+  if (!include && !exclude) return undefined;
+  return { ...(include ? { include } : {}), ...(exclude ? { exclude } : {}) };
 }
 
 function toUserError(error: unknown): string {

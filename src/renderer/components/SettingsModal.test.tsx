@@ -538,7 +538,7 @@ describe("SettingsModal profile skills", () => {
 });
 
 describe("SettingsModal MCP servers", () => {
-  const server = { name: "files", transport: "stdio", enabled: true, auth: "header", tools: ["read", "write"] };
+  const server = { name: "files", transport: "stdio", enabled: true, toolFilter: { include: ["read_file", "list_*"] } };
   const remote = { ...settings, connection: { ...settings.connection, mode: "remote" as const, transport: "gateway" as const, routing: "pinned" as const, profileId: "current" } };
   const connection = { state: "connected", baseUrl: settings.connection.baseUrl, profileId: "current" } as ConnectionSummary;
 
@@ -549,8 +549,8 @@ describe("SettingsModal MCP servers", () => {
     expect(getMcpServers).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
     await screen.findByText("files · 켜짐");
-    expect(screen.getByText("로컬 프로세스 · 인증 header")).toBeTruthy();
-    expect(screen.getByText("사용 도구 2개: read, write")).toBeTruthy();
+    expect(screen.getByText("로컬 프로세스")).toBeTruthy();
+    expect(screen.getByText("지정한 이름·패턴 2개만 사용: read_file, list_*")).toBeTruthy();
     expect(screen.getByText(/MCP 서버 1개 · 켜짐 1개 · 이름·상태를 읽지 못한 항목 1개는 건너뛰었어\./)).toBeTruthy();
     expect(getMcpServers).toHaveBeenCalledWith(connection);
     fireEvent.change(screen.getByLabelText(/고정 profile ID/), { target: { value: "other" } });
@@ -620,5 +620,23 @@ describe("SettingsModal MCP servers", () => {
     fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
     await screen.findByText("표시할 수 있는 MCP 서버가 없어. 이름·상태를 읽지 못한 항목 2개는 건너뛰었어.");
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("SettingsModal MCP tool filter", () => {
+  const connection = { state: "connected", baseUrl: settings.connection.baseUrl, profileId: "current" } as ConnectionSummary;
+
+  it("states the actual filter mode instead of claiming every tool is used", async () => {
+    const getMcpServers = vi.fn().mockResolvedValue({ servers: [
+      { name: "guarded", transport: "http", enabled: true, auth: "oauth", toolFilter: { exclude: ["delete_*"] } },
+      { name: "open", transport: "http", enabled: true },
+    ], skipped: 0 });
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getMcpServers } });
+    render(<SettingsModal settings={settings} connection={connection} onClose={() => undefined} onSaved={async () => undefined} />);
+    fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
+    await screen.findByText("guarded · 켜짐");
+    expect(screen.getByText("제외한 이름·패턴 1개를 뺀 나머지 사용: delete_*")).toBeTruthy();
+    expect(screen.getByText("HTTP · 인증 oauth")).toBeTruthy();
+    expect(screen.getAllByText("이 서버의 모든 도구를 사용해.")).toHaveLength(1);
   });
 });

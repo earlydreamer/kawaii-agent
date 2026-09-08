@@ -4,6 +4,13 @@ import { toErrorMessage } from "../lib/format";
 
 const TRANSPORT_LABELS: Record<string, string> = { http: "HTTP", stdio: "로컬 프로세스", unknown: "확인 불가" };
 
+/** `include`가 `exclude`보다 우선한다. 항목은 정확한 이름이거나 fnmatch glob이다. */
+function toolFilterLabel(filter: McpServerSummary["toolFilter"]): string {
+  if (filter?.include) return `지정한 이름·패턴 ${filter.include.length}개만 사용: ${filter.include.join(", ")}`;
+  if (filter?.exclude) return `제외한 이름·패턴 ${filter.exclude.length}개를 뺀 나머지 사용: ${filter.exclude.join(", ")}`;
+  return "이 서버의 모든 도구를 사용해.";
+}
+
 export function McpServersPanel({ target, disabled }: {
   target: Pick<ConnectionSummary, "baseUrl" | "profileId">;
   disabled: boolean;
@@ -109,9 +116,7 @@ export function McpServersPanel({ target, disabled }: {
             {TRANSPORT_LABELS[server.transport] ?? server.transport}
             {server.auth ? ` · 인증 ${server.auth}` : ""}
           </p>
-          <p className="muted">{server.tools
-            ? server.tools.length > 0 ? `사용 도구 ${server.tools.length}개: ${server.tools.join(", ")}` : "사용할 도구가 지정되지 않았어."
-            : "이 서버의 모든 도구를 사용해."}</p>
+          <p className="muted">{toolFilterLabel(server.toolFilter)}</p>
         </div>)}
       </div>
     </> : null}
