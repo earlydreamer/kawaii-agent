@@ -8,6 +8,9 @@ import type {
   PersistedWindowRole,
   ResolvedConnection,
   StoredSettings,
+  McpServerList,
+  McpServerSummary,
+  McpServerToggleResult,
   ProfileSkillList,
   ProfileSkillSummary,
   SkillToggleResult,
@@ -54,6 +57,7 @@ export class AgentController {
   private visibilityChanging = false;
   private toolsetChanging = false;
   private profileSkillChanging = false;
+  private mcpServerChanging = false;
   private sessionDeleting = false;
   private deletingLiveId?: string;
   private capabilities?: HermesCapabilities;
@@ -713,6 +717,83 @@ export class AgentController {
     } finally { this.profileSkillChanging = false; }
   }
 
+  async listMcpServers(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<McpServerList> {
+    const gateway = this.gateway;
+    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 MCP 서버 목록을 다시 불러와줘.");
+    let value: unknown;
+    try { value = await gateway!.listMcpServers(this.summary.profileId); } catch (error) {
+      if (error instanceof GatewayAuthError) {
+        if (error.status === 404 || error.status === 405) throw new Error("이 서버는 MCP 서버 목록 조회를 지원하지 않아.");
+        if (error.status === 401 || error.status === 403) throw new Error("MCP 서버 목록을 읽을 권한이 없어. Gateway 로그인을 확인해줘.");
+      }
+      throw new Error("서버에서 MCP 서버 목록을 불러오지 못했어. 다시 시도해줘.");
+    }
+    if (!current()) throw new Error("MCP 서버 목록을 불러오는 동안 연결이 바뀌었어. 다시 불러와줘.");
+    const rows = value && typeof value === "object" ? (value as { servers?: unknown }).servers : undefined;
+    if (!Array.isArray(rows)) throw new Error("MCP 서버 목록 응답 형식을 확인하지 못했어.");
+    // 응답에는 url·command·args·env·headers 같은 연결 설정값도 들어 있다. 서버가 env를 가려도
+    // 목록·활성화에 필요 없는 값은 renderer로 넘기지 않는다. 이름이나 활성화 상태를 읽지 못한
+    // 항목만 건너뛰고 그 수를 알린다.
+    const names = new Set<string>();
+    const servers: McpServerSummary[] = [];
+    let skipped = 0;
+    for (const row of rows) {
+      const item = row && typeof row === "object" ? row as Record<string, unknown> : {};
+      if (typeof item.name !== "string" || !item.name.trim() || names.has(item.name)
+        || typeof item.enabled !== "boolean") { ++skipped; continue; }
+      names.add(item.name);
+      const tools = Array.isArray(item.tools)
+        ? item.tools.filter((tool): tool is string => typeof tool === "string" && Boolean(tool.trim()))
+        : undefined;
+      servers.push({
+        name: item.name,
+        transport: typeof item.transport === "string" && item.transport.trim() ? item.transport : "unknown",
+        enabled: item.enabled,
+        ...(typeof item.auth === "string" && item.auth.trim() ? { auth: item.auth } : {}),
+        ...(tools ? { tools: [...new Set(tools)] } : {}),
+      });
+    }
+    return { servers, skipped };
+  }
+
+  async setMcpServerEnabled(
+    name: string,
+    enabled: boolean,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<McpServerToggleResult> {
+    this.requireModelChangeComplete();
+    if (typeof name !== "string" || !name.trim()) throw new Error("MCP 서버 이름을 확인해줘.");
+    if (typeof enabled !== "boolean") throw new Error("MCP 서버 활성화 상태를 확인해줘.");
+    if (this.activeRun || this.conversation?.busy || this.conversation?.uncertain) {
+      throw new Error("실행 상태를 확인한 뒤 MCP 서버를 바꿔줘.");
+    }
+    this.mcpServerChanging = true;
+    try {
+      const gateway = this.gateway;
+      const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+        && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+      if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 MCP 서버 목록을 다시 불러와줘.");
+      let value: unknown;
+      try { value = await gateway!.setMcpServerEnabled(name, enabled, target.profileId); } catch (error) {
+        if (error instanceof GatewayAuthError) {
+          if (error.status === 405) throw new Error("이 서버는 MCP 서버 변경을 지원하지 않아.");
+          if (error.status === 404) throw new Error("서버가 이 MCP 서버를 찾지 못했어. 목록을 다시 불러와줘.");
+          if (error.status === 401 || error.status === 403) throw new Error("MCP 서버를 변경할 권한이 없어. Gateway 로그인을 확인해줘.");
+          if (error.status === 400 || error.status === 422) throw new Error("서버가 이 MCP 서버 설정을 거부했어. 서버 쪽 설정을 확인해줘.");
+        }
+        throw new Error("MCP 서버 변경 여부를 확인하지 못했어. 자동으로 다시 보내지 않았어. 목록 조회로 상태를 확인해줘.");
+      }
+      if (!current()) throw new Error("MCP 서버 변경 중 연결이 바뀌었어. 서버 상태를 다시 조회해줘.");
+      const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
+      if (item.ok !== true || item.name !== name || item.enabled !== enabled) {
+        throw new Error("MCP 서버 변경 응답 형식을 확인하지 못했어.");
+      }
+      return { ok: true, name, enabled };
+    } finally { this.mcpServerChanging = false; }
+  }
+
   async listSkills() {
     if (!this.gateway || this.summary.state !== "connected") throw new Error("Hermes 세션에 연결되지 않았어.");
     await this.ensureConnectionCurrent();
@@ -784,6 +865,7 @@ export class AgentController {
     if (this.modelChanging) throw new Error("모델 변경이 끝난 뒤 다시 시도해줘.");
     if (this.toolsetChanging) throw new Error("도구 구성 변경이 끝난 뒤 다시 시도해줘.");
     if (this.profileSkillChanging) throw new Error("스킬 설정 변경이 끝난 뒤 다시 시도해줘.");
+    if (this.mcpServerChanging) throw new Error("MCP 서버 변경이 끝난 뒤 다시 시도해줘.");
   }
 
   async refreshAccountUsage(): Promise<void> {

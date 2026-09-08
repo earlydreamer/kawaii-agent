@@ -75,6 +75,18 @@ describe("toolset preload IPC", () => {
   });
 });
 
+describe("MCP server preload IPC", () => {
+  it("forwards a scoped MCP server list and toggle", async () => {
+    const target = { baseUrl: "https://nas.example", profileId: "charlotte" };
+    await electronMock.exposed.api?.getMcpServers(target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("mcp-servers:list", target);
+    await electronMock.exposed.api?.setMcpServerEnabled("srv/one", true, target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith(
+      "mcp-servers:set-enabled", "srv/one", true, target,
+    );
+  });
+});
+
 describe("profile skill preload IPC", () => {
   it("forwards a scoped skill list and toggle", async () => {
     const target = { baseUrl: "https://nas.example", profileId: "charlotte" };

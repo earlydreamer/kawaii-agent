@@ -114,6 +114,9 @@ function registerIpcHandlers(): void {
   ipcMain.handle("profile-skills:list", (_event, target) => controller.listProfileSkills(target));
   ipcMain.handle("profile-skills:set-enabled", (_event, name: string, enabled: boolean, target) =>
     controller.setProfileSkillEnabled(name, enabled, target));
+  ipcMain.handle("mcp-servers:list", (_event, target) => controller.listMcpServers(target));
+  ipcMain.handle("mcp-servers:set-enabled", (_event, name: string, enabled: boolean, target) =>
+    controller.setMcpServerEnabled(name, enabled, target));
   ipcMain.handle("usage:refresh", () => controller.refreshAccountUsage());
   ipcMain.handle("model:select", (_event, value: string, target) => controller.selectModel(value, target));
   ipcMain.handle("session:create", () => controller.createSession());

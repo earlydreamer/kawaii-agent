@@ -6,6 +6,8 @@ import type {
   ConnectionSummary,
   StoredSettings,
   HermesSkill,
+  McpServerList,
+  McpServerToggleResult,
   ProfileSkillList,
   SkillToggleResult,
   ToolsetSummary,
@@ -38,6 +40,8 @@ export interface AgentClientApi {
   setToolsetEnabled(name: string, enabled: boolean, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<ToolsetToggleResult>;
   getProfileSkills(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<ProfileSkillList>;
   setProfileSkillEnabled(name: string, enabled: boolean, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<SkillToggleResult>;
+  getMcpServers(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<McpServerList>;
+  setMcpServerEnabled(name: string, enabled: boolean, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<McpServerToggleResult>;
   refreshAccountUsage(): Promise<void>;
   selectModel(value: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<void>;
   connect(): Promise<void>;

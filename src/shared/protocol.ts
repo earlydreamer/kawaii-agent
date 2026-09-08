@@ -125,6 +125,29 @@ export interface SkillToggleResult {
   enabled: boolean;
 }
 
+export interface McpServerSummary {
+  name: string;
+  /** 서버가 판정한 전송 방식. `http`·`stdio`·`unknown` 외 값도 그대로 표시한다. */
+  transport: string;
+  enabled: boolean;
+  /** 인증 방식 표시용. 없으면 서버가 인증 설정을 보고하지 않은 것이다. */
+  auth?: string;
+  /** 활성화된 도구 이름 목록. 없으면 서버의 모든 도구를 사용한다는 뜻이다. */
+  tools?: string[];
+}
+
+export interface McpServerList {
+  servers: McpServerSummary[];
+  /** 이름이나 활성화 상태를 읽지 못해 건너뛴 항목 수. 사용자에게 그대로 알린다. */
+  skipped: number;
+}
+
+export interface McpServerToggleResult {
+  ok: true;
+  name: string;
+  enabled: boolean;
+}
+
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 export const SUPPORTED_IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"] as const;
 export type SupportedImageType = (typeof SUPPORTED_IMAGE_TYPES)[number];
