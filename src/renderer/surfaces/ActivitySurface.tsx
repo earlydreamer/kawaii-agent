@@ -11,6 +11,17 @@ export function ActivitySurface({
 }) {
   const [selectedId, setSelectedId] = useState<string>();
   const [sessionFilter, setSessionFilter] = useState(connection.sessionId ?? "");
+  const sessionOptions = useMemo(() => {
+    const titles = new Map<string, string>();
+    for (const session of connection.sessions ?? []) {
+      if (!titles.get(session.id)) titles.set(session.id, session.title?.trim() ?? "");
+    }
+    for (const activity of activities) {
+      if (activity.sessionId && !titles.has(activity.sessionId)) titles.set(activity.sessionId, "");
+    }
+    if (sessionFilter && !titles.has(sessionFilter)) titles.set(sessionFilter, "");
+    return [...titles].map(([id, title]) => ({ id, title: title || id }));
+  }, [connection.sessions, activities, sessionFilter]);
   const visible = useMemo(
     () => sessionFilter
       ? activities.filter((activity) => activity.sessionId === sessionFilter)
@@ -45,9 +56,9 @@ export function ActivitySurface({
           onChange={(event) => setSessionFilter(event.target.value)}
         >
           <option value="">전체</option>
-          {(connection.sessions ?? []).map((session) => (
+          {sessionOptions.map((session) => (
             <option key={session.id} value={session.id}>
-              {session.title?.trim() || session.id}
+              {session.title}
             </option>
           ))}
         </select>

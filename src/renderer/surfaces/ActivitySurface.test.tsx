@@ -9,6 +9,45 @@ afterEach(() => {
 });
 
 describe("ActivitySurface", () => {
+  it("includes local session IDs once and prefers the current server title", () => {
+    render(<ActivitySurface connection={{ state: "connected", sessions: [
+      { id: "shared", title: " " }, { id: "shared", title: " Current title " }, { id: "shared", title: "Duplicate title" },
+    ] }} activities={[
+      { id: "old-1", kind: "started", tool: "old-start", sessionId: "local-only" },
+      { id: "old-2", kind: "completed", tool: "old-end", sessionId: "local-only" },
+      { id: "current", kind: "completed", tool: "current-tool", sessionId: "shared" },
+      { id: "unknown", kind: "completed", tool: "unknown-tool" },
+    ]} />);
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["전체", "Current title", "local-only"]);
+    fireEvent.change(screen.getByRole("combobox", { name: "세션 필터" }), { target: { value: "local-only" } });
+    expect(screen.getByRole("button", { name: /old-start/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /old-end/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /current-tool/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /unknown-tool/ })).toBeNull();
+  });
+
+  it("keeps the selected value and actual filter aligned when its source disappears", () => {
+    const activities = [{ id: "unknown", kind: "completed" as const, tool: "unknown-tool" }];
+    const { rerender } = render(<ActivitySurface connection={{ state: "connected", sessions: [{ id: "vanished", title: "Selected title" }] }} activities={activities} />);
+    const filter = screen.getByRole("combobox", { name: "세션 필터" }) as HTMLSelectElement;
+    fireEvent.change(filter, { target: { value: "vanished" } });
+    rerender(<ActivitySurface connection={{ state: "connected", sessions: [] }} activities={activities} />);
+    expect(filter.value).toBe("vanished");
+    expect(filter.selectedOptions[0].textContent).toBe("vanished");
+    expect(screen.queryByRole("button", { name: /unknown-tool/ })).toBeNull();
+    rerender(<ActivitySurface connection={{ state: "connected", sessions: [{ id: "vanished", title: "New server title" }] }} activities={activities} />);
+    expect(filter.selectedOptions[0].textContent).toBe("New server title");
+    fireEvent.change(filter, { target: { value: "" } });
+    expect(screen.getByRole("button", { name: /unknown-tool/ })).toBeTruthy();
+  });
+
+  it("represents an initial selected session before either list has arrived", () => {
+    render(<ActivitySurface connection={{ state: "connecting", sessionId: "pending-session" }} activities={[]} />);
+    const filter = screen.getByRole("combobox", { name: "세션 필터" }) as HTMLSelectElement;
+    expect(filter.value).toBe("pending-session");
+    expect(filter.selectedOptions[0].textContent).toBe("pending-session");
+  });
+
   it("keeps unassigned activity in all sessions without attributing it to a selected session", () => {
     render(
       <ActivitySurface
