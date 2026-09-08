@@ -37,6 +37,43 @@ function modelGateway() {
   });
 }
 
+it("renames only the selected live session and preserves a confirmed title when list refresh fails", async () => {
+  const controller = new AgentController(vi.fn());
+  await controller.initialize(); await controller.connect();
+  mocks.request.mockResolvedValueOnce({ sessions: [{ id: "stored-new", title: "before" }] });
+  await controller.refreshSessions();
+  const target = controller.getConnectionSummary();
+  for (const title of ["   ", "a".repeat(121)]) await expect(controller.renameSession(title, target)).rejects.toThrow("1~120");
+  await expect(controller.renameSession("after", { ...target, sessionId: "stale" })).rejects.toThrow("현재 연결과 세션");
+  mocks.request.mockResolvedValueOnce({ title: "after", pending: false }).mockRejectedValueOnce(new Error("list offline"));
+  await controller.renameSession("  after  ", target);
+  expect(mocks.request).toHaveBeenCalledWith("session.title", { session_id: "live-new", title: "after" });
+  expect(controller.getConnectionSummary()).toMatchObject({ sessionId: "stored-new", sessions: [{ id: "stored-new", title: "after" }], sessionListError: expect.any(String) });
+  mocks.request.mockResolvedValueOnce({ title: "deferred", pending: true });
+  await expect(controller.renameSession("deferred", target)).rejects.toThrow("제목 저장 완료");
+  expect(controller.getConnectionSummary().sessions?.[0].title).toBe("after");
+  mocks.request.mockRejectedValueOnce(new GatewayRpcError(-32601));
+  await expect(controller.renameSession("unsupported", target)).rejects.toThrow("이름 변경을 지원하지");
+  expect(controller.getConnectionSummary().sessions?.[0].title).toBe("after");
+});
+
+it("rejects duplicate renames and drops the old result after the selected session changes", async () => {
+  const controller = new AgentController(vi.fn());
+  await controller.initialize(); await controller.connect();
+  let finish!: (value: object) => void;
+  mocks.request.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const rename = controller.renameSession("late", controller.getConnectionSummary());
+  await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+  await expect(controller.renameSession("duplicate", controller.getConnectionSummary())).rejects.toThrow("제목 저장이 끝난");
+  mocks.request.mockImplementation(async (method: string) => method === "session.create"
+    ? { session_id: "next-live", stored_session_id: "next-stored", messages: [], info: {} }
+    : method === "session.list" ? { sessions: [{ id: "next-stored", title: "next" }] } : {});
+  await controller.createSession();
+  finish({ title: "late", pending: false });
+  await expect(rename).rejects.toThrow("세션이 바뀌었어");
+  expect(controller.getConnectionSummary()).toMatchObject({ sessionId: "next-stored", sessions: [{ title: "next" }] });
+});
+
 it("uses the current Gateway catalog and dispatches a skill into the same live session", async () => {
   const emit = vi.fn();
   const controller = new AgentController(emit);

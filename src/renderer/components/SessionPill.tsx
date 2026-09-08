@@ -8,23 +8,31 @@ export function SessionPill({ connection }: { connection: ConnectionSummary }) {
   const [activeIndex, setActiveIndex] = useState(0);
   const [switching, setSwitching] = useState(false);
   const [error, setError] = useState<string>();
+  const [editing, setEditing] = useState(false);
+  const [title, setTitle] = useState("");
+  const titleRef = useRef<HTMLInputElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const scope = `${connection.state}\n${connection.baseUrl}\n${connection.profileId}`;
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
+  const selection = `${scope}\n${connection.sessionId}`;
+  const selectionRef = useRef(selection);
+  selectionRef.current = selection;
   const sessions = connection.sessions ?? [];
   const current = sessions.find((session) => session.id === connection.sessionId);
   const parent = sessions.find((session) => session.id === current?.parentSessionId);
   const canFork = isHermesFeatureEnabled(connection.capabilities, "session_fork");
 
   useEffect(() => { setOpen(false); setError(undefined); }, [scope]);
+  useEffect(() => { setEditing(false); setError(undefined); }, [selection]);
+  useEffect(() => { if (editing) { titleRef.current?.focus(); titleRef.current?.select(); } }, [editing]);
   useEffect(() => {
-    if (!open) return;
+    if (!open || editing) return;
     const selected = Math.max(0, sessions.findIndex((session) => session.id === connection.sessionId));
     setActiveIndex(selected);
     optionRefs.current[selected]?.focus();
-  }, [open, connection.sessions, connection.sessionId]);
+  }, [open, editing, connection.sessions, connection.sessionId]);
 
   async function act(action: () => Promise<void>, close = false) {
     if (switching) return;
@@ -33,7 +41,7 @@ export function SessionPill({ connection }: { connection: ConnectionSummary }) {
       await action();
       if (scopeRef.current === scope && close) { setOpen(false); triggerRef.current?.focus(); }
     } catch (reason) {
-      if (scopeRef.current === scope) setError(reason instanceof Error ? reason.message : "세션 요청을 처리하지 못했어.");
+      if (selectionRef.current === selection) setError(reason instanceof Error ? reason.message : "세션 요청을 처리하지 못했어.");
     } finally { setSwitching(false); }
   }
 
@@ -44,6 +52,7 @@ export function SessionPill({ connection }: { connection: ConnectionSummary }) {
     <div className="session-pill no-drag" onKeyDown={(event) => {
       if (!open) return;
       if (event.key === "Escape") {
+        if (editing) { event.preventDefault(); if (!switching) setEditing(false); return; }
         event.preventDefault(); setOpen(false); triggerRef.current?.focus(); return;
       }
       if (!sessions.length || switching || !optionRefs.current.includes(event.target as HTMLButtonElement)) return;
@@ -81,6 +90,22 @@ export function SessionPill({ connection }: { connection: ConnectionSummary }) {
         <CapabilityGate enabled={canFork}>
           <button type="button" disabled={switching} onClick={() => void act(() => window.agentClient.forkSession(connection), true)}>이 세션 포크</button>
         </CapabilityGate>
+        {editing ? <form className="session-title-form" onSubmit={(event) => {
+          event.preventDefault();
+          if (!title.trim() || title.trim().length > 120) return;
+          void act(async () => {
+            await window.agentClient.renameSession(title.trim(), connection);
+            if (selectionRef.current === selection) setEditing(false);
+          });
+        }}>
+          <label htmlFor="session-title">세션 이름</label>
+          <input ref={titleRef} id="session-title" value={title} maxLength={120} disabled={switching}
+            onChange={(event) => setTitle(event.target.value)} />
+          <button type="submit" disabled={switching || !title.trim()}>{switching ? "저장 중…" : "저장"}</button>
+          <button type="button" disabled={switching} onClick={() => setEditing(false)}>취소</button>
+        </form> : <button type="button" disabled={switching || !current} onClick={() => {
+          setTitle(current?.title ?? ""); setError(undefined); setEditing(true);
+        }}>세션 이름 변경</button>}
         {error || connection.sessionListError ? <p className="session-pill-error" role="alert">{error || connection.sessionListError}</p> : null}
       </div> : null}
     </div>
