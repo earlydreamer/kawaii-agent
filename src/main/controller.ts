@@ -659,7 +659,9 @@ export class AgentController {
     if (!current()) throw new Error("스킬 설정을 불러오는 동안 연결이 바뀌었어. 다시 불러와줘.");
     if (!Array.isArray(value)) throw new Error("스킬 설정 응답 형식을 확인하지 못했어.");
     // 이름·설명은 사용자와 Hub가 쓴 SKILL.md frontmatter에서 그대로 나온다. 항목 하나가
-    // 어긋났다고 목록 전체를 버리면 정상 스킬의 켜기·끄기까지 막히므로 건너뛰고 수를 알린다.
+    // 어긋났다고 목록 전체를 버리면 정상 스킬의 켜기·끄기까지 막힌다. 이름이나 활성화 상태를
+    // 읽지 못한 항목만 건너뛰고 그 수를 알린다. 설명이 문자열이 아니면 행은 남기고 설명만
+    // 비운다. 토글은 이름과 상태만 있으면 되므로 설명 때문에 행을 버리지 않는다.
     const names = new Set<string>();
     const skills: ProfileSkillSummary[] = [];
     let skipped = 0;

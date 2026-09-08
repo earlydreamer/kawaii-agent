@@ -87,11 +87,13 @@ export function ProfileSkillsPanel({ target, disabled }: {
     </button>
     {error ? <p className="error-banner" role="alert">{error}</p> : null}
     {notice ? <p className="muted" role="status">{notice}</p> : null}
-    {list?.skills.length === 0 ? <p className="muted" role="status">서버가 반환한 스킬이 없어.
-      {list.skipped > 0 ? ` 표시할 수 없는 형식의 항목 ${list.skipped}개는 건너뛰었어.` : ""}</p> : null}
+    {list?.skills.length === 0 ? <p className="muted" role="status">
+      {list.skipped > 0
+        ? `표시할 수 있는 스킬이 없어. 이름·상태를 읽지 못한 항목 ${list.skipped}개는 건너뛰었어.`
+        : "서버가 반환한 스킬이 없어."}</p> : null}
     {list && list.skills.length > 0 ? <>
       <p className="muted" role="status">스킬 {list.skills.length}개 · 켜짐 {list.skills.filter((skill) => skill.enabled).length}개
-        {list.skipped > 0 ? ` · 표시할 수 없는 형식의 항목 ${list.skipped}개는 건너뛰었어.` : ""}</p>
+        {list.skipped > 0 ? ` · 이름·상태를 읽지 못한 항목 ${list.skipped}개는 건너뛰었어.` : ""}</p>
       <div className="profile-skills-list">
         {list.skills.map((skill) => <div key={skill.name} className="profile-skill-row">
           <div className="profile-skill-head">

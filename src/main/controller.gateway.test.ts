@@ -103,11 +103,18 @@ it("reads profile skills, projects only listed fields and rejects a changed conn
   await expect(controller.listProfileSkills(target)).resolves.toEqual({ skills: [], skipped: 0 });
 
   // 사용자·Hub가 쓴 frontmatter에서 나오는 값이라 어긋난 항목만 건너뛰고 나머지는 유지한다.
-  mocks.listProfileSkills.mockResolvedValueOnce([{ ...row, description: ["첫 줄", "둘째 줄"] },
-    { ...row, name: "" }, { ...row, name: "dup" }, { ...row, name: "dup" },
-    { ...row, name: "no-flag", enabled: undefined }, "broken"]);
+  mocks.listProfileSkills.mockResolvedValueOnce([{ ...row, name: "" }, { ...row, name: "dup" },
+    { ...row, name: "dup" }, { ...row, name: "no-flag", enabled: undefined }, "broken"]);
   await expect(controller.listProfileSkills(target)).resolves.toEqual({
-    skills: [{ ...row, description: "" }, { ...row, name: "dup" }], skipped: 4,
+    skills: [{ ...row, name: "dup" }], skipped: 4,
+  });
+
+  // 이름과 상태를 읽을 수 있으면 행을 남긴다. 설명·분류만 어긋난 항목은 건너뛴 수에 넣지 않는다.
+  mocks.listProfileSkills.mockResolvedValueOnce([{ ...row, description: ["첫 줄", "둘째 줄"] },
+    { ...row, name: "odd-category", category: 3, provenance: "" }]);
+  await expect(controller.listProfileSkills(target)).resolves.toEqual({
+    skills: [{ ...row, description: "" },
+      { name: "odd-category", description: row.description, enabled: row.enabled }], skipped: 0,
   });
   mocks.listProfileSkills.mockResolvedValueOnce({ skills: [] });
   await expect(controller.listProfileSkills(target)).rejects.toThrow("응답 형식");

@@ -468,7 +468,7 @@ describe("SettingsModal profile skills", () => {
     fireEvent.click(screen.getByRole("button", { name: "스킬 설정 불러오기" }));
     await screen.findByText("web-search · 켜짐");
     expect(screen.getByText("research · 허브 설치")).toBeTruthy();
-    expect(screen.getByText(/스킬 1개 · 켜짐 1개 · 표시할 수 없는 형식의 항목 1개는 건너뛰었어\./)).toBeTruthy();
+    expect(screen.getByText(/스킬 1개 · 켜짐 1개 · 이름·상태를 읽지 못한 항목 1개는 건너뛰었어\./)).toBeTruthy();
     expect(getProfileSkills).toHaveBeenCalledWith(connection);
     fireEvent.change(screen.getByLabelText(/고정 profile ID/), { target: { value: "other" } });
     expect(screen.queryByText("web-search · 켜짐")).toBeNull();
@@ -531,7 +531,8 @@ describe("SettingsModal profile skills", () => {
     fireEvent.click(screen.getByRole("button", { name: "스킬 설정 불러오기" }));
     expect((await screen.findByRole("alert")).textContent).toContain("스킬 설정 조회 실패");
     fireEvent.click(screen.getByRole("button", { name: "스킬 설정 불러오기" }));
-    await screen.findByText(/서버가 반환한 스킬이 없어\. 표시할 수 없는 형식의 항목 2개는 건너뛰었어\./);
+    await screen.findByText("표시할 수 있는 스킬이 없어. 이름·상태를 읽지 못한 항목 2개는 건너뛰었어.");
+    expect(screen.queryByText("서버가 반환한 스킬이 없어.")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 });
