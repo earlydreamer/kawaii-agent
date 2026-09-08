@@ -13,6 +13,7 @@ const api: AgentClientApi = {
   getSkills: () => ipcRenderer.invoke("skills:list"),
   getProfiles: (target) => ipcRenderer.invoke("profiles:list", target),
   getToolsets: (target) => ipcRenderer.invoke("toolsets:list", target),
+  setToolsetEnabled: (name, enabled, target) => ipcRenderer.invoke("toolsets:set-enabled", name, enabled, target),
   refreshAccountUsage: () => ipcRenderer.invoke("usage:refresh"),
   selectModel: (value, target) => ipcRenderer.invoke("model:select", value, target),
   connect: () => ipcRenderer.invoke("connection:connect"),

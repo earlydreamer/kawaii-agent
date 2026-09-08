@@ -30,6 +30,20 @@ it("uses an owned local runtime token only in authenticated headers without read
   expect(mocks.read).not.toHaveBeenCalled(); expect(mocks.write).not.toHaveBeenCalled();
 });
 
+it("sends a JSON body for authenticated toolset changes and preserves the session token", async () => {
+  mocks.fetch.mockResolvedValue(new Response(JSON.stringify({ ok: true })));
+  const auth = new GatewayAuth("http://127.0.0.1:12345", "profile", "local-runtime-only");
+  await auth.requestJson("/api/tools/toolsets/web", "PUT", true, { enabled: false });
+  expect(mocks.fetch).toHaveBeenCalledWith(
+    "http://127.0.0.1:12345/api/tools/toolsets/web",
+    expect.objectContaining({
+      method: "PUT",
+      headers: { "X-Hermes-Session-Token": "local-runtime-only", "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: false }),
+    }),
+  );
+});
+
 it("keeps credentials separate by endpoint/profile and does not store a legacy API key", async () => {
   const first = new GatewayAuth("https://nas.example/hermes/", "charlotte");
   await first.setToken("gateway-session-token");

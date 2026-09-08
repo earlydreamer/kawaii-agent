@@ -56,6 +56,10 @@ it("remote disconnect closes only the socket, never starts or stops a NAS proces
   await connection.listProfiles();
   await connection.listToolsets("a/b & c");
   expect(mocks.requestJson).toHaveBeenCalledWith("/api/tools/toolsets?profile=a%2Fb%20%26%20c", "GET", true);
+  await connection.setToolsetEnabled("web/tools", true, "profile/a & b");
+  expect(mocks.requestJson).toHaveBeenCalledWith(
+    "/api/tools/toolsets/web%2Ftools?profile=profile%2Fa%20%26%20b", "PUT", true, { enabled: true },
+  );
   await connection.listToolsets();
   expect(mocks.requestJson).toHaveBeenCalledWith("/api/tools/toolsets", "GET", true);
   expect(mocks.requestJson).toHaveBeenCalledWith("/api/profiles", "GET", true);
@@ -66,6 +70,7 @@ it("remote disconnect closes only the socket, never starts or stops a NAS proces
   await expect(connection.readImage("/server/a.png")).rejects.toThrow("연결");
   await expect(connection.listProfiles()).rejects.toThrow("연결");
   await expect(connection.listToolsets()).rejects.toThrow("연결");
+  await expect(connection.setToolsetEnabled("web", false)).rejects.toThrow("연결");
   await expect(connection.readFile("/server/report a.md")).rejects.toThrow("연결");
   expect(mocks.close).toHaveBeenCalledTimes(1);
   expect(mocks.start).not.toHaveBeenCalled();
