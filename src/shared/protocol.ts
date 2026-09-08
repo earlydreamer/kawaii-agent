@@ -33,6 +33,7 @@ export type ApprovalChoice = "once" | "session" | "always" | "deny";
 
 export interface ConnectionProfile {
   baseUrl: string;
+  transport?: "gateway";
   mode: ConnectionMode;
   routing: ProfileRouting;
   profileId?: string;

@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   connect: vi.fn(), disconnect: vi.fn(), load: vi.fn(), save: vi.fn(),
   request: vi.fn(), readImage: vi.fn(),
   profile: vi.fn(() => ({ name: "charlotte", source: "active-profile" })),
+  event: (_event: { type: string; session_id?: string; payload?: unknown }) => {},
 }));
 vi.mock("electron", () => ({ app: { getPath: () => "C:/temp/controller-gateway" }, nativeImage: { createFromBuffer: () => ({ isEmpty: () => false, getSize: () => ({ width: 1, height: 1 }), resize: () => ({ toJPEG: () => Buffer.from("thumbnail") }) }) } }));
 vi.mock("./settings", async (original) => ({ ...await original<object>(), SettingsStore: class {
@@ -14,11 +15,79 @@ vi.mock("./settings", async (original) => ({ ...await original<object>(), Settin
 } }));
 vi.mock("./profile-resolver", () => ({ HermesProfileResolver: class { resolveLocalProfile = mocks.profile; } }));
 vi.mock("./transport/gateway-connection", () => ({ GatewayConnection: class {
+  constructor(onEvent: typeof mocks.event) { mocks.event = onEvent; }
   connect = mocks.connect; disconnect = mocks.disconnect;
   request = mocks.request;
   readImage = mocks.readImage;
 } }));
 import { AgentController } from "./controller";
+
+it.each([true, false])("serializes a late identity behind settings and rechecks its connection (new target=%s)", async (changeTarget) => {
+  const emit = vi.fn(), controller = new AgentController(emit); await controller.initialize(); await controller.connect();
+  mocks.request.mockResolvedValueOnce({ status: "streaming" }); await controller.sendMessage("first");
+  await vi.waitFor(() => expect(emit).toHaveBeenCalledWith(expect.objectContaining({ type: "conversation.delivery", status: "accepted" })));
+  mocks.event({ type: "message.complete", session_id: "live-new", payload: { status: "complete", text: "done" } });
+  await vi.waitFor(() => expect(emit.mock.calls.filter(([e]) => e.type === "session.history")).toHaveLength(2));
+  mocks.save.mockClear();
+  let persist!: () => void;
+  mocks.save.mockImplementationOnce(() => new Promise<void>((resolve) => { persist = resolve; })).mockResolvedValue(undefined);
+  const draft = { ...controller.getSettings().connection, ...(changeTarget ? { mode: "remote" as const, baseUrl: "https://new.example", profileId: "new" } : {}), closeBehavior: "quit" as const };
+  const saving = controller.saveConnection(draft);
+  mocks.event({ type: "session.info", session_id: "live-new", payload: { stored_session_id: "old-tip" } });
+  expect(mocks.save).toHaveBeenCalledOnce();
+  persist(); await saving;
+  if (changeTarget) {
+    await Promise.resolve();
+    expect(mocks.save).toHaveBeenCalledOnce();
+    expect(mocks.save.mock.calls.at(-1)![0].connection).toMatchObject({ baseUrl: "https://new.example", profileId: "new" });
+    expect(controller.getSettings().connection.baseUrl).toBe("https://new.example");
+  } else {
+    await vi.waitFor(() => expect(controller.getSettings().connection.sessionId).toBe("old-tip"));
+    expect(mocks.save.mock.calls.at(-1)![0]).toMatchObject({ closeBehavior: "quit", connection: { sessionId: "old-tip", transport: "gateway" } });
+  }
+});
+
+it("requires explicit Gateway address confirmation for an older remote setting without reading API credentials", async () => {
+  const saved = { ...structuredClone(defaultSettings), connection: { baseUrl: "https://old-api.example", mode: "remote" as const, routing: "pinned" as const,
+    profileId: "remote", sessionId: "old-session", sessionProfileId: "remote", sessionBaseUrl: "https://old-api.example" } };
+  mocks.load.mockResolvedValueOnce(saved);
+  const controller = new AgentController(vi.fn()); await controller.initialize();
+  expect(controller.shouldAutoConnect()).toBe(false);
+  await expect(controller.connect()).rejects.toThrow("연결 방식을 확인");
+  expect(mocks.connect).not.toHaveBeenCalled();
+  expect(controller.getSettings()).toEqual(saved);
+  await expect(controller.saveConnection({ ...saved.connection, baseUrl: "" })).rejects.toThrow("Gateway 주소");
+  await expect(controller.saveConnection(saved.connection, "old-key")).rejects.toThrow("기존 API key");
+  expect(mocks.save).not.toHaveBeenCalled();
+  await controller.saveConnection(saved.connection);
+  expect(controller.getSettings().connection).toEqual({ baseUrl: "https://old-api.example", mode: "remote", routing: "pinned", profileId: "remote", transport: "gateway" });
+  mocks.connect.mockResolvedValueOnce({ baseUrl: "https://old-api.example", profileId: "remote", source: "remote" });
+  await controller.connect(true);
+  expect(mocks.connect).toHaveBeenCalledWith(expect.objectContaining({ transport: "gateway", baseUrl: "https://old-api.example", profileId: "remote" }), true);
+});
+
+it("keeps the selected connection and complete settings after a failed save, and blocks concurrent mutations", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const settings = controller.getSettings(), summary = controller.getConnectionSummary();
+  let reject!: (error: Error) => void;
+  mocks.save.mockImplementationOnce(() => new Promise<void>((_resolve, fail) => { reject = fail; }));
+  const draft = { baseUrl: "https://gateway.example", mode: "remote" as const, routing: "pinned" as const, profileId: "new", closeBehavior: "quit" as const };
+  const saving = controller.saveConnection(draft);
+  const failed = expect(saving).rejects.toThrow("disk full");
+  await expect(controller.saveConnection(draft)).rejects.toThrow("설정 저장");
+  await expect(controller.sendMessage("must not send")).rejects.toThrow("설정 저장");
+  await expect(controller.connect()).rejects.toThrow("설정 저장");
+  await expect(controller.setAlwaysOnTop(false)).rejects.toThrow("설정 저장");
+  reject(new Error("disk full")); await failed;
+  expect(controller.getSettings()).toEqual(settings);
+  expect(controller.getConnectionSummary()).toEqual(summary);
+  expect(mocks.disconnect).not.toHaveBeenCalled();
+  mocks.save.mockResolvedValueOnce(undefined);
+  await controller.saveConnection(draft);
+  expect(controller.getSettings()).toEqual({ ...settings, connection: { baseUrl: draft.baseUrl, mode: "remote", routing: "pinned", profileId: "new", transport: "gateway" }, closeBehavior: "quit" });
+  expect(controller.getSettings().connection.sessionId).toBeUndefined();
+  expect(mocks.disconnect).toHaveBeenCalledOnce();
+});
 
 it("returns the local receipt and user bubble while persistence is pending, without sending twice", async () => {
   const emit = vi.fn(), controller = new AgentController(emit);

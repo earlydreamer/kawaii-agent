@@ -24,6 +24,21 @@ afterEach(() => {
 });
 
 describe("SettingsModal model list", () => {
+  it("shows the previous remote address separately and requires entering the confirmed Gateway address", async () => {
+    const saveConnection = vi.fn(async () => undefined);
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { saveConnection } });
+    render(<SettingsModal settings={{ ...settings, connection: { ...settings.connection, mode: "remote", baseUrl: "https://old-api.example" } }}
+      onClose={() => undefined} onSaved={async () => undefined} />);
+    const address = screen.getByLabelText("Hermes 주소");
+    expect(address).toHaveProperty("value", "");
+    expect(address).toHaveProperty("required", true);
+    expect(screen.getByText(/이전 원격 주소:/).textContent).toContain("https://old-api.example");
+    fireEvent.click(screen.getByRole("button", { name: "저장하고 연결" }));
+    expect(saveConnection).not.toHaveBeenCalled();
+    fireEvent.change(address, { target: { value: "https://gateway.example" } });
+    fireEvent.click(screen.getByRole("button", { name: "저장하고 연결" }));
+    await waitFor(() => expect(saveConnection).toHaveBeenCalledWith(expect.objectContaining({ baseUrl: "https://gateway.example" }), undefined));
+  });
   it("wraps keyboard focus at the dialog boundaries without blocking inner tab stops", () => {
     render(<SettingsModal settings={settings} onClose={() => undefined} onSaved={async () => undefined} />);
     const first = screen.getByLabelText("Hermes 주소");
@@ -216,7 +231,7 @@ describe("SettingsModal model list", () => {
     );
 
     expect(screen.queryByLabelText(/API key/)).toBeNull();
-    expect(screen.getByRole("status").textContent).toContain("서버 로그인 창");
+    expect(screen.getByText(/실행 중인 Hermes 서버 주소/).textContent).toContain("서버 로그인 창");
   });
 
   it("shows catalog rows when model_options is enabled", () => {

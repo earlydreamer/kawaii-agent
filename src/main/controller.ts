@@ -49,6 +49,8 @@ export class AgentController {
   private settings: StoredSettings = structuredClone(defaultSettings);
   private persistedSessionIdentity?: string;
   private modelChanging = false;
+  private settingsSaving = false;
+  private settingsSaveTask?: Promise<void>;
   private sessionListRequest = 0;
   private titleChanging = false;
   private visibilityChanging = false;
@@ -105,7 +107,10 @@ export class AgentController {
   }
 
   async saveConnection(draft: ConnectionDraft, apiKey?: string): Promise<void> {
+    this.requireModelChangeComplete();
+    if (this.connectionTask || (this.conversation?.busy && !this.activeRun)) throw new Error("세션 연결이 끝난 뒤 설정을 저장해줘.");
     const mode = draft.mode === "remote" ? "remote" : "local-attach";
+    if (mode === "remote" && !draft.baseUrl?.trim()) throw new Error("확인한 Gateway 주소를 입력해줘.");
     const routing = mode === "remote" ? "pinned" : draft.routing;
     const normalized = mode === "remote"
       ? gatewayBaseUrl(draft.baseUrl || this.settings.connection.baseUrl)
@@ -116,7 +121,7 @@ export class AgentController {
     if (apiKey !== undefined) {
       throw new Error("Gateway 인증은 서버 로그인 창에서 진행해. 기존 API key는 사용하지 않아.");
     }
-    const connectionChanged = this.didConnectionTargetChange(
+    const connectionChanged = (mode === "remote" && this.settings.connection.transport !== "gateway") || this.didConnectionTargetChange(
       normalized,
       mode,
       routing,
@@ -136,81 +141,58 @@ export class AgentController {
         throw new Error("실행 중에는 연결 프로필이나 모델을 바꿀 수 없어.");
       }
       if (draft.closeBehavior !== undefined) {
-        await this.saveSettingsWithCloseBehavior(draft.closeBehavior);
-        this.setSummary({ ...this.summary });
+        this.settingsSaving = true;
+        try {
+          this.settingsSaveTask = this.saveSettingsWithCloseBehavior(draft.closeBehavior);
+          await this.settingsSaveTask;
+          this.setSummary({ ...this.summary });
+        } finally { this.settingsSaving = false; this.settingsSaveTask = undefined; }
       }
       return;
     }
 
-    this.settings.connection = {
-      ...this.settings.connection,
-      baseUrl: normalized,
-      mode,
-      routing,
-    };
+    const next = structuredClone(this.settings);
+    next.connection = { ...next.connection, baseUrl: normalized, transport: "gateway", mode, routing };
     if (nextProfileId) {
-      this.settings.connection.profileId = nextProfileId;
+      next.connection.profileId = nextProfileId;
     } else {
-      delete this.settings.connection.profileId;
+      delete next.connection.profileId;
     }
-
-    const previousLockEnabled = this.settings.lockCurrentSessionModel;
-    const previousLock = this.settings.sessionModelLock;
-    const previousModel = this.settings.preferredRunModel;
-    const previousProvider = this.settings.preferredRunProvider;
-
     if (draft.runModel !== undefined) {
-      this.settings.preferredRunModel = requestedModel?.id;
-      this.settings.preferredRunProvider = requestedModel?.provider;
+      next.preferredRunModel = requestedModel?.id;
+      next.preferredRunProvider = requestedModel?.provider;
     }
     if (draft.lockCurrentSessionModel !== undefined) {
-      this.settings.lockCurrentSessionModel = draft.lockCurrentSessionModel;
+      next.lockCurrentSessionModel = draft.lockCurrentSessionModel;
       if (!draft.lockCurrentSessionModel) {
-        this.settings.sessionModelLock = undefined;
+        next.sessionModelLock = undefined;
       }
     }
-
+    next.closeBehavior = draft.closeBehavior === undefined ? next.closeBehavior : normalizeCloseBehavior(draft.closeBehavior);
     if (connectionChanged) {
-      this.settings.connection.sessionId = undefined;
-      this.settings.connection.sessionProfileId = undefined;
-      this.settings.connection.sessionBaseUrl = undefined;
-      this.sessionId = undefined;
-      this.resolvedConnection = undefined;
-      await this.saveSettingsWithCloseBehavior(draft.closeBehavior);
-      await this.disconnect();
-      return;
+      delete next.connection.sessionId;
+      delete next.connection.sessionProfileId;
+      delete next.connection.sessionBaseUrl;
     }
-
+    this.settingsSaving = true;
     try {
-      let lock = this.settings.sessionModelLock;
-      if (this.client && this.sessionId && this.summary.state === "connected") {
-        lock = await this.applySessionModelLock(this.client, this.sessionId, this.summary.modelOptions);
-      }
-      await this.saveSettingsWithCloseBehavior(draft.closeBehavior);
-      if (this.client && this.sessionId && this.summary.state === "connected") {
-        const next = { ...this.summary };
-        if (lock) {
-          next.sessionModelLock = lock;
+      this.settingsSaveTask = (async () => {
+        await this.settingsStore.save(next);
+        this.settings = { ...next, windowBounds: this.settings.windowBounds, activityWindowBounds: this.settings.activityWindowBounds };
+        if (connectionChanged) {
+          this.sessionId = undefined;
+          this.resolvedConnection = undefined;
+          await this.disconnect();
         } else {
-          delete next.sessionModelLock;
+          this.setSummary({ ...this.summary });
         }
-        next.model = resolveRunModel({
-          sessionId: this.sessionId,
-          preferredRunModel: this.settings.preferredRunModel,
-          sessionModelLock: lock,
-        }) ?? next.model;
-        this.setSummary(next);
-      }
-    } catch (error) {
-      this.settings.lockCurrentSessionModel = previousLockEnabled;
-      this.settings.sessionModelLock = previousLock;
-      this.settings.preferredRunModel = previousModel;
-      this.settings.preferredRunProvider = previousProvider;
-      throw error;
-    }
+      })();
+      await this.settingsSaveTask;
+    } finally { this.settingsSaving = false; this.settingsSaveTask = undefined; }
   }
 
   connect(interactive = false): Promise<void> {
+    if (this.settingsSaving) return Promise.reject(new Error("설정 저장이 끝난 뒤 연결해줘."));
     if (this.connectionTask) return this.connectionTask;
     this.connectionTask = this.openGateway(interactive).finally(() => { this.connectionTask = undefined; });
     return this.connectionTask;
@@ -613,6 +595,9 @@ export class AgentController {
   }
 
   private async updateGatewayIdentity(identity: ConversationIdentity, generation: number): Promise<void> {
+    // Never enqueue an old endpoint snapshot behind an in-flight settings change.
+    // A same-target update still persists its latest identity after that save.
+    if (this.settingsSaveTask) await this.settingsSaveTask.catch(() => undefined);
     if (generation !== this.connectionGeneration || this.quitting || this.deletingLiveId === identity.liveId) return;
     if (identity.retain) {
       const connection = this.settings.connection;
@@ -639,6 +624,7 @@ export class AgentController {
   }
 
   private requireModelChangeComplete(): void {
+    if (this.settingsSaving) throw new Error("설정 저장이 끝난 뒤 다시 시도해줘.");
     if (this.sessionDeleting) throw new Error("세션 삭제가 끝난 뒤 다시 시도해줘.");
     if (this.visibilityChanging) throw new Error("숨김 상태 변경이 끝난 뒤 다시 시도해줘.");
     if (this.modelChanging) throw new Error("모델 변경이 끝난 뒤 다시 시도해줘.");
@@ -721,11 +707,13 @@ export class AgentController {
   }
 
   async setClickThrough(enabled: boolean): Promise<void> {
+    if (this.settingsSaving) throw new Error("설정 저장이 끝난 뒤 다시 시도해줘.");
     this.settings.clickThrough = enabled;
     await this.settingsStore.save(this.settings);
   }
 
   async setAlwaysOnTop(enabled: boolean): Promise<void> {
+    if (this.settingsSaving) throw new Error("설정 저장이 끝난 뒤 다시 시도해줘.");
     this.settings.alwaysOnTop = enabled;
     await this.settingsStore.save(this.settings);
   }
@@ -764,6 +752,7 @@ export class AgentController {
 
   private resolveConnection(): ResolvedConnection {
     if (this.settings.connection.mode === "remote") {
+      if (this.settings.connection.transport !== "gateway") throw new Error("기존 원격 주소의 연결 방식을 확인해야 해. 연결 설정에서 Gateway 주소를 입력하고 저장해줘. 기존 API key는 사용하지 않아.");
       return { baseUrl: gatewayBaseUrl(this.settings.connection.baseUrl),
         profileId: this.settings.connection.profileId, source: "remote" };
     }

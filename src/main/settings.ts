@@ -1,5 +1,5 @@
 import { app } from "electron";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
   DEFAULT_ACTIVITY_WINDOW_BOUNDS,
@@ -84,7 +84,11 @@ export class SettingsStore {
     const save = this.writeQueue.then(async () => {
       const snapshot = settings();
       await mkdir(directory, { recursive: true });
-      await writeFile(this.filePath, JSON.stringify(snapshot, null, 2), "utf8");
+      const temporary = `${this.filePath}.tmp`;
+      try {
+        await writeFile(temporary, JSON.stringify(snapshot, null, 2), "utf8");
+        await rename(temporary, this.filePath);
+      } finally { await rm(temporary, { force: true }).catch(() => undefined); }
       this.persistedSettings = snapshot;
     });
     this.writeQueue = save.catch(() => undefined);
@@ -131,6 +135,7 @@ export function normalizeSettings(value: PartialStoredSettings): {
     baseUrl: legacyLocalDefault ? DEFAULT_CHARLOTTE_URL : rawBaseUrl,
     mode,
     routing,
+    ...(rawConnection.transport === "gateway" ? { transport: "gateway" as const } : {}),
     ...(typeof rawConnection.profileId === "string" && rawConnection.profileId.trim()
       ? { profileId: rawConnection.profileId.trim() }
       : {}),

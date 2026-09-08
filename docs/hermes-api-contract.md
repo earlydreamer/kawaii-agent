@@ -49,6 +49,10 @@
 
 `gateway-connection.ts`가 위 모듈의 수명을 결합하고, 앱 controller가 시작·명시적 연결·종료에 소비한다. 로컬 실제 Gateway와 NAS 공식 인증·재접속 검증은 [연결 검증 기록](validation/2026-09-06-gateway-connection.md)에 구분한다.
 
+원격 설정의 `connection.transport: gateway`는 설정창에서 주소를 명시적으로 저장했음을 기록한다. marker가 없는 기존 원격 설정은 자동/수동 연결을 보류하고 설정창에 이전 주소와 빈 입력칸을 보여준다. 실제 Gateway를 사용하던 이전 버전 설정도 marker가 없다면 주소를 한 번 확인해야 한다. 기존 API key 파일을 읽거나 Gateway 인증으로 옮기지 않는다. 주소 확인 시 기존 실행 세션 포인터를 해제하고 공식 Gateway 로그인/기존 scoped 인증을 사용한다. 로컬은 marker 없이도 기존 profile 우선순위의 앱 소유 Gateway로 연결한다.
+
+설정 파일은 같은 디렉터리의 임시 파일을 완성한 뒤 rename으로 교체한다. 실패 시 기존 파일과 메모리 연결을 유지하며 재시도를 허용한다. 설정 저장 중 identity 갱신은 해당 저장/연결 전환 완료를 기다리고 generation을 다시 확인하므로 옛 endpoint의 snapshot을 뒤에 저장하지 않는다. 활동 JSONL·기존 credential 파일·테마 저장소는 이 전환에서 수정하지 않는다. [설정 전환 검증](validation/2026-09-08-gateway-settings.md).
+
 ## #116 대화와 실행 제어
 
 포크는 현재 선택을 IPC에서 확인하고 부모 runtime ID로 `session.branch`를 한 번 요청한다. 반환된 새 runtime/stored ID·history·info를 적용한 뒤 목록과 모델을 갱신한다. 실행/전환 중에는 포크·추가 제출을 막는다. 오류나 저장 실패는 이전 선택과 기록을 유지하고, 서버가 일부 정보만 반환하면 목록에서 생성 여부를 확인하도록 안내한다. 현재 NAS 설치의 branch 응답은 stored ID/history/info가 없어 자동 전환을 완료할 수 없다. [포크 검증](validation/2026-09-08-gateway-session-fork.md).
