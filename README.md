@@ -14,6 +14,8 @@
 
 현재 텍스트 대화는 `session.create/resume/history/status`와 `prompt.submit`을 사용한다. 재시작·재접속 때 저장 ID를 서버에 재개 요청하고, 없는 세션은 오류를 표시한다. 연결이 끊긴 메시지는 자동 재전송하지 않는다. 승인·질문 창은 서버의 요청 ID를 보존하며, 중단·조향 요청 접수와 실제 종료 결과를 구분한다. [대화 검증 기록](docs/validation/2026-09-08-gateway-conversation.md)을 참고한다.
 
+[통합 검증](docs/validation/2026-09-08-gateway-integration.md)에서 로컬/NAS의 대화·도구·단절·재시작·압축·제어와 실제 앱 렌더링 근거를 구분한다. 현재 NAS 설치는 스킬 조회 일부, 자동 포크 전환, 숨김/복원을 지원하지 않는다. 승인 거절의 현재 실제 효과와 Windows IME·트레이 직접 조작, 공식 Desktop 앱과 이미지 화면 비교는 아직 미확인이다.
+
 ## 아래는 전환 전 HTTP prototype 설명
 
 아래의 프로세스 관리·TUI Gateway·첨부 제외와 production 대기 조건은 새 구현에서 대체됐다. 이전 Runs/Session Chat/SSE 실행 경로는 #151에서 제거했다. Gateway의 공식 인증·이미지 파일 조회 HTTP는 유지하며, 과거 설정·활동·자격 파일은 삭제하지 않는다.

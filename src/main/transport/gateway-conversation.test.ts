@@ -18,6 +18,16 @@ function setup() {
 
 const image = { contentBase64: "c2Vuc2l0aXZl", filename: "attachment.png", name: "example.png", previewUrl: "data:image/jpeg;base64,dGlueQ==" };
 
+it("preserves Gateway duration seconds for the activity log and seconds-labelled renderer", async () => {
+  const { conversation, events } = setup();
+  await conversation.open();
+  await conversation.submit("run tool");
+  conversation.event({ type: "tool.complete", session_id: "live-1", payload: {
+    tool_id: "tool-1", name: "terminal", duration_s: 0.1826, result: { output: "ok" },
+  } });
+  expect(events).toContainEqual(expect.objectContaining({ type: "activity.completed", duration: 0.1826 }));
+});
+
 it("does not let the previous turn's late history erase a newer failed submission", async () => {
   const { conversation, request, identity, events } = setup(); await conversation.open(); await conversation.submit("first");
   let history!: (value: Record<string, unknown>) => void;
