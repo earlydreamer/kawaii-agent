@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { HarnessEvent } from "../../shared/events";
+import type { DeliveryStatus, HarnessEvent } from "../../shared/events";
 import type { ApprovalChoice, HermesMessage, MessageImage } from "../../shared/protocol";
 import type { GatewayImage } from "./gateway-image";
 import { GatewayRpcError, type GatewayEvent } from "./gateway-rpc";
@@ -28,6 +28,7 @@ export class GatewayConversation {
   private preparingRunId?: string;
   private uploading = false;
   private currentImage?: MessageImage;
+  private delivery?: { runId: string; status: DeliveryStatus };
   private readonly imagePaths = new Set<string>();
 
   constructor(private readonly request: GatewayRequest,
@@ -148,33 +149,56 @@ export class GatewayConversation {
   }
 
   async submit(text: string, prepare?: (identity: ConversationIdentity) => Promise<string>, image?: GatewayImage): Promise<void> {
+    await this.start(text, prepare, image).completion;
+  }
+
+  startSubmission(text: string, prepare?: (identity: ConversationIdentity) => Promise<string>, image?: GatewayImage): { runId: string } {
+    const { runId, completion } = this.start(text, prepare, image);
+    // Local IPC receipt; subsequent server acceptance/failure is delivered by events.
+    void completion.catch(() => undefined);
+    return { runId };
+  }
+
+  private start(text: string, prepare?: (identity: ConversationIdentity) => Promise<string>, image?: GatewayImage) {
     if (!this.identity || this.disposed) throw new Error("Hermes 세션에 연결되지 않았어.");
     if (this.busy) throw new Error("현재 실행 상태를 확인한 뒤 새 메시지를 보내줘.");
-    const epoch = this.epoch;
     this.beginTurn();
     const runId = this.runId!;
     this.preparingRunId = runId;
+    this.delivery = { runId, status: "sending" };
+    this.emit({ type: "conversation.user", runId, text, delivery: "sending",
+      ...(image ? { images: [{ path: "", name: image.name, previewUrl: image.previewUrl }] } : {}) });
+    return { runId, completion: this.send(runId, this.epoch, text, prepare, image) };
+  }
+
+  private async send(runId: string, epoch: number, text: string, prepare?: (identity: ConversationIdentity) => Promise<string>, image?: GatewayImage): Promise<void> {
     try {
-      this.identity.retain = true;
-      await this.onIdentity(this.identity);
+      this.identity!.retain = true;
+      await this.onIdentity(this.identity!);
       this.assertCurrent(epoch);
       if (this.runId !== runId) throw new Error("전송 준비를 중단했어.");
     } catch (error) {
-      if (!this.disposed && epoch === this.epoch && this.runId === runId) this.finish("error", { error: "세션 저장에 실패해서 메시지를 전송하지 않았어." });
+      if (!this.disposed && epoch === this.epoch && this.runId === runId) {
+        this.reportDelivery(runId, "failed");
+        this.finish("error", { error: "세션 저장에 실패해서 메시지를 전송하지 않았어." });
+      }
       throw error;
     }
     let prompt = text;
     if (prepare) {
       try {
-        prompt = await prepare(this.identity);
+        prompt = await prepare(this.identity!);
         this.assertCurrent(epoch);
         if (this.runId !== runId) throw new Error("스킬 전송 준비를 중단했어.");
       } catch (error) {
-        if (!this.disposed && epoch === this.epoch && this.runId === runId) this.finish("error", { error: "스킬 입력을 준비하지 못해서 메시지를 전송하지 않았어." });
+        if (!this.disposed && epoch === this.epoch && this.runId === runId) {
+          this.reportDelivery(runId, "failed");
+          this.finish("error", { error: "스킬 입력을 준비하지 못해서 메시지를 전송하지 않았어." });
+        }
         throw error;
       }
     }
-    const liveId = this.identity.liveId;
+    const liveId = this.identity!.liveId;
     let attachedPath: string | undefined;
     if (image) {
       this.uploading = true;
@@ -187,28 +211,30 @@ export class GatewayConversation {
         this.pendingImages.set(liveId, attachedPath);
         this.currentImage = { path: attachedPath, name: image.name, previewUrl: image.previewUrl };
         this.imagePaths.add(attachedPath);
+        this.reportDelivery(runId, "sending", [this.currentImage]);
       } catch (error) {
         if (this.disposed || epoch !== this.epoch) throw new Error("이미지 업로드 중 연결이 바뀌었어. 서버 기록을 확인해줘.");
         const message = error instanceof GatewayRpcError
           ? error.code === -32601 ? "이 서버는 이미지 업로드를 지원하지 않아." : "Hermes가 이미지 업로드를 거부했어. 이미지와 서버 상태를 확인해줘."
           : "이미지 첨부 여부가 불확실해. 다시 연결해서 서버 상태를 확인해. 자동으로 재전송하지 않았어.";
-        if (error instanceof GatewayRpcError) { this.pendingImages.delete(liveId); this.finish("error", { error: message }); }
-        else { this.uncertain = true; this.emit({ type: "run.connection-gap", runId, message }); }
+        if (error instanceof GatewayRpcError) { this.pendingImages.delete(liveId); this.reportDelivery(runId, "failed"); this.finish("error", { error: message }); }
+        else { this.uncertain = true; this.reportDelivery(runId, "uncertain"); this.emit({ type: "run.connection-gap", runId, message }); }
         throw new Error(message);
       } finally { this.uploading = false; }
     }
     this.preparingRunId = undefined;
-    this.emit({ type: "conversation.user", runId, text, ...(attachedPath ? { images: [this.currentImage!] } : {}) });
     try {
-      const response = await this.request<Row>("prompt.submit", { session_id: this.identity.liveId, text: prompt });
+      const response = await this.request<Row>("prompt.submit", { session_id: liveId, text: prompt });
       this.assertCurrent(epoch);
       if (response.status !== "streaming" && response.status !== "queued") {
         throw new Error("Hermes의 메시지 접수 상태를 확인하지 못했어.");
       }
       this.pendingImages.delete(liveId);
+      this.reportDelivery(runId, "accepted");
       // Acceptance does not complete a turn. Events can arrive before this reply.
     } catch (error) {
       if (this.disposed || epoch !== this.epoch || this.runId !== runId) return;
+      if (this.delivery?.runId === runId && this.delivery.status === "accepted") return;
       if (error instanceof GatewayRpcError) {
         if (attachedPath) {
           try {
@@ -218,14 +244,17 @@ export class GatewayConversation {
           } catch {
             if (!this.disposed && epoch === this.epoch && this.runId === runId) {
               this.uncertain = true;
+              this.reportDelivery(runId, "uncertain");
               this.emit({ type: "run.connection-gap", runId, message: "전송은 거부됐지만 이미지 첨부 해제를 확인하지 못했어. 다시 연결해서 확인해줘." });
             }
             throw new Error("전송 실패 후 이미지 첨부 해제를 확인하지 못했어. 다시 연결해줘.");
           }
         }
+        this.reportDelivery(runId, "failed");
         this.finish("error", { error: "Hermes가 메시지 요청을 거부했어. 입력을 확인하고 다시 시도해." });
       } else {
         this.uncertain = true;
+        this.reportDelivery(runId, "uncertain");
         this.emit({ type: "run.connection-gap", runId,
           message: "메시지 접수 여부가 불확실해. 다시 연결해서 서버 기록을 확인해. 자동으로 재전송하지 않았어." });
       }
@@ -238,6 +267,7 @@ export class GatewayConversation {
     const identity = this.requireRunning();
     const runId = this.runId!;
     if (this.preparingRunId === runId) {
+      this.reportDelivery(runId, "failed");
       this.finish("interrupted", {});
       return;
     }
@@ -327,7 +357,7 @@ export class GatewayConversation {
       void this.onIdentity(this.identity).catch(() => this.emit({ type: "diagnostic", message: "세션 식별자 저장에 실패했어. 앱을 종료하기 전에 설정 저장 상태를 확인해." }));
       return;
     }
-    if (event.type === "message.start") { if (!this.runId) this.beginTurn(); return; }
+    if (event.type === "message.start") { if (!this.runId) this.beginTurn(); this.reportDelivery(this.runId!, "accepted"); return; }
     if (event.type === "approval.request" || event.type === "clarify.request") {
       const id = string(payload.request_id);
       if (!id) return;
@@ -351,6 +381,7 @@ export class GatewayConversation {
     } else if (event.type === "message.interim") {
       this.emit({ type: "conversation.interim", runId, text: string(payload.text) });
     } else if (event.type === "message.complete") {
+      this.reportDelivery(runId, "accepted");
       this.finish(string(payload.status), payload);
       void this.refreshHistory().catch(() => this.emit({ type: "diagnostic", message: "최신 대화 기록을 불러오지 못했어. 다시 연결해 확인해." }));
     } else if (event.type === "tool.start" || event.type === "tool.complete") {
@@ -375,6 +406,9 @@ export class GatewayConversation {
   }
 
   detach(): void {
+    if (this.runId && this.delivery?.status === "sending") {
+      this.reportDelivery(this.runId, this.preparingRunId && !this.uploading ? "failed" : "uncertain");
+    }
     this.disposed = true;
     ++this.epoch;
     if (this.runId) this.emit({ type: "run.connection-gap", runId: this.runId,
@@ -383,8 +417,16 @@ export class GatewayConversation {
   }
 
   private beginTurn(): void {
+    ++this.revision; // An older history request cannot replace this local submission, even if it fails before server events.
     this.runId = randomUUID(); // Display-only; never sent as a durable turn/idempotency ID.
     this.emit({ type: "run.started", runId: this.runId, sessionId: this.identity!.storedId });
+  }
+
+  private reportDelivery(runId: string, status: DeliveryStatus, images?: MessageImage[]): void {
+    if (this.disposed || this.delivery?.runId !== runId || this.delivery.status === "accepted") return;
+    this.delivery.status = status;
+    if (status === "accepted" && this.identity) this.pendingImages.delete(this.identity.liveId);
+    this.emit({ type: "conversation.delivery", runId, status, ...(images ? { images } : {}) });
   }
 
   private finish(status: string, payload: Row): void {

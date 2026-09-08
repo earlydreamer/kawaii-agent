@@ -28,7 +28,7 @@ export function MessageImage({ image, target }: { image: ImageReference; target:
   return <figure className="message-image">
     {image.previewUrl ? <img src={image.previewUrl} alt={image.name} /> : <span>이미지 · 원본을 아직 불러오지 않았어</span>}
     <figcaption>{image.name}</figcaption>
-    <button type="button" className="quiet-button" disabled={loading || target.state !== "connected"} onClick={() => void openOriginal()}
+    <button type="button" className="quiet-button" disabled={!image.path || loading || target.state !== "connected"} onClick={() => void openOriginal()}
       aria-label={`${image.name} 원본 보기`}>{loading ? "원본 불러오는 중…" : "원본 보기"}</button>
     {error ? <p className="error-text" role="alert">{error}</p> : null}
     <dialog className="image-original" ref={dialog} aria-label={`${image.name} 원본`} onClose={() => setOriginal(undefined)}>

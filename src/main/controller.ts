@@ -529,7 +529,7 @@ export class AgentController {
     }
   }
 
-  async sendMessage(text: string, image?: ImageAttachment): Promise<void> {
+  async sendMessage(text: string, image?: ImageAttachment): Promise<{ runId: string } | void> {
     this.requireModelChangeComplete();
     if (typeof text !== "string" || (!text.trim() && !image)) return;
     const attachment = image ? prepareGatewayImage(image) : undefined;
@@ -540,7 +540,7 @@ export class AgentController {
     const invocation = skillInvocation(text.trim());
     const gateway = this.gateway!;
     const conversation = this.conversation;
-    await conversation.submit(text.trim(), invocation ? async (identity) => {
+    return conversation.startSubmission(text.trim(), invocation ? async (identity) => {
       const runId = conversation.runId;
       const skills = await this.listSkills();
       if (gateway !== this.gateway || conversation !== this.conversation || this.summary.state !== "connected") throw new Error("연결이 바뀌었어. 다시 선택해줘.");

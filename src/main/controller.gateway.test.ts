@@ -20,6 +20,21 @@ vi.mock("./transport/gateway-connection", () => ({ GatewayConnection: class {
 } }));
 import { AgentController } from "./controller";
 
+it("returns the local receipt and user bubble while persistence is pending, without sending twice", async () => {
+  const emit = vi.fn(), controller = new AgentController(emit);
+  await controller.initialize(); await controller.connect();
+  let persist!: () => void;
+  mocks.save.mockImplementationOnce(() => new Promise<void>((resolve) => { persist = resolve; }));
+  const receipt = await controller.sendMessage("early bubble");
+  expect(receipt?.runId).toBeTruthy();
+  expect(emit).toHaveBeenCalledWith({ type: "conversation.user", runId: receipt!.runId, text: "early bubble", delivery: "sending" });
+  expect(mocks.request.mock.calls.some(([method]) => method === "prompt.submit")).toBe(false);
+  await expect(controller.sendMessage("duplicate")).rejects.toThrow("현재 실행");
+  mocks.request.mockResolvedValueOnce({ status: "streaming" }); persist();
+  await vi.waitFor(() => expect(emit).toHaveBeenCalledWith({ type: "conversation.delivery", runId: receipt!.runId, status: "accepted" }));
+  expect(mocks.request.mock.calls.filter(([method]) => method === "prompt.submit")).toHaveLength(1);
+});
+
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.load.mockResolvedValue(structuredClone(defaultSettings));
@@ -108,6 +123,7 @@ it("uses the current Gateway catalog and dispatches a skill into the same live s
   });
   expect(await controller.listSkills()).toEqual([{ name: "review", description: "Review" }]);
   await controller.sendMessage("/review task");
+  await vi.waitFor(() => expect(emit).toHaveBeenCalledWith(expect.objectContaining({ type: "conversation.delivery", status: "accepted" })));
   expect(mocks.request).toHaveBeenCalledWith("command.dispatch", { session_id: "live-new", name: "review", arg: "task" });
   expect(mocks.request).toHaveBeenLastCalledWith("prompt.submit", { session_id: "live-new", text: "server-expanded-skill" });
   expect(emit).toHaveBeenCalledWith(expect.objectContaining({ type: "conversation.user", text: "/review task" }));
@@ -116,10 +132,12 @@ it("uses the current Gateway catalog and dispatches a skill into the same live s
 });
 
 it("rejects stale catalogs and unknown slash invocations without dispatching", async () => {
-  const controller = new AgentController(vi.fn());
+  const emit = vi.fn();
+  const controller = new AgentController(emit);
   await controller.initialize(); await controller.connect();
   mocks.request.mockResolvedValue({ skills: {}, pairs: [], canon: {} });
-  await expect(controller.sendMessage("/missing args")).rejects.toThrow("목록에 없는");
+  const receipt = await controller.sendMessage("/missing args");
+  await vi.waitFor(() => expect(emit).toHaveBeenCalledWith({ type: "conversation.delivery", runId: receipt!.runId, status: "failed" }));
   expect(mocks.request.mock.calls.some(([method]) => method === "command.dispatch" || method === "prompt.submit")).toBe(false);
   let finish!: (value: object) => void;
   mocks.request.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
@@ -243,18 +261,20 @@ it("retains the owned connection after a failed shutdown so quit can retry", asy
 });
 
 it("retries failed identity persistence before allowing a prompt submission", async () => {
-  const controller = new AgentController(vi.fn());
+  const emit = vi.fn();
+  const controller = new AgentController(emit);
   await controller.initialize();
   await controller.connect();
   mocks.save.mockRejectedValueOnce(new Error("disk busy")).mockResolvedValueOnce(undefined);
-  await expect(controller.sendMessage("hello")).rejects.toThrow("disk busy");
+  const receipt = await controller.sendMessage("hello");
+  await vi.waitFor(() => expect(emit).toHaveBeenCalledWith({ type: "conversation.delivery", runId: receipt!.runId, status: "failed" }));
   expect(mocks.request.mock.calls.some(([method]) => method === "prompt.submit")).toBe(false);
   mocks.request.mockImplementation(async () => {
     expect(mocks.save).toHaveBeenCalledTimes(2);
     return { status: "streaming" };
   });
   await controller.sendMessage("hello");
-  expect(mocks.request).toHaveBeenLastCalledWith("prompt.submit", { session_id: "live-new", text: "hello" });
+  await vi.waitFor(() => expect(mocks.request).toHaveBeenLastCalledWith("prompt.submit", { session_id: "live-new", text: "hello" }));
   expect(mocks.save).toHaveBeenLastCalledWith(expect.objectContaining({ connection: expect.objectContaining({
     sessionId: "stored-new", sessionProfileId: "charlotte", sessionBaseUrl: "http://127.0.0.1:32123",
   }) }));
@@ -337,7 +357,7 @@ it("keeps the prior identity, summary, and transcript when resume succeeds but p
   expect(controller.getSettings()).toEqual(saved);
   expect(emit.mock.calls.some(([e]) => e.type === "session.ready" || e.type === "session.history")).toBe(false);
   await controller.sendMessage("continue original");
-  expect(mocks.request).toHaveBeenLastCalledWith("prompt.submit", { session_id: "live-new", text: "continue original" });
+  await vi.waitFor(() => expect(mocks.request).toHaveBeenLastCalledWith("prompt.submit", { session_id: "live-new", text: "continue original" }));
 });
 
 it("forks the exact selected live session and refreshes model, usage, and saved list", async () => {

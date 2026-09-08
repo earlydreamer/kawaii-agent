@@ -2,8 +2,42 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { CharacterSurface } from "./CharacterSurface";
+import type { ChatMessage } from "../types";
 
 afterEach(cleanup);
+
+it.each([false, true])("clears at local receipt and restores the exact failed input explicitly (image=%s)", async (attach) => {
+  Object.defineProperty(window, "agentClient", { configurable: true, value: {
+    getActivityWindowState: async () => "closed", onActivityWindowStateChanged: () => () => {},
+  } });
+  const send = vi.fn(async () => ({ runId: "pending" }));
+  const props = { messages: [] as ChatMessage[], activities: 0, connection: { state: "connected" as const, sessionId: "one" },
+    characterState: "idle", onSend: send, onStop: () => {}, onSteer: vi.fn() };
+  const view = render(<CharacterSurface {...props} />);
+  const input = view.container.querySelector("textarea")!;
+  fireEvent.change(input, { target: { value: "  원문 그대로  " } });
+  if (attach) {
+    fireEvent.change(view.container.querySelector('input[type="file"]')!, { target: { files: [new File(["original bytes"], "retry.png", { type: "image/png" })] } });
+    await screen.findByAltText("retry.png");
+  }
+  fireEvent.submit(view.container.querySelector("form")!);
+  await waitFor(() => expect(input.value).toBe(""));
+  expect(screen.queryByAltText("retry.png")).toBeNull();
+  const pending: ChatMessage = { id: "user-pending", runId: "pending", role: "user", text: "원문 그대로", delivery: "uncertain" };
+  view.rerender(<CharacterSurface {...props} messages={[pending]} />);
+  expect(screen.queryByRole("button", { name: "입력 복원" })).toBeNull();
+  expect(send).toHaveBeenCalledTimes(1);
+  view.rerender(<CharacterSurface {...props} messages={[{ ...pending, delivery: "failed" }]} />);
+  fireEvent.change(input, { target: { value: "다음 초안" } });
+  expect(screen.getByRole("button", { name: "입력 복원" }).hasAttribute("disabled")).toBe(true);
+  fireEvent.change(input, { target: { value: "" } });
+  fireEvent.click(screen.getByRole("button", { name: "입력 복원" }));
+  expect(input.value).toBe("  원문 그대로  ");
+  if (attach) expect(screen.getByAltText("retry.png").getAttribute("src")).toBe("data:image/png;base64,b3JpZ2luYWwgYnl0ZXM=");
+  expect(send).toHaveBeenCalledTimes(1);
+  view.rerender(<CharacterSurface {...props} connection={{ state: "connected", sessionId: "two" }} messages={[]} />);
+  expect(screen.queryByRole("button", { name: "입력 복원" })).toBeNull();
+});
 it("keeps the preview on failure, blocks duplicate sends and renders current/history image states", async () => {
   Object.defineProperty(window, "agentClient", { configurable: true, value: {
     getActivityWindowState: async () => "closed", onActivityWindowStateChanged: () => () => {},

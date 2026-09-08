@@ -18,6 +18,52 @@ function setup() {
 
 const image = { contentBase64: "c2Vuc2l0aXZl", filename: "attachment.png", name: "example.png", previewUrl: "data:image/jpeg;base64,dGlueQ==" };
 
+it("does not let the previous turn's late history erase a newer failed submission", async () => {
+  const { conversation, request, identity, events } = setup(); await conversation.open(); await conversation.submit("first");
+  let history!: (value: Record<string, unknown>) => void;
+  request.mockImplementationOnce(() => new Promise((resolve) => { history = resolve; }));
+  conversation.event({ type: "message.complete", session_id: "live-1", payload: { status: "complete", text: "first reply" } });
+  const count = events.filter((event) => event.type === "session.history").length;
+  identity.mockRejectedValueOnce(new Error("disk busy"));
+  const receipt = conversation.startSubmission("restore this");
+  await vi.waitFor(() => expect(events).toContainEqual({ type: "conversation.delivery", runId: receipt.runId, status: "failed" }));
+  history({ messages: [{ role: "user", text: "first" }] });
+  await Promise.resolve(); await Promise.resolve();
+  expect(events.filter((event) => event.type === "session.history")).toHaveLength(count);
+});
+
+it.each([false, true])("keeps delivery separate from execution with delayed prompt replies (execution evidence=%s)", async (started) => {
+  const { conversation, request, events } = setup(); await conversation.open();
+  let reject!: (error: Error) => void;
+  request.mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail; }));
+  const receipt = conversation.startSubmission("hello");
+  expect(events.at(-1)).toMatchObject({ type: "conversation.user", runId: receipt.runId, delivery: "sending" });
+  await vi.waitFor(() => expect(reject).toBeTypeOf("function"));
+  if (started) conversation.event({ type: "message.start", session_id: "live-1", payload: {} });
+  reject(new Error("lost reply"));
+  await vi.waitFor(() => expect(events.at(-1)).toMatchObject(started
+    ? { type: "conversation.delivery", status: "accepted" } : { type: "run.connection-gap" }));
+  // Let the rejection handler settle even when message.start already satisfied the assertion.
+  await Promise.resolve(); await Promise.resolve();
+  expect(conversation.uncertain).toBe(!started);
+  expect(events.filter((e) => e.type === "conversation.delivery").map((e) => e.status)).toEqual([started ? "accepted" : "uncertain"]);
+  expect(() => conversation.startSubmission("no replay")).toThrow();
+  expect(request.mock.calls.filter(([method]) => method === "prompt.submit")).toHaveLength(1);
+});
+
+it("marks cancelled preparation recoverable and ignores its late completion after a new submission", async () => {
+  const { conversation, request, events } = setup(); await conversation.open();
+  let prepared!: (text: string) => void;
+  const first = conversation.startSubmission("/review", () => new Promise((resolve) => { prepared = resolve; }));
+  await vi.waitFor(() => expect(prepared).toBeTypeOf("function"));
+  await conversation.interrupt();
+  expect(events).toContainEqual({ type: "conversation.delivery", runId: first.runId, status: "failed" });
+  const second = conversation.startSubmission("next");
+  prepared("must never send");
+  await vi.waitFor(() => expect(events).toContainEqual({ type: "conversation.delivery", runId: second.runId, status: "accepted" }));
+  expect(request.mock.calls.filter(([method]) => method === "prompt.submit")).toEqual([["prompt.submit", { session_id: "live-1", text: "next" }]]);
+});
+
 it.each(['look\n@image:"/server/images/a.png"', 'look\n\n[Image attached at: /server/images/a.png]\n[screenshot]'])("uploads before the same-session prompt and reconciles its thumbnail with canonical refs: %s", async (historyText) => {
   const { conversation, request, events } = setup(); await conversation.open();
   request.mockResolvedValueOnce({ attached: true, path: "/server/images/a.png" });
@@ -26,7 +72,8 @@ it.each(['look\n@image:"/server/images/a.png"', 'look\n\n[Image attached at: /se
     ["image.attach_bytes", { session_id: "live-1", content_base64: image.contentBase64, filename: image.filename }],
     ["prompt.submit", { session_id: "live-1", text: "look" }],
   ]);
-  expect(events).toContainEqual(expect.objectContaining({ type: "conversation.user", images: [{ path: "/server/images/a.png", name: image.name, previewUrl: image.previewUrl }] }));
+  expect(events).toContainEqual(expect.objectContaining({ type: "conversation.user", delivery: "sending", images: [{ path: "", name: image.name, previewUrl: image.previewUrl }] }));
+  expect(events).toContainEqual(expect.objectContaining({ type: "conversation.delivery", images: [{ path: "/server/images/a.png", name: image.name, previewUrl: image.previewUrl }] }));
   request.mockResolvedValueOnce({ messages: [{ role: "user", text: historyText }] });
   conversation.event({ type: "message.complete", session_id: "live-1", payload: { status: "complete", text: "done" } });
   await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ type: "session.history", messages: [{ content: "look", images: [{ previewUrl: image.previewUrl }] }] }));
@@ -57,7 +104,9 @@ it("allows retry after explicit upload rejection but blocks unknown upload outco
   await expect(conversation.submit("look", undefined, image)).rejects.toThrow("불확실");
   expect(conversation.uncertain).toBe(true);
   await expect(conversation.submit("next")).rejects.toThrow();
-  expect(events.some((event) => event.type === "conversation.user")).toBe(false);
+  expect(events.filter((event) => event.type === "conversation.user")).toHaveLength(2);
+  expect(events).toContainEqual(expect.objectContaining({ type: "conversation.delivery", status: "failed" }));
+  expect(events).toContainEqual(expect.objectContaining({ type: "conversation.delivery", status: "uncertain" }));
   expect(JSON.stringify(events)).not.toContain(image.contentBase64);
 });
 

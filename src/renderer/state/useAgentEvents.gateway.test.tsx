@@ -6,6 +6,30 @@ import { useAgentEvents } from "./useAgentEvents";
 
 afterEach(cleanup);
 
+it("updates one pending bubble, replaces it with canonical history, and ignores late delivery from the old session", async () => {
+  let emit!: (event: HarnessEvent) => void;
+  Object.defineProperty(window, "agentClient", { configurable: true, value: {
+    getSettings: async () => ({}), getConnectionSummary: async () => ({ state: "connected", sessionId: "one" }),
+    onHarnessEvent: (handler: typeof emit) => { emit = handler; return () => undefined; },
+  } });
+  const { result } = renderHook(() => useAgentEvents("character")); await act(async () => undefined);
+  act(() => {
+    const user = { type: "conversation.user" as const, runId: "pending", text: "hello", delivery: "sending" as const };
+    emit(user); emit(user);
+    emit({ type: "conversation.delivery", runId: "pending", status: "accepted", images: [{ path: "/image.png", name: "image.png" }] });
+  });
+  expect(result.current.messages).toHaveLength(1);
+  expect(result.current.messages[0]).toMatchObject({ delivery: "accepted", images: [{ path: "/image.png" }] });
+  act(() => {
+    emit({ type: "session.history", sessionId: "one", messages: [{ role: "user", content: "hello" }] });
+    emit({ type: "conversation.delivery", runId: "pending", status: "failed" });
+  });
+  expect(result.current.messages).toHaveLength(1);
+  expect(result.current.messages[0].delivery).toBeUndefined();
+  act(() => { emit({ type: "session.ready", sessionId: "two" }); emit({ type: "conversation.delivery", runId: "pending", status: "accepted" }); });
+  expect(result.current.messages).toEqual([]);
+});
+
 it("keeps interim text, correlates action resolution, and clears live state on session selection", async () => {
   let emit!: (event: HarnessEvent) => void;
   Object.defineProperty(window, "agentClient", { configurable: true, value: {
