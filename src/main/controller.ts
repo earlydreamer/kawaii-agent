@@ -21,7 +21,7 @@ import { GatewayRpcError } from "./transport/gateway-rpc";
 import { GatewayConversation, type ConversationIdentity } from "./transport/gateway-conversation";
 import { prepareGatewayImage } from "./transport/gateway-image";
 import { gatewaySkills, skillInvocation, dispatchSkill } from "./transport/gateway-skills";
-import { gatewayBaseUrl } from "./transport/gateway-auth";
+import { gatewayBaseUrl, GatewayAuthError } from "./transport/gateway-auth";
 import { HermesProfileResolver } from "./profile-resolver";
 import { SettingsStore, defaultSettings, normalizeCloseBehavior } from "./settings";
 import {
@@ -548,6 +548,32 @@ export class AgentController {
       if (!skills.some((skill) => skill.name === invocation.name)) throw new Error("현재 서버 목록에 없는 스킬이야. 목록에서 다시 선택해줘.");
       return dispatchSkill((method, params) => gateway.request(method, params), identity.liveId, invocation);
     } : undefined, attachment);
+  }
+
+  async readSessionImage(path: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<string> {
+    const gateway = this.gateway, conversation = this.conversation;
+    const current = () => gateway && gateway === this.gateway && conversation && conversation === this.conversation
+      && this.summary.state === "connected" && target?.sessionId === this.summary.sessionId
+      && target.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId
+      && typeof path === "string" && conversation.hasImage(path);
+    if (!current()) throw new Error("현재 대화의 이미지가 아니야. 세션을 다시 확인해줘.");
+    let result: unknown;
+    try { result = await gateway!.readImage(path); } catch (error) {
+      if (error instanceof GatewayAuthError) {
+        if (error.status === 404 || error.status === 410) throw new Error("이미지 원본이 없거나 만료됐어.");
+        if (error.status === 401 || error.status === 403) throw new Error("이미지 원본을 읽을 권한이 없어. Gateway 로그인을 확인해줘.");
+        if (error.status === 413) throw new Error("10MB를 넘는 이미지 원본은 표시할 수 없어.");
+      }
+      throw new Error("서버에서 이미지 원본을 불러오지 못했어.");
+    }
+    if (!current()) throw new Error("이미지를 읽는 동안 세션이 바뀌었어.");
+    const dataUrl = typeof result === "string" ? result : result && typeof result === "object" ? (result as { dataUrl?: unknown }).dataUrl : undefined;
+    if (typeof dataUrl !== "string" || dataUrl.length > Math.ceil(MAX_IMAGE_BYTES / 3) * 4 + 64) throw new Error("이미지 원본 형식이나 크기를 확인하지 못했어.");
+    const mimeType = dataUrl.slice(5, dataUrl.indexOf(";"));
+    if (!isSupportedImageType(mimeType)) throw new Error("지원하지 않는 이미지 원본 형식이야.");
+    const size = Buffer.from(dataUrl.slice(dataUrl.indexOf(",") + 1), "base64").length;
+    prepareGatewayImage({ name: "원본", mimeType, dataUrl, size });
+    return dataUrl;
   }
 
   async listSkills() {

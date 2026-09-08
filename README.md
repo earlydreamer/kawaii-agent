@@ -2,7 +2,7 @@
 
 > [CONFIRMED] 2026-09-06 확정 방향은 기존 디자인·요구사항을 유지하는 `hermes serve` + TUI Gateway 백엔드 재구현이다. [계획](docs/plans/2026-09-06-hermes-backend-reimplementation.md)과 [요구사항 대응표](docs/plans/2026-09-06-hermes-requirements-map.md), [Epic #113](https://github.com/earlydreamer/kawaii-agent-desktop/issues/113)을 따른다.
 >
-> [CONFIRMED source] 연결·대화·실행 제어·모델·사용량·스킬·세션 관리·현재 턴 이미지 업로드는 Gateway를 소비한다. 검증 문서에서 실제 로컬/NAS와 사용자 화면 경계를 구분한다. 과거 이미지 원본 조회·생명주기는 #146에서 이어가며, 아래 HTTP prototype 설명은 전환 전 기록이다.
+> [CONFIRMED source] 연결·대화·실행 제어·모델·사용량·스킬·세션 관리·이미지 업로드는 Gateway를 소비한다. 과거 이미지 원본도 인증된 공식 파일 조회로 표시한다. [이미지 검증](docs/validation/2026-09-08-gateway-image-history.md)에서 로컬/NAS 생명주기와 사용자 화면 경계를 구분하며, 아래 HTTP prototype 설명은 전환 전 기록이다.
 
 ## 새 백엔드 연결 계약
 

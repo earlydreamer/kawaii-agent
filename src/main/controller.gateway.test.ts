@@ -1,13 +1,14 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { defaultSettings } from "./settings";
 import { GatewayRpcError } from "./transport/gateway-rpc";
+import { GatewayAuthError } from "./transport/gateway-auth";
 
 const mocks = vi.hoisted(() => ({
   connect: vi.fn(), disconnect: vi.fn(), load: vi.fn(), save: vi.fn(),
-  request: vi.fn(),
+  request: vi.fn(), readImage: vi.fn(),
   profile: vi.fn(() => ({ name: "charlotte", source: "active-profile" })),
 }));
-vi.mock("electron", () => ({ app: { getPath: () => "C:/temp/controller-gateway" } }));
+vi.mock("electron", () => ({ app: { getPath: () => "C:/temp/controller-gateway" }, nativeImage: { createFromBuffer: () => ({ isEmpty: () => false, getSize: () => ({ width: 1, height: 1 }), resize: () => ({ toJPEG: () => Buffer.from("thumbnail") }) }) } }));
 vi.mock("./settings", async (original) => ({ ...await original<object>(), SettingsStore: class {
   load = mocks.load; save = mocks.save;
 } }));
@@ -15,6 +16,7 @@ vi.mock("./profile-resolver", () => ({ HermesProfileResolver: class { resolveLoc
 vi.mock("./transport/gateway-connection", () => ({ GatewayConnection: class {
   connect = mocks.connect; disconnect = mocks.disconnect;
   request = mocks.request;
+  readImage = mocks.readImage;
 } }));
 import { AgentController } from "./controller";
 
@@ -26,6 +28,27 @@ beforeEach(() => {
   mocks.request.mockImplementation(async (method: string) => method === "session.create"
     ? { session_id: "live-new", stored_session_id: "stored-new", messages: [], info: {} }
     : { output: "status" });
+});
+
+it("reads only the selected session's server image references and discards a reply after switching", async () => {
+  mocks.request.mockImplementation(async (method: string) => method === "session.create"
+    ? { session_id: "live-new", stored_session_id: "stored-new", messages: [{ role: "user", text: "look\n@image:/server/a.png" }], info: {} } : {});
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  await expect(controller.readSessionImage("/server/private.png", target)).rejects.toThrow("현재 대화");
+  await expect(controller.readSessionImage("/server/a.png", { ...target, baseUrl: "https://other" })).rejects.toThrow("현재 대화");
+  expect(mocks.readImage).not.toHaveBeenCalled();
+  mocks.readImage.mockResolvedValueOnce({ dataUrl: "data:image/png;base64,YWJj" });
+  await expect(controller.readSessionImage("/server/a.png", target)).resolves.toBe("data:image/png;base64,YWJj");
+  mocks.readImage.mockResolvedValueOnce({ dataUrl: "data:text/html;base64,YWJj" });
+  await expect(controller.readSessionImage("/server/a.png", target)).rejects.toThrow("지원하지");
+  mocks.readImage.mockRejectedValueOnce(new GatewayAuthError(404));
+  await expect(controller.readSessionImage("/server/a.png", target)).rejects.toThrow("없거나 만료");
+  let finish!: (value: object) => void;
+  mocks.readImage.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const reading = controller.readSessionImage("/server/a.png", target);
+  const rejected = expect(reading).rejects.toThrow("세션이 바뀌었어");
+  await controller.disconnect(); finish({ dataUrl: "data:image/png;base64,YWJj" }); await rejected;
 });
 
 function modelGateway() {

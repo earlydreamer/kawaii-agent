@@ -27,6 +27,7 @@ export class GatewayConnection {
         this.owned = new GatewayProcess({ onExit: () => this.rpc?.close() });
         const local = await this.owned.start(connection);
         target = { baseUrl: local.baseUrl, profileId: local.profileId, source: local.source };
+        this.auth = new GatewayAuth(local.baseUrl, local.profileId, local.token);
         url = gatewaySocketUrl(local.baseUrl, "token", local.token);
       } else {
         this.auth = new GatewayAuth(connection.baseUrl, connection.profileId);
@@ -56,6 +57,11 @@ export class GatewayConnection {
   request<T = unknown>(method: string, params?: Record<string, unknown>): Promise<T> {
     if (!this.rpc) return Promise.reject(new Error("Gateway 연결이 필요해."));
     return this.rpc.request<T>(method, params);
+  }
+
+  async readImage(path: string): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    return this.auth.requestJson(`/api/fs/read-data-url?path=${encodeURIComponent(path)}`, "GET", true);
   }
 
   async disconnect(): Promise<void> {

@@ -38,12 +38,13 @@ export class GatewayAuth {
   private loginWindow?: BrowserWindow;
   private loginPending?: Promise<void>;
 
-  constructor(baseUrl: string, profileId = "") {
+  constructor(baseUrl: string, profileId = "", runtimeToken?: string) {
     this.baseUrl = gatewayBaseUrl(baseUrl);
     const key = createHash("sha256").update(JSON.stringify([this.baseUrl, profileId])).digest("hex");
     this.partition = session.fromPartition(`gateway-${key}`);
     this.credentialPath = join(app.getPath("userData"), "gateway-auth", `${key}.bin`);
     this.partition.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+    if (runtimeToken) { this.token = runtimeToken; this.initialized = Promise.resolve(); }
   }
 
   private initialize(): Promise<void> {

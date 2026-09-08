@@ -4,11 +4,13 @@
 
 [CONFIRMED] 새 backend는 공식 Desktop의 `hermes serve` + TUI Gateway JSON-RPC/WebSocket을 사용한다. 인증·파일 조회의 공식 HTTP 경로는 허용한다. [재구현 계획](plans/2026-09-06-hermes-backend-reimplementation.md)과 [대응표](plans/2026-09-06-hermes-requirements-map.md)가 단계별 범위다.
 
-[CONFIRMED source] 앱 연결·대화·실행 제어·세션 관리·모델 선택·사용량·스킬·현재 턴 이미지 업로드는 Gateway를 소비한다. 과거 이미지 원본 조회·생명주기는 #146에서 이어가며, 남아 있는 HTTP helper는 #121에서 제거한다. source·로컬/NAS live·사용자 화면 증거는 각 검증 문서에서 구분한다.
+[CONFIRMED source] 앱 연결·대화·실행 제어·세션 관리·모델 선택·사용량·스킬·이미지 업로드는 Gateway를 소비한다. 과거 이미지 원본은 공식 인증 파일 조회를 사용하며, 남아 있는 이전 실행용 HTTP helper는 #121에서 제거한다. source·로컬/NAS live·사용자 화면 증거는 각 검증 문서에서 구분한다.
 
 이미지는 기존 PNG/JPEG/WebP/GIF 10MB 입력을 유지하며 `image.attach_bytes({session_id, content_base64, filename})`의 attached/path를 확인한 뒤 같은 runtime ID의 `prompt.submit`으로 보낸다. client 경로를 서버 경로로 사용하지 않는다. main에서 형식·크기를 검증하고 GIF/WebP 미리보기는 Chromium에서 생성해 main에서 검증한다. 현재 턴과 canonical history의 `@image:` 또는 실제 NAS `[Image attached at: ...]` 참조를 작은 썸네일에 연결한다. 서버 이미지 data URL/base64 source가 도구 결과에 반복돼도 활동 로그와 history 표시 이벤트에서는 생략한다.
 
-명시적 전송 거절 뒤 `image.detach`로 미소비 첨부를 해제한다. 접수가 불확실하면 재전송을 막고, 동일 앱 수명 내 재연결은 endpoint/profile별 미확인 큐를 정리한 뒤 resume한다. 업로드 응답을 잃어 path가 없으면 해당 runtime만 공식 close하며, path가 있으면 detach한다. 이 상태는 메모리이며 비정상 앱 종료를 넘는 복구와 원본 재조회는 #146 검증 경계다. 자체 media DB/원본 파일 보존 계층은 없다. [이미지 업로드 검증](validation/2026-09-08-gateway-image-upload.md).
+명시적 전송 거절 뒤 `image.detach`로 미소비 첨부를 해제한다. 접수가 불확실하면 재전송을 막고, 동일 앱 수명 내 재연결은 endpoint/profile별 미확인 큐를 정리한 뒤 resume한다. 업로드 응답을 잃어 path가 없으면 해당 runtime만 공식 close하며, path가 있으면 detach한다. 이 상태는 메모리이므로 비정상 종료 중 미완료 업로드의 정확히 한 번 전송/재생은 보장하지 않는다. 자체 media DB/원본 파일 보존 계층은 없다. [이미지 업로드 검증](validation/2026-09-08-gateway-image-upload.md).
+
+원본 보기 IPC는 현재 endpoint/profile/저장 세션과 공식 history·현재 첨부의 경로를 확인한 뒤 `/api/fs/read-data-url?path=...`를 main 인증으로 요청한다. 로컬 앱 소유 token은 메모리의 헤더에만 사용하고 원격은 기존 scoped 인증을 유지한다. 전환 중/늦은 응답·미지원 형식·10MB 초과는 거부한다. 원본은 요청한 dialog에만 표시하며 닫기/세션 변경 시 해제하고, 없거나 만료·권한이 없으면 오류와 placeholder를 유지한다. 원격 경로를 PC 파일로 열지 않는다. [원본과 생명주기 검증](validation/2026-09-08-gateway-image-history.md).
 
 세션 메뉴는 현재 endpoint·profile의 `session.list({profile, limit:200, include_hidden:false})` 결과를 교체해서 표시한다. 서버의 압축 tip projection을 따르며 `resolved_id`가 있으면 그것을 선택 ID로 쓴다. 제목과 preview를 표시하고 빈 새 대화는 첫 제출 전에 목록에 합성하지 않는다. 연결·새 세션·전환·실행 종료·수동 새로고침 뒤 갱신한다. 실패는 기존 목록과 함께 별도로 표시하고, 이전 연결/이전 요청 응답은 버린다. 선택 IPC는 현재 연결과 목록 소속을 확인한 뒤 저장 ID를 `session.resume`에 전달한다. 별도의 offset 페이지는 서버 계약에 없어 만들지 않는다. [세션 목록 검증](validation/2026-09-08-gateway-session-list.md).
 

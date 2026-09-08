@@ -32,6 +32,7 @@ export interface AgentClientApi {
   connect(): Promise<void>;
   disconnect(): Promise<void>;
   sendMessage(text: string, image?: ImageAttachment): Promise<void>;
+  readSessionImage(path: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<string>;
   createSession(): Promise<void>;
   switchSession(sessionId: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<void>;
   refreshSessions(includeHidden?: boolean): Promise<void>;

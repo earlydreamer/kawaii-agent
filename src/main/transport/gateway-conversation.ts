@@ -28,6 +28,7 @@ export class GatewayConversation {
   private preparingRunId?: string;
   private uploading = false;
   private currentImage?: MessageImage;
+  private readonly imagePaths = new Set<string>();
 
   constructor(private readonly request: GatewayRequest,
     private readonly emit: (event: HarnessEvent) => void,
@@ -36,6 +37,7 @@ export class GatewayConversation {
     private readonly pendingImages = new Map<string, string | undefined>()) {}
 
   get busy(): boolean { return this.opening || Boolean(this.runId); }
+  hasImage(path: string): boolean { return !this.disposed && !this.opening && this.imagePaths.has(path); }
 
   async open(storedId?: string): Promise<void> {
     await this.select(storedId ? "session.resume" : "session.create", {
@@ -101,6 +103,7 @@ export class GatewayConversation {
       this.assertCurrent(epoch);
       this.identity = identity;
       this.currentImage = undefined;
+      this.imagePaths.clear();
       this.runId = undefined;
       this.uncertain = false;
       this.actions.clear();
@@ -183,6 +186,7 @@ export class GatewayConversation {
         attachedPath = string(result.path);
         this.pendingImages.set(liveId, attachedPath);
         this.currentImage = { path: attachedPath, name: image.name, previewUrl: image.previewUrl };
+        this.imagePaths.add(attachedPath);
       } catch (error) {
         if (this.disposed || epoch !== this.epoch) throw new Error("이미지 업로드 중 연결이 바뀌었어. 서버 기록을 확인해줘.");
         const message = error instanceof GatewayRpcError
@@ -396,11 +400,13 @@ export class GatewayConversation {
   }
 
   private emitHistory(value: unknown): void {
+    this.imagePaths.clear();
     this.emit({ type: "session.history", sessionId: this.identity!.storedId, messages: messages(value).map((message) => {
       if (message.role !== "user" || typeof message.content !== "string") return message;
       const images: MessageImage[] = [];
       const content = message.content.replace(/(?:^|\n)@image:(?:"([^"\n]+)"|'([^'\n]+)'|([^\n]+))|\[Image attached at: ([^\]\n]+)\](?:\s*\[screenshot\])?/g, (_match, double, single, plain, legacy) => {
         const path = String(double || single || plain || legacy).trim();
+        this.imagePaths.add(path);
         images.push(this.currentImage?.path === path ? this.currentImage : { path, name: path.split(/[\\/]/).at(-1) || "이미지" });
         return "";
       }).trim();

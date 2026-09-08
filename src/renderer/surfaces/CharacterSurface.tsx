@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ActivityWindowState } from "../../shared/ipc";
 import type { ConnectionSummary, HermesSkill, ImageAttachment, StoredSettings, SupportedImageType } from "../../shared/protocol";
+import { MessageImage } from "../components/MessageImage";
 import { MAX_IMAGE_BYTES, isSupportedImageType } from "../../shared/protocol";
 import type { ChatMessage } from "../types";
 import { characterStateLabel, profileDisplayName, toErrorMessage } from "../lib/format";
@@ -484,11 +485,7 @@ export function CharacterSurface({
               </span>
               {message.role === "assistant" ? <MarkdownMessage text={message.text} /> : <p>{message.text}</p>}
               {message.images?.map((attachment) => (
-                <figure className="message-image" key={attachment.path}>
-                  {attachment.previewUrl ? <img src={attachment.previewUrl} alt={attachment.name} />
-                    : <span>이미지 · 원본을 아직 불러오지 않았어</span>}
-                  <figcaption>{attachment.name}</figcaption>
-                </figure>
+                <MessageImage key={`${targetKey}:${connectionEpoch}:${attachment.path}`} image={attachment} target={connection} />
               ))}
             </article>
           ))
