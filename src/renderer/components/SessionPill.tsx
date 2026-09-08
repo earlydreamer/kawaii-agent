@@ -79,7 +79,7 @@ export function SessionPill({ connection }: { connection: ConnectionSummary }) {
           </li>)}
         </ul>
         <CapabilityGate enabled={canFork}>
-          <button type="button" disabled={switching} onClick={() => void act(() => window.agentClient.forkSession(), true)}>이 세션 포크</button>
+          <button type="button" disabled={switching} onClick={() => void act(() => window.agentClient.forkSession(connection), true)}>이 세션 포크</button>
         </CapabilityGate>
         {error || connection.sessionListError ? <p className="session-pill-error" role="alert">{error || connection.sessionListError}</p> : null}
       </div> : null}

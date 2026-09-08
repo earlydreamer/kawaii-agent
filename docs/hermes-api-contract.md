@@ -43,6 +43,8 @@
 
 ## #116 대화와 실행 제어
 
+포크는 현재 선택을 IPC에서 확인하고 부모 runtime ID로 `session.branch`를 한 번 요청한다. 반환된 새 runtime/stored ID·history·info를 적용한 뒤 목록과 모델을 갱신한다. 실행/전환 중에는 포크·추가 제출을 막는다. 오류나 저장 실패는 이전 선택과 기록을 유지하고, 서버가 일부 정보만 반환하면 목록에서 생성 여부를 확인하도록 안내한다. 현재 NAS 설치의 branch 응답은 stored ID/history/info가 없어 자동 전환을 완료할 수 없다. [포크 검증](validation/2026-09-08-gateway-session-fork.md).
+
 `gateway-conversation.ts`는 선택한 세션 하나를 다룬다. `session.create`의 `session_id`는 현재 프로세스 RPC 대상이고, `stored_session_id`는 저장 ID다. `session.resume`의 `info.stored_session_id`·`stored_session_id`·`session_key`·`resumed`를 읽고, 압축 후 `session.info.stored_session_id`도 반영한다. 저장 ID는 연결 대상·프로필과 함께 보관한다. 빈 새 세션은 최초 제출 전까지 저장 재개 대상으로 기록하지 않는다. 재개 오류에 새 세션을 만드는 fallback은 없다.
 
 `session.status` 응답은 사람이 읽는 `output`이며 busy 판정에 문자열 파싱을 쓰지 않는다. 구조화된 실행 상태·진행 중 응답·대기 승인/질문은 `session.resume`의 `running`, `inflight`, `pending_approval`, `pending_clarify`에서 복원한다. 표시 history는 resume와 `session.history`의 서버 projection을 사용하며 모델 입력 history를 만들지 않는다. 서버가 전체 목록을 제공하므로 HTTP offset 페이지를 재해석하지 않는다.

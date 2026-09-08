@@ -34,16 +34,25 @@ export class GatewayConversation {
   get busy(): boolean { return this.opening || Boolean(this.runId); }
 
   async open(storedId?: string): Promise<void> {
+    await this.select(storedId ? "session.resume" : "session.create", {
+      ...(storedId ? { session_id: storedId } : { source: "desktop" }),
+      ...(this.profile ? { profile: this.profile } : {}),
+    }, Boolean(storedId));
+  }
+
+  async fork(): Promise<void> {
+    if (!this.identity || this.uncertain) throw new Error("현재 세션 상태를 확인한 뒤 포크해줘.");
+    await this.select("session.branch", { session_id: this.identity.liveId }, true);
+  }
+
+  private async select(method: string, params: Row, retain: boolean): Promise<void> {
     if (this.disposed || this.opening) throw new Error("세션 연결을 먼저 기다려줘.");
     if (this.runId && !this.uncertain) throw new Error("실행 중에는 세션을 바꿀 수 없어.");
     const epoch = ++this.epoch;
     this.opening = true;
     this.buffered = [];
     try {
-      const result = await this.request<Row>(storedId ? "session.resume" : "session.create", {
-        ...(storedId ? { session_id: storedId } : { source: "desktop" }),
-        ...(this.profile ? { profile: this.profile } : {}),
-      });
+      const result = await this.request<Row>(method, params);
       this.assertCurrent(epoch);
       const snapshotBoundary = this.buffered.length;
       const info = record(result.info);
@@ -51,13 +60,14 @@ export class GatewayConversation {
       const canonicalId = string(info.stored_session_id) || string(result.stored_session_id)
         || string(result.session_key) || string(result.resumed);
       if (!liveId || !canonicalId || result.hydrating === true || result.messages_omitted === true) {
+        if (method === "session.branch") throw new Error("서버가 포크의 대화 정보를 보내지 않았어. 목록에서 생성 여부를 확인해줘.");
         throw new Error("Hermes 세션의 식별자와 기록을 확인하지 못했어. 다시 연결해.");
       }
       // status is the official human-readable status RPC; structured busy state
       // comes from resume/info, never from parsing translated status text.
       await this.request("session.status", { session_id: liveId });
       this.assertCurrent(epoch);
-      const identity = { liveId, storedId: canonicalId, info, retain: Boolean(storedId) };
+      const identity = { liveId, storedId: canonicalId, info, retain };
       await this.onIdentity(identity);
       this.assertCurrent(epoch);
       this.identity = identity;

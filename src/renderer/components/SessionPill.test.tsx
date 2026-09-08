@@ -81,3 +81,19 @@ it("moves keyboard focus without changing selection and keeps the menu on failed
   fireEvent.keyDown(options[2], { key: "Escape" });
   expect(screen.queryByRole("listbox")).toBeNull();
 });
+
+it("sends the selected fork target once while pending and shows failure without closing", async () => {
+  let reject!: (error: Error) => void;
+  const forkSession = vi.fn(() => new Promise<void>((_resolve, fail) => { reject = fail; }));
+  window.agentClient = { forkSession } as unknown as typeof window.agentClient;
+  const connection = { state: "connected" as const, sessionId: "parent", sessions: [{ id: "parent", title: "원본" }], capabilities: { features: { session_fork: true } } };
+  render(<SessionPill connection={connection} />);
+  fireEvent.click(screen.getByRole("button", { name: "원본" }));
+  const button = screen.getByRole("button", { name: "이 세션 포크" });
+  fireEvent.click(button); fireEvent.click(button);
+  expect(forkSession).toHaveBeenCalledOnce();
+  expect(forkSession).toHaveBeenCalledWith(connection);
+  reject(new Error("포크 실패"));
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("포크 실패"));
+  expect(screen.getByRole("listbox")).toBeTruthy();
+});

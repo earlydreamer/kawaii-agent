@@ -200,3 +200,41 @@ describe("Gateway conversation contract", () => {
     expect(events.filter((event) => event.type === "conversation.delta").map((event) => event.text).join("")).toBe("안녕 🙂 다음");
   });
 });
+
+it("adopts official fork IDs and history while reserving the transition and preserving its parent on failure", async () => {
+  const { conversation, request, events, identity } = setup();
+  await conversation.open();
+  const parent = conversation.identity;
+  let finish!: (value: Record<string, unknown>) => void;
+  request.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const fork = conversation.fork();
+  await expect(conversation.fork()).rejects.toThrow("기다려");
+  await expect(conversation.submit("during fork")).rejects.toThrow("현재 실행");
+  expect(request).toHaveBeenLastCalledWith("session.branch", { session_id: "live-1" });
+  finish({ session_id: "live-child", stored_session_id: "stored-child", parent: "stored-1",
+    messages: [{ role: "user", text: "seed" }, { role: "assistant", text: "reply" }], info: { model: "gpt-5.6-luna" } });
+  await fork;
+  expect(conversation.identity).toMatchObject({ liveId: "live-child", storedId: "stored-child", retain: true });
+  expect(parent?.storedId).toBe("stored-1");
+  expect(events).toContainEqual(expect.objectContaining({ type: "session.history", sessionId: "stored-child", messages: expect.arrayContaining([expect.objectContaining({ content: "seed" })]) }));
+  const child = conversation.identity;
+  request.mockRejectedValueOnce(new GatewayRpcError(4008));
+  await expect(conversation.fork()).rejects.toThrow();
+  expect(conversation.identity).toBe(child);
+  request.mockResolvedValueOnce({ session_id: "live-failed", stored_session_id: "stored-failed", messages: [], info: {} });
+  identity.mockRejectedValueOnce(new Error("disk full"));
+  await expect(conversation.fork()).rejects.toThrow("disk full");
+  expect(conversation.identity).toBe(child);
+  await conversation.submit("child continuation");
+  expect(request).toHaveBeenLastCalledWith("prompt.submit", { session_id: "live-child", text: "child continuation" });
+  await expect(conversation.fork()).rejects.toThrow("실행 중");
+});
+
+it("keeps the parent selected when a Gateway fork reply omits the stored identity", async () => {
+  const { conversation, request } = setup();
+  await conversation.open();
+  const parent = conversation.identity;
+  request.mockResolvedValueOnce({ session_id: "new-live-only", title: "branch", parent: "stored-1" });
+  await expect(conversation.fork()).rejects.toThrow("목록에서 생성 여부");
+  expect(conversation.identity).toBe(parent);
+});
