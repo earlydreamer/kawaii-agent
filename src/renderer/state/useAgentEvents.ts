@@ -41,7 +41,7 @@ export function useAgentEvents(role: "character" | "activity" | "action") {
         if (mounted) {
           setState((current) => ({
             ...current,
-            activities: activities.map((activity) => ({
+            activities: uniqueActivities([...activities.map((activity) => ({
               id: activity.id,
               kind: activity.kind,
               tool: activity.tool,
@@ -51,7 +51,7 @@ export function useAgentEvents(role: "character" | "activity" | "action") {
               args: activity.args,
               result: activity.result,
               sessionId: activity.sessionId,
-            })),
+            })), ...current.activities]),
           }));
         }
       });
