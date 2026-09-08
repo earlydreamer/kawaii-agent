@@ -40,6 +40,21 @@ export class GatewayConversation {
     }, Boolean(storedId));
   }
 
+  async closeForDeletion(): Promise<void> {
+    if (!this.identity || this.busy || this.uncertain || this.disposed) throw new Error("현재 세션 작업이 끝난 뒤 삭제해줘.");
+    const liveId = this.identity.liveId;
+    const epoch = ++this.epoch;
+    this.opening = true;
+    // A lost close reply must not leave an obsolete runtime ID usable.
+    this.identity = undefined;
+    this.actions.clear();
+    try {
+      const result = await this.request<Row>("session.close", { session_id: liveId });
+      this.assertCurrent(epoch);
+      if (result.closed !== true) throw new Error("서버의 세션 닫기를 확인하지 못했어.");
+    } finally { this.opening = false; this.buffered = []; }
+  }
+
   async fork(): Promise<void> {
     if (!this.identity || this.uncertain) throw new Error("현재 세션 상태를 확인한 뒤 포크해줘.");
     await this.select("session.branch", { session_id: this.identity.liveId }, true);

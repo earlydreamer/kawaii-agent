@@ -238,3 +238,13 @@ it("keeps the parent selected when a Gateway fork reply omits the stored identit
   await expect(conversation.fork()).rejects.toThrow("목록에서 생성 여부");
   expect(conversation.identity).toBe(parent);
 });
+
+it("invalidates a closed runtime ID even if the close reply is lost, and permits an explicit recovery resume", async () => {
+  const { conversation, request } = setup(); await conversation.open();
+  request.mockRejectedValueOnce(new Error("lost close reply"));
+  await expect(conversation.closeForDeletion()).rejects.toThrow("lost close reply");
+  expect(conversation.identity).toBeUndefined();
+  await expect(conversation.submit("old runtime")).rejects.toThrow("세션에 연결되지");
+  await conversation.open("stored-1");
+  expect(conversation.identity?.liveId).toBe("live-2");
+});

@@ -352,7 +352,7 @@ export function CharacterSurface({
           <p className="eyebrow" aria-hidden="true">AGENT SURFACE</p>
           <h1 className="surface-title">{companionName}</h1>
         </div>
-        <SessionPill connection={connection} />
+        <SessionPill connection={connection} busy={Boolean(activeRunId)} />
         <div className="header-actions no-drag">
           <button
             className="icon-button"
