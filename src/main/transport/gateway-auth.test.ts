@@ -22,6 +22,14 @@ beforeEach(() => {
   mocks.partition.mockReturnValue({ fetch: mocks.fetch, cookies: { get: mocks.get, set: mocks.set }, setPermissionRequestHandler: vi.fn() });
 });
 
+it("uses an owned local runtime token only in authenticated headers without reading or persisting credentials", async () => {
+  mocks.fetch.mockResolvedValue(new Response(JSON.stringify({ dataUrl: "data:image/png;base64,YQ==" })));
+  const auth = new GatewayAuth("http://127.0.0.1:12345", "profile", "local-runtime-only");
+  await auth.requestJson("/api/fs/read-data-url?path=%2Fimages%2Fa.png", "GET", true);
+  expect(mocks.fetch).toHaveBeenCalledWith("http://127.0.0.1:12345/api/fs/read-data-url?path=%2Fimages%2Fa.png", expect.objectContaining({ redirect: "error", headers: { "X-Hermes-Session-Token": "local-runtime-only" } }));
+  expect(mocks.read).not.toHaveBeenCalled(); expect(mocks.write).not.toHaveBeenCalled();
+});
+
 it("keeps credentials separate by endpoint/profile and does not store a legacy API key", async () => {
   const first = new GatewayAuth("https://nas.example/hermes/", "charlotte");
   await first.setToken("gateway-session-token");

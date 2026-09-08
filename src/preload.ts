@@ -16,6 +16,7 @@ const api: AgentClientApi = {
   connect: () => ipcRenderer.invoke("connection:connect"),
   disconnect: () => ipcRenderer.invoke("connection:disconnect"),
   sendMessage: (text, image) => ipcRenderer.invoke("run:send", text, image),
+  readSessionImage: (path, target) => ipcRenderer.invoke("session:image", path, target),
   createSession: () => ipcRenderer.invoke("session:create"),
   switchSession: (sessionId, target) => ipcRenderer.invoke("session:switch", sessionId, target),
   refreshSessions: (includeHidden) => ipcRenderer.invoke("session:refresh", includeHidden),

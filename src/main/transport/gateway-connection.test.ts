@@ -1,11 +1,11 @@
 import { beforeEach, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ start: vi.fn(), stop: vi.fn(), socketUrl: vi.fn(),
-  close: vi.fn(), connect: vi.fn(), event: vi.fn(), request: vi.fn(), cancel: vi.fn(), login: vi.fn() }));
+  close: vi.fn(), connect: vi.fn(), event: vi.fn(), request: vi.fn(), cancel: vi.fn(), login: vi.fn(), requestJson: vi.fn() }));
 vi.mock("./gateway-process", () => ({ GatewayProcess: class { start=mocks.start; stop=mocks.stop; } }));
 vi.mock("./gateway-auth", () => ({
   gatewaySocketUrl: (base: string) => `${base}/api/ws?token=fixture`,
   GatewayAuthError: class extends Error { constructor(public status: number) { super("auth"); } },
-  GatewayAuth: class { baseUrl="https://nas.example"; socketUrl=mocks.socketUrl; cancelLogin=mocks.cancel; login=mocks.login; },
+  GatewayAuth: class { baseUrl="https://nas.example"; socketUrl=mocks.socketUrl; cancelLogin=mocks.cancel; login=mocks.login; requestJson=mocks.requestJson; },
 }));
 vi.mock("./gateway-rpc", () => ({ GatewayRpc: class { close=mocks.close; connect=mocks.connect; onEvent=mocks.event; request=mocks.request; } }));
 import { GatewayConnection } from "./gateway-connection";
@@ -52,7 +52,10 @@ it("remote disconnect closes only the socket, never starts or stops a NAS proces
   expect(await connection.connect({ mode: "remote", routing: "pinned", baseUrl: "https://nas.example" })).toEqual({
     baseUrl: "https://nas.example", profileId: undefined, source: "remote",
   });
+  await connection.readImage("/server/a b.png");
+  expect(mocks.requestJson).toHaveBeenCalledWith("/api/fs/read-data-url?path=%2Fserver%2Fa%20b.png", "GET", true);
   await connection.disconnect();
+  await expect(connection.readImage("/server/a.png")).rejects.toThrow("연결");
   expect(mocks.close).toHaveBeenCalledTimes(1);
   expect(mocks.start).not.toHaveBeenCalled();
   expect(mocks.stop).not.toHaveBeenCalled();
