@@ -20,6 +20,7 @@ const api: AgentClientApi = {
   switchSession: (sessionId, target) => ipcRenderer.invoke("session:switch", sessionId, target),
   refreshSessions: (includeHidden) => ipcRenderer.invoke("session:refresh", includeHidden),
   forkSession: (target) => ipcRenderer.invoke("session:fork", target),
+  deleteSession: (target) => ipcRenderer.invoke("session:delete", target),
   setSessionHidden: (hidden, target) => ipcRenderer.invoke("session:hidden", hidden, target),
   renameSession: (title, target) => ipcRenderer.invoke("session:rename", title, target),
   loadOlderMessages: () => ipcRenderer.invoke("session:load-older"),

@@ -410,3 +410,97 @@ it("reports selection persistence failure after the hide and new draft have alre
   await expect(controller.setSessionHidden(true, controller.getConnectionSummary())).rejects.toThrow("다시 시작하면 숨긴 세션이 열릴 수 있어");
   expect(controller.getConnectionSummary().sessionId).toBe("draft-key");
 });
+
+it.each([true, false])("deletes the selected stored session and opens a safe replacement (existing=%s)", async (existing) => {
+  const controller = await visibilityController();
+  mocks.request.mockImplementation(async (method, params) => {
+    if (method === "session.close") return { closed: true };
+    if (method === "session.delete") return { deleted: "stored-new" };
+    if (method === "session.list") return { sessions: existing ? [{ id: "next", title: "next" }] : [] };
+    if (method === "session.resume" || method === "session.create") return { session_id: "replacement-live", stored_session_id: existing ? "next" : "draft", messages: [], info: {} };
+    return {};
+  });
+  await controller.deleteSession(controller.getConnectionSummary());
+  expect(mocks.request).toHaveBeenCalledWith("session.close", { session_id: "live-new" });
+  expect(mocks.request).toHaveBeenCalledWith("session.delete", { session_id: "stored-new", profile: "charlotte" });
+  expect(mocks.request).toHaveBeenCalledWith("session.list", { profile: "charlotte", limit: 200, include_hidden: false });
+  expect(controller.getConnectionSummary().sessionId).toBe(existing ? "next" : "draft");
+  expect(controller.getSettings().connection.sessionId).toBe(existing ? "next" : undefined);
+});
+
+it("requires a current idle target and aborts before closing/deleting when restart-pointer persistence fails", async () => {
+  const controller = await visibilityController(); const target = controller.getConnectionSummary();
+  await expect(controller.deleteSession({ ...target, sessionId: "old" })).rejects.toThrow("저장된 세션");
+  mocks.save.mockRejectedValueOnce(new Error("disk full"));
+  await expect(controller.deleteSession(target)).rejects.toThrow("disk full");
+  expect(mocks.request.mock.calls.some(([method]) => method === "session.close" || method === "session.delete")).toBe(false);
+  mocks.request.mockResolvedValueOnce({ status: "streaming" }); await controller.sendMessage("running");
+  await expect(controller.deleteSession(target)).rejects.toThrow("현재 작업이 끝난");
+});
+
+it("resumes the original session and preserves its list entry after an explicit delete rejection", async () => {
+  const controller = await visibilityController();
+  mocks.request.mockImplementation(async (method) => {
+    if (method === "session.close") return { closed: true };
+    if (method === "session.delete") throw new GatewayRpcError(-32601);
+    if (method === "session.resume") return { session_id: "restored-live", stored_session_id: "stored-new", messages: [], info: {} };
+    return {};
+  });
+  await expect(controller.deleteSession(controller.getConnectionSummary())).rejects.toThrow("필요한 기능을 지원하지");
+  expect(controller.getConnectionSummary()).toMatchObject({ sessionId: "stored-new", sessions: [{ id: "stored-new" }] });
+  expect(controller.getSettings().connection.sessionId).toBe("stored-new");
+});
+
+it("blocks competing mutations while deleting and does not reuse the deleted ID when replacement fails", async () => {
+  const controller = await visibilityController(); const target = controller.getConnectionSummary();
+  let finish!: (value: object) => void;
+  mocks.request.mockImplementation(async (method) => {
+    if (method === "session.close") return { closed: true };
+    if (method === "session.delete") return new Promise((resolve) => { finish = resolve; });
+    if (method === "session.list") return { sessions: [] };
+    if (method === "session.create") throw new Error("offline");
+    return {};
+  });
+  const deletion = controller.deleteSession(target);
+  await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+  for (const action of [() => controller.deleteSession(target), () => controller.createSession(), () => controller.sendMessage("x"),
+    () => controller.setSessionHidden(true, target), () => controller.forkSession(target), () => controller.renameSession("x", target),
+    () => controller.selectModel("x", target), () => controller.switchSession("stored-new", target)]) {
+    await expect(action()).rejects.toThrow("세션 삭제가 끝난");
+  }
+  finish({ deleted: "stored-new" });
+  await expect(deletion).rejects.toThrow("세션은 영구 삭제했지만 다음 대화를 열지");
+  expect(controller.getConnectionSummary().sessionId).toBeUndefined();
+  expect(controller.getSettings().connection.sessionId).toBeUndefined();
+  await expect(controller.sendMessage("must not send")).rejects.toThrow("세션에 연결되지");
+  expect(mocks.request.mock.calls.some(([method]) => method === "prompt.submit" || method === "session.resume")).toBe(false);
+});
+
+it("keeps the restart pointer cleared when another settings snapshot is queued during deletion preparation", async () => {
+  const controller = await visibilityController();
+  // Persist the current session as a real resumed session before deletion.
+  mocks.request.mockResolvedValueOnce({ session_id: "selected-live", stored_session_id: "stored-new", messages: [], info: {} });
+  await controller.switchSession("stored-new", controller.getConnectionSummary());
+  let finish!: () => void;
+  const snapshots: Array<string | undefined> = [];
+  mocks.save.mockImplementation((settings) => {
+    snapshots.push(settings.connection.sessionId);
+    return snapshots.length === 1 ? new Promise<void>((resolve) => { finish = resolve; }) : Promise.resolve();
+  });
+  mocks.request.mockImplementation(async (method) => {
+    if (method === "session.close") return { closed: true };
+    if (method === "session.delete") return { deleted: "stored-new" };
+    if (method === "session.list") return { sessions: [] };
+    if (method === "session.create") return { session_id: "draft-live", stored_session_id: "draft", messages: [], info: {} };
+    return {};
+  });
+  // Restore the known list because the resume fixture above did not provide a list response.
+  mocks.request.mockResolvedValueOnce({ sessions: [{ id: "stored-new", title: "seed" }] }); await controller.refreshSessions();
+  const deletion = controller.deleteSession(controller.getConnectionSummary());
+  await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+  await controller.setAlwaysOnTop(true);
+  finish(); await deletion;
+  expect(snapshots).toEqual([undefined, undefined]);
+  expect(controller.getConnectionSummary().sessionId).toBe("draft");
+  expect(controller.getSettings().connection.sessionId).toBeUndefined();
+});

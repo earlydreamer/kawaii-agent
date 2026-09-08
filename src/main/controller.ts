@@ -51,6 +51,8 @@ export class AgentController {
   private sessionListRequest = 0;
   private titleChanging = false;
   private visibilityChanging = false;
+  private sessionDeleting = false;
+  private deletingLiveId?: string;
   private client?: HermesClient;
   private capabilities?: HermesCapabilities;
   private resolvedConnection?: ResolvedConnection;
@@ -418,6 +420,69 @@ export class AgentController {
     } finally { this.visibilityChanging = false; }
   }
 
+  async deleteSession(target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<void> {
+    this.requireModelChangeComplete();
+    await this.ensureConnectionCurrent();
+    this.requireModelChangeComplete();
+    const gateway = this.gateway;
+    const conversation = this.conversation;
+    const identity = conversation?.identity;
+    if (!gateway || !identity || this.summary.state !== "connected") throw new Error("Hermes 세션에 연결되지 않았어.");
+    if (this.titleChanging || conversation.busy || conversation.uncertain) throw new Error("현재 작업이 끝난 뒤 세션을 삭제해줘.");
+    if (!target || target.sessionId !== identity.storedId || target.baseUrl !== this.summary.baseUrl
+      || target.profileId !== this.summary.profileId || !this.summary.sessions?.some((session) => session.id === identity.storedId)) {
+      throw new Error("현재 연결의 저장된 세션을 확인한 뒤 삭제해줘.");
+    }
+    this.sessionDeleting = true;
+    const storedId = identity.storedId;
+    const current = () => gateway === this.gateway && conversation === this.conversation && this.summary.state === "connected";
+    let closing = false;
+    let deleted = false;
+    try {
+      // Clear the restart pointer before the irreversible RPC. A write failure aborts deletion.
+      const previousSessionId = this.settings.connection.sessionId;
+      this.deletingLiveId = identity.liveId;
+      this.settings.connection = { ...this.settings.connection, sessionId: undefined };
+      try { await this.settingsStore.save(this.settings); }
+      catch (error) {
+        if (current()) this.settings.connection.sessionId = previousSessionId;
+        throw error;
+      }
+      if (!current()) throw new Error("연결이 바뀌었어. 현재 세션을 다시 확인해줘.");
+      this.persistedSessionIdentity = undefined;
+      closing = true;
+      await conversation.closeForDeletion();
+      if (!current()) throw new Error("연결이 바뀌었어. 삭제를 다시 확인해줘.");
+      const result = await gateway.request<{ deleted?: string }>("session.delete", {
+        session_id: storedId, ...(this.summary.profileId ? { profile: this.summary.profileId } : {}),
+      });
+      if (!current()) throw new Error("연결이 바뀌었어. 목록에서 삭제 결과를 확인해줘.");
+      if (result.deleted !== storedId) throw new Error("서버의 삭제 완료를 확인하지 못했어.");
+      deleted = true;
+      ++this.sessionListRequest;
+      this.sessionId = undefined;
+      this.setSummary({ ...this.summary, sessionId: undefined, model: undefined, modelOptions: undefined,
+        usage: undefined, accountUsage: undefined, sessions: this.summary.sessions?.filter((session) => session.id !== storedId) });
+      this.broadcast({ type: "session.history", sessionId: storedId, messages: [], hasMore: false });
+      await this.refreshGatewaySessions(false);
+      if (!current()) throw new Error("연결이 바뀌었어.");
+      const next = this.summary.sessionListError ? undefined : this.summary.sessions?.find((session) => session.id !== storedId)?.id;
+      await conversation.open(next);
+      if (!current()) throw new Error("연결이 바뀌었어.");
+      await this.refreshGatewayModels();
+    } catch (error) {
+      if (deleted) throw new Error(`세션은 영구 삭제했지만 다음 대화를 열지 못했어. 새 대화를 시작하거나 다시 연결해줘. ${toUserError(error)}`);
+      if (closing && current()) {
+        this.deletingLiveId = undefined;
+        try { await conversation.open(storedId); }
+        catch { throw new Error(`삭제 결과와 원래 세션 재개를 확인하지 못했어. 다시 연결해서 목록을 확인해줘. ${toUserError(error)}`); }
+      }
+      if (error instanceof GatewayRpcError && error.code === -32601) throw new Error("이 서버는 세션 영구 삭제에 필요한 기능을 지원하지 않아.");
+      if (error instanceof GatewayRpcError && error.code === 4023) throw new Error("서버에서 사용 중인 세션이라 삭제하지 않았어.");
+      throw error;
+    } finally { this.sessionDeleting = false; this.deletingLiveId = undefined; }
+  }
+
   async switchSession(sessionId: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<void> {
     this.requireModelChangeComplete();
     this.requireIdleRun("세션을 바꿀");
@@ -515,7 +580,7 @@ export class AgentController {
   }
 
   private async updateGatewayIdentity(identity: ConversationIdentity, generation: number): Promise<void> {
-    if (generation !== this.connectionGeneration || this.quitting) return;
+    if (generation !== this.connectionGeneration || this.quitting || this.deletingLiveId === identity.liveId) return;
     if (identity.retain) {
       const connection = this.settings.connection;
       const target = this.resolvedConnection!;
@@ -524,7 +589,7 @@ export class AgentController {
         || connection.sessionBaseUrl !== target.baseUrl || this.persistedSessionIdentity !== persistenceKey) {
         const savedIdentity = { sessionId: identity.storedId, sessionProfileId: target.profileId, sessionBaseUrl: target.baseUrl };
         await this.settingsStore.save({ ...this.settings, connection: { ...connection, ...savedIdentity } });
-        if (generation !== this.connectionGeneration || this.quitting) return;
+        if (generation !== this.connectionGeneration || this.quitting || this.deletingLiveId === identity.liveId) return;
         this.settings.connection = { ...this.settings.connection, ...savedIdentity };
         this.persistedSessionIdentity = persistenceKey;
       }
@@ -541,6 +606,7 @@ export class AgentController {
   }
 
   private requireModelChangeComplete(): void {
+    if (this.sessionDeleting) throw new Error("세션 삭제가 끝난 뒤 다시 시도해줘.");
     if (this.visibilityChanging) throw new Error("숨김 상태 변경이 끝난 뒤 다시 시도해줘.");
     if (this.modelChanging) throw new Error("모델 변경이 끝난 뒤 다시 시도해줘.");
   }

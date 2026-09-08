@@ -175,3 +175,30 @@ it("shows a hide persistence error after its own draft transition changes the se
   fail(new Error("숨김 완료, 선택 저장 실패"));
   await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("숨김 완료, 선택 저장 실패"));
 });
+
+it("requires titled irreversible confirmation, supports cancel/Escape, and guards active runs and duplicates", async () => {
+  let fail!: (error: Error) => void;
+  const deleteSession = vi.fn(() => new Promise<void>((_resolve, reject) => { fail = reject; }));
+  window.agentClient = { deleteSession } as unknown as typeof window.agentClient;
+  const connection = { state: "connected" as const, sessionId: "a", sessions: [{ id: "a", title: "삭제 대상" }] };
+  const { rerender } = render(<SessionPill connection={connection} />);
+  fireEvent.click(screen.getByRole("button", { name: "삭제 대상" }));
+  fireEvent.click(screen.getByRole("button", { name: "현재 세션 영구 삭제" }));
+  expect(screen.getByRole("alertdialog").textContent).toContain("삭제 대상");
+  expect(screen.getByRole("alertdialog").textContent).toContain("되돌릴 수 없어");
+  expect(deleteSession).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "삭제 취소" }));
+  fireEvent.click(screen.getByRole("button", { name: "현재 세션 영구 삭제" }));
+  fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Escape" });
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  rerender(<SessionPill connection={connection} busy />);
+  expect((screen.getByRole("button", { name: "현재 세션 영구 삭제" }) as HTMLButtonElement).disabled).toBe(true);
+  rerender(<SessionPill connection={connection} />);
+  fireEvent.click(screen.getByRole("button", { name: "현재 세션 영구 삭제" }));
+  const confirm = screen.getByRole("button", { name: "영구 삭제 확인" });
+  fireEvent.click(confirm); fireEvent.click(confirm);
+  expect(deleteSession).toHaveBeenCalledOnce(); expect(deleteSession).toHaveBeenCalledWith(connection);
+  rerender(<SessionPill connection={{ ...connection, sessionId: undefined, sessions: [] }} />);
+  fail(new Error("삭제 완료, 다음 대화 실패"));
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("삭제 완료, 다음 대화 실패"));
+});

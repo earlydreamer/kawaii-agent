@@ -3,11 +3,12 @@ import type { ConnectionSummary } from "../../shared/protocol";
 import { isHermesFeatureEnabled } from "../../shared/protocol";
 import { CapabilityGate } from "./CapabilityGate";
 
-export function SessionPill({ connection }: { connection: ConnectionSummary }) {
+export function SessionPill({ connection, busy = false }: { connection: ConnectionSummary; busy?: boolean }) {
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const [switching, setSwitching] = useState(false);
   const [error, setError] = useState<string>();
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState("");
   const titleRef = useRef<HTMLInputElement>(null);
@@ -25,7 +26,7 @@ export function SessionPill({ connection }: { connection: ConnectionSummary }) {
   const canFork = isHermesFeatureEnabled(connection.capabilities, "session_fork");
 
   useEffect(() => { setOpen(false); setError(undefined); }, [scope]);
-  useEffect(() => { setEditing(false); setError(undefined); }, [selection]);
+  useEffect(() => { setEditing(false); setConfirmingDelete(false); setError(undefined); }, [selection]);
   useEffect(() => { if (editing) { titleRef.current?.focus(); titleRef.current?.select(); } }, [editing]);
   useEffect(() => {
     if (!open || editing) return;
@@ -52,6 +53,7 @@ export function SessionPill({ connection }: { connection: ConnectionSummary }) {
     <div className="session-pill no-drag" onKeyDown={(event) => {
       if (!open) return;
       if (event.key === "Escape") {
+        if (confirmingDelete) { event.preventDefault(); if (!switching) setConfirmingDelete(false); return; }
         if (editing) { event.preventDefault(); if (!switching) setEditing(false); return; }
         event.preventDefault(); setOpen(false); triggerRef.current?.focus(); return;
       }
@@ -114,6 +116,16 @@ export function SessionPill({ connection }: { connection: ConnectionSummary }) {
           onClick={() => void act(() => window.agentClient.setSessionHidden(true, connection), true, true)}>현재 세션 숨기기</button>
         {connection.sessionListIncludesHidden ? <button type="button" disabled={switching || !current}
           onClick={() => void act(() => window.agentClient.setSessionHidden(false, connection))}>목록에 복원</button> : null}
+        {confirmingDelete ? <div role="alertdialog" aria-label="세션 영구 삭제 확인">
+          <p>“{current?.title?.trim() || current?.preview?.trim() || current?.id}” 세션을 영구 삭제할까? 대화 기록과 관련 파일은 Hermes가 삭제하며 되돌릴 수 없어.</p>
+          <button type="button" disabled={switching || busy || !current} onClick={() => void act(async () => {
+            await window.agentClient.deleteSession(connection); setConfirmingDelete(false);
+          }, true, true)}>영구 삭제 확인</button>
+          <button type="button" disabled={switching} onClick={() => setConfirmingDelete(false)}>삭제 취소</button>
+        </div> : <button type="button" disabled={switching || busy || !current} onClick={() => {
+          setEditing(false); setError(undefined); setConfirmingDelete(true);
+        }}>현재 세션 영구 삭제</button>}
+        {busy ? <p>실행이 끝난 뒤 세션을 삭제할 수 있어.</p> : null}
         {error || connection.sessionListError ? <p className="session-pill-error" role="alert">{error || connection.sessionListError}</p> : null}
       </div> : null}
     </div>
