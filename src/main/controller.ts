@@ -1098,15 +1098,14 @@ function readMcpToolFilter(value: unknown): McpToolFilter | undefined {
   // 대시보드의 raw JSON 편집기(`PUT /api/mcp/servers`)는 `tools` 형태를 검사하지 않는다.
   // REST와 런타임의 해석이 갈리는 지점은 #174에 근거와 함께 기록했다.
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
-  // 서버는 `str(item)`을 쓴다. 안전한 정수만 `String()`과 결과가 같으므로 나머지에는
-  // 표시 경고를 붙인다. 경고는 실제로 화면에 나오는 목록에 대해서만 의미가 있다.
+  // JSON 파싱 후에는 1과 1.0을 구분할 수 없다. 비문자열 항목은 모두 변환을 표시한다.
   const patterns = (entry: unknown): { names: string[]; coerced: boolean } | undefined => {
     if (typeof entry === "string") return { names: [entry], coerced: false };
     if (!Array.isArray(entry)) return undefined;
     let coerced = false;
     const names = [...new Set(entry.map((name) => {
       if (typeof name === "string") return name;
-      if (!Number.isSafeInteger(name)) coerced = true;
+      coerced = true;
       return String(name);
     }))];
     return names.length > 0 ? { names, coerced } : undefined;

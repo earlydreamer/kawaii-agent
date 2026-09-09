@@ -208,6 +208,8 @@ it("reads MCP servers, drops connection settings and rejects a changed connectio
     { name: "falsy-string", transport: "http", enabled: true, tools: "" },
     { name: "exclude-coerced", transport: "http", enabled: true, tools: { include: ["a"], exclude: [1.5] } },
     { name: "int-only", transport: "http", enabled: true, tools: { include: [7, -8] } },
+    { name: "integral-floats", transport: "http", enabled: true,
+      tools: JSON.parse('{"include":[1.0,-0.0]}') },
     { name: "odd-type", transport: "http", enabled: true, tools: { include: 7 } },
     { name: "object-scalar", transport: "http", enabled: true, tools: { include: {} } },
   ] });
@@ -216,12 +218,12 @@ it("reads MCP servers, drops connection settings and rejects a changed connectio
     { name: "scalar", transport: "http", enabled: true, toolFilter: { include: ["read_*"] } },
     { name: "scalar-both", transport: "http", enabled: true,
       toolFilter: { include: ["read_*"], exclude: ["delete_all"] } },
-    { name: "blocking", transport: "http", enabled: true, toolFilter: { include: ["123"] } },
+    { name: "blocking", transport: "http", enabled: true, toolFilter: { include: ["123"], coerced: true } },
     { name: "blank", transport: "http", enabled: true, toolFilter: { include: [""] } },
     { name: "blank-scalar", transport: "http", enabled: true, toolFilter: { include: [""] } },
     { name: "exclude-scalar", transport: "http", enabled: true, toolFilter: { exclude: ["delete_*"] } },
     { name: "empty", transport: "http", enabled: true },
-    { name: "noisy", transport: "http", enabled: true, toolFilter: { include: ["3", "", "ok"] } },
+    { name: "noisy", transport: "http", enabled: true, toolFilter: { include: ["3", "", "ok"], coerced: true } },
     { name: "typed", transport: "http", enabled: true,
       toolFilter: { include: ["null", "true", "1.5", "[object Object]"], coerced: true } },
     { name: "legacy-array", transport: "http", enabled: true },
@@ -231,8 +233,10 @@ it("reads MCP servers, drops connection settings and rejects a changed connectio
     // 화면에는 include만 나오므로 exclude에만 있는 변환은 경고를 붙이지 않는다.
     { name: "exclude-coerced", transport: "http", enabled: true,
       toolFilter: { include: ["a"], exclude: ["1.5"] } },
-    // 안전한 정수는 str()과 String() 결과가 같아 경고가 없다.
-    { name: "int-only", transport: "http", enabled: true, toolFilter: { include: ["7", "-8"] } },
+    // JSON 숫자의 원래 표기는 복원할 수 없으므로 정수로 읽힌 값에도 변환을 표시한다.
+    { name: "int-only", transport: "http", enabled: true, toolFilter: { include: ["7", "-8"], coerced: true } },
+    { name: "integral-floats", transport: "http", enabled: true,
+      toolFilter: { include: ["1", "0"], coerced: true } },
     { name: "odd-type", transport: "http", enabled: true },
     { name: "object-scalar", transport: "http", enabled: true },
   ], skipped: 0 });
