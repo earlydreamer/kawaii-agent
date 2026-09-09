@@ -8,11 +8,22 @@ const TRANSPORT_LABELS: Record<string, string> = { http: "HTTP", stdio: "로컬 
  * `include`가 `exclude`보다 우선하고 항목은 이름 또는 fnmatch glob이다. 이 필터는 서버가
  * 노출하는 도구에만 적용되고, 리소스·프롬프트 유틸리티 도구는 `tools.resources`·
  * `tools.prompts`를 따로 따르므로 "이것만 쓴다"고 단정하지 않는다.
+ *
+ * 패턴은 `JSON.stringify`로 감싼다. 빈 문자열 패턴은 어떤 도구도 맞추지 못하는데 그냥
+ * 이으면 화면에서 사라져 필터가 비어 보이고, 따옴표를 직접 붙이면 패턴 안의 따옴표가
+ * 구분자와 섞인다.
  */
 function toolFilterLabel(filter: McpServerSummary["toolFilter"]): string {
-  if (filter?.include) return `도구 이름 필터 · 지정한 이름·패턴 ${filter.include.length}개로 제한: ${filter.include.join(", ")}`;
-  if (filter?.exclude) return `도구 이름 필터 · 제외한 이름·패턴 ${filter.exclude.length}개: ${filter.exclude.join(", ")}`;
-  return "도구 이름 필터가 없어.";
+  if (!filter?.include && !filter?.exclude) return "도구 이름 필터가 없어.";
+  const patterns = (names: string[]) => names.map((name) => JSON.stringify(name)).join(", ");
+  const notes = [
+    filter.include && filter.exclude ? "exclude는 include가 있어 서버가 무시해" : undefined,
+    filter.coerced ? "문자열이 아닌 항목은 앱이 텍스트로 바꿔 보여줘. 서버 표기와 다를 수 있어" : undefined,
+  ].filter(Boolean);
+  const head = filter.include
+    ? `도구 이름 필터 · 지정한 이름·패턴 ${filter.include.length}개로 제한: ${patterns(filter.include)}`
+    : `도구 이름 필터 · 제외한 이름·패턴 ${filter.exclude!.length}개: ${patterns(filter.exclude!)}`;
+  return notes.length > 0 ? `${head} · ${notes.join(" · ")}` : head;
 }
 
 export function McpServersPanel({ target, disabled }: {
