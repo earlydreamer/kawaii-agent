@@ -1096,6 +1096,7 @@ function readMcpToolFilter(value: unknown): McpToolFilter | undefined {
   // 도구를 0개 등록한다. 필터가 없는 것과는 다르지만 앱은 런타임 연결 상태를 표시하지
   // 않으므로 여기서는 구분하지 않는다. 구조화된 쓰기 경로는 이 형태를 만들지 않지만
   // 대시보드의 raw JSON 편집기(`PUT /api/mcp/servers`)는 `tools` 형태를 검사하지 않는다.
+  // REST와 런타임의 해석이 갈리는 지점은 #174에 근거와 함께 기록했다.
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   // 서버는 `str(item)`을 쓴다. 안전한 정수만 `String()`과 결과가 같으므로 나머지에는
   // 표시 경고를 붙인다. 경고는 실제로 화면에 나오는 목록에 대해서만 의미가 있다.
