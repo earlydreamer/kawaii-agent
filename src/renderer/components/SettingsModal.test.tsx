@@ -649,6 +649,7 @@ describe("SettingsModal MCP filter label edge cases", () => {
       { name: "blank", transport: "http", enabled: true, toolFilter: { include: [""] } },
       { name: "both", transport: "http", enabled: true, toolFilter: { include: ["read_*"], exclude: ["delete_all"] } },
       { name: "typed", transport: "http", enabled: true, toolFilter: { include: ["null"], coerced: true } },
+      { name: "blocking", transport: "http", enabled: true, toolFilter: { include: ["123"] } },
     ], skipped: 0 });
     Object.defineProperty(window, "agentClient", { configurable: true, value: { getMcpServers } });
     render(<SettingsModal settings={settings} connection={connection} onClose={() => undefined} onSaved={async () => undefined} />);
@@ -657,6 +658,8 @@ describe("SettingsModal MCP filter label edge cases", () => {
     expect(screen.getByText('도구 이름 필터 · 지정한 이름·패턴 1개로 제한: ""')).toBeTruthy();
     expect(screen.getByText('도구 이름 필터 · 지정한 이름·패턴 1개로 제한: "read_*" · exclude는 include가 있어 서버가 무시해')).toBeTruthy();
     expect(screen.getByText(/"null" · 문자열이 아닌 항목은 앱이 텍스트로 바꿔 보여줘\. 서버 표기와 다를 수 있어/)).toBeTruthy();
+    // 안전한 정수는 서버 표기와 결과가 같아 변환 경고를 붙이지 않는다.
+    expect(screen.getByText('도구 이름 필터 · 지정한 이름·패턴 1개로 제한: "123"')).toBeTruthy();
     expect(screen.queryByText("도구 이름 필터가 없어.")).toBeNull();
   });
 });
