@@ -2,55 +2,67 @@
 
 ## 현재 전환 결정과 증거 경계
 
-이 절은 **앱이 무엇을 호출하고, 응답에서 무엇을 취하고 무엇을 버리고, 무엇을 주장하지 않는지**만 적는다. 서버가 어떻게 동작하는지는 여기서 다시 서술하지 않고 설치된 공식 source의 `파일:줄`로 가리킨다. 이 문서를 읽고 서버 동작을 알아야 하면 인용을 직접 연다.
+#164 도구 구성은 공식 Desktop `apps/desktop/src/api/toolsets.ts`의 `getToolsets`와 설치 source `057dcdf`의 `hermes_cli/web_routers/tools.py`를 따른다. 현재 연결의 인증으로 `GET /api/tools/toolsets?profile=<현재 프로필>`을 읽으며, 프로필이 명시되지 않은 연결만 query 없이 서버 기본 범위를 사용한다. 요청 전후 Gateway·주소·프로필을 확인하고 `name`, `label`, `description`, `enabled`, `configured`, `tools`, 선택적 `platform`만 renderer로 전달한다. `enabled`와 `configured`는 서버 설정 상태이며 실행 성공이나 현재 세션의 도구 주입을 뜻하지 않는다. 설정 초안의 서버·프로필이 다르면 패널을 폐기하고 재연결 뒤 다시 조회한다. [실제 조회 검증](validation/2026-09-08-gateway-toolsets.md).
 
-인용 기준은 설치된 공식 Hermes source `057dcdf`이며 경로는 `<hermes-runtime>/hermes-agent/` 기준이다. 인용이 실제로 존재하는지는 기계적으로 확인한다. 마지막 확인 결과는 [2026-09-10 인용 대조](validation/2026-09-10-contract-citations.md)에 있다.
+#166은 같은 공식 router의 `PUT /api/tools/toolsets/{name}?profile=<현재 프로필>`에 `{ enabled: boolean }`을 인증 JSON body로 보낸다. 실행 중·불확실한 상태와 설정/모델/세션 등 동시 mutation을 막고, 응답의 `ok`, 이름, 활성화 상태, 선택적 플랫폼·설치 시작 신호를 확인한다. 같은 프로필을 다시 GET한 결과로 checkbox를 표시하며 불확실한 실패를 자동 재전송하지 않는다. `post_setup_started`는 서버가 설치 후처리를 시작했다는 신호이며 완료 증거가 아니다. provider·환경변수·키·설치 후처리 직접 실행은 추가하지 않았다. [임시 프로필의 실제 토글 검증](validation/2026-09-08-gateway-toolsets-toggle.md).
 
-### 앱이 호출하는 표면
+#170 MCP 서버는 공식 Desktop `apps/desktop/src/api/mcp.ts`의 `listMcpServers`·`setMcpServerEnabled`와 설치 source `057dcdf`의 `hermes_cli/web_routers/mcp.py`를 따른다. 현재 연결의 인증으로 `GET /api/mcp/servers?profile=<현재 프로필>`의 `{ servers: [...] }`를 읽는다. `web_server.py`의 `_mcp_server_summary`는 `url`·`command`·`args`·`env`·`auth`·`tools`를 함께 담고 `env`만 `_redact_mcp_env`로 가린다(`headers`는 `auth: "header"` 판정에만 쓰이고 응답에는 없다). `args`와 `url`에는 토큰이 섞일 수 있으므로 앱은 목록·활성화에 필요한 `name`, `transport`, `enabled`와 선택적 `auth`, 도구 필터만 renderer로 전달하고 연결 설정값은 IPC 경계를 넘기지 않는다. `tools`는 문자열 배열이 아니라 `{ include?, exclude? }` 매핑이다. `_mcp_server_summary`의 관련 주석은 stale하며 `mcp_config.py` 쓰기 경로, `tools/mcp_tool.py` 런타임 등록, 공식 Desktop `mcp-tool-filter.ts`가 모두 매핑을 쓴다. 항목은 이름 또는 fnmatch glob이고 `include`가 `exclude`보다 우선한다. 두 이름 필터가 비면 이름으로 제외하지 않는다는 뜻이며 실제 연결·도구 등록 성공을 보장하지 않는다. 앱은 문자열 스칼라를 패턴 하나로 받고 배열 항목을 JavaScript `String()`으로 바꿔 중복을 제거한다. 서버의 Python `str()`과 표기·중복 제거 결과가 다를 수 있어, 표시되는 목록의 비문자열 항목에는 숫자를 포함해 변환 안내를 붙인다(#172). 빈 문자열과 따옴표는 JSON 문자열 표기로 구분한다. 앱이 더 엄격히 걸러 비우면 도구를 제한한 서버가 필터 없음으로 반대 표시된다. 이 이름 필터는 서버가 노출하는 도구에만 적용되고 리소스·프롬프트 유틸리티 도구는 `tools.resources`·`tools.prompts` 설정과 서버가 광고한 capability를 함께 확인하므로 include를 배타적 목록으로 표시하지 않는다. 이름이나 활성화 상태를 읽지 못한 항목만 건너뛰고 그 수를 표시하며, 성공 응답에 `servers` 배열이 없으면 목록을 거부한다. HTTP 실패도 오류로 처리하며, 서버가 목록 생성 중 예외를 내는 경우를 앱의 항목 건너뛰기로 복구할 수는 없다. 변경은 같은 프로필 query와 `{ enabled }` body로 `PUT /api/mcp/servers/{name}/enabled`에 보내고 응답의 `ok`·이름·활성화 상태를 확인한 뒤 같은 프로필을 다시 GET한 결과로 checkbox를 표시한다. 서버 docstring대로 이 변경은 다음 세션·Gateway부터 적용되므로 현재 대화 반영을 주장하지 않는다. 서버 추가·삭제·일괄 교체, 연결 테스트, OAuth 인증 흐름, 카탈로그 설치는 추가하지 않았다. [임시 프로필의 실제 토글 검증](validation/2026-09-08-gateway-mcp-servers.md).
 
-| 기능 | 앱이 부르는 것 | 서버 근거 | 공식 Desktop consumer |
-|---|---|---|---|
-| #164 도구 구성 조회 | `GET /api/tools/toolsets?profile=` | `hermes_cli/web_routers/tools.py:57` | `apps/desktop/src/api/toolsets.ts` |
-| #166 도구 토글 | `PUT /api/tools/toolsets/{name}?profile=` body `{ enabled }` | `hermes_cli/web_routers/tools.py:123` | 같음 |
-| #168 스킬 조회 | `GET /api/skills?profile=` | `hermes_cli/web_routers/skills.py:430`, `tools/skills_tool.py:673` | `apps/desktop/src/api/skills.ts` |
-| #168 스킬 토글 | `PUT /api/skills/toggle?profile=` body `{ name, enabled }` | `hermes_cli/web_routers/skills.py:465` | 같음 |
-| #170 MCP 조회 | `GET /api/mcp/servers?profile=` | `hermes_cli/web_routers/mcp.py:61`, `hermes_cli/web_server.py:13632` | `apps/desktop/src/api/mcp.ts` |
-| #170 MCP 토글 | `PUT /api/mcp/servers/{name}/enabled?profile=` body `{ enabled }` | `hermes_cli/web_routers/mcp.py:377` | 같음 |
-| #162 프로필 목록 | `GET /api/profiles` | `hermes_cli/web_routers/profiles.py:776` | `apps/desktop/src/api/profiles.ts` |
-| #160 텍스트 미리보기 | `GET /api/fs/read-text?path=` | `hermes_cli/web_server.py:2992` | `apps/desktop/src/lib/desktop-fs.ts` |
+#168 스킬 설정은 공식 Desktop `apps/desktop/src/api/skills.ts`의 `getSkills`·`setSkillEnabled`와 설치 source `057dcdf`의 `hermes_cli/web_routers/skills.py`를 따른다. 현재 연결의 인증으로 `GET /api/skills?profile=<현재 프로필>`을 읽고, 서버가 비활성 스킬도 포함하도록 조회한 결과에서 `name`, `description`, `enabled`, 선택적 `category`, `provenance`만 renderer로 전달한다. `usage`는 전달하지 않는다. 이 목록 응답에는 파일 경로 필드가 없으며 `/api/skills/content`는 별도 경로다. `name`은 frontmatter 또는 디렉터리 이름에서, `description`은 frontmatter 또는 본문에서 유도될 수 있으므로 항목 단위로 판단한다. 이름이나 활성화 상태를 읽지 못한 항목만 건너뛰고 그 수를 표시하며, 설명·분류가 문자열이 아니면 행은 남기고 해당 값만 비운다. 성공 응답 자체가 배열이 아니면 목록을 거부한다. HTTP 오류는 별도의 조회 실패다. 변경은 같은 프로필 query와 `{ name, enabled }` body로 `PUT /api/skills/toggle`에 보내고 응답의 `ok`·이름·활성화 상태를 확인한 뒤 같은 프로필을 다시 GET한 결과로 checkbox를 표시한다. 실행 중·불확실한 상태와 설정/모델/세션/도구 등 동시 mutation을 막고 불확실한 실패를 자동 재전송하지 않는다. `enabled`는 Gateway REST의 판정값이며 에이전트 런타임의 최종 활성 상태나 현재 대화의 스킬 주입·실행 성공을 보장하지 않는다. 목록 생성 과정의 디렉터리·platform·환경 필터, 이름 중복 제거와 읽기·파싱 실패 때문에 설치된 모든 스킬을 나열한다고 보장하지 않는다. 스킬 생성·편집·내용 조회와 Hub 검색·설치는 추가하지 않았다. 기존 대화의 스킬 목록·자동완성·호출은 #131의 Gateway RPC 경로를 그대로 사용한다. [임시 프로필의 실제 토글 검증](validation/2026-09-08-gateway-skills-toggle.md).
 
-전부 현재 연결의 인증을 쓴다. 프로필이 명시되지 않은 연결만 query 없이 서버 기본 범위를 사용한다. 요청 전후로 현재 Gateway·주소·프로필이 같은지 확인하고, 다르면 결과를 버리고 다시 조회하게 한다.
+#162 서버 프로필 선택은 공식 Desktop `apps/desktop/src/api/profiles.ts`와 설치 source `057dcdf`의 `hermes_cli/web_routers/profiles.py`에 맞춰 인증된 `GET /api/profiles`의 `{ profiles: [{ name, ... }] }`를 소비한다. main은 현재 Gateway·주소·프로필을 요청 전후 확인하고 이름만 renderer로 전달한다. 선택은 설정 초안의 `routing: pinned`와 `profileId`만 변경하며 기존 저장·연결 경로로 적용한다. 401/403은 권한 오류, 404/405는 목록 미지원으로 표시하고 직접 입력을 유지한다. 프로필 관리 mutation은 없다.
 
-### 앱이 renderer로 넘기는 것
+#160 텍스트 파일 미리보기는 현재 대화의 assistant Markdown 절대 경로 참조만 허용한다. main에서 요청 전후 현재 Gateway·세션·주소·프로필과 참조를 확인하고, 기존 인증 컨텍스트로 `GET /api/fs/read-text?path=...`를 요청한다. 공식 Desktop `desktop-fs.ts`와 설치 source `057dcdf`의 `web_server.py`가 소비·제공하는 `binary`, `text`, `byteSize`, `truncated`를 확인한다. 서버 미리보기 한도는 512KiB이며 binary는 텍스트로 표시하지 않는다. HTML도 일반 텍스트로만 렌더한다. [로컬/NAS 실제 검증](validation/2026-09-08-session-file-preview.md)은 파일 쓰기·다운로드·외부 실행을 포함하지 않는다.
 
-응답에는 아래 목록 밖의 필드도 들어 있다. 앱은 목록에 있는 것만 IPC 경계 너머로 넘긴다.
+[CONFIRMED] 새 backend는 공식 Desktop의 `hermes serve` + TUI Gateway JSON-RPC/WebSocket을 사용한다. 인증·파일 조회의 공식 HTTP 경로는 허용한다. [재구현 계획](plans/2026-09-06-hermes-backend-reimplementation.md)과 [대응표](plans/2026-09-06-hermes-requirements-map.md)가 단계별 범위다.
 
-- #164 도구: `name`, `label`, `description`, `enabled`, `configured`, `tools`, 선택적 `platform`
-- #168 스킬: `name`, `description`, `enabled`, 선택적 `category`, `provenance`
-- #170 MCP: `name`, `transport`, `enabled`, 선택적 `auth`, 도구 필터
-- #162 프로필: 이름만
-- #160 미리보기: `binary`, `text`, `byteSize`, `truncated`
+[CONFIRMED source] 앱 연결·대화·실행 제어·세션 관리·모델 선택·사용량·스킬·이미지 업로드는 Gateway를 소비한다. 과거 이미지 원본은 공식 인증 파일 조회를 사용한다. #151에서 이전 Runs/Session Chat/SSE 실행 모듈과 controller의 복구·pagination·API 모델 잠금 분기, profile API endpoint/key 해석과 전용 매핑을 제거했다. 기존 설정의 모델 선호/잠금 데이터 타입은 파일 보존용이며 실행에 소비하지 않는다. source·로컬/NAS live·사용자 화면 증거는 각 검증 문서에서 구분한다.
 
-#170에서 연결 설정값(`url`·`command`·`args`·`env`)을 버리는 이유는 `args`·`url`에 토큰이 섞일 수 있기 때문이다. 서버가 `env`를 가리는 경로는 `hermes_cli/web_server.py:13621`이며, 앱은 가려진 값도 넘기지 않는다.
+이미지는 기존 PNG/JPEG/WebP/GIF 10MB 입력을 유지하며 `image.attach_bytes({session_id, content_base64, filename})`의 attached/path를 확인한 뒤 같은 runtime ID의 `prompt.submit`으로 보낸다. client 경로를 서버 경로로 사용하지 않는다. main에서 형식·크기를 검증하고 GIF/WebP 미리보기는 Chromium에서 생성해 main에서 검증한다. 현재 턴과 canonical history의 `@image:` 또는 실제 NAS `[Image attached at: ...]` 참조를 작은 썸네일에 연결한다. 서버 이미지 data URL/base64 source가 도구 결과에 반복돼도 활동 로그와 history 표시 이벤트에서는 생략한다.
 
-MCP 도구 필터의 값 해석은 런타임 `tools/mcp_tool.py:6586`을 따른다. 앱이 그보다 엄격하게 걸러 필터를 비우면 도구를 제한한 서버가 필터 없음으로 반대 표시되므로, 그 함수가 필터로 인정하는 것을 앱도 인정한다.
+명시적 전송 거절 뒤 `image.detach`로 미소비 첨부를 해제한다. 접수가 불확실하면 재전송을 막고, 동일 앱 수명 내 재연결은 endpoint/profile별 미확인 큐를 정리한 뒤 resume한다. 업로드 응답을 잃어 path가 없으면 해당 runtime만 공식 close하며, path가 있으면 detach한다. 이 상태는 메모리이므로 비정상 종료 중 미완료 업로드의 정확히 한 번 전송/재생은 보장하지 않는다. 자체 media DB/원본 파일 보존 계층은 없다. [이미지 업로드 검증](validation/2026-09-08-gateway-image-upload.md).
 
-### 앱이 주장하지 않는 것
+원본 보기 IPC는 현재 endpoint/profile/저장 세션과 공식 history·현재 첨부의 경로를 확인한 뒤 `/api/fs/read-data-url?path=...`를 main 인증으로 요청한다. 로컬 앱 소유 token은 메모리의 헤더에만 사용하고 원격은 기존 scoped 인증을 유지한다. 전환 중/늦은 응답·미지원 형식·10MB 초과는 거부한다. 원본은 요청한 dialog에만 표시하며 닫기/세션 변경 시 해제하고, 없거나 만료·권한이 없으면 오류와 placeholder를 유지한다. 원격 경로를 PC 파일로 열지 않는다. [원본과 생명주기 검증](validation/2026-09-08-gateway-image-history.md).
 
-- 화면의 켜짐·꺼짐은 **Gateway REST가 보고하는 값**이다. 에이전트 런타임이 실제로 적용하는 상태와 다를 수 있다. 확인된 불일치는 [#174](https://github.com/earlydreamer/kawaii-agent-desktop/issues/174)에 근거와 함께 있다.
-- 설정 변경이 현재 실행 중인 대화에 반영된다고 주장하지 않는다. MCP 토글은 서버 docstring(`hermes_cli/web_routers/mcp.py:377`)대로 다음 세션·Gateway부터 적용된다.
-- 도구 토글의 `post_setup_started`는 서버가 설치 후처리를 시작했다는 신호이며 완료 증거가 아니다.
-- 목록이 서버에 존재하는 전부라고 주장하지 않는다. 서버가 응답을 만들기 전에 거르는 경로가 있고, 앱의 "건너뛴 N개"는 그것을 설명하지 못한다.
-- 불확실한 실패를 자동으로 다시 보내지 않는다. 실행 중·불확실한 상태와 설정·모델·세션·도구·스킬·MCP의 동시 변경을 막는다.
-- 성공 판정은 응답만으로 하지 않고 같은 프로필을 다시 조회한 결과로 화면을 갱신한다.
+발신 IPC는 main의 입력 검증·실행 예약 뒤 화면용 `runId`를 반환한다. `conversation.user`는 준비/업로드 전에 한 번 표시하고 `conversation.delivery`로 전송 중·서버 접수·실패·접수 여부 불명을 갱신한다. 공식 `streaming/queued` 응답이나 같은 실행의 `message.start/complete`는 접수 근거이며 모델 실행 성공과는 별개다. 입력창은 로컬 접수 때 비우고 마지막 발신의 텍스트·이미지 원문 한 건을 메모리에만 보관한다. 명시적 준비/전송 실패는 빈 입력창으로 복원할 수 있고 새 초안을 덮어쓰지 않는다. 접수 불명은 서버 기록을 다시 확인하며 자동 재전송하지 않는다. 접수 확인/세션 전환/창 종료 시 복원 원문을 해제하고 canonical history는 Hermes projection으로 교체한다. 재시작 후 임시 발신 복원이나 exactly-once 전송을 보장하는 DB는 없다. [발신 상태 검증](validation/2026-09-08-gateway-delivery.md).
 
-### 범위 밖
+세션 메뉴는 현재 endpoint·profile의 `session.list({profile, limit:200, include_hidden:false})` 결과를 교체해서 표시한다. 서버의 압축 tip projection을 따르며 `resolved_id`가 있으면 그것을 선택 ID로 쓴다. 제목과 preview를 표시하고 빈 새 대화는 첫 제출 전에 목록에 합성하지 않는다. 연결·새 세션·전환·실행 종료·수동 새로고침 뒤 갱신한다. 실패는 기존 목록과 함께 별도로 표시하고, 이전 연결/이전 요청 응답은 버린다. 선택 IPC는 현재 연결과 목록 소속을 확인한 뒤 저장 ID를 `session.resume`에 전달한다. 별도의 offset 페이지는 서버 계약에 없어 만들지 않는다. [세션 목록 검증](validation/2026-09-08-gateway-session-list.md).
 
-도구의 provider·환경변수·키 편집과 설치 후처리 직접 실행, 스킬 생성·편집·내용 조회와 Hub 검색·설치, MCP 서버 추가·삭제·일괄 교체·연결 테스트·OAuth·카탈로그 설치, 프로필 관리 mutation, 파일 쓰기·다운로드·외부 실행은 추가하지 않았다. 기존 대화의 스킬 목록·자동완성·호출은 #131의 Gateway RPC 경로를 그대로 쓴다.
+스킬 목록은 `commands.catalog`의 `skills`와 `pairs`를 사용하고 일반 명령·별칭·quick command와 충돌하는 항목은 제외한다. 전송 시 현재 목록을 확인한 뒤 `command.dispatch`의 `type: skill` 입력만 같은 runtime session의 `prompt.submit`으로 보낸다. 화면에는 사용자가 입력한 호출만 표시하며 스킬 본문은 main의 전송 값으로만 사용한다. 목록에 인자 schema가 없어 별도 schema preview를 만들지 않는다. 목록/dispatch는 서버 프로세스 프로필을 사용하므로 명시적 원격 프로필은 `config.get(profile)`의 home과 `profiles.list`의 path가 일치해야 한다. 필요한 RPC가 없으면 미지원 안내를 표시하며 로컬 목록으로 대체하지 않는다.
 
-### 실제 검증 기록
+공식 [Programmatic Integration](https://hermes-agent.nousresearch.com/docs/developer-guide/programmatic-integration)과 [Desktop 문서](https://hermes-agent.nousresearch.com/docs/user-guide/desktop)를 재확인했다. clean 로컬 조사 기준 `057dcdf236f8a6a26721c10fcc6ccb72726e272a`에 아래 source가 있다. 최소 지원 버전·최신 버전 확정이 아니며 구현 PR은 실제 버전의 payload를 대조한다.
 
-[#164](validation/2026-09-08-gateway-toolsets.md) · [#166](validation/2026-09-08-gateway-toolsets-toggle.md) · [#168](validation/2026-09-08-gateway-skills-toggle.md) · [#170](validation/2026-09-08-gateway-mcp-servers.md) · [#172](validation/2026-09-09-mcp-filter-display.md) · [#160](validation/2026-09-08-session-file-preview.md)
+| 책임 | 공식 source / 계약 |
+|---|---|
+| 앱 소유 시작 | `apps/desktop/electron/backend-command.ts`: `--profile <name> serve --host 127.0.0.1 --port 0` |
+| 로그인·WS 인증 | `hermes_cli/web_server.py`, `/api/ws`; 기존 API 키와 분리 |
+| RPC client | `apps/shared/src/json-rpc-gateway.ts`; 요청 ID별 응답과 Gateway 이벤트 |
+| 저장 세션 | `tui_gateway/methods_session.py`: `session.create/list/resume/history/status` |
+| 실행·제어 | `methods_prompt.py`, `methods_session.py`: `prompt.submit`, `session.interrupt/steer` |
+| 상호작용 | `approval.respond`, `clarify.respond`; 실제 request ID 보존 |
+| 첨부 | `methods_prompt.py`: `image.attach_bytes` 후 동일 session prompt |
+| 표시 이벤트 | `message.delta/complete`, `tool.start/progress/complete`, `approval.request`, `clarify.request` 등 |
+
+저장 세션 ID·프로세스 내 실행 세션 ID·RPC 요청 ID·화면 임시 ID를 구분한다. 재개·압축 후 ID와 history는 Hermes 응답을 따른다. 없는 세션은 명시적으로 실패한다. 접수와 완료, 중단/조향 접수와 실제 효과를 구분하며 단절 뒤 상태를 재조회한다. 접수 불확실 제출은 자동 재전송하지 않는다. 모델 입력 history·별도 media DB는 만들지 않는다.
+
+모델·사용량·스킬·명령·세션 숨김은 같은 버전 Desktop consumer 의미를 따른다. HTTP endpoint 부재를 재개 조건으로 삼지 않는다. 첨부 보존·재생 한계는 동일 버전 Desktop과 비교하고 정상 텍스트 대화까지 전체 Hold하지 않는다.
+
+## MCP·스킬 설정의 확인된 경계 (#174 / #175)
+
+아래는 설치 source `057dcdf236f8a6a26721c10fcc6ccb72726e272a`와 앱 consumer를 대조한 결과다. 원격 서버의 버전·프로필에 같은 조건이 존재하는지는 별도 확인이 필요하다. 앱은 REST 응답을 표시하고, 서버 수정과 새 관리 기능은 이 문서 정정에 포함하지 않는다.
+
+| 조건 | 서버와 앱에서 확인한 동작 | 근거 |
+|---|---|---|
+| `tools`가 비어 있지 않은 배열·문자열 | 공식 JSON 교체 경로에서 저장될 수 있다. 런타임이 매핑의 `.get`을 호출하는 곳에서 실패할 수 있으나 앱은 매핑 외 값을 `toolFilter` 없음으로 표시한다. 이 표시는 유효한 서버 설정이나 무제한 사용을 증명하지 않는다. | `hermes_cli/web_routers/mcp.py`의 `replace_mcp_servers`, `hermes_cli/mcp_config.py`의 `_replace_mcp_servers`, `hermes_cli/mcp_security.py`의 `validate_mcp_server_entry`; [런타임](https://github.com/NousResearch/hermes-agent/blob/057dcdf236f8a6a26721c10fcc6ccb72726e272a/tools/mcp_tool.py#L6805-L6818), 앱 `readMcpToolFilter` |
+| `tools`가 `[]`·빈 문자열·null 등 Python falsy 값 | 런타임의 `config.get("tools") or {}`가 빈 매핑으로 바꾼다. 비어 있지 않은 비매핑의 오류와 구분한다. | 같은 런타임 `tools_filter` 분기 |
+| MCP `enabled`가 문자열 `"false"` | REST는 boolean `False`만 꺼짐으로 판정하지만 런타임은 boolish 문자열도 해석한다. 앱의 켜짐 표시는 REST 응답이다. | [REST summary](https://github.com/NousResearch/hermes-agent/blob/057dcdf236f8a6a26721c10fcc6ccb72726e272a/hermes_cli/web_server.py#L13632-L13650), `tools/mcp_tool.py`의 `_parse_boolish` 및 enabled 호출부 |
+| `skills.disabled`가 JSON 목록 모양의 문자열 | REST는 이름 하나로 읽고 런타임은 목록으로 파싱한다. REST 토글이 다시 저장하면 기존 런타임 비활성 목록의 의미가 달라질 수 있다. | [REST 설정 함수](https://github.com/NousResearch/hermes-agent/blob/057dcdf236f8a6a26721c10fcc6ccb72726e272a/hermes_cli/skills_config.py#L27), `save_disabled_skills`; `agent/skill_utils.py`의 `parse_config_string_list` |
+| `skills.platform_disabled` | REST 목록·토글은 platform 인자 없이 글로벌 비활성 목록을 사용한다. 런타임은 platform별 목록도 합칠 수 있다. | [REST 목록·토글](https://github.com/NousResearch/hermes-agent/blob/057dcdf236f8a6a26721c10fcc6ccb72726e272a/hermes_cli/web_routers/skills.py#L430-L481), `agent/skill_utils.py`의 `get_disabled_skill_names` |
+| MCP 서버 엔트리 자체가 비매핑 | 서버 목록 생성이 실패할 수 있다. 응답을 받은 뒤의 앱 항목 검증과 다른 실패 경로다. | `hermes_cli/web_routers/mcp.py`의 `list_mcp_servers`, `_mcp_server_summary` |
+
+유틸리티 도구의 설정·capability 조건은 [선택 함수](https://github.com/NousResearch/hermes-agent/blob/057dcdf236f8a6a26721c10fcc6ccb72726e272a/tools/mcp_tool.py#L6696-L6733), 스킬 목록의 필터·중복 제거·실패 처리는 [목록 생성](https://github.com/NousResearch/hermes-agent/blob/057dcdf236f8a6a26721c10fcc6ccb72726e272a/tools/skills_tool.py#L741-L789)을 따른다. `include: [123]`은 문자열 패턴 `123`이며 일치하는 이름의 존재 여부와 유틸리티 조건 없이 전체 등록 개수를 단정할 수 없다.
+
+설정의 원본 형태가 REST에서 사라진 경우 앱은 응답만으로 그 형태를 복원할 수 없다. 반면 `tools` 형태처럼 응답에 남는 정보의 표시 개선은 앱 후속 작업으로 가능하다. 서버 쪽 해석 차이의 수정과 앱에서의 안내·검증 개선을 구분한다. #174는 이 경계를 추적하며 현재 프로필에 실제 노출됐다는 증거로 사용하지 않는다.
 
 ## #115 연결 모듈 구현 경계
 
