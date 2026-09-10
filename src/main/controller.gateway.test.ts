@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({
   connect: vi.fn(), disconnect: vi.fn(), load: vi.fn(), save: vi.fn(),
   request: vi.fn(), readImage: vi.fn(), readFile: vi.fn(), listProfiles: vi.fn(), listToolsets: vi.fn(), setToolsetEnabled: vi.fn(),
   listProfileSkills: vi.fn(), setProfileSkillEnabled: vi.fn(),
-  listMcpServers: vi.fn(), setMcpServerEnabled: vi.fn(),
+  listMcpServers: vi.fn(), setMcpServerEnabled: vi.fn(), testMcpServer: vi.fn(),
   profile: vi.fn(() => ({ name: "charlotte", source: "active-profile" })),
   event: (_event: { type: string; session_id?: string; payload?: unknown }) => {},
 }));
@@ -29,6 +29,7 @@ vi.mock("./transport/gateway-connection", () => ({ GatewayConnection: class {
   setProfileSkillEnabled = mocks.setProfileSkillEnabled;
   listMcpServers = mocks.listMcpServers;
   setMcpServerEnabled = mocks.setMcpServerEnabled;
+  testMcpServer = mocks.testMcpServer;
 } }));
 import { AgentController } from "./controller";
 
@@ -299,6 +300,59 @@ it("changes only the current profile MCP server and guards stale or duplicate re
   await controller.disconnect();
   finish({ ok: true, name: "files", enabled: true });
   await expect(changing).rejects.toThrow("연결이 바뀌었어");
+});
+
+it("probes one MCP server and never forwards the server failure text", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  await expect(controller.testMcpServer("files", { ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
+  expect(mocks.testMcpServer).not.toHaveBeenCalled();
+
+  mocks.testMcpServer.mockResolvedValueOnce({ ok: true, prompts: 2, resources: 1, tools: [
+    { name: "read_file", description: "읽기", schema_chars: 900 },
+    { name: "read_file", description: "중복" },
+    { name: "", description: "이름 없음" },
+    { name: "write_file", description: 7 },
+  ] });
+  await expect(controller.testMcpServer("files", target)).resolves.toEqual({
+    ok: true, prompts: 2, resources: 1,
+    tools: [{ name: "read_file", description: "읽기" }, { name: "write_file", description: "" }],
+  });
+  expect(mocks.testMcpServer).toHaveBeenCalledWith("files", target.profileId);
+
+  // 실패는 HTTP 200에 ok:false로 온다. 서버의 error는 실행 명령이 섞일 수 있어 넘기지 않는다.
+  mocks.testMcpServer.mockResolvedValueOnce({
+    ok: false, tools: [], error: "spawn npx -y @scope/server --token=secret ENOENT",
+  });
+  const failed = await controller.testMcpServer("files", target);
+  expect(failed).toEqual({ ok: false, tools: [], prompts: 0, resources: 0 });
+  expect(JSON.stringify(failed)).not.toContain("secret");
+  expect(JSON.stringify(failed)).not.toContain("npx");
+
+  // prompts·resources가 없거나 이상하면 0으로 본다.
+  mocks.testMcpServer.mockResolvedValueOnce({ ok: true, tools: [], prompts: -3, resources: "2" });
+  await expect(controller.testMcpServer("files", target))
+    .resolves.toEqual({ ok: true, tools: [], prompts: 0, resources: 0 });
+
+  for (const invalid of [{ tools: [] }, { ok: "true", tools: [] }, { ok: true, tools: {} }]) {
+    mocks.testMcpServer.mockResolvedValueOnce(invalid);
+    await expect(controller.testMcpServer("files", target)).rejects.toThrow("응답 형식");
+  }
+  for (const [status, message] of [[405, "지원하지 않아"], [404, "찾지 못했어"], [401, "권한"]] as const) {
+    mocks.testMcpServer.mockRejectedValueOnce(new GatewayAuthError(status));
+    await expect(controller.testMcpServer("files", target)).rejects.toThrow(message);
+  }
+  mocks.testMcpServer.mockRejectedValueOnce(new Error("timeout"));
+  await expect(controller.testMcpServer("files", target)).rejects.toThrow("마치지 못했어");
+
+  let finish!: (value: unknown) => void;
+  mocks.testMcpServer.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const probing = controller.testMcpServer("files", target);
+  await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+  await expect(controller.setMcpServerEnabled("files", false, target)).rejects.toThrow("연결 테스트가 끝난 뒤");
+  await controller.disconnect();
+  finish({ ok: true, tools: [], prompts: 0, resources: 0 });
+  await expect(probing).rejects.toThrow("연결이 바뀌었어");
 });
 
 it("projects profile names only, validates the response and rejects a changed connection", async () => {

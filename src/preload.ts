@@ -18,6 +18,7 @@ const api: AgentClientApi = {
   setProfileSkillEnabled: (name, enabled, target) => ipcRenderer.invoke("profile-skills:set-enabled", name, enabled, target),
   getMcpServers: (target) => ipcRenderer.invoke("mcp-servers:list", target),
   setMcpServerEnabled: (name, enabled, target) => ipcRenderer.invoke("mcp-servers:set-enabled", name, enabled, target),
+  testMcpServer: (name, target) => ipcRenderer.invoke("mcp-servers:test", name, target),
   refreshAccountUsage: () => ipcRenderer.invoke("usage:refresh"),
   selectModel: (value, target) => ipcRenderer.invoke("model:select", value, target),
   connect: () => ipcRenderer.invoke("connection:connect"),

@@ -662,3 +662,53 @@ describe("SettingsModal MCP filter label edge cases", () => {
     expect(screen.queryByText("도구 이름 필터가 없어.")).toBeNull();
   });
 });
+
+describe("SettingsModal MCP connection test", () => {
+  const server = { name: "files", transport: "stdio", enabled: true };
+  const connection = { state: "connected", baseUrl: settings.connection.baseUrl, profileId: "current" } as ConnectionSummary;
+
+  it("probes on explicit click, blocks duplicates, and reports tools", async () => {
+    const getMcpServers = vi.fn().mockResolvedValue({ servers: [server], skipped: 0 });
+    let finish!: (value: unknown) => void;
+    const testMcpServer = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getMcpServers, testMcpServer } });
+    render(<SettingsModal settings={settings} connection={connection} onClose={() => undefined} onSaved={async () => undefined} />);
+    fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
+    await screen.findByText("files · 켜짐");
+    expect(testMcpServer).not.toHaveBeenCalled();
+
+    const button = screen.getByRole("button", { name: "연결 테스트" });
+    fireEvent.click(button);
+    fireEvent.click(screen.getByRole("button", { name: "연결 테스트 중… 최대 1분" }));
+    expect(testMcpServer).toHaveBeenCalledOnce();
+    expect(testMcpServer).toHaveBeenCalledWith("files", connection);
+    finish({ ok: true, tools: [{ name: "read_file", description: "읽기" }], prompts: 2, resources: 0 });
+
+    await screen.findByText(/붙었고 도구 1개를 보고했어 · 프롬프트 2개\. read_file/);
+    expect(screen.getByRole("button", { name: "연결 테스트" })).toBeTruthy();
+  });
+
+  it("shows a fixed message on server-side failure and never renders server text", async () => {
+    const getMcpServers = vi.fn().mockResolvedValue({ servers: [server], skipped: 0 });
+    const testMcpServer = vi.fn().mockResolvedValue({ ok: false, tools: [], prompts: 0, resources: 0 });
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getMcpServers, testMcpServer } });
+    render(<SettingsModal settings={settings} connection={connection} onClose={() => undefined} onSaved={async () => undefined} />);
+    fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
+    await screen.findByRole("button", { name: "연결 테스트" });
+    fireEvent.click(screen.getByRole("button", { name: "연결 테스트" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("붙지 못했어");
+    expect(document.body.textContent).not.toContain("npx");
+  });
+
+  it("surfaces an IPC rejection without wedging the button", async () => {
+    const getMcpServers = vi.fn().mockResolvedValue({ servers: [server], skipped: 0 });
+    const testMcpServer = vi.fn().mockRejectedValue(new Error("연결 테스트를 할 권한이 없어."));
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getMcpServers, testMcpServer } });
+    render(<SettingsModal settings={settings} connection={connection} onClose={() => undefined} onSaved={async () => undefined} />);
+    fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
+    await screen.findByRole("button", { name: "연결 테스트" });
+    fireEvent.click(screen.getByRole("button", { name: "연결 테스트" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("권한이 없어");
+    expect(screen.getByRole("button", { name: "연결 테스트" })).toHaveProperty("disabled", false);
+  });
+});

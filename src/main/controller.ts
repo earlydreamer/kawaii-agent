@@ -8,6 +8,8 @@ import type {
   PersistedWindowRole,
   ResolvedConnection,
   StoredSettings,
+  McpProbeResult,
+  McpProbeTool,
   McpServerList,
   McpServerSummary,
   McpToolFilter,
@@ -59,6 +61,7 @@ export class AgentController {
   private toolsetChanging = false;
   private profileSkillChanging = false;
   private mcpServerChanging = false;
+  private mcpServerTesting = false;
   private sessionDeleting = false;
   private deletingLiveId?: string;
   private capabilities?: HermesCapabilities;
@@ -793,6 +796,52 @@ export class AgentController {
     } finally { this.mcpServerChanging = false; }
   }
 
+  async testMcpServer(
+    name: string,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<McpProbeResult> {
+    this.requireModelChangeComplete();
+    if (typeof name !== "string" || !name.trim()) throw new Error("MCP 서버 이름을 확인해줘.");
+    if (this.activeRun || this.conversation?.busy || this.conversation?.uncertain) {
+      throw new Error("실행 상태를 확인한 뒤 연결 테스트를 해줘.");
+    }
+    this.mcpServerTesting = true;
+    try {
+      const gateway = this.gateway;
+      const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+        && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+      if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 MCP 서버 목록을 다시 불러와줘.");
+      let value: unknown;
+      try { value = await gateway!.testMcpServer(name, target.profileId); } catch (error) {
+        if (error instanceof GatewayAuthError) {
+          if (error.status === 405) throw new Error("이 서버는 MCP 연결 테스트를 지원하지 않아.");
+          if (error.status === 404) throw new Error("서버가 이 MCP 서버를 찾지 못했어. 목록을 다시 불러와줘.");
+          if (error.status === 401 || error.status === 403) throw new Error("MCP 연결 테스트를 할 권한이 없어. Gateway 로그인을 확인해줘.");
+        }
+        throw new Error("연결 테스트를 마치지 못했어. 서버가 오래 걸리거나 응답하지 않았을 수 있어.");
+      }
+      if (!current()) throw new Error("연결 테스트 중 연결이 바뀌었어. 다시 시도해줘.");
+      const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
+      if (typeof item.ok !== "boolean") throw new Error("연결 테스트 응답 형식을 확인하지 못했어.");
+      // 실패 응답의 `error`는 서버의 `str(exc)`이며 실행 명령이나 주소가 섞일 수 있다.
+      // renderer로 넘기지 않고 고정 문구로만 알린다. `schema_chars`도 넘기지 않는다.
+      if (!item.ok) return { ok: false, tools: [], prompts: 0, resources: 0 };
+      const rows = Array.isArray(item.tools) ? item.tools : undefined;
+      if (!rows) throw new Error("연결 테스트 응답 형식을 확인하지 못했어.");
+      const names = new Set<string>();
+      const tools: McpProbeTool[] = [];
+      for (const row of rows) {
+        const tool = row && typeof row === "object" ? row as Record<string, unknown> : {};
+        if (typeof tool.name !== "string" || !tool.name.trim() || names.has(tool.name)) continue;
+        names.add(tool.name);
+        tools.push({ name: tool.name, description: typeof tool.description === "string" ? tool.description : "" });
+      }
+      const count = (raw: unknown) =>
+        typeof raw === "number" && Number.isSafeInteger(raw) && raw >= 0 ? raw : 0;
+      return { ok: true, tools, prompts: count(item.prompts), resources: count(item.resources) };
+    } finally { this.mcpServerTesting = false; }
+  }
+
   async listSkills() {
     if (!this.gateway || this.summary.state !== "connected") throw new Error("Hermes 세션에 연결되지 않았어.");
     await this.ensureConnectionCurrent();
@@ -865,6 +914,7 @@ export class AgentController {
     if (this.toolsetChanging) throw new Error("도구 구성 변경이 끝난 뒤 다시 시도해줘.");
     if (this.profileSkillChanging) throw new Error("스킬 설정 변경이 끝난 뒤 다시 시도해줘.");
     if (this.mcpServerChanging) throw new Error("MCP 서버 변경이 끝난 뒤 다시 시도해줘.");
+    if (this.mcpServerTesting) throw new Error("MCP 서버 연결 테스트가 끝난 뒤 다시 시도해줘.");
   }
 
   async refreshAccountUsage(): Promise<void> {

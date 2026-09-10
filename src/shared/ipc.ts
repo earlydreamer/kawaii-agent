@@ -6,6 +6,7 @@ import type {
   ConnectionSummary,
   StoredSettings,
   HermesSkill,
+  McpProbeResult,
   McpServerList,
   McpServerToggleResult,
   ProfileSkillList,
@@ -42,6 +43,7 @@ export interface AgentClientApi {
   setProfileSkillEnabled(name: string, enabled: boolean, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<SkillToggleResult>;
   getMcpServers(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<McpServerList>;
   setMcpServerEnabled(name: string, enabled: boolean, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<McpServerToggleResult>;
+  testMcpServer(name: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<McpProbeResult>;
   refreshAccountUsage(): Promise<void>;
   selectModel(value: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<void>;
   connect(): Promise<void>;

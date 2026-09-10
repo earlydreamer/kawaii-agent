@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { ConnectionSummary, McpServerList, McpServerSummary } from "../../shared/protocol";
+import type { ConnectionSummary, McpProbeResult, McpServerList, McpServerSummary } from "../../shared/protocol";
 import { toErrorMessage } from "../lib/format";
 
 const TRANSPORT_LABELS: Record<string, string> = { http: "HTTP", stdio: "로컬 프로세스", unknown: "확인 불가" };
@@ -26,6 +26,24 @@ function toolFilterLabel(filter: McpServerSummary["toolFilter"]): string {
   return notes.length > 0 ? `${head} · ${notes.join(" · ")}` : head;
 }
 
+/**
+ * 테스트는 서버가 실제로 붙어 본 결과다. 실패 사유는 renderer로 오지 않으므로 고정 문구만 쓴다.
+ * 성공해도 그 도구가 현재 대화에 주입됐다는 뜻은 아니다.
+ */
+function probeLabel(outcome: McpProbeResult | string | undefined) {
+  if (outcome === undefined) return null;
+  if (typeof outcome === "string") return <p className="error-text" role="alert">{outcome}</p>;
+  if (!outcome.ok) {
+    return <p className="error-text" role="alert">서버가 이 MCP 서버에 붙지 못했어. 자세한 사유는 서버 쪽 로그를 봐야 해.</p>;
+  }
+  const extra = [outcome.prompts > 0 ? `프롬프트 ${outcome.prompts}개` : undefined,
+    outcome.resources > 0 ? `리소스 ${outcome.resources}개` : undefined].filter(Boolean).join(" · ");
+  return <p className="muted" role="status">
+    붙었고 도구 {outcome.tools.length}개를 보고했어{extra ? ` · ${extra}` : ""}.
+    {outcome.tools.length > 0 ? ` ${outcome.tools.map((tool) => tool.name).join(", ")}` : ""}
+  </p>;
+}
+
 export function McpServersPanel({ target, disabled }: {
   target: Pick<ConnectionSummary, "baseUrl" | "profileId">;
   disabled: boolean;
@@ -34,6 +52,8 @@ export function McpServersPanel({ target, disabled }: {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>();
   const [togglingName, setTogglingName] = useState<string>();
+  const [testingName, setTestingName] = useState<string>();
+  const [probes, setProbes] = useState<Record<string, McpProbeResult | string>>({});
   const [notice, setNotice] = useState<string>();
   const mounted = useRef(true);
   const epoch = useRef(0);
@@ -50,6 +70,8 @@ export function McpServersPanel({ target, disabled }: {
     setNotice(undefined);
     setLoading(false);
     setTogglingName(undefined);
+    setTestingName(undefined);
+    setProbes({});
   }, [target.baseUrl, target.profileId]);
 
   async function load({ clear = true } = {}): Promise<string | undefined> {
@@ -100,6 +122,24 @@ export function McpServersPanel({ target, disabled }: {
     if (mounted.current && requestEpoch === epoch.current) setTogglingName(undefined);
   }
 
+  async function runTest(server: McpServerSummary) {
+    if (disabled || activeLoadId.current !== undefined || activeToggleId.current !== undefined
+      || testingName !== undefined) return;
+    const requestEpoch = epoch.current;
+    setTestingName(server.name);
+    setError(undefined);
+    setNotice(undefined);
+    let outcome: McpProbeResult | string;
+    try {
+      outcome = await window.agentClient.testMcpServer(server.name, target);
+    } catch (reason) {
+      outcome = toErrorMessage(reason);
+    }
+    if (!(mounted.current && requestEpoch === epoch.current)) return;
+    setProbes((previous) => ({ ...previous, [server.name]: outcome }));
+    setTestingName(undefined);
+  }
+
   return <section className="mcp-servers-panel" aria-label="MCP 서버">
     <h3>MCP 서버</h3>
     <p className="muted">{target.profileId ? `${target.profileId} 프로필` : "서버 기본 프로필"}에 등록된 MCP 서버의 사용 설정을 조회해요.
@@ -133,6 +173,12 @@ export function McpServersPanel({ target, disabled }: {
             {server.auth ? ` · 인증 ${server.auth}` : ""}
           </p>
           <p className="muted">{toolFilterLabel(server.toolFilter)}</p>
+          <button className="quiet-button" type="button"
+            disabled={disabled || loading || togglingName !== undefined || testingName !== undefined}
+            onClick={() => void runTest(server)}>
+            {testingName === server.name ? "연결 테스트 중… 최대 1분" : "연결 테스트"}
+          </button>
+          {probeLabel(probes[server.name])}
         </div>)}
       </div>
     </> : null}
