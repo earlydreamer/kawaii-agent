@@ -84,6 +84,8 @@ describe("MCP server preload IPC", () => {
     expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith(
       "mcp-servers:set-enabled", "srv/one", true, target,
     );
+    await electronMock.exposed.api?.testMcpServer("srv/one", target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("mcp-servers:test", "srv/one", target);
   });
 });
 

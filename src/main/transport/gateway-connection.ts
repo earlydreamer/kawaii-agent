@@ -106,6 +106,14 @@ export class GatewayConnection {
       `/api/mcp/servers/${encodeURIComponent(name)}/enabled${query}`, "PUT", true, { enabled });
   }
 
+  /** 서버가 실제로 프로세스를 띄우거나 원격에 접속하므로 느리다. 공식 Desktop과 같은 60초를 쓴다. */
+  async testMcpServer(name: string, profileId?: string): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    const query = profileId ? `?profile=${encodeURIComponent(profileId)}` : "";
+    return this.auth.requestJson(
+      `/api/mcp/servers/${encodeURIComponent(name)}/test${query}`, "POST", true, undefined, 60_000);
+  }
+
   async readFile(path: string): Promise<unknown> {
     if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
     return this.auth.requestJson(`/api/fs/read-text?path=${encodeURIComponent(path)}`, "GET", true);

@@ -117,6 +117,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle("mcp-servers:list", (_event, target) => controller.listMcpServers(target));
   ipcMain.handle("mcp-servers:set-enabled", (_event, name: string, enabled: boolean, target) =>
     controller.setMcpServerEnabled(name, enabled, target));
+  ipcMain.handle("mcp-servers:test", (_event, name: string, target) => controller.testMcpServer(name, target));
   ipcMain.handle("usage:refresh", () => controller.refreshAccountUsage());
   ipcMain.handle("model:select", (_event, value: string, target) => controller.selectModel(value, target));
   ipcMain.handle("session:create", () => controller.createSession());

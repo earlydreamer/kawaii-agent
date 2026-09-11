@@ -8,6 +8,8 @@ import type {
   PersistedWindowRole,
   ResolvedConnection,
   StoredSettings,
+  McpProbeResult,
+  McpProbeTool,
   McpServerList,
   McpServerSummary,
   McpToolFilter,
@@ -59,6 +61,7 @@ export class AgentController {
   private toolsetChanging = false;
   private profileSkillChanging = false;
   private mcpServerChanging = false;
+  private mcpServerTesting = false;
   private sessionDeleting = false;
   private deletingLiveId?: string;
   private capabilities?: HermesCapabilities;
@@ -719,6 +722,7 @@ export class AgentController {
   }
 
   async listMcpServers(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<McpServerList> {
+    if (this.mcpServerTesting) throw new Error("MCP 서버 연결 테스트가 끝난 뒤 다시 시도해줘.");
     const gateway = this.gateway;
     const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
       && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
@@ -763,6 +767,7 @@ export class AgentController {
     target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
   ): Promise<McpServerToggleResult> {
     this.requireModelChangeComplete();
+    if (this.mcpServerTesting) throw new Error("MCP 서버 연결 테스트가 끝난 뒤 다시 시도해줘.");
     if (typeof name !== "string" || !name.trim()) throw new Error("MCP 서버 이름을 확인해줘.");
     if (typeof enabled !== "boolean") throw new Error("MCP 서버 활성화 상태를 확인해줘.");
     if (this.activeRun || this.conversation?.busy || this.conversation?.uncertain) {
@@ -791,6 +796,51 @@ export class AgentController {
       }
       return { ok: true, name, enabled };
     } finally { this.mcpServerChanging = false; }
+  }
+
+  async testMcpServer(
+    name: string,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<McpProbeResult> {
+    this.requireModelChangeComplete();
+    if (this.mcpServerTesting) throw new Error("MCP 서버 연결 테스트가 끝난 뒤 다시 시도해줘.");
+    if (typeof name !== "string" || !name.trim()) throw new Error("MCP 서버 이름을 확인해줘.");
+    if (this.activeRun || this.conversation?.busy || this.conversation?.uncertain) {
+      throw new Error("실행 상태를 확인한 뒤 연결 테스트를 해줘.");
+    }
+    this.mcpServerTesting = true;
+    try {
+      const gateway = this.gateway;
+      const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+        && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+      if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 MCP 서버 목록을 다시 불러와줘.");
+      let value: unknown;
+      try { value = await gateway!.testMcpServer(name, target.profileId); } catch (error) {
+        if (error instanceof GatewayAuthError) {
+          if (error.status === 405) throw new Error("이 서버는 MCP 연결 테스트를 지원하지 않아.");
+          if (error.status === 404) throw new Error("MCP 서버 또는 연결 테스트 경로를 찾지 못했어. 목록과 Gateway 지원 여부를 확인해줘.");
+          if (error.status === 401 || error.status === 403) throw new Error("MCP 연결 테스트를 할 권한이 없어. Gateway 로그인을 확인해줘.");
+        }
+        throw new Error("연결 테스트를 마치지 못했어. 연결 상태와 MCP 서버 설정을 확인해줘.");
+      }
+      if (!current()) throw new Error("연결 테스트 중 연결이 바뀌었어. 다시 시도해줘.");
+      const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
+      if (typeof item.ok !== "boolean") throw new Error("연결 테스트 응답 형식을 확인하지 못했어.");
+      // 실패 응답의 `error`는 서버의 `str(exc)`이며 실행 명령이나 주소가 섞일 수 있다.
+      // renderer로 넘기지 않고 고정 문구로만 알린다. `schema_chars`도 넘기지 않는다.
+      if (!item.ok) return { ok: false, tools: [], prompts: 0, resources: 0 };
+      const rows = Array.isArray(item.tools) ? item.tools : undefined;
+      if (!rows) throw new Error("연결 테스트 응답 형식을 확인하지 못했어.");
+      const tools: McpProbeTool[] = [];
+      for (const row of rows) {
+        const tool = row && typeof row === "object" ? row as Record<string, unknown> : {};
+        if (typeof tool.name !== "string" || !tool.name.trim()) continue;
+        tools.push({ name: tool.name });
+      }
+      const count = (raw: unknown) =>
+        typeof raw === "number" && Number.isSafeInteger(raw) && raw >= 0 ? raw : 0;
+      return { ok: true, tools, prompts: count(item.prompts), resources: count(item.resources) };
+    } finally { this.mcpServerTesting = false; }
   }
 
   async listSkills() {

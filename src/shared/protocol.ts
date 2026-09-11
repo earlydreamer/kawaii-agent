@@ -158,6 +158,18 @@ export interface McpServerList {
   skipped: number;
 }
 
+export interface McpProbeTool {
+  name: string;
+}
+
+export interface McpProbeResult {
+  ok: boolean;
+  tools: McpProbeTool[];
+  /** 서버가 보고한 prompt·resource 개수. 응답에 없으면 0으로 본다. */
+  prompts: number;
+  resources: number;
+}
+
 export interface McpServerToggleResult {
   ok: true;
   name: string;
