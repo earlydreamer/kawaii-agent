@@ -316,7 +316,7 @@ it("probes one MCP server and never forwards the server failure text", async () 
   ] });
   await expect(controller.testMcpServer("files", target)).resolves.toEqual({
     ok: true, prompts: 2, resources: 1,
-    tools: [{ name: "read_file", description: "읽기" }, { name: "write_file", description: "" }],
+    tools: [{ name: "read_file" }, { name: "read_file" }, { name: "write_file" }],
   });
   expect(mocks.testMcpServer).toHaveBeenCalledWith("files", target.profileId);
 
@@ -350,6 +350,10 @@ it("probes one MCP server and never forwards the server failure text", async () 
   const probing = controller.testMcpServer("files", target);
   await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
   await expect(controller.setMcpServerEnabled("files", false, target)).rejects.toThrow("연결 테스트가 끝난 뒤");
+  await expect(controller.testMcpServer("files", target)).rejects.toThrow("연결 테스트가 끝난 뒤");
+  await expect(controller.listMcpServers(target)).rejects.toThrow("연결 테스트가 끝난 뒤");
+  mocks.request.mockResolvedValueOnce({ status: "streaming" });
+  await expect(controller.sendMessage("프로브 중에도 전송")).resolves.toBeDefined();
   await controller.disconnect();
   finish({ ok: true, tools: [], prompts: 0, resources: 0 });
   await expect(probing).rejects.toThrow("연결이 바뀌었어");

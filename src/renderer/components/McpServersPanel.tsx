@@ -30,17 +30,20 @@ function toolFilterLabel(filter: McpServerSummary["toolFilter"]): string {
  * 테스트는 서버가 실제로 붙어 본 결과다. 실패 사유는 renderer로 오지 않으므로 고정 문구만 쓴다.
  * 성공해도 그 도구가 현재 대화에 주입됐다는 뜻은 아니다.
  */
-function probeLabel(outcome: McpProbeResult | string | undefined) {
+function probeLabel(outcome: McpProbeResult | string | undefined, auth?: string) {
   if (outcome === undefined) return null;
   if (typeof outcome === "string") return <p className="error-text" role="alert">{outcome}</p>;
   if (!outcome.ok) {
-    return <p className="error-text" role="alert">서버가 이 MCP 서버에 붙지 못했어. 자세한 사유는 서버 쪽 로그를 봐야 해.</p>;
+    return <p className="error-text" role="alert">연결 테스트가 성공으로 확인되지 않았어. MCP 서버 설정을 확인해줘.
+      {auth === "oauth" ? " OAuth 인증이 필요하거나 만료됐을 수 있어. 인증 상태도 확인해줘." : ""}</p>;
   }
   const extra = [outcome.prompts > 0 ? `프롬프트 ${outcome.prompts}개` : undefined,
     outcome.resources > 0 ? `리소스 ${outcome.resources}개` : undefined].filter(Boolean).join(" · ");
   return <p className="muted" role="status">
-    붙었고 도구 {outcome.tools.length}개를 보고했어{extra ? ` · ${extra}` : ""}.
-    {outcome.tools.length > 0 ? ` ${outcome.tools.map((tool) => tool.name).join(", ")}` : ""}
+    테스트에서 이름을 확인한 도구 항목 {outcome.tools.length}개{extra ? ` · ${extra}` : ""}.
+    {outcome.tools.length > 0 ? ` ${outcome.tools.slice(0, 20).map((tool) => tool.name.slice(0, 120)).join(", ")}` : ""}
+    {outcome.tools.length > 20 ? ` · 나머지 ${outcome.tools.length - 20}개 생략` : ""}
+    {" 도구 이름 필터 적용 전 응답이며, 현재 대화에서 사용할 도구 목록과는 달라. 이름은 최대 20개·각 120자까지 표시해."}
   </p>;
 }
 
@@ -60,11 +63,13 @@ export function McpServersPanel({ target, disabled }: {
   const requestId = useRef(0);
   const activeLoadId = useRef<number | undefined>(undefined);
   const activeToggleId = useRef<number | undefined>(undefined);
+  const activeTestId = useRef<number | undefined>(undefined);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
     ++epoch.current;
     activeLoadId.current = undefined;
     activeToggleId.current = undefined;
+    activeTestId.current = undefined;
     setList(undefined);
     setError(undefined);
     setNotice(undefined);
@@ -75,13 +80,14 @@ export function McpServersPanel({ target, disabled }: {
   }, [target.baseUrl, target.profileId]);
 
   async function load({ clear = true } = {}): Promise<string | undefined> {
-    if (activeLoadId.current !== undefined) return;
+    if (activeLoadId.current !== undefined || activeTestId.current !== undefined) return;
     const id = ++requestId.current;
     const requestEpoch = epoch.current;
     activeLoadId.current = id;
     setLoading(true);
     setError(undefined);
     setNotice(undefined);
+    setProbes({});
     if (clear) setList(undefined);
     try {
       const result = await window.agentClient.getMcpServers(target);
@@ -97,11 +103,12 @@ export function McpServersPanel({ target, disabled }: {
   }
 
   async function toggle(server: McpServerSummary, enabled: boolean) {
-    if (disabled || activeLoadId.current !== undefined || activeToggleId.current !== undefined) return;
+    if (disabled || activeLoadId.current !== undefined || activeToggleId.current !== undefined || activeTestId.current !== undefined) return;
     const id = ++requestId.current;
     const requestEpoch = epoch.current;
     activeToggleId.current = id;
     setTogglingName(server.name);
+    setProbes({});
     setError(undefined);
     setNotice(undefined);
     let actionError: string | undefined;
@@ -124,9 +131,16 @@ export function McpServersPanel({ target, disabled }: {
 
   async function runTest(server: McpServerSummary) {
     if (disabled || activeLoadId.current !== undefined || activeToggleId.current !== undefined
-      || testingName !== undefined) return;
+      || activeTestId.current !== undefined) return;
+    const id = ++requestId.current;
+    activeTestId.current = id;
     const requestEpoch = epoch.current;
     setTestingName(server.name);
+    setProbes((previous) => {
+      const next = { ...previous };
+      delete next[server.name];
+      return next;
+    });
     setError(undefined);
     setNotice(undefined);
     let outcome: McpProbeResult | string;
@@ -135,6 +149,7 @@ export function McpServersPanel({ target, disabled }: {
     } catch (reason) {
       outcome = toErrorMessage(reason);
     }
+    if (activeTestId.current === id) activeTestId.current = undefined;
     if (!(mounted.current && requestEpoch === epoch.current)) return;
     setProbes((previous) => ({ ...previous, [server.name]: outcome }));
     setTestingName(undefined);
@@ -145,7 +160,7 @@ export function McpServersPanel({ target, disabled }: {
     <p className="muted">{target.profileId ? `${target.profileId} 프로필` : "서버 기본 프로필"}에 등록된 MCP 서버의 사용 설정을 조회해요.
       켜짐·꺼짐은 서버 설정 상태이며 변경은 다음 세션·Gateway부터 적용돼요. 주소·실행 명령·환경변수 같은 연결 설정값은 가져오지 않아요.
       도구 이름 필터는 서버가 노출하는 도구에만 적용되고, 리소스·프롬프트 유틸리티 도구는 별도 설정을 따라요.</p>
-    <button className="quiet-button" type="button" disabled={disabled || loading || togglingName !== undefined} onClick={() => void load()}>
+    <button className="quiet-button" type="button" disabled={disabled || loading || togglingName !== undefined || testingName !== undefined} onClick={() => void load()}>
       {loading ? "MCP 서버 불러오는 중…" : "MCP 서버 불러오기"}
     </button>
     {error ? <p className="error-banner" role="alert">{error}</p> : null}
@@ -162,7 +177,7 @@ export function McpServersPanel({ target, disabled }: {
           <div className="mcp-server-head">
             <span>{server.name} · {server.enabled ? "켜짐" : "꺼짐"}</span>
             <label className="toolset-toggle">
-              <input type="checkbox" checked={server.enabled} disabled={disabled || togglingName !== undefined}
+              <input type="checkbox" checked={server.enabled} disabled={disabled || loading || togglingName !== undefined || testingName !== undefined}
                 aria-label={`${server.name} MCP 서버 사용`}
                 onChange={(event) => void toggle(server, event.target.checked)} />
               {togglingName === server.name ? "변경 중…" : server.enabled ? "끄기" : "켜기"}
@@ -178,7 +193,7 @@ export function McpServersPanel({ target, disabled }: {
             onClick={() => void runTest(server)}>
             {testingName === server.name ? "연결 테스트 중… 최대 1분" : "연결 테스트"}
           </button>
-          {probeLabel(probes[server.name])}
+          {probeLabel(Object.hasOwn(probes, server.name) ? probes[server.name] : undefined, server.auth)}
         </div>)}
       </div>
     </> : null}

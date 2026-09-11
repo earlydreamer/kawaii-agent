@@ -160,7 +160,6 @@ export interface McpServerList {
 
 export interface McpProbeTool {
   name: string;
-  description: string;
 }
 
 export interface McpProbeResult {

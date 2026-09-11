@@ -14,6 +14,18 @@ vi.mock("electron", () => ({
 vi.mock("node:fs/promises", () => ({ mkdir: vi.fn(), readFile: mocks.read, writeFile: mocks.write }));
 import { GatewayAuth, GatewayAuthError, gatewayBaseUrl } from "./gateway-auth";
 
+it("preserves the default request timeout and accepts the MCP probe timeout", async () => {
+  const timeout = vi.spyOn(AbortSignal, "timeout");
+  try {
+    mocks.fetch.mockImplementation(async () => new Response(JSON.stringify({ ok: true })));
+    const auth = new GatewayAuth("http://127.0.0.1:12345", "profile", "local-runtime-only");
+    await auth.requestJson("/api/profiles", "GET", true);
+    expect(timeout).toHaveBeenLastCalledWith(10_000);
+    await auth.requestJson("/api/mcp/servers/files/test", "POST", true, undefined, 60_000);
+    expect(timeout).toHaveBeenLastCalledWith(60_000);
+  } finally { timeout.mockRestore(); }
+});
+
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.encryptionAvailable.mockReturnValue(true);

@@ -667,7 +667,7 @@ describe("SettingsModal MCP connection test", () => {
   const server = { name: "files", transport: "stdio", enabled: true };
   const connection = { state: "connected", baseUrl: settings.connection.baseUrl, profileId: "current" } as ConnectionSummary;
 
-  it("probes on explicit click, blocks duplicates, and reports tools", async () => {
+  it("probes on explicit click, disables MCP actions, and clears results on reload", async () => {
     const getMcpServers = vi.fn().mockResolvedValue({ servers: [server], skipped: 0 });
     let finish!: (value: unknown) => void;
     const testMcpServer = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
@@ -679,13 +679,19 @@ describe("SettingsModal MCP connection test", () => {
 
     const button = screen.getByRole("button", { name: "연결 테스트" });
     fireEvent.click(button);
-    fireEvent.click(screen.getByRole("button", { name: "연결 테스트 중… 최대 1분" }));
+    expect(screen.getByRole("button", { name: "연결 테스트 중… 최대 1분" })).toHaveProperty("disabled", true);
+    expect(screen.getByRole("button", { name: "MCP 서버 불러오기" })).toHaveProperty("disabled", true);
+    expect(screen.getByRole("checkbox", { name: "files MCP 서버 사용" })).toHaveProperty("disabled", true);
     expect(testMcpServer).toHaveBeenCalledOnce();
     expect(testMcpServer).toHaveBeenCalledWith("files", connection);
     finish({ ok: true, tools: [{ name: "read_file", description: "읽기" }], prompts: 2, resources: 0 });
 
-    await screen.findByText(/붙었고 도구 1개를 보고했어 · 프롬프트 2개\. read_file/);
+    await screen.findByText(/테스트에서 이름을 확인한 도구 항목 1개 · 프롬프트 2개\. read_file/);
+    expect(screen.getByText(/도구 이름 필터 적용 전 응답/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "연결 테스트" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
+    await screen.findByText("files · 켜짐");
+    expect(screen.queryByText(/테스트에서 이름을 확인한 도구 항목/)).toBeNull();
   });
 
   it("shows a fixed message on server-side failure and never renders server text", async () => {
@@ -696,7 +702,8 @@ describe("SettingsModal MCP connection test", () => {
     fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
     await screen.findByRole("button", { name: "연결 테스트" });
     fireEvent.click(screen.getByRole("button", { name: "연결 테스트" }));
-    expect((await screen.findByRole("alert")).textContent).toContain("붙지 못했어");
+    expect((await screen.findByRole("alert")).textContent).toContain("성공으로 확인되지 않았어");
+    expect(document.body.textContent).not.toContain("로그");
     expect(document.body.textContent).not.toContain("npx");
   });
 
@@ -710,5 +717,53 @@ describe("SettingsModal MCP connection test", () => {
     fireEvent.click(screen.getByRole("button", { name: "연결 테스트" }));
     expect((await screen.findByRole("alert")).textContent).toContain("권한이 없어");
     expect(screen.getByRole("button", { name: "연결 테스트" })).toHaveProperty("disabled", false);
+  });
+
+  it("bounds reported names and invalidates the probe when toggling", async () => {
+    const getMcpServers = vi.fn().mockResolvedValue({ servers: [server], skipped: 0 });
+    const testMcpServer = vi.fn().mockResolvedValue({ ok: true,
+      tools: Array.from({ length: 22 }, (_, index) => ({ name: `tool_${index}` })), prompts: 0, resources: 0 });
+    let finish!: (value: unknown) => void;
+    const setMcpServerEnabled = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getMcpServers, testMcpServer, setMcpServerEnabled } });
+    render(<SettingsModal settings={settings} connection={connection} onClose={() => undefined} onSaved={async () => undefined} />);
+    fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
+    fireEvent.click(await screen.findByRole("button", { name: "연결 테스트" }));
+    await screen.findByText(/나머지 2개 생략/);
+    expect(document.body.textContent).not.toContain("tool_20");
+    fireEvent.click(screen.getByRole("checkbox", { name: "files MCP 서버 사용" }));
+    expect(screen.queryByText(/테스트에서 이름을 확인한 도구 항목/)).toBeNull();
+    finish({ ok: true, name: "files", enabled: false });
+    await waitFor(() => expect(getMcpServers).toHaveBeenCalledTimes(2));
+  });
+
+  it("mentions possible OAuth authentication without claiming a connection failure", async () => {
+    const getMcpServers = vi.fn().mockResolvedValue({ servers: [{ ...server, auth: "oauth" }], skipped: 0 });
+    const testMcpServer = vi.fn().mockResolvedValue({ ok: false, tools: [], prompts: 0, resources: 0 });
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getMcpServers, testMcpServer } });
+    render(<SettingsModal settings={settings} connection={connection} onClose={() => undefined} onSaved={async () => undefined} />);
+    fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
+    fireEvent.click(await screen.findByRole("button", { name: "연결 테스트" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("OAuth 인증이 필요하거나 만료됐을 수 있어");
+    expect(document.body.textContent).not.toContain("붙지 못했어");
+  });
+
+  it("shows no unrequested probe for server names inherited from Object.prototype", async () => {
+    const getMcpServers = vi.fn().mockResolvedValue({ servers:
+      ["constructor", "toString", "__proto__"].map((name) => ({ ...server, name })), skipped: 0 });
+    const testMcpServer = vi.fn().mockResolvedValue({ ok: true, tools: [], prompts: 0, resources: 0 });
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getMcpServers, testMcpServer } });
+    render(<SettingsModal settings={settings} connection={connection} onClose={() => undefined} onSaved={async () => undefined} />);
+    fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
+    await screen.findByText("__proto__ · 켜짐");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(testMcpServer).not.toHaveBeenCalled();
+    fireEvent.click(screen.getAllByRole("button", { name: "연결 테스트" })[2]);
+    await screen.findByText(/테스트에서 이름을 확인한 도구 항목 0개/);
+    expect(testMcpServer).toHaveBeenCalledWith("__proto__", connection);
+    fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
+    await screen.findByText("__proto__ · 켜짐");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText(/테스트에서 이름을 확인한 도구 항목/)).toBeNull();
   });
 });
