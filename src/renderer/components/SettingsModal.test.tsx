@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ConnectionSummary, StoredSettings } from "../../shared/protocol";
 import { SettingsModal } from "./SettingsModal";
@@ -468,6 +468,7 @@ describe("SettingsModal profile skills", () => {
     fireEvent.click(screen.getByRole("button", { name: "스킬 설정 불러오기" }));
     await screen.findByText("web-search · 켜짐");
     expect(screen.getByText("research · 허브 설치")).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "스킬 설정" })).getByText(/켜짐·꺼짐은 Gateway가 보고한 값이며, 에이전트가 실제로 사용하는 상태와 다를 수 있어요\./)).toBeTruthy();
     expect(screen.getByText(/스킬 1개 · 켜짐 1개 · 이름·상태를 읽지 못한 항목 1개는 건너뛰었어\./)).toBeTruthy();
     expect(getProfileSkills).toHaveBeenCalledWith(connection);
     fireEvent.change(screen.getByLabelText(/고정 profile ID/), { target: { value: "other" } });
@@ -497,7 +498,7 @@ describe("SettingsModal profile skills", () => {
     finish({ ok: true, name: "web-search", enabled: false });
 
     await waitFor(() => expect(getProfileSkills).toHaveBeenCalledTimes(2));
-    await screen.findByText(/현재 대화에 반영되는지는 확인하지 않았어/);
+    await screen.findByText(/스킬 끄기 요청이 저장됐고 같은 프로필을 다시 조회했어\. 표시된 상태는 Gateway가 보고한 값이야\. 에이전트의 실제 적용 여부는 확인하지 않았어\./);
     expect(toggle).toHaveProperty("checked", false);
     expect(setProfileSkillEnabled).toHaveBeenCalledWith("web-search", false, connection);
   });
@@ -549,6 +550,7 @@ describe("SettingsModal MCP servers", () => {
     expect(getMcpServers).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
     await screen.findByText("files · 켜짐");
+    expect(within(screen.getByRole("region", { name: "MCP 서버" })).getByText(/켜짐·꺼짐은 Gateway가 보고한 값이며, 에이전트가 실제로 사용하는 상태와 다를 수 있어요\./)).toBeTruthy();
     expect(screen.getByText("로컬 프로세스")).toBeTruthy();
     expect(screen.getByText('도구 이름 필터 · 지정한 이름·패턴 2개로 제한: "read_file", "list_*"')).toBeTruthy();
     expect(screen.getByText(/MCP 서버 1개 · 켜짐 1개 · 이름·상태를 읽지 못한 항목 1개는 건너뛰었어\./)).toBeTruthy();
@@ -580,7 +582,7 @@ describe("SettingsModal MCP servers", () => {
     finish({ ok: true, name: "files", enabled: false });
 
     await waitFor(() => expect(getMcpServers).toHaveBeenCalledTimes(2));
-    await screen.findByText(/서버 계약상 다음 세션·Gateway부터 적용돼\./);
+    await screen.findByText(/MCP 서버 끄기 요청이 저장됐고 같은 프로필을 다시 조회했어\. 표시된 상태는 Gateway가 보고한 값이야\. 에이전트의 실제 적용 여부는 확인하지 않았어\./);
     expect(toggle).toHaveProperty("checked", false);
     expect(setMcpServerEnabled).toHaveBeenCalledWith("files", false, connection);
   });
