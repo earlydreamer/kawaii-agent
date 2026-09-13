@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type {
@@ -52,7 +52,7 @@ export class HermesProfileResolver {
     for (const directory of this.desktopPreferenceDirectories(runtimeRoot)) {
       const preference = readJsonProfile(join(directory, "active-profile.json"));
       if (!preference) continue;
-      if (preference.profile) return { name: preference.profile, source: "desktop-preference" };
+      if (preference.profile !== null) return { name: preference.profile, source: "desktop-preference" };
       // A current Desktop preference of null defers to the CLI pointer, not
       // to a stale preference left in the legacy Desktop directory.
       break;
@@ -64,8 +64,12 @@ export class HermesProfileResolver {
       return { name: activeProfile, source: "active-profile" };
     }
 
+    if (isDefaultOnlyRuntimeRoot(runtimeRoot)) {
+      return { name: "default", source: "fallback" };
+    }
+
     // Charlotte is the user's main support profile and the safe fallback for
-    // a local client when Hermes has no explicit active-profile pointer.
+    // a local client with named profiles but no explicit active-profile pointer.
     return { name: "charlotte", source: "fallback" };
   }
 
@@ -138,12 +142,25 @@ function requireProfileName(value: string | undefined): string {
   return name;
 }
 
-function readJsonProfile(path: string): { profile?: string } | undefined {
+function readJsonProfile(path: string): { profile: string | null } | undefined {
+  let contents: string;
   try {
-    const parsed = JSON.parse(readFileSync(path, "utf8")) as { profile?: unknown };
-    return { profile: normalizeProfileValue(parsed.profile) };
+    contents = readFileSync(path, "utf8");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw new Error(`Hermes Desktop 프로필 선택 파일을 읽지 못했어: ${path}`);
+  }
+  try {
+    const parsed = JSON.parse(contents) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)
+      || !Object.prototype.hasOwnProperty.call(parsed, "profile")) throw new Error();
+    const value = (parsed as { profile: unknown }).profile;
+    if (value === null) return { profile: null };
+    if (typeof value !== "string") throw new Error();
+    const profile = normalizeProfileValue(value);
+    if (!profile) throw new Error();
+    return { profile };
+  } catch {
     throw new Error(`Hermes Desktop 프로필 선택 파일을 읽지 못했어: ${path}`);
   }
 }
@@ -177,6 +194,16 @@ function isHermesRuntimeRoot(path: string | undefined): path is string {
     || isPathKind(join(path, "active_profile"), "file")
     || isPathKind(join(path, "config.yaml"), "file")
     || isPathKind(join(path, "hermes-agent", "hermes_cli", "main.py"), "file");
+}
+
+function isDefaultOnlyRuntimeRoot(runtimeRoot: string): boolean {
+  try {
+    return !readdirSync(join(runtimeRoot, "profiles"), { withFileTypes: true })
+      .some((entry) => entry.isDirectory() && entry.name.toLowerCase() !== "default");
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return code === "ENOENT" || code === "ENOTDIR";
+  }
 }
 
 function isPathKind(path: string, kind: "file" | "directory"): boolean {

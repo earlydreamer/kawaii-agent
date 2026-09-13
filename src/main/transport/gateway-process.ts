@@ -62,8 +62,6 @@ export class GatewayProcess {
     if (!existsSync(profileHome)) throw new Error("선택한 로컬 Hermes 프로필이 없어.");
     const token = randomBytes(32).toString("base64url");
     const env = gatewayEnvironment(python, inherited);
-    // Do not inherit another Desktop's identity or ready-file destination.
-    for (const key of ["HERMES_DESKTOP", "HERMES_DESKTOP_READY_FILE", "HERMES_PARENT_START_MARKER", "HERMES_PARENT_NONCE"]) delete env[key];
     const child = spawn(python, ["-u", "-m", "hermes_cli.main", "--profile", profile.name,
       "serve", "--isolated", "--host", "127.0.0.1", "--port", "0"], {
       cwd: this.options.cwd ?? homedir(),

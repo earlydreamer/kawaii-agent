@@ -8,7 +8,10 @@ export function gatewayEnvironment(python: string, inherited: NodeJS.ProcessEnv,
   const pathKeys = Object.keys(env).filter((key) => platform === "win32" ? key.toUpperCase() === "PATH" : key === "PATH");
   const pathKey = pathKeys[0] ?? "PATH";
   const previousPath = env[pathKey];
-  const cleared = new Set(["PYTHONHOME", "PYTHONSTARTUP", "PYTHONUSERBASE", "VIRTUAL_ENV", "__PYVENV_LAUNCHER__"]);
+  const cleared = new Set([
+    "PYTHONHOME", "PYTHONSTARTUP", "PYTHONUSERBASE", "VIRTUAL_ENV", "__PYVENV_LAUNCHER__",
+    "HERMES_DESKTOP", "HERMES_DESKTOP_READY_FILE", "HERMES_PARENT_START_MARKER", "HERMES_PARENT_NONCE",
+  ]);
   for (const key of Object.keys(env)) {
     if (cleared.has(platform === "win32" ? key.toUpperCase() : key)) delete env[key];
   }

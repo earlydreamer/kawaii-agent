@@ -63,6 +63,15 @@ describe("installation discovery", () => {
     expect(resolver.resolveLocalProfile({ routing: "pinned", profileId: "default" })).toEqual({ name: "default", source: "pinned" });
   });
 
+  it("follows the default profile in a default-only home without named profiles", () => {
+    const homeDir = createRuntime();
+    const runtimeRoot = join(homeDir, "default-only");
+    mkdirSync(runtimeRoot);
+    writeFileSync(join(runtimeRoot, "config.yaml"), "# configured default");
+    const resolver = new HermesProfileResolver({ runtimeRoot, homeDir, env: {} });
+    expect(resolver.resolveLocalProfile({ routing: "follow-active" })).toEqual({ name: "default", source: "fallback" });
+  });
+
   it("does not accept an ordinary file named profiles as a runtime directory", () => {
     const homeDir = createRuntime();
     const runtimeRoot = join(homeDir, "not-a-runtime");
@@ -132,6 +141,22 @@ describe("official Desktop profile locations", () => {
     expect(new HermesProfileResolver({ ...options, env: { ...options.env, HERMES_DESKTOP_USER_DATA_DIR: explicit } }).resolveActiveProfile())
       .toEqual({ name: "work", source: "desktop-preference" });
     expect(new HermesProfileResolver(options).resolveActiveProfile()).toEqual({ name: "default", source: "active-profile" });
+  });
+
+  it.each([
+    ["missing", {}],
+    ["non-string", { profile: 7 }],
+    ["empty", { profile: "" }],
+    ["invalid name", { profile: "not a profile" }],
+  ])("rejects a %s Desktop profile selection", (_label, value) => {
+    const root = createRuntime();
+    const appData = join(root, "app-data");
+    const preference = join(appData, "Hermes");
+    mkdirSync(preference, { recursive: true });
+    writeFileSync(join(preference, "active-profile.json"), JSON.stringify(value));
+    writeFileSync(join(root, "active_profile"), "charlotte");
+    expect(() => new HermesProfileResolver({ runtimeRoot: root, homeDir: root, platform: "win32", env: { APPDATA: appData } }).resolveActiveProfile())
+      .toThrow("프로필 선택 파일을 읽지 못했어");
   });
 });
 

@@ -153,7 +153,7 @@ approval 없는 silent fallback을 사용하지 않으며 #67은 차단한다.
 
 1. 공식 Desktop userData의 `active-profile.json`: 명시한 `HERMES_DESKTOP_USER_DATA_DIR` 또는 운영체제 기본 위치(Windows `%APPDATA%\Hermes`, macOS `~/Library/Application Support/Hermes`, Linux `${XDG_CONFIG_HOME:-~/.config}/Hermes`). 명시 override가 없고 현재 파일이 없을 때만 `<runtime-root>/desktop/user-data/active-profile.json`을 확인한다. 현재 파일의 선택이 `null`이면 과거 파일을 읽지 않고 2번으로 넘어간다;
 2. `<runtime-root>/active_profile`;
-3. 포인터가 없을 때 로컬 클라이언트의 대체값인 `charlotte`.
+3. 포인터가 없을 때 named profiles가 있는 홈은 로컬 클라이언트의 기존 대체값인 `charlotte`, named profiles가 없는 default-only 홈은 `default`.
 
 선택된 프로필의 `.env`에서 `API_SERVER_HOST`, `API_SERVER_PORT`,
 `API_SERVER_KEY`를 읽는다. host/port와 gateway key는 같은 profile에서
