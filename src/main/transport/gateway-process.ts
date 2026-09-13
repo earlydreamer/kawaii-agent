@@ -1,9 +1,10 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { HermesProfileResolver } from "../profile-resolver";
+import { HermesProfileResolver, resolveHermesPath } from "../profile-resolver";
+import { gatewayEnvironment } from "./gateway-environment";
 import type { ConnectionProfile } from "../../shared/protocol";
 
 export interface LocalGateway {
@@ -33,25 +34,34 @@ export class GatewayProcess {
     if (this.startup || this.child || this.stopping) {
       return Promise.reject(new Error("기존 앱 전용 Gateway 종료 후 다시 연결해."));
     }
-    this.startup = this.launch(connection);
-    return this.startup;
+    const startup = this.launch(connection);
+    this.startup = startup;
+    void startup.catch(() => {
+      if (this.startup === startup) this.startup = undefined;
+    });
+    return startup;
   }
 
   private async launch(connection: Pick<ConnectionProfile, "routing" | "profileId">): Promise<LocalGateway> {
-    const resolver = this.options.resolver ?? new HermesProfileResolver();
+    const inherited = this.options.env ?? process.env;
+    const resolver = this.options.resolver ?? new HermesProfileResolver({ env: inherited });
     const profile = resolver.resolveLocalProfile(connection);
     const runtimeRoot = resolver.findRuntimeRoot();
-    const sourceRoot = this.options.sourceRoot ?? join(runtimeRoot, "hermes-agent");
-    const python = join(sourceRoot, ".venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
-    if (!existsSync(python) || !existsSync(join(sourceRoot, "hermes_cli/main.py"))) {
-      throw new Error("기존 Hermes 설치와 .venv Python을 찾지 못했어.");
+    const sourceRoot = resolveHermesPath(this.options.sourceRoot ?? (inherited.HERMES_DESKTOP_HERMES_ROOT?.trim() || join(runtimeRoot, "hermes-agent")));
+    if (!isFile(join(sourceRoot, "hermes_cli", "main.py"))) {
+      throw new Error(`Hermes 소스 설치를 찾지 못했어: ${sourceRoot}`);
+    }
+    // Match Hermes Desktop: development .venv first, installer-created venv next.
+    const python = [".venv", "venv"]
+      .map((directory) => join(sourceRoot, directory, process.platform === "win32" ? "Scripts/python.exe" : "bin/python"))
+      .find((candidate) => isFile(candidate));
+    if (!python) {
+      throw new Error(`Hermes Python 가상환경(.venv 또는 venv)을 찾지 못했어: ${sourceRoot}`);
     }
     const profileHome = profile.name === "default" ? runtimeRoot : join(runtimeRoot, "profiles", profile.name);
     if (!existsSync(profileHome)) throw new Error("선택한 로컬 Hermes 프로필이 없어.");
     const token = randomBytes(32).toString("base64url");
-    const env = { ...(this.options.env ?? process.env) };
-    // Do not inherit another Desktop's identity or ready-file destination.
-    for (const key of ["HERMES_DESKTOP", "HERMES_DESKTOP_READY_FILE", "HERMES_PARENT_START_MARKER", "HERMES_PARENT_NONCE"]) delete env[key];
+    const env = gatewayEnvironment(python, inherited);
     const child = spawn(python, ["-u", "-m", "hermes_cli.main", "--profile", profile.name,
       "serve", "--isolated", "--host", "127.0.0.1", "--port", "0"], {
       cwd: this.options.cwd ?? homedir(),
@@ -78,7 +88,7 @@ export class GatewayProcess {
           child.off("exit", onExit);
           this.cancelStart = undefined;
           if (port) resolve(port);
-          else reject(new Error("Hermes Gateway 시작에 실패했어. 설치 버전과 프로필을 확인해."));
+          else reject(new Error(`Hermes Gateway 시작에 실패했어. 선택한 Python과 프로필을 확인해: ${python}`));
         };
         const onData = (chunk: Buffer) => {
           buffer += chunk.toString("utf8");
@@ -134,4 +144,8 @@ export class GatewayProcess {
     })().then(() => { this.child = undefined; this.startup = undefined; }).finally(() => { this.stopping = undefined; });
     return this.stopping;
   }
+}
+
+function isFile(path: string): boolean {
+  try { return statSync(path).isFile(); } catch { return false; }
 }

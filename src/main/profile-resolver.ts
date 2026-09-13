@@ -1,6 +1,7 @@
-import { existsSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type {
   ConnectionProfile,
   ProfileResolutionSource,
@@ -13,6 +14,7 @@ export interface ProfileResolverOptions {
   homeDir?: string;
   env?: NodeJS.ProcessEnv;
   platform?: NodeJS.Platform;
+  readWindowsHome?: () => string | undefined;
 }
 
 export interface ActiveProfile {
@@ -26,7 +28,7 @@ export interface ActiveProfile {
  */
 export class HermesProfileResolver {
   private readonly options: Required<Pick<ProfileResolverOptions, "homeDir" | "env" | "platform">> &
-    Pick<ProfileResolverOptions, "runtimeRoot">;
+    Pick<ProfileResolverOptions, "runtimeRoot" | "readWindowsHome">;
 
   constructor(options: ProfileResolverOptions = {}) {
     this.options = {
@@ -34,6 +36,7 @@ export class HermesProfileResolver {
       homeDir: options.homeDir ?? homedir(),
       env: options.env ?? process.env,
       platform: options.platform ?? process.platform,
+      readWindowsHome: options.readWindowsHome,
     };
   }
 
@@ -46,10 +49,13 @@ export class HermesProfileResolver {
 
   resolveActiveProfile(): ActiveProfile {
     const runtimeRoot = this.findRuntimeRoot();
-    const desktopPreferencePath = join(runtimeRoot, "desktop", "user-data", "active-profile.json");
-    const desktopPreference = readJsonProfile(desktopPreferencePath);
-    if (desktopPreference) {
-      return { name: desktopPreference, source: "desktop-preference" };
+    for (const directory of this.desktopPreferenceDirectories(runtimeRoot)) {
+      const preference = readJsonProfile(join(directory, "active-profile.json"));
+      if (!preference) continue;
+      if (preference.profile !== null) return { name: preference.profile, source: "desktop-preference" };
+      // A current Desktop preference of null defers to the CLI pointer, not
+      // to a stale preference left in the legacy Desktop directory.
+      break;
     }
 
     const activeProfilePath = join(runtimeRoot, "active_profile");
@@ -58,19 +64,36 @@ export class HermesProfileResolver {
       return { name: activeProfile, source: "active-profile" };
     }
 
+    if (isDefaultOnlyRuntimeRoot(runtimeRoot)) {
+      return { name: "default", source: "fallback" };
+    }
+
     // Charlotte is the user's main support profile and the safe fallback for
-    // a local client when Hermes has no explicit active-profile pointer.
+    // a local client with named profiles but no explicit active-profile pointer.
     return { name: "charlotte", source: "fallback" };
   }
 
   findRuntimeRoot(): string {
+    const { env, homeDir, platform } = this.options;
+    const explicit = this.options.runtimeRoot?.trim() || env.HERMES_RUNTIME_ROOT?.trim();
+    const home = env.HERMES_HOME?.trim();
+    const desktopOverride = env.HERMES_DESKTOP_USER_DATA_DIR?.trim();
+    const registryHome = !explicit && !home && !desktopOverride && platform === "win32"
+      ? (this.options.readWindowsHome ?? readWindowsHermesHome)()?.trim() : undefined;
+    const requested = explicit ? resolveHermesPath(explicit)
+      : home ? inferRuntimeRoot(home)
+      : desktopOverride ? join(resolveHermesPath(desktopOverride), "hermes-home")
+      : registryHome ? inferRuntimeRoot(registryHome) : undefined;
+    if (requested) {
+      if (!isHermesRuntimeRoot(requested)) {
+        throw new Error(`지정한 Hermes 홈을 사용할 수 없어: ${requested}. 경로와 설치 상태를 확인해줘.`);
+      }
+      return requested;
+    }
     const candidates = uniquePaths([
-      this.options.runtimeRoot,
-      this.options.env.HERMES_RUNTIME_ROOT,
-      inferRuntimeRoot(this.options.env.HERMES_HOME),
-      ...(this.options.platform === "win32" ? ["<hermes-runtime>"] : []),
-      join(this.options.homeDir, ".hermes"),
-    ]);
+      ...(platform === "win32" ? [join(env.LOCALAPPDATA || join(homeDir, "AppData", "Local"), "hermes")] : []),
+      join(homeDir, ".hermes"),
+    ], platform);
 
     const root = candidates.find((candidate) => isHermesRuntimeRoot(candidate));
     if (!root) {
@@ -81,7 +104,34 @@ export class HermesProfileResolver {
     return root;
   }
 
+  private desktopPreferenceDirectories(runtimeRoot: string): string[] {
+    const { env, homeDir, platform } = this.options;
+    if (env.HERMES_DESKTOP_USER_DATA_DIR?.trim()) {
+      return [resolveHermesPath(env.HERMES_DESKTOP_USER_DATA_DIR)];
+    }
+    const appData = platform === "win32" ? env.APPDATA || join(homeDir, "AppData", "Roaming")
+      : platform === "darwin" ? join(homeDir, "Library", "Application Support")
+      : env.XDG_CONFIG_HOME || join(homeDir, ".config");
+    return uniquePaths([join(appData, "Hermes"), join(runtimeRoot, "desktop", "user-data")], platform);
+  }
+}
 
+/** Read only the current user's Hermes home; Explorer can have stale env. */
+function readWindowsHermesHome(): string | undefined {
+  if (process.platform !== "win32") return undefined;
+  try {
+    return execFileSync(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
+      ["-NoProfile", "-NonInteractive", "-Command", "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); [Environment]::GetEnvironmentVariable('HERMES_HOME', 'User')"],
+      { encoding: "utf8", windowsHide: true, timeout: 3000, stdio: ["ignore", "pipe", "ignore"] }).trim() || undefined;
+  } catch { return undefined; }
+}
+
+export function resolveHermesPath(value: string): string {
+  const path = value.trim();
+  if (!isAbsolute(path) || (process.platform === "win32" && !/^(?:[a-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+)/i.test(path))) {
+    throw new Error("Hermes 경로에는 현재 운영체제의 절대 경로를 지정해줘.");
+  }
+  return resolve(path);
 }
 
 function requireProfileName(value: string | undefined): string {
@@ -92,12 +142,26 @@ function requireProfileName(value: string | undefined): string {
   return name;
 }
 
-function readJsonProfile(path: string): string | undefined {
+function readJsonProfile(path: string): { profile: string | null } | undefined {
+  let contents: string;
   try {
-    const parsed = JSON.parse(readFileSync(path, "utf8")) as { profile?: unknown };
-    return normalizeProfileValue(parsed.profile);
+    contents = readFileSync(path, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw new Error(`Hermes Desktop 프로필 선택 파일을 읽지 못했어: ${path}`);
+  }
+  try {
+    const parsed = JSON.parse(contents) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)
+      || !Object.prototype.hasOwnProperty.call(parsed, "profile")) throw new Error();
+    const value = (parsed as { profile: unknown }).profile;
+    if (value === null) return { profile: null };
+    if (typeof value !== "string") throw new Error();
+    const profile = normalizeProfileValue(value);
+    if (!profile) throw new Error();
+    return { profile };
   } catch {
-    return undefined;
+    throw new Error(`Hermes Desktop 프로필 선택 파일을 읽지 못했어: ${path}`);
   }
 }
 
@@ -116,7 +180,7 @@ function normalizeProfileValue(value: unknown): string | undefined {
 
 function inferRuntimeRoot(value: string | undefined): string | undefined {
   if (!value?.trim()) return undefined;
-  const candidate = resolve(value);
+  const candidate = resolveHermesPath(value);
   const name = basename(candidate).toLowerCase();
   const parent = basename(dirname(candidate)).toLowerCase();
   if (parent === "profiles") return dirname(dirname(candidate));
@@ -126,16 +190,36 @@ function inferRuntimeRoot(value: string | undefined): string | undefined {
 
 function isHermesRuntimeRoot(path: string | undefined): path is string {
   if (!path) return false;
-  return existsSync(join(path, "profiles")) || existsSync(join(path, "active_profile"));
+  return isPathKind(join(path, "profiles"), "directory")
+    || isPathKind(join(path, "active_profile"), "file")
+    || isPathKind(join(path, "config.yaml"), "file")
+    || isPathKind(join(path, "hermes-agent", "hermes_cli", "main.py"), "file");
 }
 
-function uniquePaths(paths: Array<string | undefined>): string[] {
+function isDefaultOnlyRuntimeRoot(runtimeRoot: string): boolean {
+  try {
+    return !readdirSync(join(runtimeRoot, "profiles"), { withFileTypes: true })
+      .some((entry) => entry.isDirectory() && entry.name.toLowerCase() !== "default");
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") return true;
+    if (code === "ENOTDIR") throw new Error(`Hermes profiles 경로를 디렉터리로 읽을 수 없어: ${join(runtimeRoot, "profiles")}`);
+    return false;
+  }
+}
+
+function isPathKind(path: string, kind: "file" | "directory"): boolean {
+  try { const stat = statSync(path); return kind === "file" ? stat.isFile() : stat.isDirectory(); }
+  catch { return false; }
+}
+
+function uniquePaths(paths: Array<string | undefined>, platform: NodeJS.Platform): string[] {
   const seen = new Set<string>();
   const result: string[] = [];
   for (const path of paths) {
     if (!path) continue;
     const normalized = resolve(path);
-    const key = normalized.toLowerCase();
+    const key = platform === "win32" ? normalized.toLowerCase() : normalized;
     if (seen.has(key)) continue;
     seen.add(key);
     result.push(normalized);
