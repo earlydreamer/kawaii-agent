@@ -80,6 +80,15 @@ describe("installation discovery", () => {
     expect(() => new HermesProfileResolver({ runtimeRoot, homeDir, env: {} }).findRuntimeRoot()).toThrow("지정한 Hermes 홈");
   });
 
+  it("rejects a profiles file in an otherwise valid default home", () => {
+    const homeDir = createRuntime();
+    const runtimeRoot = join(homeDir, "malformed-default-only");
+    mkdirSync(runtimeRoot);
+    writeFileSync(join(runtimeRoot, "config.yaml"), "# configured default");
+    writeFileSync(join(runtimeRoot, "profiles"), "not a directory");
+    expect(() => new HermesProfileResolver({ runtimeRoot, homeDir, env: {} }).resolveActiveProfile()).toThrow("profiles 경로");
+  });
+
   it("normalizes a profile-scoped HERMES_HOME without making cwd part of discovery", () => {
     const root = createRuntime();
     expect(new HermesProfileResolver({ env: { HERMES_HOME: join(root, "profiles", "work") } }).findRuntimeRoot()).toBe(root);

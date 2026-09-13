@@ -202,7 +202,9 @@ function isDefaultOnlyRuntimeRoot(runtimeRoot: string): boolean {
       .some((entry) => entry.isDirectory() && entry.name.toLowerCase() !== "default");
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    return code === "ENOENT" || code === "ENOTDIR";
+    if (code === "ENOENT") return true;
+    if (code === "ENOTDIR") throw new Error(`Hermes profiles 경로를 디렉터리로 읽을 수 없어: ${join(runtimeRoot, "profiles")}`);
+    return false;
   }
 }
 
