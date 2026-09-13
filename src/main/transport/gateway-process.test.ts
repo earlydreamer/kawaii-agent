@@ -62,6 +62,22 @@ it("does not spawn a system Python when neither virtual environment exists", asy
   await owned.stop();
 });
 
+it("permits a later start after startup validation fails before spawning", async () => {
+  mocks.existsSync.mockImplementation((path) => String(path).endsWith("main.py"));
+  const owned = new GatewayProcess({ resolver });
+  await expect(owned.start({ routing: "follow-active" })).rejects.toThrow(".venv 또는 venv");
+  expect(mocks.spawn).not.toHaveBeenCalled();
+
+  const spawned = child();
+  mocks.existsSync.mockReturnValue(true);
+  mocks.spawn.mockReturnValue(spawned);
+  const next = owned.start({ routing: "follow-active" });
+  spawned.stdout.write("HERMES_BACKEND_READY port=32124\n");
+  expect((await next).baseUrl).toContain("32124");
+  spawned.exitCode = 0;
+  await owned.stop();
+});
+
 it("keeps a split source installation separate from the default profile home and sanitizes Python environment", async () => {
   const spawned = child();
   mocks.spawn.mockReturnValue(spawned);

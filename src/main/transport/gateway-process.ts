@@ -34,8 +34,12 @@ export class GatewayProcess {
     if (this.startup || this.child || this.stopping) {
       return Promise.reject(new Error("기존 앱 전용 Gateway 종료 후 다시 연결해."));
     }
-    this.startup = this.launch(connection);
-    return this.startup;
+    const startup = this.launch(connection);
+    this.startup = startup;
+    void startup.catch(() => {
+      if (this.startup === startup) this.startup = undefined;
+    });
+    return startup;
   }
 
   private async launch(connection: Pick<ConnectionProfile, "routing" | "profileId">): Promise<LocalGateway> {
