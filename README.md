@@ -8,6 +8,10 @@
 
 로컬은 기존 Hermes 설치의 앱 전용 `hermes serve`를 숨김 실행한다. 활성 프로필 선택 순서는 유지하고 준비 신호의 endpoint를 사용한다. `API_SERVER_HOST`·`API_SERVER_PORT`·API 키를 serve 주소·로그인으로 재해석하지 않는다. 트레이 숨김은 backend를 유지하고 완전 종료는 앱 소유 프로세스만 종료한다.
 
+Windows에서는 명시한 `HERMES_RUNTIME_ROOT`·`HERMES_HOME`, 공식 Desktop의 userData override, 현재 사용자 환경 설정을 먼저 확인하고, 자동 탐색은 `%LOCALAPPDATA%\hermes`와 기존 `~/.hermes`를 사용한다. 명시한 경로가 잘못됐으면 다른 설치로 넘어가지 않는다. 기본 프로필만 있는 홈도 지원하며, Python은 소스의 `.venv` 다음 `venv`에서 찾는다. 별도 소스 checkout은 `HERMES_DESKTOP_HERMES_ROOT`에 현재 운영체제의 절대 경로로 지정할 수 있다.
+
+활성 프로필은 공식 Desktop의 실제 userData에서 읽는다. Windows 기본 위치는 `%APPDATA%\Hermes`이며, `HERMES_DESKTOP_USER_DATA_DIR`을 지정하면 그 디렉터리만 사용한다. 기본 위치에 파일이 없는 경우 과거 `<runtime>/desktop/user-data`를 확인하고, 이후 `<runtime>/active_profile`과 기존 `charlotte` 대체값을 사용한다. 현재 Desktop의 선택이 `null`이면 과거 Desktop 선택을 되살리지 않고 루트 포인터로 넘어간다. 현재 파일이 손상됐거나 읽을 수 없으면 오류를 표시한다.
+
 원격은 사용자가 제공한 NAS 서버 주소와 공식 Gateway 로그인·WS ticket을 사용한다. 비밀은 main의 `safeStorage`에 두고 renderer·로그에 노출하지 않는다. NAS 설치·인증 설정 변경·서비스 재시작은 연결 범위에 포함하지 않는다.
 
 대화·이력·도구·승인·질문·중단·추가 지시·첨부는 같은 Gateway 세션에서 처리한다. 설정·로컬 활동 기록과 [DESIGN.md](DESIGN.md)의 캐릭터·색·타이포·창·입력·트레이 요구를 유지한다. 모델·사용량·스킬·세션 관리는 공식 Desktop consumer를 따른다. 전체 Desktop 관리 기능은 후속 단계다.

@@ -70,7 +70,11 @@
 
 사용량은 `session.info.usage`, `session.usage` 이벤트와 `message.complete.usage`를 소비한다. 현재 컨텍스트의 `context_used/context_max`가 없으면 누적 `total`로 점유율을 만들지 않는다. `usage.bars`는 연결된 서버의 Nous 계정 잔여액이며 Codex 계정 한도가 아니다. 설치 기준 Desktop의 `/usage → slash.exec → _format_live_usage_output`도 세션 사용량만 제공한다. NAS의 `usage.bars` 미지원(-32601)은 확인 불가로 표시한다. 기존 `api_server` HTTP endpoint 부재를 현재 Gateway 기능의 blocker로 쓰지 않는다.
 
-`src/main/transport/gateway-process.ts`는 기존 .venv Python으로 `serve --isolated --host 127.0.0.1 --port 0`를 실행한다. `--isolated`는 머신 공용 서버에 붙지 않기 위한 공식 옵션이다. `HERMES_DESKTOP=1`로 예약 작업 scheduler까지 활성화하지 않는다. 자체 설치·dashboard fallback·`serve --stop`·RPC `process.stop`을 사용하지 않는다. Windows 종료는 공식 Desktop처럼 이 객체가 시작한 child의 process tree에만 적용한다.
+`src/main/transport/gateway-process.ts`는 기존 소스의 `.venv`, `venv` 순서로 Python 파일을 찾아 `serve --isolated --host 127.0.0.1 --port 0`를 실행한다. `HERMES_DESKTOP_HERMES_ROOT`가 명시되면 소스 위치로 사용하고, 없으면 `<runtime>/hermes-agent`를 사용한다. 명시한 경로는 현재 운영체제의 절대 경로여야 하며 잘못된 홈·소스를 다른 설치로 대체하지 않는다. 실행 불가능한 Python은 선택한 경로를 포함한 오류를 반환하며 다른 가상환경으로 자동 전환하지 않는다. 자식의 `PYTHONHOME`·`PYTHONSTARTUP`·`PYTHONUSERBASE`·`__PYVENV_LAUNCHER__`는 제거하고, 선택한 venv로 `VIRTUAL_ENV`와 PATH 앞부분을 맞춘다. 부모 환경과 기존 도구 PATH는 보존한다.
+
+`--isolated`는 머신 공용 서버에 붙지 않기 위한 공식 옵션이다. `HERMES_DESKTOP=1`로 예약 작업 scheduler까지 활성화하지 않는다. 자체 설치·dashboard fallback·`serve --stop`·RPC `process.stop`을 사용하지 않는다. Windows 종료는 공식 Desktop처럼 이 객체가 시작한 child의 process tree에만 적용한다.
+
+[REVISE, 2026-09-12] 과거 `<hermes-runtime>`, `.venv` 단일 배치와 `<runtime>/desktop/user-data`만으로 공식 Desktop 전체 설치 배치를 설명할 수 없었다. 현재 홈 탐색은 명시한 `HERMES_RUNTIME_ROOT`, `HERMES_HOME`(프로필 하위 경로는 루트로 정규화), Desktop userData override 아래 `hermes-home`, Windows 현재 사용자 `HERMES_HOME`, 운영체제 기본 설치 후보 순이다. Windows 자동 후보는 `%LOCALAPPDATA%\hermes` 다음 `~/.hermes`, 다른 운영체제는 `~/.hermes`다. 기본 프로필은 홈 자체이며 named profiles 디렉터리를 요구하지 않는다. 프로필 선택은 공식 Desktop userData의 현재 파일을 먼저 확인하고, 아래 과거 경로는 호환 후보로만 유지한다.
 
 `gateway-rpc.ts`는 gateway.ready, 요청별 응답/실패/timeout, 실제 request_id가 포함된 이벤트, advertised heartbeat와 close 정리를 처리한다. 자동 reconnect/replay는 하지 않으며 상위 세션 제어가 단절 뒤 상태를 재조회해야 한다.
 
@@ -147,7 +151,7 @@ approval 없는 silent fallback을 사용하지 않으며 #67은 차단한다.
 로컬 연결은 기본적으로 `follow-active`를 사용한다. 해석기는 Hermes Desktop과
 같은 우선순위를 따른다.
 
-1. 유효한 경우 `<runtime-root>/desktop/user-data/active-profile.json`;
+1. 공식 Desktop userData의 `active-profile.json`: 명시한 `HERMES_DESKTOP_USER_DATA_DIR` 또는 운영체제 기본 위치(Windows `%APPDATA%\Hermes`, macOS `~/Library/Application Support/Hermes`, Linux `${XDG_CONFIG_HOME:-~/.config}/Hermes`). 명시 override가 없고 현재 파일이 없을 때만 `<runtime-root>/desktop/user-data/active-profile.json`을 확인한다. 현재 파일의 선택이 `null`이면 과거 파일을 읽지 않고 2번으로 넘어간다;
 2. `<runtime-root>/active_profile`;
 3. 포인터가 없을 때 로컬 클라이언트의 대체값인 `charlotte`.
 

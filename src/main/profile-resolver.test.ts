@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { HermesProfileResolver } from "./profile-resolver";
 
 const temporaryRoots: string[] = [];
@@ -11,6 +11,128 @@ afterEach(() => {
     if (!resolve(root).startsWith(`${resolve(tmpdir())}${sep}agent-surface-hermes-`)) throw new Error("Unexpected test directory");
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+function writePreference(directory: string, profile: string | null): void {
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(join(directory, "active-profile.json"), JSON.stringify({ profile }));
+}
+
+describe("installation discovery", () => {
+  it("finds the Windows installer home without shell-only environment variables", () => {
+    const homeDir = createRuntime();
+    const localAppData = join(homeDir, "Local AppData 한글");
+    const installed = join(localAppData, "hermes");
+    mkdirSync(installed, { recursive: true });
+    writeFileSync(join(installed, "config.yaml"), "# default profile");
+    const resolver = new HermesProfileResolver({ platform: "win32", homeDir,
+      env: { LOCALAPPDATA: localAppData }, readWindowsHome: () => undefined });
+    expect(resolver.findRuntimeRoot()).toBe(installed);
+  });
+
+  it("keeps legacy home discovery when no Windows installer home exists", () => {
+    const homeDir = createRuntime();
+    const legacy = join(homeDir, ".hermes");
+    mkdirSync(legacy);
+    writeFileSync(join(legacy, "config.yaml"), "# existing home");
+    expect(new HermesProfileResolver({ platform: "win32", homeDir, env: {}, readWindowsHome: () => undefined }).findRuntimeRoot()).toBe(legacy);
+  });
+
+  it("reads the current Windows user home when the launcher's environment is stale", () => {
+    const runtime = createRuntime();
+    const readWindowsHome = vi.fn(() => runtime);
+    expect(new HermesProfileResolver({ platform: "win32", env: {}, readWindowsHome }).findRuntimeRoot()).toBe(runtime);
+    const explicit = createRuntime();
+    expect(new HermesProfileResolver({ platform: "win32", env: { HERMES_HOME: explicit }, readWindowsHome }).findRuntimeRoot()).toBe(explicit);
+    expect(readWindowsHome).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["HERMES_RUNTIME_ROOT", "HERMES_HOME"])("does not silently replace an invalid explicit %s", (key) => {
+    const valid = createRuntime();
+    const env = { HERMES_HOME: valid, [key]: join(valid, "missing") };
+    expect(() => new HermesProfileResolver({ env, homeDir: valid }).findRuntimeRoot()).toThrow("지정한 Hermes 홈");
+  });
+
+  it("accepts a default-only home and a pinned default profile without named profiles", () => {
+    const homeDir = createRuntime();
+    const runtimeRoot = join(homeDir, "default-only");
+    mkdirSync(runtimeRoot);
+    writeFileSync(join(runtimeRoot, "config.yaml"), "# configured default");
+    const resolver = new HermesProfileResolver({ runtimeRoot, homeDir, env: {} });
+    expect(resolver.findRuntimeRoot()).toBe(runtimeRoot);
+    expect(resolver.resolveLocalProfile({ routing: "pinned", profileId: "default" })).toEqual({ name: "default", source: "pinned" });
+  });
+
+  it("does not accept an ordinary file named profiles as a runtime directory", () => {
+    const homeDir = createRuntime();
+    const runtimeRoot = join(homeDir, "not-a-runtime");
+    mkdirSync(runtimeRoot);
+    writeFileSync(join(runtimeRoot, "profiles"), "not a directory");
+    expect(() => new HermesProfileResolver({ runtimeRoot, homeDir, env: {} }).findRuntimeRoot()).toThrow("지정한 Hermes 홈");
+  });
+
+  it("normalizes a profile-scoped HERMES_HOME without making cwd part of discovery", () => {
+    const root = createRuntime();
+    expect(new HermesProfileResolver({ env: { HERMES_HOME: join(root, "profiles", "work") } }).findRuntimeRoot()).toBe(root);
+    expect(() => new HermesProfileResolver({ env: { HERMES_HOME: "relative/home" } }).findRuntimeRoot()).toThrow("절대 경로");
+  });
+
+  it("uses the official Desktop override home before the registry/default homes", () => {
+    const userData = createRuntime();
+    const runtime = join(userData, "hermes-home");
+    mkdirSync(runtime);
+    writeFileSync(join(runtime, "config.yaml"), "# sandbox default");
+    const readWindowsHome = vi.fn(() => "must not be used");
+    expect(new HermesProfileResolver({ platform: "win32", env: { HERMES_DESKTOP_USER_DATA_DIR: userData }, readWindowsHome }).findRuntimeRoot()).toBe(runtime);
+    expect(readWindowsHome).not.toHaveBeenCalled();
+  });
+});
+
+describe("official Desktop profile locations", () => {
+  it("does not resurrect a legacy profile when the current preference is corrupt", () => {
+    const root = createRuntime();
+    const appData = join(root, "app-data");
+    writePreference(join(appData, "Hermes"), "work");
+    writeFileSync(join(appData, "Hermes", "active-profile.json"), "{broken");
+    writePreference(join(root, "desktop", "user-data"), "charlotte");
+    expect(() => new HermesProfileResolver({ runtimeRoot: root, homeDir: root, platform: "win32", env: { APPDATA: appData } }).resolveActiveProfile())
+      .toThrow("프로필 선택 파일을 읽지 못했어");
+  });
+  it.each(["win32", "darwin", "linux"] as const)("uses the %s Desktop preference before legacy and CLI preferences", (platform) => {
+    const root = createRuntime();
+    const appData = platform === "darwin" ? join(root, "Library", "Application Support") : join(root, "app-data");
+    writePreference(join(appData, "Hermes"), "work");
+    writePreference(join(root, "desktop", "user-data"), "charlotte");
+    writeFileSync(join(root, "active_profile"), "default");
+    const resolver = new HermesProfileResolver({ runtimeRoot: root, homeDir: root, platform,
+      env: { APPDATA: appData, XDG_CONFIG_HOME: appData } });
+    expect(resolver.resolveActiveProfile()).toEqual({ name: "work", source: "desktop-preference" });
+  });
+
+  it("does not fall back to another Desktop directory when an explicit override has no preference", () => {
+    const root = createRuntime();
+    const appData = join(root, "app-data");
+    writePreference(join(appData, "Hermes"), "work");
+    writePreference(join(root, "desktop", "user-data"), "work");
+    writeFileSync(join(root, "active_profile"), "default");
+    const resolver = new HermesProfileResolver({ runtimeRoot: root, platform: "win32", homeDir: root,
+      env: { APPDATA: appData, HERMES_DESKTOP_USER_DATA_DIR: join(root, "explicit desktop") } });
+    expect(resolver.resolveActiveProfile()).toEqual({ name: "default", source: "active-profile" });
+  });
+
+  it("reads an explicit Desktop directory and respects a cleared current preference", () => {
+    const root = createRuntime();
+    const appData = join(root, "app-data");
+    const explicit = join(root, "Desktop 한글");
+    writePreference(explicit, "work");
+    writePreference(join(appData, "Hermes"), null);
+    writePreference(join(root, "desktop", "user-data"), "work");
+    writeFileSync(join(root, "active_profile"), "default");
+    const options = { runtimeRoot: root, homeDir: root, platform: "win32" as const, env: { APPDATA: appData } };
+    expect(new HermesProfileResolver({ ...options, env: { ...options.env, HERMES_DESKTOP_USER_DATA_DIR: explicit } }).resolveActiveProfile())
+      .toEqual({ name: "work", source: "desktop-preference" });
+    expect(new HermesProfileResolver(options).resolveActiveProfile()).toEqual({ name: "default", source: "active-profile" });
+  });
 });
 
 function createRuntime(): string {
@@ -25,7 +147,7 @@ describe("HermesProfileResolver", () => {
   it("resolves Gateway profile identity without an API endpoint or key", () => {
     const root = createRuntime();
     writeFileSync(join(root, "active_profile"), "charlotte\n");
-    const resolver = new HermesProfileResolver({ runtimeRoot: root, platform: "linux" });
+    const resolver = new HermesProfileResolver({ runtimeRoot: root, platform: "linux", env: {}, homeDir: root });
     expect(resolver.resolveLocalProfile({ routing: "follow-active" })).toEqual({ name: "charlotte", source: "active-profile" });
     expect(resolver.resolveLocalProfile({ routing: "pinned", profileId: "work" })).toEqual({ name: "work", source: "pinned" });
   });
@@ -33,7 +155,7 @@ describe("HermesProfileResolver", () => {
     const root = createRuntime();
     writeFileSync(join(root, "active_profile"), "charlotte\n");
 
-    const resolver = new HermesProfileResolver({ runtimeRoot: root, platform: "linux" });
+    const resolver = new HermesProfileResolver({ runtimeRoot: root, platform: "linux", env: {}, homeDir: root });
 
     expect(resolver.resolveLocalProfile({
       routing: "follow-active",
@@ -52,7 +174,7 @@ describe("HermesProfileResolver", () => {
       JSON.stringify({ profile: "work" }),
     );
 
-    const resolver = new HermesProfileResolver({ runtimeRoot: root, platform: "linux" });
+    const resolver = new HermesProfileResolver({ runtimeRoot: root, platform: "linux", env: {}, homeDir: root });
 
     expect(resolver.resolveActiveProfile()).toEqual({
       name: "work",
@@ -67,7 +189,7 @@ describe("HermesProfileResolver", () => {
     const root = createRuntime();
     writeFileSync(join(root, "active_profile"), "charlotte\n");
 
-    const resolver = new HermesProfileResolver({ runtimeRoot: root, platform: "linux" });
+    const resolver = new HermesProfileResolver({ runtimeRoot: root, platform: "linux", env: {}, homeDir: root });
 
     expect(resolver.resolveLocalProfile({
       routing: "pinned",
@@ -80,7 +202,7 @@ describe("HermesProfileResolver", () => {
 
   it("uses the existing fallback when no profile pointer exists", () => {
     const root = createRuntime();
-    const resolver = new HermesProfileResolver({ runtimeRoot: root, platform: "linux" });
+    const resolver = new HermesProfileResolver({ runtimeRoot: root, platform: "linux", env: {}, homeDir: root });
 
     expect(resolver.resolveActiveProfile()).toEqual({ name: "charlotte", source: "fallback" });
   });
