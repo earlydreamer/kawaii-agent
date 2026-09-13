@@ -123,7 +123,7 @@ export function McpServersPanel({ target, disabled }: {
     if (actionError) {
       setError(`${actionError}${reloadError ? ` 서버 상태도 다시 조회하지 못했어. ${reloadError}` : ""}`);
     } else if (!reloadError) {
-      setNotice(`MCP 서버를 ${enabled ? "켰" : "껐"}고 서버에서 같은 프로필의 설정을 다시 확인했어. 서버 계약상 다음 세션·Gateway부터 적용돼.`);
+      setNotice(`MCP 서버 ${enabled ? "켜기" : "끄기"} 요청이 저장됐고 같은 프로필을 다시 조회했어. 표시된 상태는 Gateway가 보고한 값이야. 에이전트의 실제 적용 여부는 확인하지 않았어.`);
     }
     if (activeToggleId.current === id) activeToggleId.current = undefined;
     if (mounted.current && requestEpoch === epoch.current) setTogglingName(undefined);
@@ -158,7 +158,8 @@ export function McpServersPanel({ target, disabled }: {
   return <section className="mcp-servers-panel" aria-label="MCP 서버">
     <h3>MCP 서버</h3>
     <p className="muted">{target.profileId ? `${target.profileId} 프로필` : "서버 기본 프로필"}에 등록된 MCP 서버의 사용 설정을 조회해요.
-      켜짐·꺼짐은 서버 설정 상태이며 변경은 다음 세션·Gateway부터 적용돼요. 주소·실행 명령·환경변수 같은 연결 설정값은 가져오지 않아요.
+      켜짐·꺼짐은 Gateway가 보고한 값이며, 에이전트가 실제로 사용하는 상태와 다를 수 있어요. 변경은 다음 세션·Gateway부터 적용 대상이지만 실제 적용 여부를 확인한 것은 아니에요.
+      주소·실행 명령·환경변수 같은 연결 설정값은 표시하지 않아요.
       도구 이름 필터는 서버가 노출하는 도구에만 적용되고, 리소스·프롬프트 유틸리티 도구는 별도 설정을 따라요.</p>
     <button className="quiet-button" type="button" disabled={disabled || loading || togglingName !== undefined || testingName !== undefined} onClick={() => void load()}>
       {loading ? "MCP 서버 불러오는 중…" : "MCP 서버 불러오기"}

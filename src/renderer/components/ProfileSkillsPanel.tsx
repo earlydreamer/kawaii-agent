@@ -72,7 +72,7 @@ export function ProfileSkillsPanel({ target, disabled }: {
     if (actionError) {
       setError(`${actionError}${reloadError ? ` 서버 상태도 다시 조회하지 못했어. ${reloadError}` : ""}`);
     } else if (!reloadError) {
-      setNotice(`스킬을 ${enabled ? "켰" : "껐"}고 서버에서 같은 프로필의 설정을 다시 확인했어. 현재 대화에 반영되는지는 확인하지 않았어.`);
+      setNotice(`스킬 ${enabled ? "켜기" : "끄기"} 요청이 저장됐고 같은 프로필을 다시 조회했어. 표시된 상태는 Gateway가 보고한 값이야. 에이전트의 실제 적용 여부는 확인하지 않았어.`);
     }
     if (activeToggleId.current === id) activeToggleId.current = undefined;
     if (mounted.current && requestEpoch === epoch.current) setTogglingName(undefined);
@@ -81,7 +81,8 @@ export function ProfileSkillsPanel({ target, disabled }: {
   return <section className="profile-skills-panel" aria-label="스킬 설정">
     <h3>스킬 설정</h3>
     <p className="muted">{target.profileId ? `${target.profileId} 프로필` : "서버 기본 프로필"}의 스킬 사용 설정을 조회해요.
-      켜짐·꺼짐은 서버 설정 상태이며 현재 대화에 이미 제공된 스킬 목록이나 실행 성공을 보장하지 않아요.</p>
+      켜짐·꺼짐은 Gateway가 보고한 값이며, 에이전트가 실제로 사용하는 상태와 다를 수 있어요.
+      현재 대화에 제공된 스킬 목록이나 실행 성공을 확인한 것은 아니에요.</p>
     <button className="quiet-button" type="button" disabled={disabled || loading || togglingName !== undefined} onClick={() => void load()}>
       {loading ? "스킬 설정 불러오는 중…" : "스킬 설정 불러오기"}
     </button>
