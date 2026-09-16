@@ -370,6 +370,102 @@ describe("ManagementSurface MCP servers", () => {
     await screen.findByText("표시할 수 있는 MCP 서버가 없어. 이름·상태를 읽지 못한 항목 2개는 건너뛰었어.");
     expect(screen.queryByRole("alert")).toBeNull();
   });
+
+  it("adds a stdio server through the form, reloads the same profile, and closes the form", async () => {
+    const getMcpServers = vi.fn().mockResolvedValue({ servers: [server], skipped: 0 });
+    const addMcpServer = vi.fn().mockResolvedValue({ ok: true, name: "notes" });
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getMcpServers, addMcpServer } });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
+    await screen.findByText("files · 켜짐");
+    fireEvent.click(screen.getByRole("button", { name: "MCP 서버 추가" }));
+
+    fireEvent.change(screen.getByLabelText("이름"), { target: { value: "notes" } });
+    fireEvent.change(screen.getByLabelText("전송 방식"), { target: { value: "stdio" } });
+    fireEvent.change(screen.getByLabelText("실행 명령"), { target: { value: "npx" } });
+    fireEvent.change(screen.getByLabelText(/인자/), { target: { value: "-y\nnotes-server" } });
+    fireEvent.change(screen.getByLabelText(/환경변수/), { target: { value: "API_KEY=abc\nEMPTY=" } });
+    fireEvent.click(screen.getByRole("button", { name: "서버 추가" }));
+
+    await waitFor(() => expect(addMcpServer).toHaveBeenCalledWith(
+      { name: "notes", transport: "stdio", command: "npx", args: ["-y", "notes-server"], env: { API_KEY: "abc", EMPTY: "" } },
+      connection,
+    ));
+    await screen.findByText(/MCP 서버 추가가 저장됐고 같은 프로필을 다시 조회했어/);
+    expect(screen.queryByLabelText("실행 명령")).toBeNull();
+    expect(getMcpServers).toHaveBeenCalledTimes(2);
+  });
+
+  it("sends bearer_token only for header auth and keeps it out of the rendered result", async () => {
+    const getMcpServers = vi.fn().mockResolvedValue({ servers: [], skipped: 0 });
+    const addMcpServer = vi.fn().mockResolvedValue({ ok: true, name: "remote" });
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getMcpServers, addMcpServer } });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "MCP 서버 추가" }));
+
+    fireEvent.change(screen.getByLabelText("이름"), { target: { value: "remote" } });
+    fireEvent.change(screen.getByLabelText("서버 주소"), { target: { value: "https://mcp.example" } });
+    fireEvent.change(screen.getByLabelText("인증"), { target: { value: "header" } });
+    fireEvent.change(screen.getByLabelText(/Bearer 토큰/), { target: { value: "secret-token" } });
+    fireEvent.click(screen.getByRole("button", { name: "서버 추가" }));
+
+    await waitFor(() => expect(addMcpServer).toHaveBeenCalledWith(
+      { name: "remote", transport: "http", url: "https://mcp.example", auth: "header", bearerToken: "secret-token" },
+      connection,
+    ));
+    await screen.findByText(/MCP 서버 추가가 저장됐고/);
+    expect(screen.queryByDisplayValue("secret-token")).toBeNull();
+  });
+
+  it("rejects invalid input locally without calling the bridge", async () => {
+    const getMcpServers = vi.fn().mockResolvedValue({ servers: [], skipped: 0 });
+    const addMcpServer = vi.fn();
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getMcpServers, addMcpServer } });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "MCP 서버 추가" }));
+    fireEvent.change(screen.getByLabelText("이름"), { target: { value: "x" } });
+    fireEvent.change(screen.getByLabelText("전송 방식"), { target: { value: "stdio" } });
+    fireEvent.change(screen.getByLabelText("실행 명령"), { target: { value: "npx" } });
+    fireEvent.change(screen.getByLabelText(/환경변수/), { target: { value: "BROKEN LINE" } });
+    fireEvent.click(screen.getByRole("button", { name: "서버 추가" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("KEY=VALUE");
+    expect(addMcpServer).not.toHaveBeenCalled();
+  });
+
+  it("requires confirmation before delete, then removes and reloads the same profile", async () => {
+    const getMcpServers = vi.fn().mockResolvedValue({ servers: [server], skipped: 0 });
+    const removeMcpServer = vi.fn().mockResolvedValue({ ok: true, name: "files" });
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getMcpServers, removeMcpServer } });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
+    await screen.findByText("files · 켜짐");
+
+    fireEvent.click(screen.getByRole("button", { name: "삭제" }));
+    expect(removeMcpServer).not.toHaveBeenCalled();
+    expect(screen.getByText(/files 서버를 이 프로필 설정에서 삭제할까요/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "취소" }));
+    expect(screen.queryByText(/삭제할까요/)).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "삭제" }));
+    fireEvent.click(screen.getByRole("button", { name: "삭제 확인" }));
+    await waitFor(() => expect(removeMcpServer).toHaveBeenCalledWith("files", connection));
+    await screen.findByText(/MCP 서버 삭제가 저장됐고 같은 프로필을 다시 조회했어/);
+    expect(getMcpServers).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the list and shows the error when delete fails", async () => {
+    const getMcpServers = vi.fn().mockResolvedValue({ servers: [server], skipped: 0 });
+    const removeMcpServer = vi.fn().mockRejectedValue(new Error("서버가 이 MCP 서버를 찾지 못했어"));
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getMcpServers, removeMcpServer } });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
+    await screen.findByText("files · 켜짐");
+    fireEvent.click(screen.getByRole("button", { name: "삭제" }));
+    fireEvent.click(screen.getByRole("button", { name: "삭제 확인" }));
+    expect((await screen.findAllByRole("alert")).some((el) => el.textContent?.includes("찾지 못했어"))).toBe(true);
+    expect(screen.getByText("files · 켜짐")).toBeTruthy();
+    expect(getMcpServers).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe("ManagementSurface MCP tool filter", () => {
