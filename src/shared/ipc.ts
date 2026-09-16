@@ -67,6 +67,7 @@ export interface AgentClientApi {
   getActivityWindowState(): Promise<ActivityWindowState>;
   toggleActivityWindow(): Promise<void>;
   showHistoryWindow(): Promise<void>;
+  showManagementWindow(): Promise<void>;
   onActivityWindowStateChanged(listener: (state: ActivityWindowState) => void): () => void;
   closeCurrentWindow(): Promise<void>;
   setClickThrough(enabled: boolean): Promise<void>;

@@ -2,10 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import type { ConnectionDraft, ConnectionSummary, StoredSettings } from "../../shared/protocol";
 import { toErrorMessage } from "../lib/format";
 import { ModelSelector } from "./ModelSelector";
-import { ProfilePicker } from "./ProfilePicker";
-import { ToolsetsPanel } from "./ToolsetsPanel";
-import { ProfileSkillsPanel } from "./ProfileSkillsPanel";
-import { McpServersPanel } from "./McpServersPanel";
 import { getTheme, storeTheme, type Theme } from "../theme";
 import { CapabilityGate } from "./CapabilityGate";
 
@@ -32,10 +28,6 @@ export function SettingsModal({
   const [baseUrl, setBaseUrl] = useState(unconfirmedRemote ? "" : settings.connection.baseUrl);
   const [routing, setRouting] = useState(settings.connection.routing);
   const [profileId, setProfileId] = useState(settings.connection.profileId ?? "");
-  const sameServer = connection?.state === "connected" && mode === settings.connection.mode
-    && (mode === "local-attach" || baseUrl.trim().replace(/\/+$/, "") === connection.baseUrl?.replace(/\/+$/, ""));
-  const sameProfile = sameServer && (routing === "pinned"
-    ? profileId.trim() === (connection?.profileId ?? "") : routing === settings.connection.routing);
 
   useEffect(() => {
     const opener = document.activeElement;
@@ -150,10 +142,16 @@ export function SettingsModal({
             spellCheck={false}
           />
         </label>
-        {sameServer && connection ? <ProfilePicker key={JSON.stringify([connection.baseUrl, connection.profileId])}
-          target={connection} value={profileId} disabled={busy || isSaving}
-          onSelect={(name) => { setProfileId(name); setRouting("pinned"); }} />
-          : <p className="muted">서버에 연결하면 프로필 목록을 불러올 수 있어. profile ID를 직접 입력할 수도 있어.</p>}
+        <div className="button-row settings-manage">
+          <button
+            className="quiet-button"
+            type="button"
+            onClick={() => void window.agentClient.showManagementWindow()}
+          >
+            관리 창 열기
+          </button>
+          <p className="muted">프로필·도구·스킬·MCP는 별도 관리 창에서 다뤄요.</p>
+        </div>
         {mode === "local-attach" ? (
           <p className="muted" role="status">
             선택된 Hermes profile로 앱 전용 서버를 자동 시작해요.
@@ -201,15 +199,6 @@ export function SettingsModal({
             <p className="muted">모델 선택은 현재 세션에 바로 적용돼요. 새 세션은 서버 기본값을 사용해요.</p>
           </section>
         </CapabilityGate>
-        {sameProfile && connection ? <ToolsetsPanel key={JSON.stringify(["toolsets", connection.baseUrl, connection.profileId])}
-          target={connection} disabled={busy || isSaving} />
-          : <p className="muted">도구 구성은 선택한 서버와 프로필에 연결한 뒤 조회할 수 있어.</p>}
-        {sameProfile && connection ? <ProfileSkillsPanel key={JSON.stringify(["profile-skills", connection.baseUrl, connection.profileId])}
-          target={connection} disabled={busy || isSaving} />
-          : <p className="muted">스킬 설정은 선택한 서버와 프로필에 연결한 뒤 조회할 수 있어.</p>}
-        {sameProfile && connection ? <McpServersPanel key={JSON.stringify(["mcp-servers", connection.baseUrl, connection.profileId])}
-          target={connection} disabled={busy || isSaving} />
-          : <p className="muted">MCP 서버는 선택한 서버와 프로필에 연결한 뒤 조회할 수 있어.</p>}
         {saveError !== null ? (
           <p className="error-banner" role="alert">
             설정 저장을 완료하지 못했어요. {saveError}

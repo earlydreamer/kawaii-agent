@@ -1,0 +1,513 @@
+/** @vitest-environment jsdom */
+
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ConnectionSummary, StoredSettings } from "../../shared/protocol";
+import { ManagementSurface } from "./ManagementSurface";
+
+const settings: StoredSettings = {
+  connection: {
+    baseUrl: "http://127.0.0.1:9122",
+    mode: "local-attach",
+    routing: "follow-active",
+  },
+  closeBehavior: "tray",
+  alwaysOnTop: true,
+  clickThrough: false,
+  characterState: "idle",
+};
+
+const connection = {
+  state: "connected",
+  baseUrl: settings.connection.baseUrl,
+  profileId: "current",
+} as ConnectionSummary;
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  Reflect.deleteProperty(window, "agentClient");
+});
+
+describe("ManagementSurface window chrome", () => {
+  it("shows the management title and asks the main process to close the window", () => {
+    const closeCurrentWindow = vi.fn();
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { closeCurrentWindow } });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+
+    expect(screen.getByRole("heading", { name: "관리" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "닫기" }));
+    expect(closeCurrentWindow).toHaveBeenCalledOnce();
+  });
+
+  it("shows connection placeholders instead of panels while disconnected", () => {
+    render(<ManagementSurface connection={{ state: "disconnected" }} settings={settings} />);
+
+    expect(screen.getByText(/서버에 연결하면 프로필 목록을 불러올 수 있어/)).toBeTruthy();
+    expect(screen.getByText(/도구 구성은 서버에 연결한 뒤 조회할 수 있어/)).toBeTruthy();
+    expect(screen.getByText(/스킬 설정은 서버에 연결한 뒤 조회할 수 있어/)).toBeTruthy();
+    expect(screen.getByText(/MCP 서버는 서버에 연결한 뒤 조회할 수 있어/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "도구 구성 불러오기" })).toBeNull();
+  });
+});
+
+describe("ManagementSurface profile", () => {
+  it("lists server profiles on explicit click and applies the selection through save and connect", async () => {
+    const getProfiles = vi.fn().mockResolvedValue(["current", "other"]);
+    const saveConnection = vi.fn().mockResolvedValue(undefined);
+    const connect = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(window, "agentClient", {
+      configurable: true,
+      value: { getProfiles, saveConnection, connect },
+    });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+
+    expect(getProfiles).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "서버 프로필 목록 불러오기" }));
+    fireEvent.change(await screen.findByLabelText("서버 프로필 선택"), { target: { value: "other" } });
+    expect(getProfiles).toHaveBeenCalledWith(connection);
+    expect(saveConnection).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "other 프로필로 전환" }));
+    await waitFor(() => expect(saveConnection).toHaveBeenCalledWith(
+      {
+        baseUrl: settings.connection.baseUrl,
+        mode: "local-attach",
+        routing: "pinned",
+        profileId: "other",
+        closeBehavior: "tray",
+      },
+      undefined,
+    ));
+    expect(connect).toHaveBeenCalledOnce();
+  });
+
+  it("surfaces apply failures, keeps the pending selection, and supports retry", async () => {
+    const getProfiles = vi.fn().mockResolvedValue(["current", "other"]);
+    const saveConnection = vi.fn()
+      .mockRejectedValueOnce(new Error("실행 중에는 프로필을 바꿀 수 없어."))
+      .mockResolvedValueOnce(undefined);
+    const connect = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(window, "agentClient", {
+      configurable: true,
+      value: { getProfiles, saveConnection, connect },
+    });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "서버 프로필 목록 불러오기" }));
+    fireEvent.change(await screen.findByLabelText("서버 프로필 선택"), { target: { value: "other" } });
+    fireEvent.click(screen.getByRole("button", { name: "other 프로필로 전환" }));
+
+    expect((await screen.findByRole("alert")).textContent).toContain("프로필을 바꿀 수 없어");
+    expect(connect).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "other 프로필로 전환" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "other 프로필로 전환" }));
+    await waitFor(() => expect(connect).toHaveBeenCalledOnce());
+  });
+
+  it("clears the pending selection when the connection target changes", async () => {
+    const getProfiles = vi.fn().mockResolvedValue(["current", "other"]);
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getProfiles } });
+    const { rerender } = render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "서버 프로필 목록 불러오기" }));
+    fireEvent.change(await screen.findByLabelText("서버 프로필 선택"), { target: { value: "other" } });
+    expect(screen.getByRole("button", { name: "other 프로필로 전환" })).toBeTruthy();
+
+    rerender(<ManagementSurface connection={{ ...connection, profileId: "other" }} settings={settings} />);
+    expect(screen.queryByRole("button", { name: /프로필로 전환/ })).toBeNull();
+  });
+
+  it("disables profile switching while a run is active", async () => {
+    const getProfiles = vi.fn().mockResolvedValue(["current", "other"]);
+    const saveConnection = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getProfiles, saveConnection } });
+    const { rerender } = render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "서버 프로필 목록 불러오기" }));
+    fireEvent.change(await screen.findByLabelText("서버 프로필 선택"), { target: { value: "other" } });
+    expect(screen.getByRole("button", { name: "other 프로필로 전환" })).toBeTruthy();
+
+    rerender(<ManagementSurface connection={connection} settings={settings} busy />);
+    expect(screen.getByText(/실행이 끝난 뒤 프로필을 바꿀 수 있어/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "other 프로필로 전환" })).toHaveProperty("disabled", true);
+    expect(screen.getByLabelText("서버 프로필 선택")).toHaveProperty("disabled", true);
+    fireEvent.click(screen.getByRole("button", { name: "other 프로필로 전환" }));
+    expect(saveConnection).not.toHaveBeenCalled();
+  });
+});
+
+describe("ManagementSurface toolsets", () => {
+  const row = { name: "web", label: "Web", description: "Search", enabled: true, configured: false, tools: ["web_search"], platform: "cli" };
+
+  it("loads tool configuration explicitly and clears it when the connection target changes", async () => {
+    const getToolsets = vi.fn().mockResolvedValue([row]);
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getToolsets } });
+    const { rerender } = render(<ManagementSurface connection={connection} settings={settings} />);
+    expect(getToolsets).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "도구 구성 불러오기" }));
+    await screen.findByText("Web · 설정 켜짐 · 설정 필요");
+    expect(screen.getByText(/실제 실행 성공/)).toBeTruthy();
+    expect(screen.getByText("web_search")).toBeTruthy();
+    expect(getToolsets).toHaveBeenCalledWith(connection);
+
+    rerender(<ManagementSurface connection={{ ...connection, profileId: "other" }} settings={settings} />);
+    expect(screen.queryByText("web_search")).toBeNull();
+    expect(screen.getByRole("button", { name: "도구 구성 불러오기" })).toBeTruthy();
+    rerender(<ManagementSurface connection={{ ...connection, baseUrl: "http://127.0.0.1:33333" }} settings={settings} />);
+    expect(screen.queryByText("web_search")).toBeNull();
+    expect(screen.getByRole("button", { name: "도구 구성 불러오기" })).toBeTruthy();
+  });
+
+  it("toggles one toolset, prevents duplicate clicks, and reloads the same profile before confirming", async () => {
+    const getToolsets = vi.fn().mockResolvedValueOnce([row]).mockResolvedValueOnce([{ ...row, enabled: false }]);
+    let finish!: (value: unknown) => void;
+    const setToolsetEnabled = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getToolsets, setToolsetEnabled } });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "도구 구성 불러오기" }));
+    await screen.findByText("Web · 설정 켜짐 · 설정 필요");
+
+    const toggle = screen.getByRole("checkbox", { name: "Web 도구 묶음 사용" });
+    fireEvent.click(toggle);
+    fireEvent.click(toggle);
+    expect(setToolsetEnabled).toHaveBeenCalledOnce();
+    expect(toggle).toHaveProperty("disabled", true);
+    finish({ ok: true, name: "web", enabled: false, postSetupStarted: "cua_driver" });
+
+    await waitFor(() => expect(getToolsets).toHaveBeenCalledTimes(2));
+    await screen.findByText(/추가 설치 작업\(cua_driver\)/);
+    expect(toggle).toHaveProperty("checked", false);
+    expect(setToolsetEnabled).toHaveBeenCalledWith("web", false, connection);
+  });
+
+  it("keeps the server-confirmed state visible after a failed toggle and retries through reload", async () => {
+    const getToolsets = vi.fn().mockResolvedValue([row]);
+    const setToolsetEnabled = vi.fn().mockRejectedValue(new Error("변경 권한이 없어"));
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getToolsets, setToolsetEnabled } });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "도구 구성 불러오기" }));
+    await screen.findByRole("checkbox", { name: "Web 도구 묶음 사용" });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Web 도구 묶음 사용" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("변경 권한이 없어");
+    expect(screen.getByRole("checkbox", { name: "Web 도구 묶음 사용" })).toHaveProperty("checked", true);
+    expect(getToolsets).toHaveBeenCalledTimes(2);
+  });
+
+  it("discards a late toolset response after target changes and supports retry after error or empty results", async () => {
+    let finish!: (value: unknown) => void;
+    const getToolsets = vi.fn().mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }))
+      .mockRejectedValueOnce(new Error("도구 구성 조회 실패")).mockResolvedValueOnce([]);
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getToolsets } });
+    const { rerender } = render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "도구 구성 불러오기" }));
+    expect(screen.getByRole("button", { name: "도구 구성 불러오는 중…" })).toHaveProperty("disabled", true);
+    rerender(<ManagementSurface connection={{ ...connection, state: "disconnected" }} settings={settings} />);
+    finish([{ name: "stale", label: "Stale", description: "", configured: true, enabled: true, tools: [] }]);
+    rerender(<ManagementSurface connection={{ ...connection, baseUrl: "http://127.0.0.1:33333" }} settings={settings} />);
+    expect(screen.queryByText(/Stale/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "도구 구성 불러오기" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("도구 구성 조회 실패");
+    fireEvent.click(screen.getByRole("button", { name: "도구 구성 불러오기" }));
+    await screen.findByText("서버가 반환한 도구 묶음이 없어.");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("ManagementSurface profile skills", () => {
+  const skill = { name: "web-search", description: "검색 스킬", enabled: true, category: "research", provenance: "hub" };
+
+  it("loads skills explicitly and clears them when the connection target changes", async () => {
+    const getProfileSkills = vi.fn().mockResolvedValue({ skills: [skill], skipped: 1 });
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getProfileSkills } });
+    const { rerender } = render(<ManagementSurface connection={connection} settings={settings} />);
+    expect(getProfileSkills).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "스킬 설정 불러오기" }));
+    await screen.findByText("web-search · 켜짐");
+    expect(screen.getByText("research · 허브 설치")).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "스킬 설정" })).getByText(/켜짐·꺼짐은 Gateway가 보고한 값이며, 에이전트가 실제로 사용하는 상태와 다를 수 있어요\./)).toBeTruthy();
+    expect(screen.getByText(/스킬 1개 · 켜짐 1개 · 이름·상태를 읽지 못한 항목 1개는 건너뛰었어\./)).toBeTruthy();
+    expect(getProfileSkills).toHaveBeenCalledWith(connection);
+
+    rerender(<ManagementSurface connection={{ ...connection, profileId: "other" }} settings={settings} />);
+    expect(screen.queryByText("web-search · 켜짐")).toBeNull();
+    rerender(<ManagementSurface connection={{ ...connection, baseUrl: "http://127.0.0.1:33333" }} settings={settings} />);
+    expect(screen.queryByText("web-search · 켜짐")).toBeNull();
+  });
+
+  it("toggles one skill, prevents duplicate clicks, and reloads the same profile before confirming", async () => {
+    const getProfileSkills = vi.fn().mockResolvedValueOnce({ skills: [skill], skipped: 0 })
+      .mockResolvedValueOnce({ skills: [{ ...skill, enabled: false }], skipped: 0 });
+    let finish!: (value: unknown) => void;
+    const setProfileSkillEnabled = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getProfileSkills, setProfileSkillEnabled } });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "스킬 설정 불러오기" }));
+    await screen.findByText("web-search · 켜짐");
+
+    const toggle = screen.getByRole("checkbox", { name: "web-search 스킬 사용" });
+    fireEvent.click(toggle);
+    fireEvent.click(toggle);
+    expect(setProfileSkillEnabled).toHaveBeenCalledOnce();
+    expect(toggle).toHaveProperty("disabled", true);
+    finish({ ok: true, name: "web-search", enabled: false });
+
+    await waitFor(() => expect(getProfileSkills).toHaveBeenCalledTimes(2));
+    await screen.findByText(/스킬 끄기 요청이 저장됐고 같은 프로필을 다시 조회했어\. 표시된 상태는 Gateway가 보고한 값이야\. 에이전트의 실제 적용 여부는 확인하지 않았어\./);
+    expect(toggle).toHaveProperty("checked", false);
+    expect(setProfileSkillEnabled).toHaveBeenCalledWith("web-search", false, connection);
+  });
+
+  it("keeps the server-confirmed state visible after a failed toggle and retries through reload", async () => {
+    const getProfileSkills = vi.fn().mockResolvedValue({ skills: [skill], skipped: 0 });
+    const setProfileSkillEnabled = vi.fn().mockRejectedValue(new Error("변경할 권한이 없어"));
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getProfileSkills, setProfileSkillEnabled } });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "스킬 설정 불러오기" }));
+    await screen.findByRole("checkbox", { name: "web-search 스킬 사용" });
+    fireEvent.click(screen.getByRole("checkbox", { name: "web-search 스킬 사용" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("변경할 권한이 없어");
+    expect(screen.getByRole("checkbox", { name: "web-search 스킬 사용" })).toHaveProperty("checked", true);
+    expect(getProfileSkills).toHaveBeenCalledTimes(2);
+  });
+
+  it("discards a late skill response after target changes and supports retry after error or empty results", async () => {
+    let finish!: (value: unknown) => void;
+    const getProfileSkills = vi.fn().mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }))
+      .mockRejectedValueOnce(new Error("스킬 설정 조회 실패")).mockResolvedValueOnce({ skills: [], skipped: 2 });
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getProfileSkills } });
+    const { rerender } = render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "스킬 설정 불러오기" }));
+    expect(screen.getByRole("button", { name: "스킬 설정 불러오는 중…" })).toHaveProperty("disabled", true);
+    rerender(<ManagementSurface connection={{ ...connection, state: "disconnected" }} settings={settings} />);
+    finish({ skills: [{ name: "stale-skill", description: "", enabled: true }], skipped: 0 });
+    rerender(<ManagementSurface connection={{ ...connection, baseUrl: "http://127.0.0.1:33333" }} settings={settings} />);
+    expect(screen.queryByText(/stale-skill/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "스킬 설정 불러오기" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("스킬 설정 조회 실패");
+    fireEvent.click(screen.getByRole("button", { name: "스킬 설정 불러오기" }));
+    await screen.findByText("표시할 수 있는 스킬이 없어. 이름·상태를 읽지 못한 항목 2개는 건너뛰었어.");
+    expect(screen.queryByText("서버가 반환한 스킬이 없어.")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("ManagementSurface MCP servers", () => {
+  const server = { name: "files", transport: "stdio", enabled: true, toolFilter: { include: ["read_file", "list_*"] } };
+
+  it("loads MCP servers explicitly and clears them when the connection target changes", async () => {
+    const getMcpServers = vi.fn().mockResolvedValue({ servers: [server], skipped: 1 });
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getMcpServers } });
+    const { rerender } = render(<ManagementSurface connection={connection} settings={settings} />);
+    expect(getMcpServers).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
+    await screen.findByText("files · 켜짐");
+    expect(within(screen.getByRole("region", { name: "MCP 서버" })).getByText(/켜짐·꺼짐은 Gateway가 보고한 값이며, 에이전트가 실제로 사용하는 상태와 다를 수 있어요\./)).toBeTruthy();
+    expect(screen.getByText("로컬 프로세스")).toBeTruthy();
+    expect(screen.getByText('도구 이름 필터 · 지정한 이름·패턴 2개로 제한: "read_file", "list_*"')).toBeTruthy();
+    expect(screen.getByText(/MCP 서버 1개 · 켜짐 1개 · 이름·상태를 읽지 못한 항목 1개는 건너뛰었어\./)).toBeTruthy();
+    expect(getMcpServers).toHaveBeenCalledWith(connection);
+
+    rerender(<ManagementSurface connection={{ ...connection, profileId: "other" }} settings={settings} />);
+    expect(screen.queryByText("files · 켜짐")).toBeNull();
+    rerender(<ManagementSurface connection={{ ...connection, baseUrl: "http://127.0.0.1:33333" }} settings={settings} />);
+    expect(screen.queryByText("files · 켜짐")).toBeNull();
+  });
+
+  it("toggles one server, prevents duplicate clicks, and reloads the same profile before confirming", async () => {
+    const getMcpServers = vi.fn().mockResolvedValueOnce({ servers: [server], skipped: 0 })
+      .mockResolvedValueOnce({ servers: [{ ...server, enabled: false }], skipped: 0 });
+    let finish!: (value: unknown) => void;
+    const setMcpServerEnabled = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getMcpServers, setMcpServerEnabled } });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
+    await screen.findByText("files · 켜짐");
+
+    const toggle = screen.getByRole("checkbox", { name: "files MCP 서버 사용" });
+    fireEvent.click(toggle);
+    fireEvent.click(toggle);
+    expect(setMcpServerEnabled).toHaveBeenCalledOnce();
+    expect(toggle).toHaveProperty("disabled", true);
+    finish({ ok: true, name: "files", enabled: false });
+
+    await waitFor(() => expect(getMcpServers).toHaveBeenCalledTimes(2));
+    await screen.findByText(/MCP 서버 끄기 요청이 저장됐고 같은 프로필을 다시 조회했어\. 표시된 상태는 Gateway가 보고한 값이야\. 에이전트의 실제 적용 여부는 확인하지 않았어\./);
+    expect(toggle).toHaveProperty("checked", false);
+    expect(setMcpServerEnabled).toHaveBeenCalledWith("files", false, connection);
+  });
+
+  it("keeps the server-confirmed state visible after a failed toggle and retries through reload", async () => {
+    const getMcpServers = vi.fn().mockResolvedValue({ servers: [server], skipped: 0 });
+    const setMcpServerEnabled = vi.fn().mockRejectedValue(new Error("변경할 권한이 없어"));
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getMcpServers, setMcpServerEnabled } });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
+    await screen.findByRole("checkbox", { name: "files MCP 서버 사용" });
+    fireEvent.click(screen.getByRole("checkbox", { name: "files MCP 서버 사용" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("변경할 권한이 없어");
+    expect(screen.getByRole("checkbox", { name: "files MCP 서버 사용" })).toHaveProperty("checked", true);
+    expect(getMcpServers).toHaveBeenCalledTimes(2);
+  });
+
+  it("discards a late response after target changes and distinguishes empty from skipped-only results", async () => {
+    let finish!: (value: unknown) => void;
+    const getMcpServers = vi.fn().mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }))
+      .mockRejectedValueOnce(new Error("MCP 서버 조회 실패"))
+      .mockResolvedValueOnce({ servers: [], skipped: 0 })
+      .mockResolvedValueOnce({ servers: [], skipped: 2 });
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getMcpServers } });
+    const { rerender } = render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
+    expect(screen.getByRole("button", { name: "MCP 서버 불러오는 중…" })).toHaveProperty("disabled", true);
+    rerender(<ManagementSurface connection={{ ...connection, state: "disconnected" }} settings={settings} />);
+    finish({ servers: [{ name: "stale-server", transport: "http", enabled: true }], skipped: 0 });
+    rerender(<ManagementSurface connection={{ ...connection, baseUrl: "http://127.0.0.1:33333" }} settings={settings} />);
+    expect(screen.queryByText(/stale-server/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("MCP 서버 조회 실패");
+    fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
+    await screen.findByText("등록된 MCP 서버가 없어.");
+    fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
+    await screen.findByText("표시할 수 있는 MCP 서버가 없어. 이름·상태를 읽지 못한 항목 2개는 건너뛰었어.");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("ManagementSurface MCP tool filter", () => {
+  it("states the actual filter mode instead of claiming every tool is used", async () => {
+    const getMcpServers = vi.fn().mockResolvedValue({ servers: [
+      { name: "guarded", transport: "http", enabled: true, auth: "oauth", toolFilter: { exclude: ["delete_*"] } },
+      { name: "open", transport: "http", enabled: true },
+    ], skipped: 0 });
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getMcpServers } });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
+    await screen.findByText("guarded · 켜짐");
+    expect(screen.getByText('도구 이름 필터 · 제외한 이름·패턴 1개: "delete_*"')).toBeTruthy();
+    expect(screen.getByText("HTTP · 인증 oauth")).toBeTruthy();
+    expect(screen.getAllByText("도구 이름 필터가 없어.")).toHaveLength(1);
+  });
+});
+
+describe("ManagementSurface MCP filter label edge cases", () => {
+  it("keeps an empty pattern visible, says exclude is ignored, and warns about coerced entries", async () => {
+    const getMcpServers = vi.fn().mockResolvedValue({ servers: [
+      { name: "blank", transport: "http", enabled: true, toolFilter: { include: [""] } },
+      { name: "both", transport: "http", enabled: true, toolFilter: { include: ["read_*"], exclude: ["delete_all"] } },
+      { name: "typed", transport: "http", enabled: true, toolFilter: { include: ["null"], coerced: true } },
+      { name: "blocking", transport: "http", enabled: true, toolFilter: { include: ["123"], coerced: true } },
+    ], skipped: 0 });
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getMcpServers } });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
+    await screen.findByText("blank · 켜짐");
+    expect(screen.getByText('도구 이름 필터 · 지정한 이름·패턴 1개로 제한: ""')).toBeTruthy();
+    expect(screen.getByText('도구 이름 필터 · 지정한 이름·패턴 1개로 제한: "read_*" · exclude는 include가 있어 서버가 무시해')).toBeTruthy();
+    expect(screen.getByText(/"null" · 문자열이 아닌 항목은 앱이 텍스트로 바꿔 보여줘\. 서버 표기와 다를 수 있어/)).toBeTruthy();
+    expect(screen.getByText('도구 이름 필터 · 지정한 이름·패턴 1개로 제한: "123" · 문자열이 아닌 항목은 앱이 텍스트로 바꿔 보여줘. 서버 표기와 다를 수 있어')).toBeTruthy();
+    expect(screen.queryByText("도구 이름 필터가 없어.")).toBeNull();
+  });
+});
+
+describe("ManagementSurface MCP connection test", () => {
+  const server = { name: "files", transport: "stdio", enabled: true };
+
+  it("probes on explicit click, disables MCP actions, and clears results on reload", async () => {
+    const getMcpServers = vi.fn().mockResolvedValue({ servers: [server], skipped: 0 });
+    let finish!: (value: unknown) => void;
+    const testMcpServer = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getMcpServers, testMcpServer } });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
+    await screen.findByText("files · 켜짐");
+    expect(testMcpServer).not.toHaveBeenCalled();
+
+    const button = screen.getByRole("button", { name: "연결 테스트" });
+    fireEvent.click(button);
+    expect(screen.getByRole("button", { name: "연결 테스트 중… 최대 1분" })).toHaveProperty("disabled", true);
+    expect(screen.getByRole("button", { name: "MCP 서버 불러오기" })).toHaveProperty("disabled", true);
+    expect(screen.getByRole("checkbox", { name: "files MCP 서버 사용" })).toHaveProperty("disabled", true);
+    expect(testMcpServer).toHaveBeenCalledOnce();
+    expect(testMcpServer).toHaveBeenCalledWith("files", connection);
+    finish({ ok: true, tools: [{ name: "read_file", description: "읽기" }], prompts: 2, resources: 0 });
+
+    await screen.findByText(/테스트에서 이름을 확인한 도구 항목 1개 · 프롬프트 2개\. read_file/);
+    expect(screen.getByText(/도구 이름 필터 적용 전 응답/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "연결 테스트" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
+    await screen.findByText("files · 켜짐");
+    expect(screen.queryByText(/테스트에서 이름을 확인한 도구 항목/)).toBeNull();
+  });
+
+  it("shows a fixed message on server-side failure and never renders server text", async () => {
+    const getMcpServers = vi.fn().mockResolvedValue({ servers: [server], skipped: 0 });
+    const testMcpServer = vi.fn().mockResolvedValue({ ok: false, tools: [], prompts: 0, resources: 0 });
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getMcpServers, testMcpServer } });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
+    await screen.findByRole("button", { name: "연결 테스트" });
+    fireEvent.click(screen.getByRole("button", { name: "연결 테스트" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("성공으로 확인되지 않았어");
+    expect(document.body.textContent).not.toContain("로그");
+    expect(document.body.textContent).not.toContain("npx");
+  });
+
+  it("surfaces an IPC rejection without wedging the button", async () => {
+    const getMcpServers = vi.fn().mockResolvedValue({ servers: [server], skipped: 0 });
+    const testMcpServer = vi.fn().mockRejectedValue(new Error("연결 테스트를 할 권한이 없어."));
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getMcpServers, testMcpServer } });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
+    await screen.findByRole("button", { name: "연결 테스트" });
+    fireEvent.click(screen.getByRole("button", { name: "연결 테스트" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("권한이 없어");
+    expect(screen.getByRole("button", { name: "연결 테스트" })).toHaveProperty("disabled", false);
+  });
+
+  it("bounds reported names and invalidates the probe when toggling", async () => {
+    const getMcpServers = vi.fn().mockResolvedValue({ servers: [server], skipped: 0 });
+    const testMcpServer = vi.fn().mockResolvedValue({ ok: true,
+      tools: Array.from({ length: 22 }, (_, index) => ({ name: `tool_${index}` })), prompts: 0, resources: 0 });
+    let finish!: (value: unknown) => void;
+    const setMcpServerEnabled = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getMcpServers, testMcpServer, setMcpServerEnabled } });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
+    fireEvent.click(await screen.findByRole("button", { name: "연결 테스트" }));
+    await screen.findByText(/나머지 2개 생략/);
+    expect(document.body.textContent).not.toContain("tool_20");
+    fireEvent.click(screen.getByRole("checkbox", { name: "files MCP 서버 사용" }));
+    expect(screen.queryByText(/테스트에서 이름을 확인한 도구 항목/)).toBeNull();
+    finish({ ok: true, name: "files", enabled: false });
+    await waitFor(() => expect(getMcpServers).toHaveBeenCalledTimes(2));
+  });
+
+  it("mentions possible OAuth authentication without claiming a connection failure", async () => {
+    const getMcpServers = vi.fn().mockResolvedValue({ servers: [{ ...server, auth: "oauth" }], skipped: 0 });
+    const testMcpServer = vi.fn().mockResolvedValue({ ok: false, tools: [], prompts: 0, resources: 0 });
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getMcpServers, testMcpServer } });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
+    fireEvent.click(await screen.findByRole("button", { name: "연결 테스트" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("OAuth 인증이 필요하거나 만료됐을 수 있어");
+    expect(document.body.textContent).not.toContain("붙지 못했어");
+  });
+
+  it("shows no unrequested probe for server names inherited from Object.prototype", async () => {
+    const getMcpServers = vi.fn().mockResolvedValue({ servers:
+      ["constructor", "toString", "__proto__"].map((name) => ({ ...server, name })), skipped: 0 });
+    const testMcpServer = vi.fn().mockResolvedValue({ ok: true, tools: [], prompts: 0, resources: 0 });
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getMcpServers, testMcpServer } });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
+    await screen.findByText("__proto__ · 켜짐");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(testMcpServer).not.toHaveBeenCalled();
+    fireEvent.click(screen.getAllByRole("button", { name: "연결 테스트" })[2]);
+    await screen.findByText(/테스트에서 이름을 확인한 도구 항목 0개/);
+    expect(testMcpServer).toHaveBeenCalledWith("__proto__", connection);
+    fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
+    await screen.findByText("__proto__ · 켜짐");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText(/테스트에서 이름을 확인한 도구 항목/)).toBeNull();
+  });
+});

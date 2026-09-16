@@ -8,6 +8,8 @@ import { CharacterSurface } from "./surfaces/CharacterSurface";
 import { ActivitySurface } from "./surfaces/ActivitySurface";
 import { ActionSurface } from "./surfaces/ActionSurface";
 import { HistorySurface } from "./surfaces/HistorySurface";
+import { ManagementSurface } from "./surfaces/ManagementSurface";
+import type { WindowRole } from "./types";
 import "../renderer.css";
 import "./markdown.css";
 
@@ -21,9 +23,18 @@ function App() {
   return role === "history" ? <HistorySurface /> : <AgentApp role={role} />;
 }
 
-function AgentApp({ role }: { role: "character" | "activity" | "action" }) {
+function AgentApp({ role }: { role: WindowRole }) {
   const state = useAgentEvents(role);
 
+  if (role === "management") {
+    return (
+      <ManagementSurface
+        connection={state.connection}
+        settings={state.settings}
+        busy={Boolean(state.activeRunId)}
+      />
+    );
+  }
   if (role === "activity") {
     return (
       <ActivitySurface

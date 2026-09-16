@@ -153,6 +153,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle("window:activity-state", () => windows.getActivityWindowState());
   ipcMain.handle("window:activity-toggle", () => windows.toggleActivityWindow());
   ipcMain.handle("window:history-show", () => windows.showHistoryWindow());
+  ipcMain.handle("window:management-show", () => windows.showManagementWindow());
   ipcMain.handle("window:close-current", (event) => {
     const window = BrowserWindow.fromWebContents(event.sender);
     if (window) {
@@ -259,6 +260,10 @@ function createTrayMenu(): Electron.Menu {
     {
       label: "세션 히스토리 열기",
       click: () => windows.showHistoryWindow(),
+    },
+    {
+      label: "관리 창 열기",
+      click: () => windows.showManagementWindow(),
     },
     {
       label: "대기 중인 조치 열기",

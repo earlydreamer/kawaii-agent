@@ -43,6 +43,7 @@ const api: AgentClientApi = {
   getActivityWindowState: () => ipcRenderer.invoke("window:activity-state"),
   toggleActivityWindow: () => ipcRenderer.invoke("window:activity-toggle"),
   showHistoryWindow: () => ipcRenderer.invoke("window:history-show"),
+  showManagementWindow: () => ipcRenderer.invoke("window:management-show"),
   onActivityWindowStateChanged: (listener) => {
     const handler = (_event: Electron.IpcRendererEvent, state: ActivityWindowState) => listener(state);
     ipcRenderer.on("window:activity-state-changed", handler);

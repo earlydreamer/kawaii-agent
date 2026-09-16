@@ -13,12 +13,14 @@ import {
 declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string | undefined;
 declare const MAIN_WINDOW_VITE_NAME: string | undefined;
 
-export type WindowRole = "character" | "activity" | "action" | "history";
+export type WindowRole = "character" | "activity" | "action" | "history" | "management";
 
 const WINDOW_BOUNDS_DEBOUNCE_MS = 300;
+const MANAGEMENT_WINDOW_BOUNDS = { width: 960, height: 720 } as const;
 const WINDOW_MINIMUMS = {
   character: { width: 320, height: 480 },
   activity: { width: 320, height: 360 },
+  management: { width: 640, height: 480 },
 } as const;
 
 export class WindowManager {
@@ -26,6 +28,7 @@ export class WindowManager {
   private activityWindow?: BrowserWindow;
   private actionWindow?: BrowserWindow;
   private historyWindow?: BrowserWindow;
+  private managementWindow?: BrowserWindow;
   private clickThrough = false;
   private closeBehavior: CloseBehavior = "tray";
   private allowCharacterClose = false;
@@ -134,6 +137,18 @@ export class WindowManager {
     this.historyWindow.focus();
   }
 
+  showManagementWindow(): void {
+    if (this.allowAuxiliaryClose) return;
+    if (!this.managementWindow || this.managementWindow.isDestroyed()) {
+      this.managementWindow = this.createAuxiliaryWindow("management", "관리");
+      this.managementWindow.on("closed", () => {
+        this.managementWindow = undefined;
+      });
+    }
+    this.managementWindow.show();
+    this.managementWindow.focus();
+  }
+
   showActionWindow(): void {
     if (!this.actionWindow || this.actionWindow.isDestroyed()) {
       this.actionWindow = this.createAuxiliaryWindow("action", "Action Required");
@@ -197,7 +212,7 @@ export class WindowManager {
   }
 
   getAllWindows(): BrowserWindow[] {
-    return [this.characterWindow, this.activityWindow, this.actionWindow, this.historyWindow].filter(
+    return [this.characterWindow, this.activityWindow, this.actionWindow, this.historyWindow, this.managementWindow].filter(
       (window): window is BrowserWindow => Boolean(window && !window.isDestroyed()),
     );
   }
@@ -268,12 +283,16 @@ export class WindowManager {
     this.onWindowBoundsChanged(role, bounds);
   }
 
-  private createAuxiliaryWindow(role: "activity" | "action" | "history", title: string): BrowserWindow {
+  private createAuxiliaryWindow(role: "activity" | "action" | "history" | "management", title: string): BrowserWindow {
     const activityBounds = role === "activity"
       ? safeBounds(this.activityWindowBounds, "activity")
       : undefined;
+    const managementBounds = role === "management"
+      ? this.managementWindowBounds()
+      : undefined;
     const window = new BrowserWindow({
       ...(activityBounds ?? { width: 440, height: 360 }),
+      ...(managementBounds ?? {}),
       ...(role === "history" ? { width: 560, height: 680, minWidth: 360, minHeight: 420 } : {}),
       ...(role === "activity"
         ? {
@@ -298,7 +317,7 @@ export class WindowManager {
     if (role === "activity") {
       this.trackWindowBounds("activity", window);
     }
-    if (role === "action") {
+    if (role === "action" || role === "management") {
       window.on("close", (event) => {
         if (this.allowAuxiliaryClose) {
           return;
@@ -309,6 +328,25 @@ export class WindowManager {
     }
     void loadRenderer(window, role);
     return window;
+  }
+
+  private managementWindowBounds(): Electron.Rectangle & { minWidth: number; minHeight: number } {
+    const characterBounds = this.characterWindow && !this.characterWindow.isDestroyed()
+      ? this.characterWindow.getBounds()
+      : undefined;
+    const workArea = (
+      characterBounds ? screen.getDisplayMatching(characterBounds) : screen.getPrimaryDisplay()
+    ).workArea;
+    const width = Math.min(MANAGEMENT_WINDOW_BOUNDS.width, workArea.width);
+    const height = Math.min(MANAGEMENT_WINDOW_BOUNDS.height, workArea.height);
+    return {
+      x: workArea.x + Math.floor((workArea.width - width) / 2),
+      y: workArea.y + Math.floor((workArea.height - height) / 2),
+      width,
+      height,
+      minWidth: Math.min(WINDOW_MINIMUMS.management.width, workArea.width),
+      minHeight: Math.min(WINDOW_MINIMUMS.management.height, workArea.height),
+    };
   }
 }
 

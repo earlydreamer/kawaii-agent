@@ -565,6 +565,13 @@ export function CharacterSurface({
         >
           활동 {activities > 0 ? <span>{activities}</span> : null}
         </button>
+        <button
+          className="activity-button"
+          onClick={() => void window.agentClient.showManagementWindow()}
+          aria-label="관리 창 열기"
+        >
+          관리
+        </button>
         <form className="composer" onSubmit={submitMessage}>
           <input
             ref={fileInputRef}

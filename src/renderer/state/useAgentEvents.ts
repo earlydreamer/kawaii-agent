@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { HarnessEvent } from "../../shared/events";
 import type { ConnectionSummary, StoredSettings } from "../../shared/protocol";
-import type { ActivityItem, ChatMessage, PendingAction } from "../types";
+import type { ActivityItem, ChatMessage, PendingAction, WindowRole } from "../types";
 import { appendAssistantDelta, replaceAssistantFinal, sanitizePreview, toChatMessages } from "../lib/format";
 
 export interface AgentSurfaceState {
@@ -18,7 +18,7 @@ export interface AgentSurfaceState {
   historyLoading?: boolean;
 }
 
-export function useAgentEvents(role: "character" | "activity" | "action") {
+export function useAgentEvents(role: WindowRole) {
   const [state, setState] = useState<AgentSurfaceState>({
     messages: [],
     activities: [],
