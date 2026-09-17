@@ -225,3 +225,13 @@ describe("credential and oauth preload IPC", () => {
     expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("oauth-providers:disconnect", "nous", target);
   });
 });
+
+describe("cron job preload IPC", () => {
+  it("forwards scoped job list and run-history reads", async () => {
+    const target = { baseUrl: "https://nas.example", profileId: "charlotte" };
+    await electronMock.exposed.api?.getCronJobs(target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("cron-jobs:list", target);
+    await electronMock.exposed.api?.getCronJobRuns("job-1", target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("cron-jobs:runs", "job-1", target);
+  });
+});

@@ -4,6 +4,7 @@ import { profileDisplayName, toErrorMessage } from "../lib/format";
 import { ProfilePicker } from "../components/ProfilePicker";
 import { CredentialsPanel } from "../components/CredentialsPanel";
 import { AccountsPanel } from "../components/AccountsPanel";
+import { ScheduledJobsPanel } from "../components/ScheduledJobsPanel";
 import { ToolsetsPanel } from "../components/ToolsetsPanel";
 import { ProfileSkillsPanel } from "../components/ProfileSkillsPanel";
 import { SkillsHubPanel } from "../components/SkillsHubPanel";
@@ -128,6 +129,17 @@ export function ManagementSurface({
             />
           ) : (
             <p className="muted">계정 로그인은 서버에 연결한 뒤 조회할 수 있어.</p>
+          )}
+        </div>
+        <div className="management-card">
+          {connected ? (
+            <ScheduledJobsPanel
+              key={JSON.stringify(["cron-jobs", connection.baseUrl, connection.profileId])}
+              target={connection}
+              disabled={busy}
+            />
+          ) : (
+            <p className="muted">예약 작업은 서버에 연결한 뒤 조회할 수 있어.</p>
           )}
         </div>
         <div className="management-card">

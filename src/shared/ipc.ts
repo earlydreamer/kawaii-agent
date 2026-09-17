@@ -31,6 +31,8 @@ import type {
   SkillHubSources,
   SkillToggleResult,
   CredentialValidation,
+  CronJobRunList,
+  CronJobSummary,
   EnvVarDeleteResult,
   EnvVarRevealResult,
   EnvVarRow,
@@ -94,6 +96,10 @@ export interface AgentClientApi {
   pollOAuthSession(providerId: string, sessionId: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<OAuthPollResult>;
   cancelOAuthSession(sessionId: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<OAuthCancelResult>;
   disconnectOAuthProvider(providerId: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<OAuthDisconnectResult>;
+  /** 연결된 프로필의 예약 작업 목록. `state`는 서버의 effective state다. */
+  getCronJobs(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<CronJobSummary[]>;
+  /** 잡의 agent 실행 세션 이력. `no_agent` 실행은 목록에 나타나지 않는다. */
+  getCronJobRuns(jobId: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<CronJobRunList>;
   getProfileSkills(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<ProfileSkillList>;
   setProfileSkillEnabled(name: string, enabled: boolean, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<SkillToggleResult>;
   getSkillContent(name: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<SkillContent>;

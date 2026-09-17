@@ -28,6 +28,10 @@ import type {
   ProfileDeleteResult,
   ProfileRenameResult,
   CredentialValidation,
+  CronJobExecution,
+  CronJobRun,
+  CronJobRunList,
+  CronJobSummary,
   EnvVarDeleteResult,
   EnvVarRevealResult,
   EnvVarRow,
@@ -1631,6 +1635,127 @@ export class AgentController {
       throw new Error("계정 해제 응답 형식을 확인하지 못했어.");
     }
     return { ok: item.ok, provider: item.provider };
+  }
+
+  /**
+   * `GET /api/cron/jobs?profile=` — 현재 연결 프로필의 예약 작업 목록.
+   * `state`는 서버의 effective state를 그대로 통과시킨다. `latest_execution`의
+   * `claimed`/`running`만 "실행 중"으로 취급할 수 있다 — 과거 실행 상태를
+   * 현재 실행으로 표시하면 안 된다(C01 계약).
+   */
+  async listCronJobs(
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<CronJobSummary[]> {
+    const gateway = this.gateway;
+    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 예약 작업을 다시 불러와줘.");
+    let value: unknown;
+    try { value = await gateway!.listCronJobs(this.summary.profileId); } catch (error) {
+      if (error instanceof GatewayAuthError) {
+        if (error.status === 404 || error.status === 405) throw new Error("이 서버는 예약 작업 조회를 지원하지 않아.");
+        if (error.status === 401 || error.status === 403) throw new Error("예약 작업을 읽을 권한이 없어. Gateway 로그인을 확인해줘.");
+      }
+      throw new Error("서버에서 예약 작업을 불러오지 못했어. 다시 시도해줘.");
+    }
+    if (!current()) throw new Error("예약 작업을 불러오는 동안 연결이 바뀌었어. 다시 불러와줘.");
+    if (!Array.isArray(value)) throw new Error("예약 작업 응답 형식을 확인하지 못했어.");
+    const optStr = (v: unknown) => typeof v === "string" && v.trim() ? v : undefined;
+    const ids = new Set<string>();
+    return (value as unknown[]).map((row: unknown): CronJobSummary => {
+      const j = row && typeof row === "object" ? row as Record<string, unknown> : {};
+      if (typeof j.id !== "string" || !j.id.trim() || ids.has(j.id)
+        || typeof j.enabled !== "boolean") {
+        throw new Error("예약 작업 응답 형식을 확인하지 못했어.");
+      }
+      ids.add(j.id);
+      const schedule = j.schedule && typeof j.schedule === "object" ? j.schedule as Record<string, unknown> : {};
+      const latest = j.latest_execution && typeof j.latest_execution === "object"
+        ? j.latest_execution as Record<string, unknown> : undefined;
+      const latestExecution: CronJobExecution | undefined = latest && typeof latest.id === "string" && typeof latest.status === "string"
+        ? {
+            id: latest.id,
+            source: optStr(latest.source) ?? "",
+            status: latest.status,
+            claimedAt: optStr(latest.claimed_at),
+            startedAt: optStr(latest.started_at),
+            finishedAt: optStr(latest.finished_at),
+            error: optStr(latest.error),
+          }
+        : undefined;
+      return {
+        id: j.id,
+        name: optStr(j.name) ?? j.id,
+        prompt: typeof j.prompt === "string" ? j.prompt : "",
+        scheduleDisplay: optStr(j.schedule_display),
+        scheduleKind: optStr(schedule.kind),
+        enabled: j.enabled,
+        state: optStr(j.state) ?? "scheduled",
+        pausedAt: optStr(j.paused_at),
+        nextRunAt: optStr(j.next_run_at),
+        lastRunAt: optStr(j.last_run_at),
+        lastStatus: optStr(j.last_status),
+        lastError: optStr(j.last_error),
+        lastDeliveryError: optStr(j.last_delivery_error),
+        failureStreak: typeof j.failure_streak === "number" && Number.isFinite(j.failure_streak) ? j.failure_streak : 0,
+        deliver: optStr(j.deliver),
+        noAgent: j.no_agent === true,
+        createdAt: optStr(j.created_at),
+        profile: optStr(j.profile) ?? this.summary.profileId ?? "",
+        isDefaultProfile: j.is_default_profile === true,
+        ...(latestExecution ? { latestExecution } : {}),
+      };
+    });
+  }
+
+  /**
+   * `GET /api/cron/jobs/{id}/runs?profile=` — 잡의 agent 실행 세션 이력.
+   * `no_agent` 실행은 session row를 남기지 않으므로 빈 목록이 "실행된 적 없음"을
+   * 뜻하지 않는다 — UI는 잡의 `lastRunAt`/`latestExecution`을 함께 보여준다.
+   */
+  async getCronJobRuns(
+    jobId: string,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<CronJobRunList> {
+    if (typeof jobId !== "string" || !jobId.trim()) throw new Error("작업을 확인해줘.");
+    const gateway = this.gateway;
+    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 실행 이력을 다시 불러와줘.");
+    let value: unknown;
+    try { value = await gateway!.getCronJobRuns(jobId.trim(), this.summary.profileId); } catch (error) {
+      if (error instanceof GatewayAuthError) {
+        if (error.status === 405) throw new Error("이 서버는 실행 이력 조회를 지원하지 않아.");
+        if (error.status === 401 || error.status === 403) throw new Error("실행 이력을 읽을 권한이 없어. Gateway 로그인을 확인해줘.");
+      }
+      throw new Error("서버에서 실행 이력을 불러오지 못했어. 다시 시도해줘.");
+    }
+    if (!current()) throw new Error("실행 이력을 불러오는 동안 연결이 바뀌었어. 다시 불러와줘.");
+    const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
+    if (!Array.isArray(item.runs)) throw new Error("실행 이력 응답 형식을 확인하지 못했어.");
+    const optStr = (v: unknown) => typeof v === "string" && v.trim() ? v : undefined;
+    const runs = (item.runs as unknown[]).map((row: unknown): CronJobRun => {
+      const s = row && typeof row === "object" ? row as Record<string, unknown> : {};
+      if (typeof s.id !== "string" || !s.id.trim() || typeof s.started_at !== "number" || !Number.isFinite(s.started_at)) {
+        throw new Error("실행 이력 응답 형식을 확인하지 못했어.");
+      }
+      return {
+        id: s.id,
+        title: optStr(s.title),
+        preview: optStr(s.preview),
+        model: optStr(s.model),
+        startedAt: s.started_at,
+        endedAt: typeof s.ended_at === "number" && Number.isFinite(s.ended_at) ? s.ended_at : undefined,
+        isActive: s.is_active === true,
+        archived: s.archived === true,
+        messageCount: typeof s.message_count === "number" && Number.isFinite(s.message_count) ? s.message_count : undefined,
+        profile: optStr(s.profile),
+      };
+    });
+    return {
+      runs,
+      limit: typeof item.limit === "number" && Number.isFinite(item.limit) ? item.limit : runs.length,
+    };
   }
 
   async listProfileSkills(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<ProfileSkillList> {

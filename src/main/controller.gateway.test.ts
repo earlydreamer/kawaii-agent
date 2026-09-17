@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   validateProviderCredential: vi.fn(), listOAuthProviders: vi.fn(), startOAuthLogin: vi.fn(),
   submitOAuthCode: vi.fn(), pollOAuthSession: vi.fn(), cancelOAuthSession: vi.fn(),
   disconnectOAuthProvider: vi.fn(),
+  listCronJobs: vi.fn(), getCronJobRuns: vi.fn(),
   listProfileSkills: vi.fn(), setProfileSkillEnabled: vi.fn(), getSkillContent: vi.fn(),
   createSkill: vi.fn(), updateSkillContent: vi.fn(), deleteSkillNode: vi.fn(),
   listSkillHubSources: vi.fn(), searchSkillHub: vi.fn(), previewSkillHub: vi.fn(), scanSkillHub: vi.fn(),
@@ -58,6 +59,8 @@ vi.mock("./transport/gateway-connection", () => ({ GatewayConnection: class {
   pollOAuthSession = mocks.pollOAuthSession;
   cancelOAuthSession = mocks.cancelOAuthSession;
   disconnectOAuthProvider = mocks.disconnectOAuthProvider;
+  listCronJobs = mocks.listCronJobs;
+  getCronJobRuns = mocks.getCronJobRuns;
   listProfileSkills = mocks.listProfileSkills;
   setProfileSkillEnabled = mocks.setProfileSkillEnabled;
   getSkillContent = mocks.getSkillContent;
@@ -2048,4 +2051,103 @@ it("lists OAuth providers and runs start/poll/submit/cancel/disconnect on the lo
   await expect(controller.disconnectOAuthProvider("nous", target)).resolves.toEqual({ ok: true, provider: "nous" });
   mocks.disconnectOAuthProvider.mockRejectedValueOnce(new GatewayAuthError(400, "cannot disconnect"));
   await expect(controller.disconnectOAuthProvider("claude-code", target)).rejects.toThrow("cannot disconnect");
+});
+
+it("lists cron jobs on the locked target and projects effective state with latest execution", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  await expect(controller.listCronJobs({ ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
+  await expect(controller.getCronJobRuns("j1", { ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
+  expect(mocks.listCronJobs).not.toHaveBeenCalled();
+  expect(mocks.getCronJobRuns).not.toHaveBeenCalled();
+  await expect(controller.getCronJobRuns("  ", target)).rejects.toThrow("작업");
+
+  const row = {
+    id: "abc123", name: "아침 브리핑", prompt: "hello", enabled: true, state: "scheduled",
+    schedule: { kind: "interval", minutes: 60 }, schedule_display: "every 1h",
+    next_run_at: "2026-09-18T09:00:00+09:00", last_run_at: "2026-09-18T08:00:00+09:00",
+    last_status: "ok", last_error: null, last_delivery_error: null, failure_streak: 0,
+    deliver: "local", no_agent: false, created_at: "2026-09-17T00:00:00+09:00",
+    profile: target.profileId, profile_name: target.profileId,
+    hermes_home: "D:/x/profiles/p", is_default_profile: false,
+    latest_execution: { id: "e1", job_id: "abc123", source: "builtin", process_id: "p", pid: 1,
+      process_started_at: 1, status: "running", claimed_at: "t1", started_at: "t2",
+      finished_at: null, error: null },
+    repeat: { times: 3, completed: 1 }, api_secret: "PRIVATE",
+  };
+  const paused = { ...row, id: "def456", name: "", enabled: false, state: "paused",
+    latest_execution: { id: "e2", source: "builtin", status: "unknown",
+      claimed_at: "t", started_at: "t", finished_at: "t", error: "owner died" } };
+  mocks.listCronJobs.mockResolvedValueOnce([row, paused]);
+  await expect(controller.listCronJobs(target)).resolves.toEqual([
+    {
+      id: "abc123", name: "아침 브리핑", prompt: "hello", scheduleDisplay: "every 1h",
+      scheduleKind: "interval", enabled: true, state: "scheduled", pausedAt: undefined,
+      nextRunAt: "2026-09-18T09:00:00+09:00", lastRunAt: "2026-09-18T08:00:00+09:00",
+      lastStatus: "ok", lastError: undefined, lastDeliveryError: undefined,
+      failureStreak: 0, deliver: "local", noAgent: false, createdAt: "2026-09-17T00:00:00+09:00",
+      profile: target.profileId, isDefaultProfile: false,
+      latestExecution: { id: "e1", source: "builtin", status: "running",
+        claimedAt: "t1", startedAt: "t2", finishedAt: undefined, error: undefined },
+    },
+    {
+      id: "def456", name: "def456", prompt: "hello", scheduleDisplay: "every 1h",
+      scheduleKind: "interval", enabled: false, state: "paused", pausedAt: undefined,
+      nextRunAt: "2026-09-18T09:00:00+09:00", lastRunAt: "2026-09-18T08:00:00+09:00",
+      lastStatus: "ok", lastError: undefined, lastDeliveryError: undefined,
+      failureStreak: 0, deliver: "local", noAgent: false, createdAt: "2026-09-17T00:00:00+09:00",
+      profile: target.profileId, isDefaultProfile: false,
+      latestExecution: { id: "e2", source: "builtin", status: "unknown",
+        claimedAt: "t", startedAt: "t", finishedAt: "t", error: "owner died" },
+    },
+  ]);
+  expect(mocks.listCronJobs).toHaveBeenCalledWith(target.profileId);
+
+  mocks.listCronJobs.mockResolvedValueOnce([]);
+  await expect(controller.listCronJobs(target)).resolves.toEqual([]);
+  for (const invalid of [{ jobs: [] }, [{ ...row, id: "" }], [{ ...row, enabled: "yes" }], [row, row]]) {
+    mocks.listCronJobs.mockResolvedValueOnce(invalid);
+    await expect(controller.listCronJobs(target)).rejects.toThrow("응답 형식");
+  }
+  for (const status of [404, 405, 401]) {
+    mocks.listCronJobs.mockRejectedValueOnce(new GatewayAuthError(status));
+    await expect(controller.listCronJobs(target)).rejects.toThrow(status === 401 ? "권한" : "지원하지 않아");
+  }
+  let finish!: (value: unknown) => void;
+  mocks.listCronJobs.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const pending = controller.listCronJobs(target), rejected = expect(pending).rejects.toThrow("연결이 바뀌었어");
+  await controller.disconnect(); finish([row]); await rejected;
+});
+
+it("lists cron job runs as session rows and keeps no-agent emptiness honest", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  mocks.getCronJobRuns.mockResolvedValueOnce({
+    runs: [
+      { id: "cron_abc_1", title: "run", preview: "p", model: "m", started_at: 100, ended_at: 200,
+        is_active: false, archived: false, message_count: 4, profile: target.profileId },
+      { id: "cron_abc_2", started_at: 300, ended_at: null, is_active: true, archived: false },
+    ],
+    limit: 50,
+  });
+  await expect(controller.getCronJobRuns("abc", target)).resolves.toEqual({
+    runs: [
+      { id: "cron_abc_1", title: "run", preview: "p", model: "m", startedAt: 100, endedAt: 200,
+        isActive: false, archived: false, messageCount: 4, profile: target.profileId },
+      { id: "cron_abc_2", title: undefined, preview: undefined, model: undefined, startedAt: 300,
+        endedAt: undefined, isActive: true, archived: false, messageCount: undefined, profile: undefined },
+    ],
+    limit: 50,
+  });
+  expect(mocks.getCronJobRuns).toHaveBeenCalledWith("abc", target.profileId);
+
+  // no_agent 잡은 실행해도 session이 없다 — 빈 목록은 그대로 통과시킨다.
+  mocks.getCronJobRuns.mockResolvedValueOnce({ runs: [], limit: 50 });
+  await expect(controller.getCronJobRuns("abc", target)).resolves.toEqual({ runs: [], limit: 50 });
+  for (const invalid of [[], { runs: {} }, { runs: [{ id: 1, started_at: 0 }] }, { runs: [{ id: "x" }] }]) {
+    mocks.getCronJobRuns.mockResolvedValueOnce(invalid);
+    await expect(controller.getCronJobRuns("abc", target)).rejects.toThrow("응답 형식");
+  }
+  mocks.getCronJobRuns.mockRejectedValueOnce(new GatewayAuthError(405));
+  await expect(controller.getCronJobRuns("abc", target)).rejects.toThrow("지원하지 않아");
 });
