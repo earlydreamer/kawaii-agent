@@ -21,7 +21,8 @@ export function gatewaySocketUrl(baseUrl: string, kind: "token" | "ticket", secr
 }
 
 export class GatewayAuthError extends Error {
-  constructor(readonly status: number) {
+  /** 서버 오류 본문의 detail/message — 클라이언트 안내용으로만 쓰고 로그·영속에는 남기지 않는다. */
+  constructor(readonly status: number, readonly detail?: string) {
     super(status === 401 || status === 403 ? "Hermes Gateway 로그인이 필요해." : `Gateway 연결 확인 실패 (${status}).`);
   }
 }
@@ -103,7 +104,15 @@ export class GatewayAuth {
       if (Object.keys(headers).length > 0) options.headers = headers;
       response = await this.partition.fetch(`${this.baseUrl}${path}`, options);
     } catch { throw new Error("Gateway에 연결하지 못했어. 주소와 네트워크를 확인해."); }
-    if (!response.ok) throw new GatewayAuthError(response.status);
+    if (!response.ok) {
+      let detail: string | undefined;
+      try {
+        const body = await response.json() as Record<string, unknown>;
+        const raw = typeof body?.detail === "string" ? body.detail : typeof body?.message === "string" ? body.message : undefined;
+        if (raw && raw.trim()) detail = raw.trim().slice(0, 500);
+      } catch { /* 본문이 JSON이 아니면 상태만으로 처리한다. */ }
+      throw new GatewayAuthError(response.status, detail);
+    }
     try { return await response.json() as T; } catch { throw new Error("Gateway 응답 형식이 올바르지 않아."); }
   }
 

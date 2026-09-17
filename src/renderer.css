@@ -1155,8 +1155,56 @@ button { cursor: pointer; }
 .provider-row-name { color: var(--ink-1); }
 .provider-row-status { font-size: 10px; }
 .env-var-list { list-style: none; margin: 2px 0 0; padding-left: 12px; display: grid; gap: 2px; width: 100%; font-size: 10px; }
+.env-var-input { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; }
+.env-var-input input { font-size: 10px; padding: 2px 6px; width: 150px; }
 .toolset-models label, .toolset-cap-select { display: grid; gap: 2px; font-size: 11px; }
 .toolset-models select, .toolset-cap-select select { font-size: 11px; padding: 4px 6px; }
+
+.link-button {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--accent, #6a9);
+  cursor: pointer;
+  font-size: inherit;
+  text-decoration: underline;
+}
+.link-button:disabled { opacity: 0.5; cursor: default; }
+
+.credential-group { margin-top: var(--space-2); }
+.credential-group h4 { margin: 0 0 4px; font-size: 11px; }
+.credential-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.credential-row {
+  padding: var(--space-2);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  display: grid;
+  gap: 4px;
+  font-size: 11px;
+}
+.credential-head { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.credential-input-row { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.credential-input-row input { font-size: 11px; padding: 4px 6px; min-width: 180px; }
+.credential-revealed { margin: 0; word-break: break-all; }
+.credential-revealed code { font-size: 10px; }
+
+.account-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.account-row {
+  padding: var(--space-2);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  display: grid;
+  gap: 4px;
+  font-size: 11px;
+}
+.oauth-pending {
+  display: grid;
+  gap: 4px;
+  padding: var(--space-2);
+  border: 1px dashed var(--hairline);
+  border-radius: var(--radius-sm);
+}
+.oauth-code { font-size: 14px; letter-spacing: 1px; }
 
 .model-options {
   display: grid;

@@ -44,6 +44,8 @@ describe("ManagementSurface window chrome", () => {
     render(<ManagementSurface connection={{ state: "disconnected" }} settings={settings} />);
 
     expect(screen.getByText(/서버에 연결하면 프로필 목록을 불러올 수 있어/)).toBeTruthy();
+    expect(screen.getByText(/인증 · 환경 키는 서버에 연결한 뒤 조회할 수 있어/)).toBeTruthy();
+    expect(screen.getByText(/계정 로그인은 서버에 연결한 뒤 조회할 수 있어/)).toBeTruthy();
     expect(screen.getByText(/도구 구성은 서버에 연결한 뒤 조회할 수 있어/)).toBeTruthy();
     expect(screen.getByText(/스킬 설정은 서버에 연결한 뒤 조회할 수 있어/)).toBeTruthy();
     expect(screen.getByText(/Skills Hub는 서버에 연결한 뒤 조회할 수 있어/)).toBeTruthy();
@@ -148,10 +150,11 @@ describe("ManagementSurface profile", () => {
     await screen.findByLabelText("서버 프로필 선택");
 
     fireEvent.click(screen.getByRole("button", { name: "새 프로필 만들기" }));
-    expect(screen.queryByText(/\.env/)).toBeNull();
+    // 복제 시 자격증명 고지는 복제 원본을 골랐을 때만 나타난다 — 다른 카드의 .env 언급과 구분한다.
+    expect(screen.queryByText(/복제하면/)).toBeNull();
     fireEvent.change(screen.getByLabelText("새 프로필 이름"), { target: { value: "new-prof" } });
     fireEvent.change(screen.getByLabelText("복제 원본 프로필"), { target: { value: "other" } });
-    expect(screen.getByText(/\.env/)).toBeTruthy();
+    expect(screen.getByText(/복제하면/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "복제해서 만들기" }));
 
     await waitFor(() => expect(createProfile).toHaveBeenCalledWith("new-prof", { cloneFrom: "other" }, connection));
@@ -381,7 +384,7 @@ describe("ManagementSurface toolset detail settings", () => {
     expect(screen.getByText(/needs_setup/)).toBeTruthy();
     expect(screen.getByText(/저장됨/)).toBeTruthy();
     expect(screen.getByText(/미설정/)).toBeTruthy();
-    expect(screen.getByText(/비밀 값은 여기서 입력할 수 없어/)).toBeTruthy();
+    expect(screen.getByText(/키를 저장하면 서버 `.env`에 기록돼요/)).toBeTruthy();
     expect(screen.queryByDisplayValue("FAL")).toBeNull();
     const select = screen.getByRole("combobox", { name: "image_gen 모델" });
     expect(select).toHaveProperty("value", "fal/fast");

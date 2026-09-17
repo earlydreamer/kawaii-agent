@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import type { ConnectionDraft, ConnectionSummary, StoredSettings } from "../../shared/protocol";
 import { profileDisplayName, toErrorMessage } from "../lib/format";
 import { ProfilePicker } from "../components/ProfilePicker";
+import { CredentialsPanel } from "../components/CredentialsPanel";
+import { AccountsPanel } from "../components/AccountsPanel";
 import { ToolsetsPanel } from "../components/ToolsetsPanel";
 import { ProfileSkillsPanel } from "../components/ProfileSkillsPanel";
 import { SkillsHubPanel } from "../components/SkillsHubPanel";
@@ -105,6 +107,28 @@ export function ManagementSurface({
           ) : null}
           {applyError ? <p className="error-banner" role="alert">{applyError}</p> : null}
           {busy ? <p className="muted">실행이 끝난 뒤 프로필을 바꿀 수 있어.</p> : null}
+        </div>
+        <div className="management-card">
+          {connected ? (
+            <CredentialsPanel
+              key={JSON.stringify(["credentials", connection.baseUrl, connection.profileId])}
+              target={connection}
+              disabled={busy}
+            />
+          ) : (
+            <p className="muted">인증 · 환경 키는 서버에 연결한 뒤 조회할 수 있어.</p>
+          )}
+        </div>
+        <div className="management-card">
+          {connected ? (
+            <AccountsPanel
+              key={JSON.stringify(["accounts", connection.baseUrl, connection.profileId])}
+              target={connection}
+              disabled={busy}
+            />
+          ) : (
+            <p className="muted">계정 로그인은 서버에 연결한 뒤 조회할 수 있어.</p>
+          )}
         </div>
         <div className="management-card">
           {connected ? (
