@@ -10,7 +10,7 @@ import {
 } from "electron";
 import type { HarnessEvent } from "./shared/events";
 import type { ActivityWindowState } from "./shared/ipc";
-import type { ApprovalChoice, ConnectionDraft } from "./shared/protocol";
+import type { ApprovalChoice, ConnectionDraft, CronJobInput } from "./shared/protocol";
 import { AgentController } from "./main/controller";
 import { ActivityLogStore, filterActivitiesBySession } from "./main/activity-log";
 import { isAllowedExternalUrl } from "./main/external-url";
@@ -154,6 +154,13 @@ function registerIpcHandlers(): void {
     controller.disconnectOAuthProvider(providerId, target));
   ipcMain.handle("cron-jobs:list", (_event, target) => controller.listCronJobs(target));
   ipcMain.handle("cron-jobs:runs", (_event, jobId: string, target) => controller.getCronJobRuns(jobId, target));
+  ipcMain.handle("cron-jobs:create", (_event, input: CronJobInput, target) => controller.createCronJob(input, target));
+  ipcMain.handle("cron-jobs:update", (_event, jobId: string, input: CronJobInput, target) =>
+    controller.updateCronJob(jobId, input, target));
+  ipcMain.handle("cron-jobs:set-paused", (_event, jobId: string, paused: boolean, target) =>
+    controller.setCronJobPaused(jobId, paused, target));
+  ipcMain.handle("cron-jobs:delete", (_event, jobId: string, target) => controller.deleteCronJob(jobId, target));
+  ipcMain.handle("cron-jobs:delivery-targets", (_event, target) => controller.getCronDeliveryTargets(target));
   ipcMain.handle("profile-skills:list", (_event, target) => controller.listProfileSkills(target));
   ipcMain.handle("profile-skills:set-enabled", (_event, name: string, enabled: boolean, target) =>
     controller.setProfileSkillEnabled(name, enabled, target));

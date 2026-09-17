@@ -731,6 +731,41 @@ export interface CronJobRunList {
   limit: number;
 }
 
+/**
+ * `POST /api/cron/jobs`·`PUT /{id}`의 생성·편집 입력 — C01에서 확정한 필드만.
+ * `schedule`은 서버가 재파싱해 `next_run_at`을 계산하는 문자열
+ * ("every 1h", "30 9 * * *", "at …" 등). `noAgent`일 때는 `prompt` 대신
+ * `script`가 필요하다(프로필 `scripts/` 아래 파일명).
+ */
+export interface CronJobInput {
+  name?: string;
+  prompt?: string;
+  schedule?: string;
+  deliver?: string;
+  script?: string;
+  noAgent?: boolean;
+}
+
+/**
+ * create/update/pause/resume 결과. `job`은 정규화한 서버 응답 행.
+ * `jobSaved`는 424 전용: 잡은 저장됐지만 스케줄러 등록이 실패했으므로
+ * 재생성이 아니라 수정/resume으로 재시도해야 함을 뜻한다.
+ */
+export interface CronJobMutationResult {
+  ok: boolean;
+  job?: CronJobSummary;
+  jobSaved?: boolean;
+  jobId?: string;
+  error?: string;
+}
+
+/** `GET /api/cron/delivery-targets`의 한 행 — `local`은 항상 선두. */
+export interface CronDeliveryTarget {
+  id: string;
+  name?: string;
+  homeTargetSet?: boolean;
+}
+
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 export const SUPPORTED_IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"] as const;
 export type SupportedImageType = (typeof SUPPORTED_IMAGE_TYPES)[number];

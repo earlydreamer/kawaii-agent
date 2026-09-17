@@ -227,11 +227,22 @@ describe("credential and oauth preload IPC", () => {
 });
 
 describe("cron job preload IPC", () => {
-  it("forwards scoped job list and run-history reads", async () => {
+  it("forwards scoped job list, run-history, and mutation calls", async () => {
     const target = { baseUrl: "https://nas.example", profileId: "charlotte" };
     await electronMock.exposed.api?.getCronJobs(target);
     expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("cron-jobs:list", target);
     await electronMock.exposed.api?.getCronJobRuns("job-1", target);
     expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("cron-jobs:runs", "job-1", target);
+    const input = { prompt: "p", schedule: "every 1h", deliver: "local" };
+    await electronMock.exposed.api?.createCronJob(input, target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("cron-jobs:create", input, target);
+    await electronMock.exposed.api?.updateCronJob("job-1", { prompt: "p2" }, target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("cron-jobs:update", "job-1", { prompt: "p2" }, target);
+    await electronMock.exposed.api?.setCronJobPaused("job-1", true, target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("cron-jobs:set-paused", "job-1", true, target);
+    await electronMock.exposed.api?.deleteCronJob("job-1", target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("cron-jobs:delete", "job-1", target);
+    await electronMock.exposed.api?.getCronDeliveryTargets(target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("cron-jobs:delivery-targets", target);
   });
 });

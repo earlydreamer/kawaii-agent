@@ -195,6 +195,29 @@ it("remote disconnect closes only the socket, never starts or stops a NAS proces
   );
   await connection.getActionStatus("mcp-install-x-1");
   expect(mocks.requestJson).toHaveBeenCalledWith("/api/actions/mcp-install-x-1/status?lines=50", "GET", true);
+  await connection.listCronJobs("profile/a & b");
+  expect(mocks.requestJson).toHaveBeenCalledWith("/api/cron/jobs?profile=profile%2Fa%20%26%20b", "GET", true);
+  await connection.getCronJobRuns("job/1 & 2", "profile/c");
+  expect(mocks.requestJson).toHaveBeenCalledWith(
+    "/api/cron/jobs/job%2F1%20%26%202/runs?profile=profile%2Fc&limit=50", "GET", true,
+  );
+  await connection.createCronJob({ prompt: "p", schedule: "every 1h", no_agent: false }, "profile/a & b");
+  expect(mocks.requestJson).toHaveBeenCalledWith(
+    "/api/cron/jobs?profile=profile%2Fa%20%26%20b", "POST", true,
+    { prompt: "p", schedule: "every 1h", no_agent: false },
+  );
+  await connection.updateCronJob("job/1 & 2", { prompt: "p2" }, "profile/c");
+  expect(mocks.requestJson).toHaveBeenCalledWith(
+    "/api/cron/jobs/job%2F1%20%26%202?profile=profile%2Fc", "PUT", true, { updates: { prompt: "p2" } },
+  );
+  await connection.pauseCronJob("job/1", "profile/c");
+  expect(mocks.requestJson).toHaveBeenCalledWith("/api/cron/jobs/job%2F1/pause?profile=profile%2Fc", "POST", true, {});
+  await connection.resumeCronJob("job/1", "profile/c");
+  expect(mocks.requestJson).toHaveBeenCalledWith("/api/cron/jobs/job%2F1/resume?profile=profile%2Fc", "POST", true, {});
+  await connection.deleteCronJob("job/1 & 2", "profile/c");
+  expect(mocks.requestJson).toHaveBeenCalledWith("/api/cron/jobs/job%2F1%20%26%202?profile=profile%2Fc", "DELETE", true);
+  await connection.getCronDeliveryTargets();
+  expect(mocks.requestJson).toHaveBeenCalledWith("/api/cron/delivery-targets", "GET", true);
   expect(mocks.requestJson).toHaveBeenCalledWith("/api/profiles", "GET", true);
   expect(mocks.requestJson).toHaveBeenCalledWith("/api/fs/read-data-url?path=%2Fserver%2Fa%20b.png", "GET", true);
   await connection.readFile("/server/report a.md");
@@ -217,6 +240,13 @@ it("remote disconnect closes only the socket, never starts or stops a NAS proces
   await expect(connection.installMcpCatalogEntry({ name: "srv" })).rejects.toThrow("연결");
   await expect(connection.getActionStatus("a")).rejects.toThrow("연결");
   await expect(connection.testMcpServer("srv")).rejects.toThrow("연결");
+  await expect(connection.listCronJobs()).rejects.toThrow("연결");
+  await expect(connection.createCronJob({})).rejects.toThrow("연결");
+  await expect(connection.updateCronJob("j", {})).rejects.toThrow("연결");
+  await expect(connection.pauseCronJob("j")).rejects.toThrow("연결");
+  await expect(connection.resumeCronJob("j")).rejects.toThrow("연결");
+  await expect(connection.deleteCronJob("j")).rejects.toThrow("연결");
+  await expect(connection.getCronDeliveryTargets()).rejects.toThrow("연결");
   await expect(connection.readFile("/server/report a.md")).rejects.toThrow("연결");
   expect(mocks.close).toHaveBeenCalledTimes(1);
   expect(mocks.start).not.toHaveBeenCalled();
