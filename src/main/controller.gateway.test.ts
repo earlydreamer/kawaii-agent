@@ -930,6 +930,10 @@ it("creates a profile without switching the active profile and keeps errors scop
   expect(mocks.createProfile).toHaveBeenCalledWith("new-prof", { cloneFrom: "src", description: "d" });
   expect(controller.getConnectionSummary().profileId).toBe(target.profileId);
 
+  // 서버는 이름을 소문자 정규화한다 — 정규화된 이름으로 생성되면 정본 이름을 돌려준다.
+  mocks.createProfile.mockResolvedValueOnce({ ok: true, name: "up-case" });
+  await expect(controller.createProfile("UP-Case", {}, target)).resolves.toMatchObject({ name: "up-case" });
+
   mocks.createProfile.mockRejectedValueOnce(new GatewayAuthError(404));
   await expect(controller.createProfile("x", {}, target)).rejects.toThrow("지원하지 않아");
   mocks.createProfile.mockRejectedValueOnce(new GatewayAuthError(403));

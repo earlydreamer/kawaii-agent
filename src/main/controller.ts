@@ -642,7 +642,8 @@ export class AgentController {
       }
       if (!current()) throw new Error("프로필 생성 중 연결이 바뀌었어. 서버 상태를 다시 조회해줘.");
       const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
-      if (item.ok !== true || item.name !== name.trim()) {
+      // 서버는 이름을 소문자 정규화한다 — 정본은 응답의 name이다.
+      if (item.ok !== true || item.name !== name.trim().toLowerCase()) {
         throw new Error("프로필 생성 응답 형식을 확인하지 못했어.");
       }
       const hubInstalls = Array.isArray(item.hub_installs)
@@ -657,7 +658,7 @@ export class AgentController {
         : [];
       return {
         ok: true,
-        name: name.trim(),
+        name: item.name as string,
         ...(typeof item.path === "string" && item.path.trim() ? { path: item.path } : {}),
         modelSet: item.model_set === true,
         mcpWritten: typeof item.mcp_written === "number" ? item.mcp_written : 0,
