@@ -28,7 +28,10 @@ import type {
   ProfileDeleteResult,
   ProfileRenameResult,
   CredentialValidation,
+  CronDeliveryTarget,
   CronJobExecution,
+  CronJobInput,
+  CronJobMutationResult,
   CronJobRun,
   CronJobRunList,
   CronJobSummary,
@@ -1660,52 +1663,55 @@ export class AgentController {
     }
     if (!current()) throw new Error("예약 작업을 불러오는 동안 연결이 바뀌었어. 다시 불러와줘.");
     if (!Array.isArray(value)) throw new Error("예약 작업 응답 형식을 확인하지 못했어.");
-    const optStr = (v: unknown) => typeof v === "string" && v.trim() ? v : undefined;
     const ids = new Set<string>();
-    return (value as unknown[]).map((row: unknown): CronJobSummary => {
-      const j = row && typeof row === "object" ? row as Record<string, unknown> : {};
-      if (typeof j.id !== "string" || !j.id.trim() || ids.has(j.id)
-        || typeof j.enabled !== "boolean") {
-        throw new Error("예약 작업 응답 형식을 확인하지 못했어.");
-      }
-      ids.add(j.id);
-      const schedule = j.schedule && typeof j.schedule === "object" ? j.schedule as Record<string, unknown> : {};
-      const latest = j.latest_execution && typeof j.latest_execution === "object"
-        ? j.latest_execution as Record<string, unknown> : undefined;
-      const latestExecution: CronJobExecution | undefined = latest && typeof latest.id === "string" && typeof latest.status === "string"
-        ? {
-            id: latest.id,
-            source: optStr(latest.source) ?? "",
-            status: latest.status,
-            claimedAt: optStr(latest.claimed_at),
-            startedAt: optStr(latest.started_at),
-            finishedAt: optStr(latest.finished_at),
-            error: optStr(latest.error),
-          }
-        : undefined;
-      return {
-        id: j.id,
-        name: optStr(j.name) ?? j.id,
-        prompt: typeof j.prompt === "string" ? j.prompt : "",
-        scheduleDisplay: optStr(j.schedule_display),
-        scheduleKind: optStr(schedule.kind),
-        enabled: j.enabled,
-        state: optStr(j.state) ?? "scheduled",
-        pausedAt: optStr(j.paused_at),
-        nextRunAt: optStr(j.next_run_at),
-        lastRunAt: optStr(j.last_run_at),
-        lastStatus: optStr(j.last_status),
-        lastError: optStr(j.last_error),
-        lastDeliveryError: optStr(j.last_delivery_error),
-        failureStreak: typeof j.failure_streak === "number" && Number.isFinite(j.failure_streak) ? j.failure_streak : 0,
-        deliver: optStr(j.deliver),
-        noAgent: j.no_agent === true,
-        createdAt: optStr(j.created_at),
-        profile: optStr(j.profile) ?? this.summary.profileId ?? "",
-        isDefaultProfile: j.is_default_profile === true,
-        ...(latestExecution ? { latestExecution } : {}),
-      };
-    });
+    return (value as unknown[]).map((row) => this.normalizeCronJob(row, ids));
+  }
+
+  /** `GET /api/cron/jobs`·mutation 응답의 잡 행 정규화 — ids가 주어지면 중복 id도 거부한다. */
+  private normalizeCronJob(row: unknown, ids?: Set<string>): CronJobSummary {
+    const optStr = (v: unknown) => typeof v === "string" && v.trim() ? v : undefined;
+    const j = row && typeof row === "object" ? row as Record<string, unknown> : {};
+    if (typeof j.id !== "string" || !j.id.trim() || (ids?.has(j.id) ?? false)
+      || typeof j.enabled !== "boolean") {
+      throw new Error("예약 작업 응답 형식을 확인하지 못했어.");
+    }
+    ids?.add(j.id);
+    const schedule = j.schedule && typeof j.schedule === "object" ? j.schedule as Record<string, unknown> : {};
+    const latest = j.latest_execution && typeof j.latest_execution === "object"
+      ? j.latest_execution as Record<string, unknown> : undefined;
+    const latestExecution: CronJobExecution | undefined = latest && typeof latest.id === "string" && typeof latest.status === "string"
+      ? {
+          id: latest.id,
+          source: optStr(latest.source) ?? "",
+          status: latest.status,
+          claimedAt: optStr(latest.claimed_at),
+          startedAt: optStr(latest.started_at),
+          finishedAt: optStr(latest.finished_at),
+          error: optStr(latest.error),
+        }
+      : undefined;
+    return {
+      id: j.id,
+      name: optStr(j.name) ?? j.id,
+      prompt: typeof j.prompt === "string" ? j.prompt : "",
+      scheduleDisplay: optStr(j.schedule_display),
+      scheduleKind: optStr(schedule.kind),
+      enabled: j.enabled,
+      state: optStr(j.state) ?? "scheduled",
+      pausedAt: optStr(j.paused_at),
+      nextRunAt: optStr(j.next_run_at),
+      lastRunAt: optStr(j.last_run_at),
+      lastStatus: optStr(j.last_status),
+      lastError: optStr(j.last_error),
+      lastDeliveryError: optStr(j.last_delivery_error),
+      failureStreak: typeof j.failure_streak === "number" && Number.isFinite(j.failure_streak) ? j.failure_streak : 0,
+      deliver: optStr(j.deliver),
+      noAgent: j.no_agent === true,
+      createdAt: optStr(j.created_at),
+      profile: optStr(j.profile) ?? this.summary.profileId ?? "",
+      isDefaultProfile: j.is_default_profile === true,
+      ...(latestExecution ? { latestExecution } : {}),
+    };
   }
 
   /**
@@ -1756,6 +1762,196 @@ export class AgentController {
       runs,
       limit: typeof item.limit === "number" && Number.isFinite(item.limit) ? item.limit : runs.length,
     };
+  }
+
+  /** create/update 입력을 서버 필드로 옮긴다 — 값이 있는 키만 보낸다. */
+  private cronJobPayload(input: CronJobInput, forUpdate: boolean): Record<string, unknown> {
+    const body: Record<string, unknown> = {};
+    if (input.name !== undefined) body.name = input.name;
+    if (input.prompt !== undefined) body.prompt = input.prompt;
+    if (input.schedule !== undefined) body.schedule = input.schedule;
+    if (input.deliver !== undefined) body.deliver = input.deliver;
+    if (input.script !== undefined) body.script = input.script;
+    if (input.noAgent !== undefined) body.no_agent = input.noAgent;
+    if (forUpdate) return body;
+    // 생성은 서버 검증과 같은 최소 조합만 클라이언트에서도 확인한다 —
+    // prompt·script·skills가 전부 빈 payload와 no_agent인데 script 없음은 400.
+    if (typeof body.schedule !== "string" || !body.schedule.trim()) {
+      throw new Error("일정을 입력해줘 — 예: every 1h, 30 9 * * *, at 2026-09-18 09:00.");
+    }
+    if (body.no_agent === true && (typeof body.script !== "string" || !body.script.trim())) {
+      throw new Error("스크립트 실행을 켰으면 실행할 스크립트 파일명을 입력해줘.");
+    }
+    if (typeof body.prompt !== "string" || !body.prompt.trim()) {
+      if (typeof body.script !== "string" || !body.script.trim()) {
+        throw new Error("실행할 프롬프트나 스크립트를 입력해줘.");
+      }
+    }
+    return body;
+  }
+
+  /**
+   * `POST /api/cron/jobs?profile=` — 잡 생성. 424(`job_saved:true`)는
+   * 실패가 아니라 "저장됐지만 스케줄러 등록 실패"라 결과로 돌려준다 — 재생성하면
+   * 같은 잡이 두 개 생기므로 수정/resume으로 재시도해야 한다(C01 계약).
+   */
+  async createCronJob(
+    input: CronJobInput,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<CronJobMutationResult> {
+    const body = this.cronJobPayload(input, false);
+    const gateway = this.gateway;
+    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 예약 작업을 다시 만들어줘.");
+    let value: unknown;
+    try { value = await gateway!.createCronJob(body, this.summary.profileId); } catch (error) {
+      if (error instanceof GatewayAuthError) {
+        if (error.status === 424) {
+          // 실제 응답은 {detail:{error,job_id,job_saved,...}} — detail 객체 안에
+          // 구조화 필드가 들어온다(구형 서버의 top-level 형태도 함께 받는다).
+          const d = error.body?.detail && typeof error.body.detail === "object"
+            ? error.body.detail as Record<string, unknown>
+            : error.body ?? {};
+          return {
+            ok: false,
+            jobSaved: d.job_saved === true,
+            jobId: typeof d.job_id === "string" ? d.job_id : undefined,
+            error: error.detail ?? "잡은 저장됐지만 스케줄러 등록에 실패했어.",
+          };
+        }
+        if (error.status === 400) throw new Error(error.detail ?? "예약 작업 입력을 확인해줘.");
+        if (error.status === 404 || error.status === 405) throw new Error("이 서버는 예약 작업 생성을 지원하지 않아.");
+        if (error.status === 401 || error.status === 403) throw new Error("예약 작업을 바꿀 권한이 없어. Gateway 로그인을 확인해줘.");
+      }
+      throw new Error("서버에 예약 작업을 만들지 못했어. 다시 시도해줘.");
+    }
+    if (!current()) throw new Error("예약 작업을 만드는 동안 연결이 바뀌었어. 목록을 다시 불러와줘.");
+    return { ok: true, job: this.normalizeCronJob(value) };
+  }
+
+  /**
+   * `PUT /api/cron/jobs/{id}?profile=` — `{updates:{...}}` 부분 갱신.
+   * schedule 문자열도 서버가 재파싱해 `next_run_at`을 재계산한다.
+   * terminal 잡을 활성화하는 갱신은 서버가 400으로 거절한다.
+   */
+  async updateCronJob(
+    jobId: string,
+    input: CronJobInput,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<CronJobMutationResult> {
+    if (typeof jobId !== "string" || !jobId.trim()) throw new Error("작업을 확인해줘.");
+    const updates = this.cronJobPayload(input, true);
+    if (Object.keys(updates).length === 0) throw new Error("바꿀 항목을 입력해줘.");
+    const gateway = this.gateway;
+    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 예약 작업을 다시 수정해줘.");
+    let value: unknown;
+    try { value = await gateway!.updateCronJob(jobId.trim(), updates, this.summary.profileId); } catch (error) {
+      if (error instanceof GatewayAuthError) {
+        if (error.status === 400) throw new Error(error.detail ?? "예약 작업 수정 내용을 확인해줘.");
+        if (error.status === 404) throw new Error("작업을 찾지 못했어. 목록을 다시 불러와줘.");
+        if (error.status === 405) throw new Error("이 서버는 예약 작업 수정을 지원하지 않아.");
+        if (error.status === 401 || error.status === 403) throw new Error("예약 작업을 바꿀 권한이 없어. Gateway 로그인을 확인해줘.");
+      }
+      throw new Error("서버에서 예약 작업을 수정하지 못했어. 다시 시도해줘.");
+    }
+    if (!current()) throw new Error("예약 작업을 수정하는 동안 연결이 바뀌었어. 목록을 다시 불러와줘.");
+    const job = this.normalizeCronJob(value);
+    if (job.id !== jobId.trim()) throw new Error("예약 작업 응답 형식을 확인하지 못했어.");
+    return { ok: true, job };
+  }
+
+  /**
+   * `POST .../{id}/pause|resume?profile=` — 실행 여부 토글. pause는
+   * `enabled=false,state=paused`, resume은 `next_run_at`을 지금부터 재계산한다.
+   * terminal/미존재 잡은 서버가 404로 거절한다.
+   */
+  async setCronJobPaused(
+    jobId: string,
+    paused: boolean,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<CronJobMutationResult> {
+    if (typeof jobId !== "string" || !jobId.trim()) throw new Error("작업을 확인해줘.");
+    const gateway = this.gateway;
+    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 예약 작업 상태를 다시 바꿔줘.");
+    let value: unknown;
+    try {
+      value = paused
+        ? await gateway!.pauseCronJob(jobId.trim(), this.summary.profileId)
+        : await gateway!.resumeCronJob(jobId.trim(), this.summary.profileId);
+    } catch (error) {
+      if (error instanceof GatewayAuthError) {
+        if (error.status === 400) throw new Error(error.detail ?? "이 상태에서는 바꿀 수 없어.");
+        if (error.status === 404) throw new Error("작업을 찾을 수 없거나 이미 끝난 상태야. 목록을 다시 불러와줘.");
+        if (error.status === 405) throw new Error("이 서버는 예약 작업 일시정지·재개를 지원하지 않아.");
+        if (error.status === 401 || error.status === 403) throw new Error("예약 작업을 바꿀 권한이 없어. Gateway 로그인을 확인해줘.");
+      }
+      throw new Error(paused ? "서버에서 예약 작업을 멈추지 못했어. 다시 시도해줘." : "서버에서 예약 작업을 다시 켜지 못했어. 다시 시도해줘.");
+    }
+    if (!current()) throw new Error("예약 작업 상태를 바꾸는 동안 연결이 바뀌었어. 목록을 다시 불러와줘.");
+    return { ok: true, job: this.normalizeCronJob(value) };
+  }
+
+  /** `DELETE /api/cron/jobs/{id}?profile=` — 잡 삭제. 되돌릴 수 없다. */
+  async deleteCronJob(
+    jobId: string,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<CronJobMutationResult> {
+    if (typeof jobId !== "string" || !jobId.trim()) throw new Error("작업을 확인해줘.");
+    const gateway = this.gateway;
+    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 예약 작업을 다시 삭제해줘.");
+    let value: unknown;
+    try { value = await gateway!.deleteCronJob(jobId.trim(), this.summary.profileId); } catch (error) {
+      if (error instanceof GatewayAuthError) {
+        if (error.status === 404) throw new Error("작업을 찾지 못했어. 목록을 다시 불러와줘.");
+        if (error.status === 405) throw new Error("이 서버는 예약 작업 삭제를 지원하지 않아.");
+        if (error.status === 401 || error.status === 403) throw new Error("예약 작업을 바꿀 권한이 없어. Gateway 로그인을 확인해줘.");
+      }
+      throw new Error("서버에서 예약 작업을 삭제하지 못했어. 다시 시도해줘.");
+    }
+    if (!current()) throw new Error("예약 작업을 삭제하는 동안 연결이 바뀌었어. 목록을 다시 불러와줘.");
+    const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
+    if (item.ok !== true) throw new Error("예약 작업 삭제 응답 형식을 확인하지 못했어.");
+    return { ok: true };
+  }
+
+  /**
+   * `GET /api/cron/delivery-targets` — deliver 선택지. `local` + `bot-chat:<프로필>`만
+   * 1차 지원이고 나머지 플랫폼 대상은 미검증으로 표시한다(C01 계약).
+   */
+  async getCronDeliveryTargets(
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<CronDeliveryTarget[]> {
+    const gateway = this.gateway;
+    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 전달 대상을 다시 불러와줘.");
+    let value: unknown;
+    try { value = await gateway!.getCronDeliveryTargets(); } catch (error) {
+      if (error instanceof GatewayAuthError) {
+        if (error.status === 404 || error.status === 405) throw new Error("이 서버는 전달 대상 조회를 지원하지 않아.");
+        if (error.status === 401 || error.status === 403) throw new Error("전달 대상을 읽을 권한이 없어. Gateway 로그인을 확인해줘.");
+      }
+      throw new Error("서버에서 전달 대상을 불러오지 못했어. 다시 시도해줘.");
+    }
+    if (!current()) throw new Error("전달 대상을 불러오는 동안 연결이 바뀌었어. 다시 불러와줘.");
+    const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
+    if (!Array.isArray(item.targets)) throw new Error("전달 대상 응답 형식을 확인하지 못했어.");
+    return (item.targets as unknown[]).map((row): CronDeliveryTarget => {
+      const t = row && typeof row === "object" ? row as Record<string, unknown> : {};
+      if (typeof t.id !== "string" || !t.id.trim()) throw new Error("전달 대상 응답 형식을 확인하지 못했어.");
+      return {
+        id: t.id,
+        name: typeof t.name === "string" && t.name.trim() ? t.name : undefined,
+        homeTargetSet: t.home_target_set === true,
+      };
+    });
   }
 
   async listProfileSkills(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<ProfileSkillList> {

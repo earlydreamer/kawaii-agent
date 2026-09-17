@@ -1,5 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { ConnectionSummary, CronJobRunList, CronJobSummary } from "../../shared/protocol";
+import type {
+  ConnectionSummary,
+  CronDeliveryTarget,
+  CronJobInput,
+  CronJobRunList,
+  CronJobSummary,
+} from "../../shared/protocol";
 import { toErrorMessage } from "../lib/format";
 
 type RunsState = {
@@ -7,6 +13,18 @@ type RunsState = {
   error?: string;
   list?: CronJobRunList;
 };
+
+/** 생성·편집 폼의 초안 — 편집에서 schedule을 비우면 서버의 현재 일정을 유지한다. */
+type Draft = {
+  name: string;
+  schedule: string;
+  prompt: string;
+  deliver: string;
+  script: string;
+  noAgent: boolean;
+};
+
+const EMPTY_DRAFT: Draft = { name: "", schedule: "", prompt: "", deliver: "local", script: "", noAgent: false };
 
 const STATE_LABEL: Record<string, string> = {
   scheduled: "예약됨",
@@ -40,11 +58,24 @@ function formatEpoch(sec?: number): string {
   return new Date(sec * 1000).toLocaleString();
 }
 
+function isTerminal(job: CronJobSummary): boolean {
+  return job.state === "completed" || job.state === "error";
+}
+
+function targetLabel(t: CronDeliveryTarget): string {
+  const base = t.id === "local" ? "local — 서버 파일로만 저장" : (t.name ?? t.id);
+  // C01: `local`·`bot-chat:<프로필>`만 1차 검증 대상 — 그 외 대상은 미검증으로 표기한다.
+  const verified = t.id === "local" || t.id.startsWith("bot-chat:");
+  const suffix = t.homeTargetSet === false ? " · 홈 채널 미설정" : verified ? "" : " · 미검증";
+  return `${base}${suffix}`;
+}
+
 /**
- * 예약 작업 목록·실행 이력 — `GET /api/cron/jobs` + `/runs` 읽기 전용 표면.
- * 실행 주체는 서버 측 스케줄러다(C01 계약): 이 패널은 캐시된 서버 상태를 보여줄 뿐
- * 잡을 실행·재시도하지 않는다. "실행 중" 표시는 `latest_execution`의
- * claimed/running에서만 온다 — 과거 실행 상태를 현재 실행으로 표시하지 않는다.
+ * 예약 작업 목록·실행 이력·생성·편집·일시정지·재개·삭제 표면.
+ * 실행 주체는 서버 측 스케줄러다(C01 계약): 보기·편집만으로는 잡이 실행되지 않고,
+ * 수동 실행은 C04 범위라 이 패널에 없다. mutation 성공 뒤에는 항상 목록을
+ * 서버에서 다시 불러와 표시를 맞춘다. `completed`/`error`는 끝난 잡이라
+ * 재개·일시정지를 보내지 않는다.
  */
 export function ScheduledJobsPanel({ target, disabled }: {
   target: Pick<ConnectionSummary, "baseUrl" | "profileId">;
@@ -53,8 +84,18 @@ export function ScheduledJobsPanel({ target, disabled }: {
   const [jobs, setJobs] = useState<CronJobSummary[]>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>();
+  const [notice, setNotice] = useState<string>();
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [runs, setRuns] = useState<Record<string, RunsState>>({});
+  const [createOpen, setCreateOpen] = useState(false);
+  const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
+  const [editing, setEditing] = useState<{ jobId: string; draft: Draft }>();
+  const [confirmDelete, setConfirmDelete] = useState<string>();
+  const [mutating, setMutating] = useState<Record<string, boolean>>({});
+  const [formError, setFormError] = useState<string>();
+  const [rowError, setRowError] = useState<Record<string, string>>({});
+  const [targets, setTargets] = useState<CronDeliveryTarget[]>();
+  const [targetsError, setTargetsError] = useState<string>();
   const mounted = useRef(true);
   const epoch = useRef(0);
 
@@ -63,15 +104,27 @@ export function ScheduledJobsPanel({ target, disabled }: {
     return () => { mounted.current = false; };
   }, []);
 
-  // 대상이 바뀌면 전부 초기화 — 이전 프로필의 잡·이력이 새 대상에 섞이지 않게 한다.
+  // 대상이 바뀌면 전부 초기화 — 이전 프로필의 잡·이력·초안이 새 대상에 섞이지 않게 한다.
   useEffect(() => {
     ++epoch.current;
     setJobs(undefined);
     setError(undefined);
+    setNotice(undefined);
     setLoading(false);
     setExpanded({});
     setRuns({});
+    setCreateOpen(false);
+    setDraft(EMPTY_DRAFT);
+    setEditing(undefined);
+    setConfirmDelete(undefined);
+    setMutating({});
+    setFormError(undefined);
+    setRowError({});
+    setTargets(undefined);
+    setTargetsError(undefined);
   }, [target.baseUrl, target.profileId]);
+
+  const fresh = (requestEpoch: number) => mounted.current && requestEpoch === epoch.current;
 
   async function load() {
     const requestEpoch = epoch.current;
@@ -79,11 +132,25 @@ export function ScheduledJobsPanel({ target, disabled }: {
     setError(undefined);
     try {
       const result = await window.agentClient.getCronJobs(target);
-      if (mounted.current && requestEpoch === epoch.current) setJobs(result);
+      if (fresh(requestEpoch)) setJobs(result);
     } catch (reason) {
-      if (mounted.current && requestEpoch === epoch.current) setError(toErrorMessage(reason));
+      if (fresh(requestEpoch)) setError(toErrorMessage(reason));
     } finally {
-      if (mounted.current && requestEpoch === epoch.current) setLoading(false);
+      if (fresh(requestEpoch)) setLoading(false);
+    }
+  }
+
+  async function loadTargets() {
+    const requestEpoch = epoch.current;
+    setTargetsError(undefined);
+    try {
+      const result = await window.agentClient.getCronDeliveryTargets(target);
+      if (fresh(requestEpoch)) setTargets(result);
+    } catch (reason) {
+      if (fresh(requestEpoch)) {
+        setTargetsError(toErrorMessage(reason));
+        setTargets([{ id: "local", name: "Local (save only)", homeTargetSet: true }]);
+      }
     }
   }
 
@@ -92,13 +159,9 @@ export function ScheduledJobsPanel({ target, disabled }: {
     setRuns((prev) => ({ ...prev, [jobId]: { ...prev[jobId], loading: true, error: undefined } }));
     try {
       const result = await window.agentClient.getCronJobRuns(jobId, target);
-      if (mounted.current && requestEpoch === epoch.current) {
-        setRuns((prev) => ({ ...prev, [jobId]: { list: result } }));
-      }
+      if (fresh(requestEpoch)) setRuns((prev) => ({ ...prev, [jobId]: { list: result } }));
     } catch (reason) {
-      if (mounted.current && requestEpoch === epoch.current) {
-        setRuns((prev) => ({ ...prev, [jobId]: { error: toErrorMessage(reason) } }));
-      }
+      if (fresh(requestEpoch)) setRuns((prev) => ({ ...prev, [jobId]: { error: toErrorMessage(reason) } }));
     }
   }
 
@@ -108,6 +171,153 @@ export function ScheduledJobsPanel({ target, disabled }: {
     if (next && !runs[jobId]?.list && !runs[jobId]?.loading) void loadRuns(jobId);
   }
 
+  function openCreate() {
+    setCreateOpen(true);
+    setFormError(undefined);
+    setNotice(undefined);
+    if (!targets) void loadTargets();
+  }
+
+  function openEdit(job: CronJobSummary) {
+    setEditing({
+      jobId: job.id,
+      draft: {
+        name: job.name === job.id ? "" : job.name,
+        schedule: "",
+        prompt: job.prompt,
+        deliver: job.deliver ?? "local",
+        script: "",
+        noAgent: job.noAgent,
+      },
+    });
+    setConfirmDelete(undefined);
+    setNotice(undefined);
+    setRowError((prev) => ({ ...prev, [job.id]: "" }));
+    if (!targets) void loadTargets();
+  }
+
+  function draftToInput(d: Draft, forUpdate: boolean): CronJobInput {
+    const input: CronJobInput = {
+      name: d.name.trim(),
+      deliver: d.deliver.trim() || "local",
+      noAgent: d.noAgent,
+    };
+    if (d.noAgent) {
+      input.script = d.script.trim();
+      input.prompt = "";
+    } else {
+      input.prompt = d.prompt;
+      if (d.script.trim()) input.script = d.script.trim();
+    }
+    if (d.schedule.trim() || !forUpdate) input.schedule = d.schedule.trim();
+    return input;
+  }
+
+  function flag(key: string, on: boolean) {
+    setMutating((prev) => ({ ...prev, [key]: on }));
+  }
+
+  async function submitCreate() {
+    const requestEpoch = epoch.current;
+    flag("create", true);
+    setFormError(undefined);
+    setNotice(undefined);
+    try {
+      const result = await window.agentClient.createCronJob(draftToInput(draft, false), target);
+      if (!fresh(requestEpoch)) return;
+      if (result.jobSaved) {
+        setNotice("잡은 저장됐지만 스케줄러 등록에 실패했어 — 같은 잡을 다시 만들지 말고 목록에서 수정·재개로 재시도해줘.");
+        setCreateOpen(false);
+        setDraft(EMPTY_DRAFT);
+        await load();
+        return;
+      }
+      if (!result.ok) {
+        setFormError(result.error ?? "저장하지 못했어.");
+        return;
+      }
+      setNotice("예약 작업을 만들고 목록을 다시 불러왔어.");
+      setCreateOpen(false);
+      setDraft(EMPTY_DRAFT);
+      await load();
+    } catch (reason) {
+      if (fresh(requestEpoch)) setFormError(toErrorMessage(reason));
+    } finally {
+      if (fresh(requestEpoch)) flag("create", false);
+    }
+  }
+
+  async function submitEdit() {
+    if (!editing) return;
+    const requestEpoch = epoch.current;
+    const jobId = editing.jobId;
+    flag(jobId, true);
+    setRowError((prev) => ({ ...prev, [jobId]: "" }));
+    setNotice(undefined);
+    try {
+      const result = await window.agentClient.updateCronJob(jobId, draftToInput(editing.draft, true), target);
+      if (!fresh(requestEpoch)) return;
+      if (!result.ok) {
+        setRowError((prev) => ({ ...prev, [jobId]: result.error ?? "수정하지 못했어." }));
+        return;
+      }
+      setNotice("예약 작업을 수정하고 목록을 다시 불러왔어.");
+      setEditing(undefined);
+      await load();
+    } catch (reason) {
+      if (fresh(requestEpoch)) setRowError((prev) => ({ ...prev, [jobId]: toErrorMessage(reason) }));
+    } finally {
+      if (fresh(requestEpoch)) flag(jobId, false);
+    }
+  }
+
+  async function togglePaused(job: CronJobSummary) {
+    const requestEpoch = epoch.current;
+    const paused = job.enabled;
+    flag(job.id, true);
+    setRowError((prev) => ({ ...prev, [job.id]: "" }));
+    setNotice(undefined);
+    try {
+      const result = await window.agentClient.setCronJobPaused(job.id, paused, target);
+      if (!fresh(requestEpoch)) return;
+      if (!result.ok) {
+        setRowError((prev) => ({ ...prev, [job.id]: result.error ?? "상태를 바꾸지 못했어." }));
+        return;
+      }
+      setNotice(paused ? "예약 작업을 일시정지하고 목록을 다시 불러왔어." : "예약 작업을 다시 켜고 목록을 다시 불러왔어.");
+      await load();
+    } catch (reason) {
+      if (fresh(requestEpoch)) setRowError((prev) => ({ ...prev, [job.id]: toErrorMessage(reason) }));
+    } finally {
+      if (fresh(requestEpoch)) flag(job.id, false);
+    }
+  }
+
+  async function remove(job: CronJobSummary) {
+    const requestEpoch = epoch.current;
+    flag(job.id, true);
+    setRowError((prev) => ({ ...prev, [job.id]: "" }));
+    setNotice(undefined);
+    try {
+      const result = await window.agentClient.deleteCronJob(job.id, target);
+      if (!fresh(requestEpoch)) return;
+      if (!result.ok) {
+        setRowError((prev) => ({ ...prev, [job.id]: result.error ?? "삭제하지 못했어." }));
+        return;
+      }
+      setConfirmDelete(undefined);
+      setNotice("예약 작업을 삭제하고 목록을 다시 불러왔어.");
+      await load();
+    } catch (reason) {
+      if (fresh(requestEpoch)) {
+        setConfirmDelete(undefined);
+        setRowError((prev) => ({ ...prev, [job.id]: toErrorMessage(reason) }));
+      }
+    } finally {
+      if (fresh(requestEpoch)) flag(job.id, false);
+    }
+  }
+
   const busy = disabled || loading;
   const overdue = (job: CronJobSummary) =>
     job.enabled && job.state === "scheduled" && job.nextRunAt !== undefined
@@ -115,18 +325,82 @@ export function ScheduledJobsPanel({ target, disabled }: {
 
   const sorted = useMemo(() => (jobs ?? []).slice(), [jobs]);
 
+  function jobForm(d: Draft, setD: (patch: Partial<Draft>) => void, busyForm: boolean) {
+    return <div className="cron-job-form">
+      <label className="cron-field">
+        <span>이름 <span className="muted">(비우면 id 표시)</span></span>
+        <input value={d.name} disabled={busyForm} onChange={(e) => setD({ name: e.target.value })}
+          placeholder="예: 매일 아침 브리핑" />
+      </label>
+      <label className="cron-field">
+        <span>일정</span>
+        <input value={d.schedule} disabled={busyForm} onChange={(e) => setD({ schedule: e.target.value })}
+          placeholder="every 1h · 30 9 * * * · at 2026-09-18 09:00" />
+        <span className="muted cron-hint">서버가 다시 해석해 다음 실행 시각을 계산해요. 편집에서 비우면 현재 일정을 유지해요.</span>
+      </label>
+      <label className="cron-check">
+        <input type="checkbox" checked={d.noAgent} disabled={busyForm}
+          onChange={(e) => setD({ noAgent: e.target.checked })} />
+        <span>프롬프트 없이 스크립트만 실행 (no_agent)</span>
+      </label>
+      {d.noAgent ? (
+        <label className="cron-field">
+          <span>스크립트 파일명</span>
+          <input value={d.script} disabled={busyForm} onChange={(e) => setD({ script: e.target.value })}
+            placeholder="backup.py" />
+          <span className="muted cron-hint">프로필의 scripts/ 아래에 둔 파일명이에요.</span>
+        </label>
+      ) : (
+        <label className="cron-field">
+          <span>프롬프트</span>
+          <textarea rows={3} value={d.prompt} disabled={busyForm} onChange={(e) => setD({ prompt: e.target.value })}
+            placeholder="예약마다 에이전트에게 보낼 지시" />
+        </label>
+      )}
+      <label className="cron-field">
+        <span>전달 대상</span>
+        <select value={d.deliver} disabled={busyForm} onChange={(e) => setD({ deliver: e.target.value })}>
+          {(targets ?? [{ id: "local", name: "Local (save only)", homeTargetSet: true }]).map((t) => (
+            <option key={t.id} value={t.id}>{targetLabel(t)}</option>
+          ))}
+        </select>
+        {targetsError ? <span className="muted cron-hint">전달 대상을 불러오지 못했어({targetsError}) — local로만 저장할 수 있어요.</span> : null}
+      </label>
+    </div>;
+  }
+
   return <section className="scheduled-jobs-panel" aria-label="예약 작업">
     <h3>예약 작업</h3>
     <p className="muted">
       {target.profileId ? `${target.profileId} 프로필` : "서버 기본 프로필"}에 저장된 예약 작업이에요.
-      실행은 서버 측 스케줄러가 담당해요 — 이 목록은 조회만 해요.
+      실행은 서버 측 스케줄러가 담당해요 — 로컬 serve는 앱을 닫으면 함께 꺼지고, NAS처럼 상시 서버는 계속 실행돼요.
     </p>
     <div className="button-row">
       <button className="quiet-button" type="button" disabled={busy} onClick={() => void load()}>
         {loading ? "불러오는 중…" : "목록 불러오기"}
       </button>
+      <button className="quiet-button" type="button" disabled={busy}
+        onClick={() => (createOpen ? setCreateOpen(false) : openCreate())}>
+        {createOpen ? "작성 닫기" : "새 예약 작업"}
+      </button>
     </div>
     {error ? <p className="error-banner" role="alert">{error}</p> : null}
+    {notice ? <p className="muted" role="status">{notice}</p> : null}
+    {createOpen ? <div className="credential-row cron-job-row cron-job-editor">
+      <div className="credential-head"><strong>새 예약 작업</strong></div>
+      {jobForm(draft, (patch) => setDraft((prev) => ({ ...prev, ...patch })), busy || mutating.create === true)}
+      {formError ? <p className="error-banner" role="alert">{formError}</p> : null}
+      <div className="button-row">
+        <button className="quiet-button" type="button" disabled={busy || mutating.create === true}
+          onClick={() => void submitCreate()}>
+          {mutating.create === true ? "저장 중…" : "저장"}
+        </button>
+        <button className="quiet-button" type="button" disabled={mutating.create === true}
+          onClick={() => { setCreateOpen(false); setFormError(undefined); }}>
+          취소
+        </button>
+      </div>
+    </div> : null}
     {jobs && jobs.length === 0 ? <p className="muted">등록된 예약 작업이 없어요.</p> : null}
     {sorted.length > 0 ? <ul className="credential-list cron-job-list">
       {sorted.map((job) => {
@@ -134,6 +408,9 @@ export function ScheduledJobsPanel({ target, disabled }: {
           && (job.latestExecution.status === "claimed" || job.latestExecution.status === "running");
         const isExpanded = expanded[job.id] === true;
         const rs = runs[job.id];
+        const terminal = isTerminal(job);
+        const rowBusy = mutating[job.id] === true;
+        const isEditing = editing?.jobId === job.id;
         return <li key={job.id} className="credential-row cron-job-row">
           <div className="credential-head">
             <strong>{job.name}</strong>
@@ -157,12 +434,54 @@ export function ScheduledJobsPanel({ target, disabled }: {
             <p className="muted">마지막 실행이 중단됐어 — 실행 주체 프로세스가 종료돼 결과를 확인할 수 없어요.</p>
           ) : null}
           {job.deliver && job.deliver !== "local" ? <p className="muted">전달 대상: {job.deliver}</p> : null}
+          {rowError[job.id] ? <p className="error-banner" role="alert">{rowError[job.id]}</p> : null}
+          {isEditing && editing ? <div className="cron-job-editor">
+            {jobForm(editing.draft, (patch) => setEditing({ jobId: job.id, draft: { ...editing.draft, ...patch } }), disabled || rowBusy)}
+            <div className="button-row">
+              <button className="quiet-button" type="button" disabled={disabled || rowBusy}
+                onClick={() => void submitEdit()}>
+                {rowBusy ? "저장 중…" : "수정 저장"}
+              </button>
+              <button className="quiet-button" type="button" disabled={rowBusy} onClick={() => setEditing(undefined)}>
+                편집 닫기
+              </button>
+            </div>
+          </div> : null}
           <div className="button-row">
-            <button className="quiet-button" type="button" disabled={disabled}
+            <button className="quiet-button" type="button" disabled={disabled || rowBusy}
               aria-expanded={isExpanded}
               onClick={() => toggleRuns(job.id)}>
               {isExpanded ? "이력 닫기" : "실행 이력"}
             </button>
+            {!isEditing ? (
+              <button className="quiet-button" type="button" disabled={disabled || rowBusy}
+                onClick={() => openEdit(job)}>
+                수정
+              </button>
+            ) : null}
+            {terminal ? (
+              <span className="muted cron-hint">끝난 작업이에요 — 다시 예약하려면 새로 만들어줘요.</span>
+            ) : (
+              <button className="quiet-button" type="button" disabled={disabled || rowBusy}
+                onClick={() => void togglePaused(job)}>
+                {job.enabled ? "일시정지" : "재개"}
+              </button>
+            )}
+            {confirmDelete === job.id ? <>
+              <button className="quiet-button danger" type="button" disabled={rowBusy}
+                onClick={() => void remove(job)}>
+                {rowBusy ? "삭제 중…" : "정말 삭제"}
+              </button>
+              <button className="quiet-button" type="button" disabled={rowBusy}
+                onClick={() => setConfirmDelete(undefined)}>
+                취소
+              </button>
+            </> : (
+              <button className="quiet-button danger" type="button" disabled={disabled || rowBusy}
+                onClick={() => { setConfirmDelete(job.id); setEditing(undefined); }}>
+                삭제
+              </button>
+            )}
           </div>
           {isExpanded ? <div className="cron-runs">
             {rs?.loading ? <p className="muted">이력을 불러오는 중…</p> : null}
@@ -192,7 +511,6 @@ export function ScheduledJobsPanel({ target, disabled }: {
                 </ul>
               )
             ) : null}
-            {!rs?.loading && !rs?.error && !rs?.list ? null : null}
           </div> : null}
         </li>;
       })}

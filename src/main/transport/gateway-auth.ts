@@ -22,7 +22,7 @@ export function gatewaySocketUrl(baseUrl: string, kind: "token" | "ticket", secr
 
 export class GatewayAuthError extends Error {
   /** 서버 오류 본문의 detail/message — 클라이언트 안내용으로만 쓰고 로그·영속에는 남기지 않는다. */
-  constructor(readonly status: number, readonly detail?: string) {
+  constructor(readonly status: number, readonly detail?: string, readonly body?: Record<string, unknown>) {
     super(status === 401 || status === 403 ? "Hermes Gateway 로그인이 필요해." : `Gateway 연결 확인 실패 (${status}).`);
   }
 }
@@ -106,12 +106,19 @@ export class GatewayAuth {
     } catch { throw new Error("Gateway에 연결하지 못했어. 주소와 네트워크를 확인해."); }
     if (!response.ok) {
       let detail: string | undefined;
+      let body: Record<string, unknown> | undefined;
       try {
-        const body = await response.json() as Record<string, unknown>;
-        const raw = typeof body?.detail === "string" ? body.detail : typeof body?.message === "string" ? body.message : undefined;
+        body = await response.json() as Record<string, unknown>;
+        // 424처럼 detail이 문자열이 아니라 {error,job_saved,...} 객체로 오는 경우도 있다.
+        const detailObj = body?.detail && typeof body.detail === "object"
+          ? body.detail as Record<string, unknown> : undefined;
+        const raw = typeof body?.detail === "string" ? body.detail
+          : typeof detailObj?.error === "string" ? detailObj.error
+          : typeof body?.message === "string" ? body.message
+          : typeof body?.error === "string" ? body.error : undefined;
         if (raw && raw.trim()) detail = raw.trim().slice(0, 500);
       } catch { /* 본문이 JSON이 아니면 상태만으로 처리한다. */ }
-      throw new GatewayAuthError(response.status, detail);
+      throw new GatewayAuthError(response.status, detail, body);
     }
     try { return await response.json() as T; } catch { throw new Error("Gateway 응답 형식이 올바르지 않아."); }
   }

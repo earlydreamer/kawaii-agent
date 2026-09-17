@@ -31,6 +31,9 @@ import type {
   SkillHubSources,
   SkillToggleResult,
   CredentialValidation,
+  CronDeliveryTarget,
+  CronJobInput,
+  CronJobMutationResult,
   CronJobRunList,
   CronJobSummary,
   EnvVarDeleteResult,
@@ -100,6 +103,16 @@ export interface AgentClientApi {
   getCronJobs(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<CronJobSummary[]>;
   /** 잡의 agent 실행 세션 이력. `no_agent` 실행은 목록에 나타나지 않는다. */
   getCronJobRuns(jobId: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<CronJobRunList>;
+  /** 잡 생성. `jobSaved:true`면 저장은 됐지만 스케줄러 등록 실패 — 재생성 금지. */
+  createCronJob(input: CronJobInput, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<CronJobMutationResult>;
+  /** 잡 부분 갱신 — 보낸 키만 서버에 전달된다. */
+  updateCronJob(jobId: string, input: CronJobInput, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<CronJobMutationResult>;
+  /** 잡 일시정지(paused=true)·재개(paused=false). terminal 잡은 서버가 거절한다. */
+  setCronJobPaused(jobId: string, paused: boolean, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<CronJobMutationResult>;
+  /** 잡 삭제 — 되돌릴 수 없다. */
+  deleteCronJob(jobId: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<CronJobMutationResult>;
+  /** deliver 선택지 — `local` + 게이트웨이가 설정한 플랫폼 대상. */
+  getCronDeliveryTargets(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<CronDeliveryTarget[]>;
   getProfileSkills(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<ProfileSkillList>;
   setProfileSkillEnabled(name: string, enabled: boolean, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<SkillToggleResult>;
   getSkillContent(name: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<SkillContent>;
