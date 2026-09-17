@@ -122,6 +122,27 @@ export class GatewayConnection {
     return this.auth.requestJson(`/api/skills/hub/scan${query}`, "GET", true, undefined, 60_000);
   }
 
+  /** Hub 스킬 설치를 백그라운드 action으로 접수한다. 완료가 아니라 {ok, pid, name}이 돌아온다. */
+  async installSkillHub(identifier: string, profileId?: string): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    const query = profileId ? `?profile=${encodeURIComponent(profileId)}` : "";
+    return this.auth.requestJson(`/api/skills/hub/install${query}`, "POST", true, { identifier });
+  }
+
+  /** 설치된 Hub 스킬 제거를 백그라운드 action으로 접수한다. 대상은 lock이 기록한 name이다. */
+  async uninstallSkillHub(name: string, profileId?: string): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    const query = profileId ? `?profile=${encodeURIComponent(profileId)}` : "";
+    return this.auth.requestJson(`/api/skills/hub/uninstall${query}`, "POST", true, { name });
+  }
+
+  /** 설치된 Hub 스킬 전체 업데이트를 백그라운드 action `skills-update`로 접수한다. */
+  async updateSkillsHub(profileId?: string): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    const query = profileId ? `?profile=${encodeURIComponent(profileId)}` : "";
+    return this.auth.requestJson(`/api/skills/hub/update${query}`, "POST", true, {});
+  }
+
   async setProfileSkillEnabled(name: string, enabled: boolean, profileId?: string): Promise<unknown> {
     if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
     const query = profileId ? `?profile=${encodeURIComponent(profileId)}` : "";

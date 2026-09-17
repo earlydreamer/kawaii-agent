@@ -151,5 +151,13 @@ describe("skills hub preload IPC", () => {
     expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("skills-hub:preview", "official:pdf", target);
     await electronMock.exposed.api?.scanSkillHub("official:pdf", target);
     expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("skills-hub:scan", "official:pdf", target);
+    await electronMock.exposed.api?.installSkillHub("official:pdf", target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("skills-hub:install", "official:pdf", target);
+    await electronMock.exposed.api?.uninstallSkillHub("pdf", target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("skills-hub:uninstall", "pdf", target);
+    await electronMock.exposed.api?.updateSkillsHub(target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("skills-hub:update", target);
+    await electronMock.exposed.api?.getSkillHubActionStatus("skills-install-pdf-1", target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("skills-hub:action-status", "skills-install-pdf-1", target);
   });
 });

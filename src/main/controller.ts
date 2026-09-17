@@ -26,6 +26,8 @@ import type {
   McpServerToggleResult,
   ProfileSkillList,
   SkillContent,
+  SkillHubAction,
+  SkillHubInstallRef,
   SkillHubItem,
   SkillHubPreview,
   SkillHubScan,
@@ -795,9 +797,20 @@ export class AgentController {
     };
   }
 
-  private mapInstalled(value: unknown): string[] {
+  /** installed 맵(identifier → lock 항목)을 렌더러용 참조 목록으로 바꾼다. */
+  private mapInstalled(value: unknown): SkillHubInstallRef[] {
     const rows = value && typeof value === "object" ? value as Record<string, unknown> : {};
-    return Object.keys(rows).filter((key) => key.trim());
+    const out: SkillHubInstallRef[] = [];
+    for (const [identifier, entry] of Object.entries(rows)) {
+      if (!identifier.trim()) continue;
+      const name = entry && typeof entry === "object"
+        ? (entry as Record<string, unknown>).name : undefined;
+      out.push({
+        identifier,
+        ...(typeof name === "string" && name.trim() ? { name } : {}),
+      });
+    }
+    return out;
   }
 
   /**
@@ -992,6 +1005,116 @@ export class AgentController {
       findings,
       severityCounts,
     };
+  }
+
+  /** Hub mutation 응답({ok, pid, name})에서 폴링할 action 이름만 꺼낸다. */
+  private mapHubAction(value: unknown, prefix: string): SkillHubAction {
+    const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
+    if (item.ok !== true || typeof item.name !== "string"
+      || !item.name.startsWith(prefix)) {
+      throw new Error("서버의 설치 작업 접수 응답 형식을 확인하지 못했어.");
+    }
+    return { action: item.name };
+  }
+
+  /**
+   * Hub 스킬 설치를 접수한다. 반환은 백그라운드 action 이름 — 완료가 아니다.
+   * 호출부가 `getSkillHubActionStatus`로 종료를 확인한 뒤 목록을 재조회한다.
+   */
+  async installSkillHub(
+    identifier: string,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<SkillHubAction> {
+    if (typeof identifier !== "string" || !identifier.trim()) throw new Error("스킬 식별자를 확인해줘.");
+    const gateway = this.gateway;
+    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 설치를 다시 요청해줘.");
+    let value: unknown;
+    try { value = await gateway!.installSkillHub(identifier, this.summary.profileId); } catch (error) {
+      if (error instanceof GatewayAuthError) {
+        if (error.status === 404 || error.status === 405) throw new Error("이 서버는 Hub 스킬 설치를 지원하지 않아.");
+        if (error.status === 401 || error.status === 403) throw new Error("Hub 스킬 설치 권한이 없어. Gateway 로그인을 확인해줘.");
+        if (error.status === 400 || error.status === 422) throw new Error("스킬 식별자를 서버가 거부했어.");
+      }
+      throw new Error("Hub 스킬 설치를 접수하지 못했어. 다시 시도해줘.");
+    }
+    if (!current()) throw new Error("설치를 접수하는 동안 연결이 바뀌었어. 서버에서 작업 상태를 확인해줘.");
+    return this.mapHubAction(value, "skills-install-");
+  }
+
+  /** 설치된 Hub 스킬 제거를 접수한다. `name`은 잠금 항목의 설치 이름이다. */
+  async uninstallSkillHub(
+    name: string,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<SkillHubAction> {
+    if (typeof name !== "string" || !name.trim()) throw new Error("제거할 스킬 이름을 확인해줘.");
+    const gateway = this.gateway;
+    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 제거를 다시 요청해줘.");
+    let value: unknown;
+    try { value = await gateway!.uninstallSkillHub(name.trim(), this.summary.profileId); } catch (error) {
+      if (error instanceof GatewayAuthError) {
+        if (error.status === 404 || error.status === 405) throw new Error("이 서버는 Hub 스킬 제거를 지원하지 않아.");
+        if (error.status === 401 || error.status === 403) throw new Error("Hub 스킬 제거 권한이 없어. Gateway 로그인을 확인해줘.");
+        if (error.status === 400 || error.status === 422) throw new Error("스킬 이름을 서버가 거부했어.");
+      }
+      throw new Error("Hub 스킬 제거를 접수하지 못했어. 다시 시도해줘.");
+    }
+    if (!current()) throw new Error("제거를 접수하는 동안 연결이 바뀌었어. 서버에서 작업 상태를 확인해줘.");
+    return this.mapHubAction(value, "skills-uninstall-");
+  }
+
+  /** 설치된 Hub 스킬 전체 업데이트를 접수한다(action `skills-update`). */
+  async updateSkillsHub(
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<SkillHubAction> {
+    const gateway = this.gateway;
+    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 업데이트를 다시 요청해줘.");
+    let value: unknown;
+    try { value = await gateway!.updateSkillsHub(this.summary.profileId); } catch (error) {
+      if (error instanceof GatewayAuthError) {
+        if (error.status === 404 || error.status === 405) throw new Error("이 서버는 Hub 스킬 업데이트를 지원하지 않아.");
+        if (error.status === 401 || error.status === 403) throw new Error("Hub 스킬 업데이트 권한이 없어. Gateway 로그인을 확인해줘.");
+      }
+      throw new Error("Hub 스킬 업데이트를 접수하지 못했어. 다시 시도해줘.");
+    }
+    if (!current()) throw new Error("업데이트를 접수하는 동안 연결이 바뀌었어. 서버에서 작업 상태를 확인해줘.");
+    return this.mapHubAction(value, "skills-update");
+  }
+
+  /** Hub 작업(skills-install/uninstall/update)의 종료 여부를 조회한다. */
+  async getSkillHubActionStatus(
+    action: string,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<McpActionStatus> {
+    if (typeof action !== "string" || !/^skills-(install|uninstall|update)(-[\w-]+)?$/.test(action)) {
+      throw new Error("Hub 작업 이름을 확인하지 못했어.");
+    }
+    const gateway = this.gateway;
+    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 작업 상태를 다시 조회해줘.");
+    let value: unknown;
+    try { value = await gateway!.getActionStatus(action); } catch (error) {
+      if (error instanceof GatewayAuthError) {
+        if (error.status === 404) return { name: action, running: false, exitCode: null };
+        if (error.status === 405) throw new Error("이 서버는 작업 상태 조회를 지원하지 않아.");
+        if (error.status === 401 || error.status === 403) throw new Error("작업 상태를 읽을 권한이 없어. Gateway 로그인을 확인해줘.");
+      }
+      throw new Error("작업 상태를 확인하지 못했어. 다시 시도해줘.");
+    }
+    if (!current()) throw new Error("작업 상태 조회 중 연결이 바뀌었어.");
+    const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
+    if (item.name !== action || typeof item.running !== "boolean") {
+      throw new Error("작업 상태 응답 형식을 확인하지 못했어.");
+    }
+    const exitCode = typeof item.exit_code === "number" && Number.isSafeInteger(item.exit_code)
+      ? item.exit_code : null;
+    return { name: action, running: item.running, exitCode: item.running ? null : exitCode };
   }
 
   async listMcpServers(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<McpServerList> {

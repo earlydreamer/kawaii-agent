@@ -346,7 +346,7 @@ describe("ManagementSurface skills hub", () => {
   };
 
   it("loads sources and featured items only on click, marks installs, and offers no install action", async () => {
-    const listSkillHubSources = vi.fn().mockResolvedValue({ ...hubSources, installed: ["official:pdf"] });
+    const listSkillHubSources = vi.fn().mockResolvedValue({ ...hubSources, installed: [{ identifier: "official:pdf", name: "pdf" }] });
     Object.defineProperty(window, "agentClient", { configurable: true, value: { listSkillHubSources } });
     const { rerender } = render(<ManagementSurface connection={connection} settings={settings} />);
     expect(listSkillHubSources).not.toHaveBeenCalled();
@@ -355,10 +355,11 @@ describe("ManagementSurface skills hub", () => {
     expect(listSkillHubSources).toHaveBeenCalledWith(connection);
     expect(screen.getByText(/Hermes Index · GitHub\(요청 제한\) · 중앙 인덱스 사용 가능/)).toBeTruthy();
     expect(screen.getByText("출처 official · 신뢰 기본 제공 · repo o/r · doc")).toBeTruthy();
-    // 읽기·검사만 있고 설치·토글 액션은 없다.
+    // 읽기·검사·제거(설치됨 행) 액션만 있고 토글은 없다.
     expect(screen.getByRole("button", { name: "미리보기" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "검사" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /설치/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "제거" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "설치" })).toBeNull();
     expect(screen.queryByRole("checkbox")).toBeNull();
 
     rerender(<ManagementSurface connection={{ ...connection, profileId: "other" }} settings={settings} />);
@@ -473,6 +474,76 @@ describe("ManagementSurface skills hub", () => {
     fireEvent.click(screen.getByRole("button", { name: "Hub 출처 불러오기" }));
     await screen.findByText(/featured 항목이 없어/);
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("installs an item as a background action, polls to exit, and reloads sources before reporting", async () => {
+    const listSkillHubSources = vi.fn().mockResolvedValueOnce(hubSources)
+      .mockResolvedValueOnce({ ...hubSources, installed: [{ identifier: "official:pdf", name: "pdf" }] });
+    const installSkillHub = vi.fn().mockResolvedValue({ action: "skills-install-pdf-abcd1234" });
+    const getSkillHubActionStatus = vi.fn()
+      .mockResolvedValueOnce({ name: "skills-install-pdf-abcd1234", running: true, exitCode: null })
+      .mockResolvedValueOnce({ name: "skills-install-pdf-abcd1234", running: false, exitCode: 0 });
+    Object.defineProperty(window, "agentClient", {
+      configurable: true,
+      value: { listSkillHubSources, installSkillHub, getSkillHubActionStatus },
+    });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "Hub 출처 불러오기" }));
+    await screen.findByText("pdf");
+
+    fireEvent.click(screen.getByRole("button", { name: "설치" }));
+    expect(installSkillHub).toHaveBeenCalledWith("official:pdf", connection);
+    await waitFor(() => expect(getSkillHubActionStatus).toHaveBeenCalledTimes(2), { timeout: 5000 });
+    expect(getSkillHubActionStatus).toHaveBeenCalledWith("skills-install-pdf-abcd1234", connection);
+    await screen.findByText(/pdf 설치 작업이 종료됐어\(종료 코드 0\)/);
+    await screen.findByText("pdf · 설치됨");
+    expect(listSkillHubSources).toHaveBeenCalledTimes(2);
+  });
+
+  it("requires confirmation before uninstall and reports a non-zero action exit distinctly", async () => {
+    const installedSources = { ...hubSources, installed: [{ identifier: "official:pdf", name: "pdf" }] };
+    const listSkillHubSources = vi.fn().mockResolvedValue(installedSources);
+    const uninstallSkillHub = vi.fn().mockResolvedValue({ action: "skills-uninstall-pdf-abcd1234" });
+    const getSkillHubActionStatus = vi.fn()
+      .mockResolvedValue({ name: "skills-uninstall-pdf-abcd1234", running: false, exitCode: 1 });
+    Object.defineProperty(window, "agentClient", {
+      configurable: true,
+      value: { listSkillHubSources, uninstallSkillHub, getSkillHubActionStatus },
+    });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "Hub 출처 불러오기" }));
+    await screen.findByText("pdf · 설치됨");
+
+    fireEvent.click(screen.getByRole("button", { name: "제거" }));
+    expect(screen.getByRole("group", { name: "pdf 제거 확인" })).toBeTruthy();
+    expect(uninstallSkillHub).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "취소" }));
+    expect(screen.queryByRole("group", { name: "pdf 제거 확인" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "제거" }));
+    fireEvent.click(screen.getByRole("button", { name: "제거 확인" }));
+    await waitFor(() => expect(uninstallSkillHub).toHaveBeenCalledWith("pdf", connection));
+    await waitFor(() => expect(screen.getByText(/제거 작업이 실패로 끝났어\(종료 코드 1\)/)).toBeTruthy(), { timeout: 5000 });
+  });
+
+  it("updates installed hub skills via the shared skills-update action", async () => {
+    const installedSources = { ...hubSources, installed: [{ identifier: "official:pdf", name: "pdf" }] };
+    const listSkillHubSources = vi.fn().mockResolvedValue(installedSources);
+    const updateSkillsHub = vi.fn().mockResolvedValue({ action: "skills-update" });
+    const getSkillHubActionStatus = vi.fn()
+      .mockResolvedValue({ name: "skills-update", running: false, exitCode: 0 });
+    Object.defineProperty(window, "agentClient", {
+      configurable: true,
+      value: { listSkillHubSources, updateSkillsHub, getSkillHubActionStatus },
+    });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "Hub 출처 불러오기" }));
+    await screen.findByText("pdf · 설치됨");
+
+    fireEvent.click(screen.getByRole("button", { name: "설치된 Hub 스킬 업데이트" }));
+    await waitFor(() => expect(updateSkillsHub).toHaveBeenCalledWith(connection));
+    await waitFor(() => expect(screen.getByText(/업데이트 작업이 종료됐어\(종료 코드 0\)/)).toBeTruthy(), { timeout: 5000 });
+    expect(getSkillHubActionStatus).toHaveBeenCalledWith("skills-update", connection);
   });
 });
 

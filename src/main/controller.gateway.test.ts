@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   request: vi.fn(), readImage: vi.fn(), readFile: vi.fn(), listProfiles: vi.fn(), listToolsets: vi.fn(), setToolsetEnabled: vi.fn(),
   listProfileSkills: vi.fn(), setProfileSkillEnabled: vi.fn(), getSkillContent: vi.fn(),
   listSkillHubSources: vi.fn(), searchSkillHub: vi.fn(), previewSkillHub: vi.fn(), scanSkillHub: vi.fn(),
+  installSkillHub: vi.fn(), uninstallSkillHub: vi.fn(), updateSkillsHub: vi.fn(),
   listMcpServers: vi.fn(), setMcpServerEnabled: vi.fn(), testMcpServer: vi.fn(),
   addMcpServer: vi.fn(), removeMcpServer: vi.fn(),
   startMcpOauth: vi.fn(), getMcpOauthFlow: vi.fn(), cancelMcpOauthFlow: vi.fn(),
@@ -36,6 +37,9 @@ vi.mock("./transport/gateway-connection", () => ({ GatewayConnection: class {
   searchSkillHub = mocks.searchSkillHub;
   previewSkillHub = mocks.previewSkillHub;
   scanSkillHub = mocks.scanSkillHub;
+  installSkillHub = mocks.installSkillHub;
+  uninstallSkillHub = mocks.uninstallSkillHub;
+  updateSkillsHub = mocks.updateSkillsHub;
   listMcpServers = mocks.listMcpServers;
   setMcpServerEnabled = mocks.setMcpServerEnabled;
   addMcpServer = mocks.addMcpServer;
@@ -233,7 +237,7 @@ it("lists hub sources with featured items and installed markers, and drops stale
       { name: "pdf", description: "PDF", source: "official", identifier: "official:pdf", trust_level: "builtin", repo: "o/r", tags: ["doc"] },
       { name: "", identifier: "x" }, { identifier: "no-name" },
     ],
-    installed: { "official:pdf": { version: "1" } },
+    installed: { "official:pdf": { name: "pdf", scan_verdict: "safe" }, "hub:no-name": {} },
   });
   await expect(controller.listSkillHubSources(target)).resolves.toEqual({
     sources: [
@@ -242,7 +246,7 @@ it("lists hub sources with featured items and installed markers, and drops stale
     ],
     indexAvailable: true,
     featured: [{ name: "pdf", description: "PDF", source: "official", identifier: "official:pdf", trustLevel: "builtin", repo: "o/r", tags: ["doc"] }],
-    installed: ["official:pdf"],
+    installed: [{ identifier: "official:pdf", name: "pdf" }, { identifier: "hub:no-name" }],
   });
   expect(mocks.listSkillHubSources).toHaveBeenCalledWith(target.profileId);
 
@@ -281,7 +285,7 @@ it("searches the hub without installing and maps counts, timeouts and installed 
     results: [{ name: "pdf", description: "PDF", source: "official", identifier: "official:pdf", trustLevel: "builtin", tags: [] }],
     sourceCounts: { github: 3, "skills-sh": 1 },
     timedOut: ["github"],
-    installed: ["official:pdf"],
+    installed: [{ identifier: "official:pdf" }],
   });
   expect(mocks.searchSkillHub).toHaveBeenCalledWith("pdf", target.profileId);
 
@@ -359,6 +363,75 @@ it("scans a hub skill without installing and maps verdict, policy and findings",
   await controller.disconnect();
   finish({ identifier: "official:pdf", verdict: "clean", policy: "allow" });
   await expect(pending).rejects.toThrow("연결이 바뀌었어");
+});
+
+it("accepts hub install/uninstall/update as background actions and keeps the target pinned", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  await expect(controller.installSkillHub(" ", target)).rejects.toThrow("식별자");
+  await expect(controller.uninstallSkillHub(" ", target)).rejects.toThrow("이름");
+  await expect(controller.installSkillHub("x", { ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
+  await expect(controller.uninstallSkillHub("x", { ...target, baseUrl: "http://other" })).rejects.toThrow("서버와 프로필");
+  await expect(controller.updateSkillsHub({ ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
+  expect(mocks.installSkillHub).not.toHaveBeenCalled();
+
+  mocks.installSkillHub.mockResolvedValueOnce({ ok: true, pid: 123, name: "skills-install-pdf-abcd1234" });
+  await expect(controller.installSkillHub("official:pdf", target))
+    .resolves.toEqual({ action: "skills-install-pdf-abcd1234" });
+  expect(mocks.installSkillHub).toHaveBeenCalledWith("official:pdf", target.profileId);
+
+  mocks.uninstallSkillHub.mockResolvedValueOnce({ ok: true, pid: 9, name: "skills-uninstall-pdf-abcd1234" });
+  await expect(controller.uninstallSkillHub("pdf", target))
+    .resolves.toEqual({ action: "skills-uninstall-pdf-abcd1234" });
+  expect(mocks.uninstallSkillHub).toHaveBeenCalledWith("pdf", target.profileId);
+
+  mocks.updateSkillsHub.mockResolvedValueOnce({ ok: true, pid: 7, name: "skills-update" });
+  await expect(controller.updateSkillsHub(target)).resolves.toEqual({ action: "skills-update" });
+  expect(mocks.updateSkillsHub).toHaveBeenCalledWith(target.profileId);
+
+  // 접수 응답의 이름이 기대한 작업 접두사가 아니면 폴링 대상으로 채택하지 않는다.
+  for (const bad of [{ ok: true, name: "mcp-install-x" }, { ok: false, name: "skills-install-x" }, { name: "skills-install-x" }]) {
+    mocks.installSkillHub.mockResolvedValueOnce(bad);
+    await expect(controller.installSkillHub("official:pdf", target)).rejects.toThrow("응답 형식");
+  }
+  for (const [status, message] of [[404, "지원하지 않아"], [403, "권한"], [400, "거부했어"]] as const) {
+    mocks.installSkillHub.mockRejectedValueOnce(new GatewayAuthError(status));
+    await expect(controller.installSkillHub("official:pdf", target)).rejects.toThrow(message);
+  }
+
+  let finish!: (value: unknown) => void;
+  mocks.installSkillHub.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const pending = controller.installSkillHub("official:pdf", target);
+  await controller.disconnect();
+  finish({ ok: true, pid: 1, name: "skills-install-x-y" });
+  await expect(pending).rejects.toThrow("연결이 바뀌었어");
+});
+
+it("reads skill hub action status only for skills-* names and maps exit codes", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  await expect(controller.getSkillHubActionStatus("mcp-install-x", target)).rejects.toThrow("작업 이름");
+  await expect(controller.getSkillHubActionStatus("skills-install-x", { ...target, profileId: "other" }))
+    .rejects.toThrow("서버와 프로필");
+  expect(mocks.getActionStatus).not.toHaveBeenCalled();
+
+  mocks.getActionStatus.mockResolvedValueOnce({ name: "skills-install-pdf-1", running: true, exit_code: null });
+  await expect(controller.getSkillHubActionStatus("skills-install-pdf-1", target))
+    .resolves.toEqual({ name: "skills-install-pdf-1", running: true, exitCode: null });
+  mocks.getActionStatus.mockResolvedValueOnce({ name: "skills-update", running: false, exit_code: 0 });
+  await expect(controller.getSkillHubActionStatus("skills-update", target))
+    .resolves.toEqual({ name: "skills-update", running: false, exitCode: 0 });
+  mocks.getActionStatus.mockResolvedValueOnce({ name: "skills-uninstall-pdf-1", running: false, exit_code: 1 });
+  await expect(controller.getSkillHubActionStatus("skills-uninstall-pdf-1", target))
+    .resolves.toEqual({ name: "skills-uninstall-pdf-1", running: false, exitCode: 1 });
+
+  // 알 수 없는 action(404)은 오류가 아니라 종료·코드 없음으로 돌린다.
+  mocks.getActionStatus.mockRejectedValueOnce(new GatewayAuthError(404));
+  await expect(controller.getSkillHubActionStatus("skills-install-gone-1", target))
+    .resolves.toEqual({ name: "skills-install-gone-1", running: false, exitCode: null });
+
+  mocks.getActionStatus.mockResolvedValueOnce({ name: "other", running: false });
+  await expect(controller.getSkillHubActionStatus("skills-install-pdf-1", target)).rejects.toThrow("응답 형식");
 });
 
 it("reads MCP servers, drops connection settings and rejects a changed connection", async () => {
