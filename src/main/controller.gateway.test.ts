@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   connect: vi.fn(), disconnect: vi.fn(), load: vi.fn(), save: vi.fn(),
   request: vi.fn(), readImage: vi.fn(), readFile: vi.fn(), listProfiles: vi.fn(), listToolsets: vi.fn(), setToolsetEnabled: vi.fn(),
   listProfileSkills: vi.fn(), setProfileSkillEnabled: vi.fn(), getSkillContent: vi.fn(),
+  listSkillHubSources: vi.fn(), searchSkillHub: vi.fn(), previewSkillHub: vi.fn(), scanSkillHub: vi.fn(),
   listMcpServers: vi.fn(), setMcpServerEnabled: vi.fn(), testMcpServer: vi.fn(),
   addMcpServer: vi.fn(), removeMcpServer: vi.fn(),
   startMcpOauth: vi.fn(), getMcpOauthFlow: vi.fn(), cancelMcpOauthFlow: vi.fn(),
@@ -31,6 +32,10 @@ vi.mock("./transport/gateway-connection", () => ({ GatewayConnection: class {
   listProfileSkills = mocks.listProfileSkills;
   setProfileSkillEnabled = mocks.setProfileSkillEnabled;
   getSkillContent = mocks.getSkillContent;
+  listSkillHubSources = mocks.listSkillHubSources;
+  searchSkillHub = mocks.searchSkillHub;
+  previewSkillHub = mocks.previewSkillHub;
+  scanSkillHub = mocks.scanSkillHub;
   listMcpServers = mocks.listMcpServers;
   setMcpServerEnabled = mocks.setMcpServerEnabled;
   addMcpServer = mocks.addMcpServer;
@@ -207,6 +212,152 @@ it("returns skill body only when the echoed name matches the requested one", asy
   const pending = controller.getSkillContent("web-search", target);
   await controller.disconnect();
   finish({ name: "web-search", content: "# hi" });
+  await expect(pending).rejects.toThrow("연결이 바뀌었어");
+});
+
+it("lists hub sources with featured items and installed markers, and drops stale reads", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  await expect(controller.listSkillHubSources({ ...target, profileId: "other" }))
+    .rejects.toThrow("서버와 프로필");
+  expect(mocks.listSkillHubSources).not.toHaveBeenCalled();
+
+  mocks.listSkillHubSources.mockResolvedValueOnce({
+    sources: [
+      { id: "hermes-index", label: "Hermes Index", searchable: false, available: true },
+      { id: "github", label: "GitHub", searchable: true, rate_limited: true },
+      { id: "", label: "skip" }, "junk",
+    ],
+    index_available: true,
+    featured: [
+      { name: "pdf", description: "PDF", source: "official", identifier: "official:pdf", trust_level: "builtin", repo: "o/r", tags: ["doc"] },
+      { name: "", identifier: "x" }, { identifier: "no-name" },
+    ],
+    installed: { "official:pdf": { version: "1" } },
+  });
+  await expect(controller.listSkillHubSources(target)).resolves.toEqual({
+    sources: [
+      { id: "hermes-index", label: "Hermes Index", searchable: false, available: true },
+      { id: "github", label: "GitHub", searchable: true, rateLimited: true },
+    ],
+    indexAvailable: true,
+    featured: [{ name: "pdf", description: "PDF", source: "official", identifier: "official:pdf", trustLevel: "builtin", repo: "o/r", tags: ["doc"] }],
+    installed: ["official:pdf"],
+  });
+  expect(mocks.listSkillHubSources).toHaveBeenCalledWith(target.profileId);
+
+  for (const [status, message] of [[404, "지원하지 않아"], [403, "권한"]] as const) {
+    mocks.listSkillHubSources.mockRejectedValueOnce(new GatewayAuthError(status));
+    await expect(controller.listSkillHubSources(target)).rejects.toThrow(message);
+  }
+  mocks.listSkillHubSources.mockRejectedValueOnce(new Error("boom"));
+  await expect(controller.listSkillHubSources(target)).rejects.toThrow("불러오지 못했어");
+
+  let finish!: (value: unknown) => void;
+  mocks.listSkillHubSources.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const pending = controller.listSkillHubSources(target);
+  await controller.disconnect();
+  finish({ sources: [] });
+  await expect(pending).rejects.toThrow("연결이 바뀌었어");
+});
+
+it("searches the hub without installing and maps counts, timeouts and installed markers", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  await expect(controller.searchSkillHub("  ", target)).rejects.toThrow("검색어");
+  await expect(controller.searchSkillHub("q", { ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
+  expect(mocks.searchSkillHub).not.toHaveBeenCalled();
+
+  mocks.searchSkillHub.mockResolvedValueOnce({
+    results: [
+      { name: "pdf", description: "PDF", source: "official", identifier: "official:pdf", trust_level: "builtin", repo: null, tags: [] },
+      { name: "x", identifier: "" }, "junk",
+    ],
+    source_counts: { github: 3, "skills-sh": 1, bad: "x" },
+    timed_out: ["github"],
+    installed: { "official:pdf": {} },
+  });
+  await expect(controller.searchSkillHub(" pdf ", target)).resolves.toEqual({
+    results: [{ name: "pdf", description: "PDF", source: "official", identifier: "official:pdf", trustLevel: "builtin", tags: [] }],
+    sourceCounts: { github: 3, "skills-sh": 1 },
+    timedOut: ["github"],
+    installed: ["official:pdf"],
+  });
+  expect(mocks.searchSkillHub).toHaveBeenCalledWith("pdf", target.profileId);
+
+  for (const [status, message] of [[405, "지원하지 않아"], [401, "권한"]] as const) {
+    mocks.searchSkillHub.mockRejectedValueOnce(new GatewayAuthError(status));
+    await expect(controller.searchSkillHub("pdf", target)).rejects.toThrow(message);
+  }
+  mocks.searchSkillHub.mockRejectedValueOnce(new Error("timeout"));
+  await expect(controller.searchSkillHub("pdf", target)).rejects.toThrow("완료하지 못했어");
+});
+
+it("previews a hub skill read-only and requires the echoed identifier to match", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  await expect(controller.previewSkillHub(" ", target)).rejects.toThrow("식별자");
+  await expect(controller.previewSkillHub("x", { ...target, baseUrl: "http://other" })).rejects.toThrow("서버와 프로필");
+  expect(mocks.previewSkillHub).not.toHaveBeenCalled();
+
+  mocks.previewSkillHub.mockResolvedValueOnce({
+    name: "pdf", description: "PDF", source: "official", identifier: "official:pdf",
+    trust_level: "builtin", repo: "o/r", tags: ["doc"], skill_md: "# md", files: ["SKILL.md", "ref.py"],
+  });
+  await expect(controller.previewSkillHub("official:pdf", target)).resolves.toEqual({
+    name: "pdf", description: "PDF", source: "official", identifier: "official:pdf",
+    trustLevel: "builtin", repo: "o/r", tags: ["doc"], skillMd: "# md", files: ["SKILL.md", "ref.py"],
+  });
+  expect(mocks.previewSkillHub).toHaveBeenCalledWith("official:pdf", target.profileId);
+
+  // 다른 식별자가 돌아오면 요청한 대상이 아니므로 버린다.
+  mocks.previewSkillHub.mockResolvedValueOnce({ identifier: "other:one", skill_md: "# x" });
+  await expect(controller.previewSkillHub("official:pdf", target)).rejects.toThrow("응답 형식");
+  mocks.previewSkillHub.mockResolvedValueOnce({ identifier: "official:pdf" });
+  await expect(controller.previewSkillHub("official:pdf", target)).rejects.toThrow("응답 형식");
+
+  for (const [status, message] of [[404, "찾지 못했어"], [405, "지원하지 않아"], [403, "권한"], [400, "거부했어"]] as const) {
+    mocks.previewSkillHub.mockRejectedValueOnce(new GatewayAuthError(status));
+    await expect(controller.previewSkillHub("official:pdf", target)).rejects.toThrow(message);
+  }
+});
+
+it("scans a hub skill without installing and maps verdict, policy and findings", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  await expect(controller.scanSkillHub("", target)).rejects.toThrow("식별자");
+  expect(mocks.scanSkillHub).not.toHaveBeenCalled();
+
+  mocks.scanSkillHub.mockResolvedValueOnce({
+    name: "pdf", identifier: "official:pdf", source: "official", trust_level: "builtin",
+    verdict: "clean", summary: "no findings", policy: "allow", policy_reason: "no findings",
+    findings: [
+      { severity: "low", category: "style", file: "SKILL.md", line: 3, description: "note" },
+      { severity: "", description: "drop" }, "junk",
+    ],
+    severity_counts: { low: 1, critical: 0, bad: "x" },
+    tier1: null,
+  });
+  await expect(controller.scanSkillHub("official:pdf", target)).resolves.toEqual({
+    name: "pdf", identifier: "official:pdf", source: "official", trustLevel: "builtin",
+    verdict: "clean", summary: "no findings", policy: "allow", policyReason: "no findings",
+    findings: [{ severity: "low", category: "style", file: "SKILL.md", line: 3, description: "note" }],
+    severityCounts: { low: 1, critical: 0 },
+  });
+  expect(mocks.scanSkillHub).toHaveBeenCalledWith("official:pdf", target.profileId);
+
+  mocks.scanSkillHub.mockResolvedValueOnce({ identifier: "other", verdict: "clean", policy: "allow" });
+  await expect(controller.scanSkillHub("official:pdf", target)).rejects.toThrow("응답 형식");
+  for (const [status, message] of [[404, "찾지 못했어"], [405, "지원하지 않아"], [401, "권한"]] as const) {
+    mocks.scanSkillHub.mockRejectedValueOnce(new GatewayAuthError(status));
+    await expect(controller.scanSkillHub("official:pdf", target)).rejects.toThrow(message);
+  }
+
+  let finish!: (value: unknown) => void;
+  mocks.scanSkillHub.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const pending = controller.scanSkillHub("official:pdf", target);
+  await controller.disconnect();
+  finish({ identifier: "official:pdf", verdict: "clean", policy: "allow" });
   await expect(pending).rejects.toThrow("연결이 바뀌었어");
 });
 

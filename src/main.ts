@@ -119,6 +119,12 @@ function registerIpcHandlers(): void {
     controller.setProfileSkillEnabled(name, enabled, target));
   ipcMain.handle("profile-skills:content", (_event, name: string, target) =>
     controller.getSkillContent(name, target));
+  ipcMain.handle("skills-hub:sources", (_event, target) => controller.listSkillHubSources(target));
+  ipcMain.handle("skills-hub:search", (_event, q: string, target) => controller.searchSkillHub(q, target));
+  ipcMain.handle("skills-hub:preview", (_event, identifier: string, target) =>
+    controller.previewSkillHub(identifier, target));
+  ipcMain.handle("skills-hub:scan", (_event, identifier: string, target) =>
+    controller.scanSkillHub(identifier, target));
   ipcMain.handle("mcp-servers:list", (_event, target) => controller.listMcpServers(target));
   ipcMain.handle("mcp-servers:set-enabled", (_event, name: string, enabled: boolean, target) =>
     controller.setMcpServerEnabled(name, enabled, target));

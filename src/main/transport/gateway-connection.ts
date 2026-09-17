@@ -94,6 +94,34 @@ export class GatewayConnection {
     return this.auth.requestJson(`/api/skills/content${query}`, "GET", true);
   }
 
+  /** Skills Hub 출처 목록·featured·설치됨 식별자. 읽기 전용. */
+  async listSkillHubSources(profileId?: string): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    const query = profileId ? `?profile=${encodeURIComponent(profileId)}` : "";
+    return this.auth.requestJson(`/api/skills/hub/sources${query}`, "GET", true);
+  }
+
+  /** Skills Hub 검색. 네트워크 fan-out이라 최대 30초+가 걸릴 수 있어 60초를 쓴다. */
+  async searchSkillHub(q: string, profileId?: string): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    const query = `?q=${encodeURIComponent(q)}${profileId ? `&profile=${encodeURIComponent(profileId)}` : ""}`;
+    return this.auth.requestJson(`/api/skills/hub/search${query}`, "GET", true, undefined, 60_000);
+  }
+
+  /** Hub 스킬의 SKILL.md·파일 목록을 설치 없이 읽는다. */
+  async previewSkillHub(identifier: string, profileId?: string): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    const query = `?identifier=${encodeURIComponent(identifier)}${profileId ? `&profile=${encodeURIComponent(profileId)}` : ""}`;
+    return this.auth.requestJson(`/api/skills/hub/preview${query}`, "GET", true, undefined, 60_000);
+  }
+
+  /** Hub 스킬에 설치 시 검사와 같은 스캔을 실행한다. 설치하지 않는다. */
+  async scanSkillHub(identifier: string, profileId?: string): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    const query = `?identifier=${encodeURIComponent(identifier)}${profileId ? `&profile=${encodeURIComponent(profileId)}` : ""}`;
+    return this.auth.requestJson(`/api/skills/hub/scan${query}`, "GET", true, undefined, 60_000);
+  }
+
   async setProfileSkillEnabled(name: string, enabled: boolean, profileId?: string): Promise<unknown> {
     if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
     const query = profileId ? `?profile=${encodeURIComponent(profileId)}` : "";

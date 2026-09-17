@@ -139,3 +139,17 @@ describe("profile skill preload IPC", () => {
     expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("profile-skills:content", "web/search", target);
   });
 });
+
+describe("skills hub preload IPC", () => {
+  it("forwards scoped sources, search, preview and scan reads", async () => {
+    const target = { baseUrl: "https://nas.example", profileId: "charlotte" };
+    await electronMock.exposed.api?.listSkillHubSources(target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("skills-hub:sources", target);
+    await electronMock.exposed.api?.searchSkillHub("pdf", target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("skills-hub:search", "pdf", target);
+    await electronMock.exposed.api?.previewSkillHub("official:pdf", target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("skills-hub:preview", "official:pdf", target);
+    await electronMock.exposed.api?.scanSkillHub("official:pdf", target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("skills-hub:scan", "official:pdf", target);
+  });
+});
