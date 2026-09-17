@@ -4,6 +4,7 @@ import { profileDisplayName, toErrorMessage } from "../lib/format";
 import { ProfilePicker } from "../components/ProfilePicker";
 import { ToolsetsPanel } from "../components/ToolsetsPanel";
 import { ProfileSkillsPanel } from "../components/ProfileSkillsPanel";
+import { SkillsHubPanel } from "../components/SkillsHubPanel";
 import { McpServersPanel } from "../components/McpServersPanel";
 
 export function ManagementSurface({
@@ -125,6 +126,17 @@ export function ManagementSurface({
             />
           ) : (
             <p className="muted">스킬 설정은 서버에 연결한 뒤 조회할 수 있어.</p>
+          )}
+        </div>
+        <div className="management-card">
+          {connected ? (
+            <SkillsHubPanel
+              key={JSON.stringify(["skills-hub", connection.baseUrl, connection.profileId])}
+              target={connection}
+              disabled={busy}
+            />
+          ) : (
+            <p className="muted">Skills Hub는 서버에 연결한 뒤 조회할 수 있어.</p>
           )}
         </div>
         <div className="management-card">

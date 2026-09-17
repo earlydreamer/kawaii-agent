@@ -46,6 +46,7 @@ describe("ManagementSurface window chrome", () => {
     expect(screen.getByText(/서버에 연결하면 프로필 목록을 불러올 수 있어/)).toBeTruthy();
     expect(screen.getByText(/도구 구성은 서버에 연결한 뒤 조회할 수 있어/)).toBeTruthy();
     expect(screen.getByText(/스킬 설정은 서버에 연결한 뒤 조회할 수 있어/)).toBeTruthy();
+    expect(screen.getByText(/Skills Hub는 서버에 연결한 뒤 조회할 수 있어/)).toBeTruthy();
     expect(screen.getByText(/MCP 서버는 서버에 연결한 뒤 조회할 수 있어/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "도구 구성 불러오기" })).toBeNull();
   });
@@ -328,6 +329,150 @@ describe("ManagementSurface profile skills", () => {
     fireEvent.click(screen.getByRole("button", { name: "본문 보기" }));
     expect((await screen.findByRole("alert")).textContent).toContain("찾지 못했어");
     expect(screen.queryByRole("region", { name: "web-search SKILL.md 본문" })).toBeNull();
+  });
+});
+
+describe("ManagementSurface skills hub", () => {
+  const hubItem = {
+    name: "pdf", description: "PDF 도구", source: "official",
+    identifier: "official:pdf", trustLevel: "builtin", repo: "o/r", tags: ["doc"],
+  };
+  const hubSources = {
+    sources: [
+      { id: "hermes-index", label: "Hermes Index", searchable: false },
+      { id: "github", label: "GitHub", searchable: true, rateLimited: true },
+    ],
+    indexAvailable: true, featured: [hubItem], installed: [],
+  };
+
+  it("loads sources and featured items only on click, marks installs, and offers no install action", async () => {
+    const listSkillHubSources = vi.fn().mockResolvedValue({ ...hubSources, installed: ["official:pdf"] });
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { listSkillHubSources } });
+    const { rerender } = render(<ManagementSurface connection={connection} settings={settings} />);
+    expect(listSkillHubSources).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Hub 출처 불러오기" }));
+    await screen.findByText("pdf · 설치됨");
+    expect(listSkillHubSources).toHaveBeenCalledWith(connection);
+    expect(screen.getByText(/Hermes Index · GitHub\(요청 제한\) · 중앙 인덱스 사용 가능/)).toBeTruthy();
+    expect(screen.getByText("출처 official · 신뢰 기본 제공 · repo o/r · doc")).toBeTruthy();
+    // 읽기·검사만 있고 설치·토글 액션은 없다.
+    expect(screen.getByRole("button", { name: "미리보기" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "검사" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /설치/ })).toBeNull();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+
+    rerender(<ManagementSurface connection={{ ...connection, profileId: "other" }} settings={settings} />);
+    expect(screen.queryByText("pdf · 설치됨")).toBeNull();
+  });
+
+  it("searches explicitly, shows counts and timed-out sources, and clears results", async () => {
+    const listSkillHubSources = vi.fn().mockResolvedValue(hubSources);
+    const searchSkillHub = vi.fn().mockResolvedValue({
+      results: [{ ...hubItem, identifier: "hub:n8n", name: "n8n", trustLevel: "community" }],
+      sourceCounts: { github: 1 }, timedOut: ["skills-sh"], installed: [],
+    });
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { listSkillHubSources, searchSkillHub } });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "Hub 출처 불러오기" }));
+    await screen.findByText("pdf");
+
+    fireEvent.change(screen.getByLabelText("Skills Hub 검색어"), { target: { value: "n8n" } });
+    fireEvent.click(screen.getByRole("button", { name: "검색" }));
+    await screen.findByText("n8n");
+    expect(searchSkillHub).toHaveBeenCalledWith("n8n", connection);
+    expect(screen.queryByText("pdf")).toBeNull();
+    expect(screen.getByText(/검색 결과 1개 · 출처별 github 1/)).toBeTruthy();
+    expect(screen.getByText(/일부 출처가 시간 안에 응답하지 않았어: skills-sh/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "검색 결과 지우기" }));
+    await screen.findByText("pdf");
+    expect(screen.queryByText("n8n")).toBeNull();
+  });
+
+  it("previews SKILL.md as read-only text with the file manifest and no markup execution", async () => {
+    const listSkillHubSources = vi.fn().mockResolvedValue(hubSources);
+    const previewSkillHub = vi.fn().mockResolvedValue({
+      ...hubItem, skillMd: "---\nname: pdf\n---\n# 본문 <b>태그</b>", files: ["SKILL.md", "ref.py"],
+    });
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { listSkillHubSources, previewSkillHub } });
+    const { rerender } = render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "Hub 출처 불러오기" }));
+    await screen.findByText("pdf");
+    expect(previewSkillHub).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "미리보기" }));
+    const region = await screen.findByRole("region", { name: "pdf 미리보기" });
+    expect(previewSkillHub).toHaveBeenCalledWith("official:pdf", connection);
+    expect(region.textContent).toContain("설치 없이 읽은 SKILL.md");
+    expect(region.textContent).toContain("SKILL.md, ref.py");
+    expect(region.querySelector("b")).toBeNull();
+    expect(region.textContent).toContain("# 본문 <b>태그</b>");
+
+    fireEvent.click(screen.getByRole("button", { name: "미리보기 닫기" }));
+    expect(screen.queryByRole("region", { name: "pdf 미리보기" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "미리보기" }));
+    await screen.findByRole("region", { name: "pdf 미리보기" });
+    rerender(<ManagementSurface connection={{ ...connection, profileId: "other" }} settings={settings} />);
+    expect(screen.queryByRole("region", { name: "pdf 미리보기" })).toBeNull();
+  });
+
+  it("scans without installing and labels the verdict as advisory, never absolute safety", async () => {
+    const listSkillHubSources = vi.fn().mockResolvedValue(hubSources);
+    const scanSkillHub = vi.fn().mockResolvedValue({
+      name: "pdf", identifier: "official:pdf", source: "official", trustLevel: "builtin",
+      verdict: "flagged", summary: "의심 패턴 1건", policy: "ask", policyReason: "검토 필요",
+      findings: [{ severity: "medium", category: "exec", file: "run.py", line: 12, description: "외부 명령 실행" }],
+      severityCounts: { medium: 1 },
+    });
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { listSkillHubSources, scanSkillHub } });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "Hub 출처 불러오기" }));
+    await screen.findByText("pdf");
+    expect(scanSkillHub).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "검사" }));
+    const region = await screen.findByRole("region", { name: "pdf 검사 결과" });
+    expect(scanSkillHub).toHaveBeenCalledWith("official:pdf", connection);
+    expect(region.textContent).toContain("결과 flagged · 설치 시 확인 필요 — 검토 필요");
+    expect(region.textContent).toContain("심각도: medium 1");
+    expect(region.textContent).toContain("[medium] 외부 명령 실행 (run.py:12)");
+    expect(region.textContent).toContain("절대적 안전 보장이 아니에요");
+    expect(region.textContent).not.toContain("안전해");
+  });
+
+  it("blocks a duplicate search while one is in flight and drops the stale response after a target change", async () => {
+    const listSkillHubSources = vi.fn().mockResolvedValue(hubSources);
+    let finish!: (value: unknown) => void;
+    const searchSkillHub = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { listSkillHubSources, searchSkillHub } });
+    const { rerender } = render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "Hub 출처 불러오기" }));
+    await screen.findByText("pdf");
+
+    fireEvent.change(screen.getByLabelText("Skills Hub 검색어"), { target: { value: "first" } });
+    fireEvent.click(screen.getByRole("button", { name: "검색" }));
+    expect(screen.getByRole("button", { name: "검색 중…" })).toHaveProperty("disabled", true);
+    fireEvent.click(screen.getByRole("button", { name: "검색 중…" }));
+    expect(searchSkillHub).toHaveBeenCalledTimes(1);
+
+    // 프로필 전환 뒤 도착한 결과는 폐기한다.
+    rerender(<ManagementSurface connection={{ ...connection, profileId: "other" }} settings={settings} />);
+    finish({ results: [{ ...hubItem, name: "stale-result", identifier: "hub:stale" }], sourceCounts: {}, timedOut: [], installed: [] });
+    await waitFor(() => expect(screen.queryByText("stale-result")).toBeNull());
+    expect(screen.queryByText("pdf")).toBeNull();
+  });
+
+  it("surfaces a sanitized error when the hub read fails and retries cleanly", async () => {
+    const listSkillHubSources = vi.fn().mockRejectedValueOnce(new Error("이 서버는 Skills Hub 조회를 지원하지 않아."))
+      .mockResolvedValueOnce({ sources: [], indexAvailable: false, featured: [], installed: [] });
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { listSkillHubSources } });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "Hub 출처 불러오기" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("지원하지 않아");
+    fireEvent.click(screen.getByRole("button", { name: "Hub 출처 불러오기" }));
+    await screen.findByText(/featured 항목이 없어/);
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });
 

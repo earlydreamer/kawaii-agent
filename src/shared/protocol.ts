@@ -301,6 +301,82 @@ export interface McpActionStatus {
   exitCode: number | null;
 }
 
+/** Skills Hub 검색·미리보기의 공통 항목 메타데이터. 설치 동작은 포함하지 않는다. */
+export interface SkillHubItem {
+  name: string;
+  description: string;
+  source: string;
+  identifier: string;
+  trustLevel: string;
+  repo?: string;
+  tags: string[];
+}
+
+/** GET /api/skills/hub/sources — 구성된 허브 출처와 featured·설치됨 표시. */
+export interface SkillHubSource {
+  id: string;
+  label: string;
+  searchable: boolean;
+  available?: boolean;
+  rateLimited?: boolean;
+}
+
+export interface SkillHubSources {
+  sources: SkillHubSource[];
+  indexAvailable: boolean;
+  featured: SkillHubItem[];
+  /** 이미 설치된 hub identifier 목록. */
+  installed: string[];
+}
+
+export interface SkillHubSearchResult {
+  results: SkillHubItem[];
+  /** 출처별 결과 수. */
+  sourceCounts: Record<string, number>;
+  /** 시간 안에 응답하지 못한 출처 id. */
+  timedOut: string[];
+  installed: string[];
+}
+
+/** GET /api/skills/hub/preview — 설치 없이 읽는 SKILL.md와 파일 목록. */
+export interface SkillHubPreview {
+  name: string;
+  description: string;
+  source: string;
+  identifier: string;
+  trustLevel: string;
+  repo?: string;
+  tags: string[];
+  skillMd: string;
+  files: string[];
+}
+
+export interface SkillHubScanFinding {
+  severity: string;
+  category: string;
+  file?: string;
+  line?: number;
+  description: string;
+}
+
+/**
+ * GET /api/skills/hub/scan — 설치 시 검사와 같은 파이프라인의 결과.
+ * `verdict`·`policy`는 서버 정책 평가이지 절대적 안전 보장이 아니며,
+ * UI는 그 경계를 그대로 표시한다.
+ */
+export interface SkillHubScan {
+  name: string;
+  identifier: string;
+  source: string;
+  trustLevel: string;
+  verdict: string;
+  summary: string;
+  policy: string;
+  policyReason: string;
+  findings: SkillHubScanFinding[];
+  severityCounts: Record<string, number>;
+}
+
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 export const SUPPORTED_IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"] as const;
 export type SupportedImageType = (typeof SUPPORTED_IMAGE_TYPES)[number];

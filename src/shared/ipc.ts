@@ -19,6 +19,10 @@ import type {
   McpServerToggleResult,
   ProfileSkillList,
   SkillContent,
+  SkillHubPreview,
+  SkillHubScan,
+  SkillHubSearchResult,
+  SkillHubSources,
   SkillToggleResult,
   ToolsetSummary,
   ToolsetToggleResult,
@@ -51,6 +55,10 @@ export interface AgentClientApi {
   getProfileSkills(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<ProfileSkillList>;
   setProfileSkillEnabled(name: string, enabled: boolean, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<SkillToggleResult>;
   getSkillContent(name: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<SkillContent>;
+  listSkillHubSources(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<SkillHubSources>;
+  searchSkillHub(q: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<SkillHubSearchResult>;
+  previewSkillHub(identifier: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<SkillHubPreview>;
+  scanSkillHub(identifier: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<SkillHubScan>;
   getMcpServers(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<McpServerList>;
   setMcpServerEnabled(name: string, enabled: boolean, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<McpServerToggleResult>;
   addMcpServer(input: McpServerCreateInput, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<McpServerMutationResult>;

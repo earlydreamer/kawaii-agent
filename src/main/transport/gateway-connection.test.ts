@@ -76,6 +76,20 @@ it("remote disconnect closes only the socket, never starts or stops a NAS proces
   );
   await connection.getSkillContent("plain");
   expect(mocks.requestJson).toHaveBeenCalledWith("/api/skills/content?name=plain", "GET", true);
+  await connection.listSkillHubSources("a/b & c");
+  expect(mocks.requestJson).toHaveBeenCalledWith("/api/skills/hub/sources?profile=a%2Fb%20%26%20c", "GET", true);
+  await connection.searchSkillHub("pdf tools", "profile/a & b");
+  expect(mocks.requestJson).toHaveBeenCalledWith(
+    "/api/skills/hub/search?q=pdf%20tools&profile=profile%2Fa%20%26%20b", "GET", true, undefined, 60_000,
+  );
+  await connection.previewSkillHub("hub/a & b", "profile/c");
+  expect(mocks.requestJson).toHaveBeenCalledWith(
+    "/api/skills/hub/preview?identifier=hub%2Fa%20%26%20b&profile=profile%2Fc", "GET", true, undefined, 60_000,
+  );
+  await connection.scanSkillHub("hub/x", "profile/c");
+  expect(mocks.requestJson).toHaveBeenCalledWith(
+    "/api/skills/hub/scan?identifier=hub%2Fx&profile=profile%2Fc", "GET", true, undefined, 60_000,
+  );
   await connection.listMcpServers("a/b & c");
   expect(mocks.requestJson).toHaveBeenCalledWith("/api/mcp/servers?profile=a%2Fb%20%26%20c", "GET", true);
   await connection.setMcpServerEnabled("srv/one", false, "profile/a & b");

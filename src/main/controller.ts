@@ -26,6 +26,13 @@ import type {
   McpServerToggleResult,
   ProfileSkillList,
   SkillContent,
+  SkillHubItem,
+  SkillHubPreview,
+  SkillHubScan,
+  SkillHubScanFinding,
+  SkillHubSearchResult,
+  SkillHubSource,
+  SkillHubSources,
   ProfileSkillSummary,
   SkillToggleResult,
   ToolsetSummary,
@@ -769,6 +776,221 @@ export class AgentController {
       name,
       content: item.content,
       ...(typeof item.path === "string" && item.path.trim() ? { path: item.path } : {}),
+    };
+  }
+
+  /** hub 검색·featured 항목의 공통 매핑. identifier가 없으면 호출 대상이 아니다. */
+  private mapHubItem(row: unknown): SkillHubItem | undefined {
+    const item = row && typeof row === "object" ? row as Record<string, unknown> : {};
+    if (typeof item.identifier !== "string" || !item.identifier.trim()
+      || typeof item.name !== "string" || !item.name.trim()) return undefined;
+    return {
+      name: item.name,
+      description: typeof item.description === "string" ? item.description : "",
+      source: typeof item.source === "string" ? item.source : "",
+      identifier: item.identifier,
+      trustLevel: typeof item.trust_level === "string" ? item.trust_level : "community",
+      ...(typeof item.repo === "string" && item.repo.trim() ? { repo: item.repo } : {}),
+      tags: Array.isArray(item.tags) ? item.tags.filter((t): t is string => typeof t === "string") : [],
+    };
+  }
+
+  private mapInstalled(value: unknown): string[] {
+    const rows = value && typeof value === "object" ? value as Record<string, unknown> : {};
+    return Object.keys(rows).filter((key) => key.trim());
+  }
+
+  /**
+   * Skills Hub 출처·featured·설치됨 표시를 읽는다. 읽기 전용 — 조회가
+   * 설치나 스킬 토글을 일으키지 않는다.
+   */
+  async listSkillHubSources(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<SkillHubSources> {
+    const gateway = this.gateway;
+    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 Skills Hub를 다시 불러와줘.");
+    let value: unknown;
+    try { value = await gateway!.listSkillHubSources(this.summary.profileId); } catch (error) {
+      if (error instanceof GatewayAuthError) {
+        if (error.status === 404 || error.status === 405) throw new Error("이 서버는 Skills Hub 조회를 지원하지 않아.");
+        if (error.status === 401 || error.status === 403) throw new Error("Skills Hub를 읽을 권한이 없어. Gateway 로그인을 확인해줘.");
+      }
+      throw new Error("서버에서 Skills Hub 출처를 불러오지 못했어. 다시 시도해줘.");
+    }
+    if (!current()) throw new Error("Skills Hub를 불러오는 동안 연결이 바뀌었어. 다시 불러와줘.");
+    const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
+    const sourceRows = Array.isArray(item.sources) ? item.sources : [];
+    const sources: SkillHubSource[] = [];
+    for (const row of sourceRows) {
+      const s = row && typeof row === "object" ? row as Record<string, unknown> : {};
+      if (typeof s.id !== "string" || !s.id.trim()) continue;
+      sources.push({
+        id: s.id,
+        label: typeof s.label === "string" && s.label.trim() ? s.label : s.id,
+        searchable: s.searchable !== false,
+        ...(typeof s.available === "boolean" ? { available: s.available } : {}),
+        ...(typeof s.rate_limited === "boolean" ? { rateLimited: s.rate_limited } : {}),
+      });
+    }
+    const featured: SkillHubItem[] = [];
+    if (Array.isArray(item.featured)) {
+      for (const row of item.featured) {
+        const mapped = this.mapHubItem(row);
+        if (mapped) featured.push(mapped);
+      }
+    }
+    return {
+      sources,
+      indexAvailable: item.index_available === true,
+      featured,
+      installed: this.mapInstalled(item.installed),
+    };
+  }
+
+  /**
+   * Skills Hub를 검색한다. 검색은 읽기 동작이며 설치·토글을 발생시키지 않는다.
+   * 늦게 도착한 결과나 바뀐 대상의 결과는 호출부 epoch 검사로 폐기한다.
+   */
+  async searchSkillHub(
+    q: string,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<SkillHubSearchResult> {
+    if (typeof q !== "string" || !q.trim()) throw new Error("검색어를 입력해줘.");
+    const gateway = this.gateway;
+    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 검색을 다시 해줘.");
+    let value: unknown;
+    try { value = await gateway!.searchSkillHub(q.trim(), this.summary.profileId); } catch (error) {
+      if (error instanceof GatewayAuthError) {
+        if (error.status === 404 || error.status === 405) throw new Error("이 서버는 Skills Hub 검색을 지원하지 않아.");
+        if (error.status === 401 || error.status === 403) throw new Error("Skills Hub 검색 권한이 없어. Gateway 로그인을 확인해줘.");
+      }
+      throw new Error("Skills Hub 검색을 완료하지 못했어. 다시 시도해줘.");
+    }
+    if (!current()) throw new Error("검색하는 동안 연결이 바뀌었어. 다시 검색해줘.");
+    const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
+    const results: SkillHubItem[] = [];
+    if (Array.isArray(item.results)) {
+      for (const row of item.results) {
+        const mapped = this.mapHubItem(row);
+        if (mapped) results.push(mapped);
+      }
+    }
+    const sourceCounts: Record<string, number> = {};
+    if (item.source_counts && typeof item.source_counts === "object") {
+      for (const [key, count] of Object.entries(item.source_counts as Record<string, unknown>)) {
+        if (key.trim() && typeof count === "number" && Number.isSafeInteger(count)) sourceCounts[key] = count;
+      }
+    }
+    return {
+      results,
+      sourceCounts,
+      timedOut: Array.isArray(item.timed_out)
+        ? item.timed_out.filter((s): s is string => typeof s === "string") : [],
+      installed: this.mapInstalled(item.installed),
+    };
+  }
+
+  /** Hub 스킬의 SKILL.md·파일 목록을 설치 없이 읽는다. */
+  async previewSkillHub(
+    identifier: string,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<SkillHubPreview> {
+    if (typeof identifier !== "string" || !identifier.trim()) throw new Error("스킬 식별자를 확인해줘.");
+    const gateway = this.gateway;
+    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 미리보기를 다시 불러와줘.");
+    let value: unknown;
+    try { value = await gateway!.previewSkillHub(identifier, this.summary.profileId); } catch (error) {
+      if (error instanceof GatewayAuthError) {
+        if (error.status === 404) throw new Error("Hub에서 이 스킬을 찾지 못했어. 식별자를 확인하고 다시 검색해줘.");
+        if (error.status === 405) throw new Error("이 서버는 Hub 미리보기를 지원하지 않아.");
+        if (error.status === 401 || error.status === 403) throw new Error("Hub 미리보기 권한이 없어. Gateway 로그인을 확인해줘.");
+        if (error.status === 400 || error.status === 422) throw new Error("스킬 식별자를 서버가 거부했어.");
+      }
+      throw new Error("Hub 미리보기를 불러오지 못했어. 다시 시도해줘.");
+    }
+    if (!current()) throw new Error("미리보기를 불러오는 동안 연결이 바뀌었어. 다시 불러와줘.");
+    const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
+    if (typeof item.identifier !== "string" || item.identifier !== identifier
+      || typeof item.skill_md !== "string") {
+      throw new Error("Hub 미리보기 응답 형식을 확인하지 못했어.");
+    }
+    return {
+      name: typeof item.name === "string" && item.name.trim() ? item.name : identifier,
+      description: typeof item.description === "string" ? item.description : "",
+      source: typeof item.source === "string" ? item.source : "",
+      identifier,
+      trustLevel: typeof item.trust_level === "string" ? item.trust_level : "community",
+      ...(typeof item.repo === "string" && item.repo.trim() ? { repo: item.repo } : {}),
+      tags: Array.isArray(item.tags) ? item.tags.filter((t): t is string => typeof t === "string") : [],
+      skillMd: item.skill_md,
+      files: Array.isArray(item.files) ? item.files.filter((f): f is string => typeof f === "string") : [],
+    };
+  }
+
+  /**
+   * Hub 스킬에 설치 시 검사와 같은 스캔을 실행한다. 설치하지 않는다.
+   * 결과의 verdict·policy는 서버 평가일 뿐 절대적 안전 보장이 아니다.
+   */
+  async scanSkillHub(
+    identifier: string,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<SkillHubScan> {
+    if (typeof identifier !== "string" || !identifier.trim()) throw new Error("스킬 식별자를 확인해줘.");
+    const gateway = this.gateway;
+    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 검사를 다시 해줘.");
+    let value: unknown;
+    try { value = await gateway!.scanSkillHub(identifier, this.summary.profileId); } catch (error) {
+      if (error instanceof GatewayAuthError) {
+        if (error.status === 404) throw new Error("Hub에서 이 스킬을 찾지 못했어. 식별자를 확인하고 다시 검색해줘.");
+        if (error.status === 405) throw new Error("이 서버는 Hub 검사를 지원하지 않아.");
+        if (error.status === 401 || error.status === 403) throw new Error("Hub 검사 권한이 없어. Gateway 로그인을 확인해줘.");
+        if (error.status === 400 || error.status === 422) throw new Error("스킬 식별자를 서버가 거부했어.");
+      }
+      throw new Error("Hub 검사를 완료하지 못했어. 다시 시도해줘.");
+    }
+    if (!current()) throw new Error("검사하는 동안 연결이 바뀌었어. 다시 검사해줘.");
+    const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
+    if (typeof item.identifier !== "string" || item.identifier !== identifier
+      || typeof item.verdict !== "string" || typeof item.policy !== "string") {
+      throw new Error("Hub 검사 응답 형식을 확인하지 못했어.");
+    }
+    const findings: SkillHubScanFinding[] = [];
+    if (Array.isArray(item.findings)) {
+      for (const row of item.findings) {
+        const f = row && typeof row === "object" ? row as Record<string, unknown> : {};
+        if (typeof f.severity !== "string" || !f.severity.trim() || typeof f.description !== "string") continue;
+        findings.push({
+          severity: f.severity,
+          category: typeof f.category === "string" ? f.category : "",
+          ...(typeof f.file === "string" && f.file.trim() ? { file: f.file } : {}),
+          ...(typeof f.line === "number" && Number.isSafeInteger(f.line) ? { line: f.line } : {}),
+          description: f.description,
+        });
+      }
+    }
+    const severityCounts: Record<string, number> = {};
+    if (item.severity_counts && typeof item.severity_counts === "object") {
+      for (const [key, count] of Object.entries(item.severity_counts as Record<string, unknown>)) {
+        if (key.trim() && typeof count === "number" && Number.isSafeInteger(count)) severityCounts[key] = count;
+      }
+    }
+    return {
+      name: typeof item.name === "string" && item.name.trim() ? item.name : identifier,
+      identifier,
+      source: typeof item.source === "string" ? item.source : "",
+      trustLevel: typeof item.trust_level === "string" ? item.trust_level : "community",
+      verdict: item.verdict,
+      summary: typeof item.summary === "string" ? item.summary : "",
+      policy: item.policy,
+      policyReason: typeof item.policy_reason === "string" ? item.policy_reason : "",
+      findings,
+      severityCounts,
     };
   }
 
