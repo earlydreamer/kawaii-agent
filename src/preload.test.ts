@@ -105,6 +105,13 @@ describe("MCP server preload IPC", () => {
     expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("mcp-servers:oauth-status", "flow-1", target);
     await electronMock.exposed.api?.cancelMcpOauthFlow("flow-1", target);
     expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("mcp-servers:oauth-cancel", "flow-1", target);
+    await electronMock.exposed.api?.listMcpCatalog(target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("mcp-catalog:list", target);
+    const install = { name: "srv/one", env: { KEY: "v" } };
+    await electronMock.exposed.api?.installMcpCatalogEntry(install, target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("mcp-catalog:install", install, target);
+    await electronMock.exposed.api?.getMcpActionStatus("mcp-install-x-1", target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("mcp-catalog:install-status", "mcp-install-x-1", target);
   });
 
   it("subscribes to the management-window hidden notification and unsubscribes cleanly", () => {

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { ConnectionSummary, McpProbeResult, McpServerCreateInput, McpServerList, McpServerSummary } from "../../shared/protocol";
+import type { ConnectionSummary, McpCatalogEntry, McpCatalogList, McpProbeResult, McpServerCreateInput, McpServerList, McpServerSummary } from "../../shared/protocol";
 import { toErrorMessage } from "../lib/format";
 import { McpOAuthCancelled, runMcpOAuthFlow } from "../lib/mcp-oauth";
 
@@ -89,6 +89,11 @@ export function McpServersPanel({ target, disabled }: {
   const [mutating, setMutating] = useState<string>(); // "add" 또는 삭제 중인 서버 이름
   const [confirmDelete, setConfirmDelete] = useState<string>();
   const [authing, setAuthing] = useState<string>(); // OAuth 진행 중인 서버 이름
+  const [catalog, setCatalog] = useState<McpCatalogList>();
+  const [catalogOpen, setCatalogOpen] = useState(false);
+  const [catalogLoading, setCatalogLoading] = useState(false);
+  const [installForm, setInstallForm] = useState<{ name: string; env: Record<string, string> }>();
+  const [installing, setInstalling] = useState<string>(); // 설치 진행 중인 카탈로그 항목 이름
   const mounted = useRef(true);
   const epoch = useRef(0);
   const requestId = useRef(0);
@@ -99,9 +104,12 @@ export function McpServersPanel({ target, disabled }: {
   const activeTestId = useRef<number | undefined>(undefined);
   const activeMutateId = useRef<number | undefined>(undefined);
   const activeAuthId = useRef<number | undefined>(undefined);
+  const activeCatalogId = useRef<number | undefined>(undefined);
+  const activeInstallId = useRef<number | undefined>(undefined);
   const busyAction = () => activeLoadId.current !== undefined || activeToggleId.current !== undefined
     || activeTestId.current !== undefined || activeMutateId.current !== undefined
-    || activeAuthId.current !== undefined;
+    || activeAuthId.current !== undefined || activeCatalogId.current !== undefined
+    || activeInstallId.current !== undefined;
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -125,10 +133,17 @@ export function McpServersPanel({ target, disabled }: {
     activeTestId.current = undefined;
     activeMutateId.current = undefined;
     activeAuthId.current = undefined;
+    activeCatalogId.current = undefined;
+    activeInstallId.current = undefined;
     // 대상이 바뀌면 이전 대상의 흐름을 멈춘다. 서버 측 정리는 controller의 disconnect가 담당한다.
     oauthCancelRequested.current = true;
     activeOauthFlowId.current = undefined;
     setAuthing(undefined);
+    setCatalog(undefined);
+    setCatalogOpen(false);
+    setCatalogLoading(false);
+    setInstallForm(undefined);
+    setInstalling(undefined);
     setList(undefined);
     setError(undefined);
     setNotice(undefined);
@@ -348,7 +363,106 @@ export function McpServersPanel({ target, disabled }: {
     }
   }
 
-  const controlsDisabled = disabled || loading || togglingName !== undefined || testingName !== undefined || mutating !== undefined || authing !== undefined;
+  /**
+   * 카탈로그 재조회는 설치 뒤처리에서도 쓰므로 busy 검사 없이 호출하는 내부 경로다.
+   * 실패 시 오류 문자열을 돌려주고 성공 시 상태를 갱신한다.
+   */
+  async function fetchCatalog(requestEpoch: number): Promise<string | undefined> {
+    try {
+      const result = await window.agentClient.listMcpCatalog(target);
+      if (mounted.current && requestEpoch === epoch.current) setCatalog(result);
+      return undefined;
+    } catch (reason) {
+      return toErrorMessage(reason);
+    }
+  }
+
+  /** 카탈로그 조회는 읽기 전용이며 설치를 시작하지 않는다. */
+  async function loadCatalog() {
+    if (disabled || busyAction()) return;
+    const id = ++requestId.current;
+    const requestEpoch = epoch.current;
+    activeCatalogId.current = id;
+    setCatalogLoading(true);
+    setCatalogOpen(true);
+    setError(undefined);
+    setNotice(undefined);
+    const failure = await fetchCatalog(requestEpoch);
+    if (!(mounted.current && requestEpoch === epoch.current)) return;
+    if (failure) setError(failure);
+    if (activeCatalogId.current === id) activeCatalogId.current = undefined;
+    setCatalogLoading(false);
+  }
+
+  /**
+   * 카탈로그 항목 설치: 동기 설치는 응답 직후, 백그라운드(git bootstrap) 설치는
+   * action 상태 폴링이 끝난 뒤 카탈로그·서버 목록을 재조회한다. 접수 응답이나
+   * pid만으로는 완료로 표시하지 않고 종료 코드를 본다.
+   */
+  async function installEntry(entry: McpCatalogEntry) {
+    if (disabled || busyAction()) return;
+    const missing = entry.requiredEnv.filter((item) => item.required
+      && !(installForm?.name === entry.name && installForm.env[item.name]?.trim()));
+    if (missing.length > 0) {
+      setError(`필수 입력 ${missing.length}개를 채워줘: ${missing.map((item) => item.name).join(", ")}`);
+      return;
+    }
+    const id = ++requestId.current;
+    const requestEpoch = epoch.current;
+    activeInstallId.current = id;
+    setInstalling(entry.name);
+    setError(undefined);
+    setNotice(undefined);
+    const env = installForm?.name === entry.name ? installForm.env : undefined;
+    try {
+      const result = await window.agentClient.installMcpCatalogEntry({ name: entry.name, env, enable: true }, target);
+      if (!(mounted.current && requestEpoch === epoch.current)) return;
+      if (result.background && result.action) {
+        const action = result.action;
+        let status;
+        do {
+          await new Promise((resolve) => setTimeout(resolve, 1500));
+          if (!(mounted.current && requestEpoch === epoch.current)) return;
+          status = await window.agentClient.getMcpActionStatus(action, target);
+        } while (status.running);
+        if (!(mounted.current && requestEpoch === epoch.current)) return;
+        const catalogError = await fetchCatalog(requestEpoch);
+        const listError = await load({ clear: false });
+        if (!(mounted.current && requestEpoch === epoch.current)) return;
+        const reload = catalogError || listError
+          ? ` 다만 목록 재조회에 실패했어. ${catalogError ?? listError}` : " 카탈로그와 서버 목록을 다시 조회했어.";
+        if (status.exitCode === 0) {
+          setNotice(`${entry.name} 백그라운드 설치가 종료됐어(종료 코드 0).${reload} 표시된 설치·사용 상태는 Gateway가 보고한 값이야.`);
+        } else if (status.exitCode === null) {
+          setError(`${entry.name} 설치 작업의 종료 상태를 확인하지 못했어(작업이 사라졌거나 결과가 없어).${reload}`);
+        } else {
+          setError(`${entry.name} 백그라운드 설치가 실패로 끝났어(종료 코드 ${status.exitCode}).${reload} 서버 로그에서 실패 원인을 확인해줘.`);
+        }
+      } else {
+        const catalogError = await fetchCatalog(requestEpoch);
+        const listError = await load({ clear: false });
+        if (!(mounted.current && requestEpoch === epoch.current)) return;
+        const reload = catalogError || listError
+          ? ` 다만 목록 재조회에 실패했어. ${catalogError ?? listError}` : " 카탈로그와 서버 목록을 다시 조회했어.";
+        setNotice(`${entry.name} 카탈로그 설치가 저장됐어.${reload} 설치 성공과 서버 연결·도구 등록 성공은 다른 단계야. 연결 테스트로 실제 연결을 확인해줘.`);
+      }
+      setInstallForm(undefined);
+    } catch (reason) {
+      if (!(mounted.current && requestEpoch === epoch.current)) return;
+      // 설치 요청이 실패로 보여도 서버가 부분 반영했을 수 있다 — 표시 상태를 최신으로 맞춘다.
+      const catalogError = await fetchCatalog(requestEpoch);
+      const listError = await load({ clear: false });
+      if (!(mounted.current && requestEpoch === epoch.current)) return;
+      const reload = catalogError || listError
+        ? ` 상태 재조회도 실패했어. ${catalogError ?? listError}` : " 설치됨 여부는 재조회한 목록으로 확인해줘.";
+      setError(`${toErrorMessage(reason)}${reload}`);
+    } finally {
+      if (activeInstallId.current === id) activeInstallId.current = undefined;
+      if (mounted.current && requestEpoch === epoch.current) setInstalling(undefined);
+    }
+  }
+
+  const controlsDisabled = disabled || loading || togglingName !== undefined || testingName !== undefined || mutating !== undefined || authing !== undefined || catalogLoading || installing !== undefined;
 
   return <section className="mcp-servers-panel" aria-label="MCP 서버">
     <h3>MCP 서버</h3>
@@ -488,5 +602,69 @@ export function McpServersPanel({ target, disabled }: {
         </div>)}
       </div>
     </> : null}
+    <div className="mcp-catalog">
+      <h3>MCP 카탈로그</h3>
+      <p className="muted">서버가 제공하는 승인 카탈로그를 조회해요. 조회만으로는 설치되지 않아요.
+        설치 전에 실행 명령·주소·설치 소스를 확인하고, 선택한 항목만 설치해요.
+        git 내려받기가 필요한 항목은 백그라운드로 설치되고 종료 코드를 확인한 뒤 목록을 다시 조회해요.</p>
+      <div className="button-row">
+        <button className="quiet-button" type="button" disabled={controlsDisabled}
+          onClick={() => catalog ? setCatalogOpen(!catalogOpen) : void loadCatalog()}>
+          {catalogLoading ? "카탈로그 불러오는 중…" : catalog ? (catalogOpen ? "카탈로그 닫기" : "카탈로그 열기") : "카탈로그 불러오기"}
+        </button>
+        {catalog ? <button className="quiet-button" type="button" disabled={controlsDisabled}
+          onClick={() => void loadCatalog()}>
+          다시 조회
+        </button> : null}
+      </div>
+      {catalogOpen && catalog ? <>
+        <p className="muted" role="status">카탈로그 항목 {catalog.entries.length}개 · 설치됨 {catalog.entries.filter((entry) => entry.installed).length}개
+          {catalog.skipped > 0 ? ` · 읽지 못한 항목 ${catalog.skipped}개는 건너뛰었어.` : ""}</p>
+        <div className="mcp-servers-list">
+          {catalog.entries.map((entry) => <div key={entry.name} className="mcp-server-row">
+            <div className="mcp-server-head">
+              <span>{entry.name}
+                {entry.installed ? ` · 설치됨${entry.enabled ? " · 켜짐" : " · 꺼짐"}` : ""}</span>
+            </div>
+            {entry.description ? <p className="muted">{entry.description}</p> : null}
+            <p className="muted">
+              {TRANSPORT_LABELS[entry.transport] ?? entry.transport} · 인증 {entry.authType}
+              {entry.needsInstall ? " · 내려받기·빌드 필요(백그라운드 설치)" : ""}
+            </p>
+            {entry.command ? <p className="muted">실행: {entry.command}{entry.args.length ? ` ${entry.args.join(" ")}` : ""}</p> : null}
+            {entry.url ? <p className="muted">주소: {entry.url}</p> : null}
+            {entry.installUrl ? <p className="muted">설치 소스: {entry.installUrl}{entry.installRef ? ` @ ${entry.installRef}` : ""}</p> : null}
+            {entry.bootstrap.length > 0 ? <p className="muted">설치 명령: {entry.bootstrap.join(" && ")}</p> : null}
+            {!entry.installed && entry.requiredEnv.length > 0 ? <div className="mcp-add-form">
+              {entry.requiredEnv.map((env) => <label key={env.name}>{env.name}{env.required ? " (필수)" : " (선택)"}
+                <input type="password" autoComplete="off" disabled={controlsDisabled}
+                  value={installForm?.name === entry.name ? installForm.env[env.name] ?? "" : ""}
+                  onChange={(event) => setInstallForm({
+                    name: entry.name,
+                    env: {
+                      ...(installForm?.name === entry.name ? installForm.env : {}),
+                      [env.name]: event.target.value,
+                    },
+                  })} />
+                {env.prompt ? <span className="muted">{env.prompt}</span> : null}
+              </label>)}
+              <span className="muted">입력한 값은 프로필 .env에만 저장되고 이 목록에는 다시 표시하지 않아요.</span>
+            </div> : null}
+            {entry.installed
+              ? <p className="muted" role="status">이 프로필에 설치된 항목이야.</p>
+              : <div className="button-row">
+                  <button className="quiet-button" type="button" disabled={controlsDisabled}
+                    onClick={() => void installEntry(entry)}>
+                    {installing === entry.name ? "설치 중…" : "설치"}
+                  </button>
+                </div>}
+            {installing === entry.name ? <p className="muted" role="status">
+              설치를 진행 중이야{entry.needsInstall ? " — 백그라운드 작업이 끝나면 상태가 갱신돼요" : ""}.
+            </p> : null}
+            {entry.postInstall ? <p className="muted">설치 후 안내: {entry.postInstall}</p> : null}
+          </div>)}
+        </div>
+      </> : catalogOpen && catalogLoading ? <p className="muted" role="status">카탈로그를 불러오는 중이야…</p> : null}
+    </div>
   </section>;
 }

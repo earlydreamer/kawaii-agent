@@ -8,6 +8,12 @@ import type {
   PersistedWindowRole,
   ResolvedConnection,
   StoredSettings,
+  McpActionStatus,
+  McpCatalogEntry,
+  McpCatalogInstallInput,
+  McpCatalogInstallResult,
+  McpCatalogList,
+  McpCatalogRequiredEnv,
   McpProbeResult,
   McpProbeTool,
   McpOAuthCancelResult,
@@ -1095,6 +1101,150 @@ export class AgentController {
     const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
     if (item.ok !== true) throw new Error("OAuth 흐름 취소 응답 형식을 확인하지 못했어.");
     return { ok: true, status: typeof item.status === "string" ? item.status : "" };
+  }
+
+  /**
+   * 카탈로그 응답을 검증·정제한다. `required_env`는 이름·안내문만 남기고, 설치 전
+   * 검사용 신뢰 정보(command·args·url·bootstrap)는 매니페스트 원문을 유지한다.
+   * 읽지 못한 항목은 건너뛰고 수를 센다. 조회 자체가 설치를 시작하지는 않는다.
+   */
+  async listMcpCatalog(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<McpCatalogList> {
+    if (this.mcpServerTesting) throw new Error("MCP 서버 연결 테스트가 끝난 뒤 다시 시도해줘.");
+    const gateway = this.gateway;
+    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 카탈로그를 다시 불러와줘.");
+    let value: unknown;
+    try { value = await gateway!.listMcpCatalog(this.summary.profileId); } catch (error) {
+      if (error instanceof GatewayAuthError) {
+        if (error.status === 404 || error.status === 405) throw new Error("이 서버는 MCP 카탈로그 조회를 지원하지 않아.");
+        if (error.status === 401 || error.status === 403) throw new Error("MCP 카탈로그를 읽을 권한이 없어. Gateway 로그인을 확인해줘.");
+      }
+      throw new Error("서버에서 MCP 카탈로그를 불러오지 못했어. 다시 시도해줘.");
+    }
+    if (!current()) throw new Error("MCP 카탈로그를 불러오는 동안 연결이 바뀌었어. 다시 불러와줘.");
+    const rows = value && typeof value === "object" ? (value as { entries?: unknown }).entries : undefined;
+    if (!Array.isArray(rows)) throw new Error("MCP 카탈로그 응답 형식을 확인하지 못했어.");
+    const names = new Set<string>();
+    const entries: McpCatalogEntry[] = [];
+    let skipped = 0;
+    for (const row of rows) {
+      const item = row && typeof row === "object" ? row as Record<string, unknown> : {};
+      if (typeof item.name !== "string" || !item.name.trim() || names.has(item.name)
+        || typeof item.installed !== "boolean" || typeof item.enabled !== "boolean") { ++skipped; continue; }
+      names.add(item.name);
+      const envRows = Array.isArray(item.required_env) ? item.required_env : [];
+      const requiredEnv: McpCatalogRequiredEnv[] = [];
+      for (const envRow of envRows) {
+        const env = envRow && typeof envRow === "object" ? envRow as Record<string, unknown> : {};
+        if (typeof env.name !== "string" || !env.name.trim()) continue;
+        requiredEnv.push({
+          name: env.name,
+          prompt: typeof env.prompt === "string" ? env.prompt : "",
+          required: env.required !== false,
+        });
+      }
+      const text = (v: unknown) => typeof v === "string" && v.trim() ? v : undefined;
+      const list = (v: unknown) => Array.isArray(v) ? v.filter((s): s is string => typeof s === "string") : [];
+      entries.push({
+        name: item.name,
+        description: typeof item.description === "string" ? item.description : "",
+        transport: text(item.transport) ?? "unknown",
+        authType: text(item.auth_type) ?? "none",
+        requiredEnv,
+        ...(text(item.command) ? { command: text(item.command) } : {}),
+        args: list(item.args),
+        ...(text(item.url) ? { url: text(item.url) } : {}),
+        ...(text(item.install_url) ? { installUrl: text(item.install_url) } : {}),
+        ...(text(item.install_ref) ? { installRef: text(item.install_ref) } : {}),
+        bootstrap: list(item.bootstrap),
+        defaultEnabled: Array.isArray(item.default_enabled) ? list(item.default_enabled) : null,
+        postInstall: typeof item.post_install === "string" ? item.post_install : "",
+        needsInstall: item.needs_install === true,
+        installed: item.installed,
+        enabled: item.enabled,
+      });
+    }
+    return { entries, skipped };
+  }
+
+  /**
+   * 사용자가 선택한 카탈로그 항목만 설치한다. `env` 값은 그대로 Gateway로내며
+   * 로그·결과에 남기지 않는다. `background:true`면 서버가 action으로 접수한 것이고
+   * 완료가 아니다 — 호출부가 `getMcpActionStatus`로 종료를 확인한 뒤 목록을 재조회한다.
+   */
+  async installMcpCatalogEntry(
+    input: McpCatalogInstallInput,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<McpCatalogInstallResult> {
+    const name = typeof input?.name === "string" ? input.name.trim() : "";
+    if (!name) throw new Error("카탈로그 항목 이름을 확인해줘.");
+    const body: Record<string, unknown> = { name };
+    if (input.enable === false) body.enable = false;
+    if (input.env !== undefined) {
+      if (typeof input.env !== "object" || input.env === null
+        || Object.entries(input.env).some(([key, value]) => !key || typeof value !== "string")) {
+        throw new Error("환경변수는 KEY=문자열 목록이어야 해.");
+      }
+      const env = Object.fromEntries(Object.entries(input.env).filter(([, value]) => value !== ""));
+      if (Object.keys(env).length > 0) body.env = env;
+    }
+    const { gateway, current } = this.requireMcpMutationTarget(target);
+    this.mcpServerChanging = true;
+    try {
+      let value: unknown;
+      try { value = await gateway.installMcpCatalogEntry(body, target.profileId); } catch (error) {
+        if (error instanceof GatewayAuthError) {
+          if (error.status === 404) throw new Error("카탈로그에서 이 항목을 찾지 못했어. 목록을 다시 불러와줘.");
+          if (error.status === 405) throw new Error("이 서버는 MCP 카탈로그 설치를 지원하지 않아.");
+          if (error.status === 401 || error.status === 403) throw new Error("MCP 카탈로그 설치 권한이 없어. Gateway 로그인을 확인해줘.");
+          if (error.status === 400 || error.status === 422) throw new Error("서버가 이 카탈로그 설치를 거부했어. 항목과 입력값을 확인해줘.");
+        }
+        throw new Error("카탈로그 설치 여부를 확인하지 못했어. 자동으로 다시 보내지 않았어. 목록 조회로 상태를 확인해줘.");
+      }
+      if (!current()) throw new Error("카탈로그 설치 중 연결이 바뀌었어. 설치가 계속됐을 수 있으니 목록을 다시 조회해줘.");
+      const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
+      if (item.ok !== true || item.name !== name || typeof item.background !== "boolean") {
+        throw new Error("카탈로그 설치 응답 형식을 확인하지 못했어.");
+      }
+      const action = typeof item.action === "string" && item.action ? item.action : undefined;
+      if (item.background && !action) throw new Error("백그라운드 설치의 추적 이름을 확인하지 못했어.");
+      return { ok: true, name, background: item.background, ...(action ? { action } : {}) };
+    } finally { this.mcpServerChanging = false; }
+  }
+
+  /**
+   * `mcp-install-*` action의 실행 상태를 요약해 돌려준다. 로그 꼬리는 renderer로
+   * 넘기지 않는다. 서버가 action을 모르면(재시작 등) 종료됐지만 결과 불명으로 본다.
+   */
+  async getMcpActionStatus(
+    action: string,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<McpActionStatus> {
+    if (typeof action !== "string" || !/^mcp-install-[\w-]+$/.test(action)) {
+      throw new Error("설치 작업 이름을 확인하지 못했어.");
+    }
+    const gateway = this.gateway;
+    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 설치 상태를 다시 조회해줘.");
+    let value: unknown;
+    try { value = await gateway!.getActionStatus(action); } catch (error) {
+      if (error instanceof GatewayAuthError) {
+        if (error.status === 404) return { name: action, running: false, exitCode: null };
+        if (error.status === 405) throw new Error("이 서버는 설치 상태 조회를 지원하지 않아.");
+        if (error.status === 401 || error.status === 403) throw new Error("설치 상태를 읽을 권한이 없어. Gateway 로그인을 확인해줘.");
+      }
+      throw new Error("설치 상태를 확인하지 못했어. 다시 시도해줘.");
+    }
+    if (!current()) throw new Error("설치 상태 조회 중 연결이 바뀌었어.");
+    const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
+    if (item.name !== action || typeof item.running !== "boolean") {
+      throw new Error("설치 상태 응답 형식을 확인하지 못했어.");
+    }
+    const exitCode = typeof item.exit_code === "number" && Number.isSafeInteger(item.exit_code)
+      ? item.exit_code : null;
+    return { name: action, running: item.running, exitCode: item.running ? null : exitCode };
   }
 
   async listSkills() {

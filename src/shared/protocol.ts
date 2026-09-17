@@ -222,6 +222,74 @@ export interface McpOAuthCancelResult {
   status: string;
 }
 
+/** 카탈로그 항목이 요구하는 환경변수의 이름·안내문만 담는다. 값은 이 타입에 없다. */
+export interface McpCatalogRequiredEnv {
+  name: string;
+  prompt: string;
+  required: boolean;
+}
+
+/**
+ * Gateway `GET /api/mcp/catalog` 항목을 renderer가 쓰는 형태로 옮긴다.
+ * `command`/`args`/`url`/`bootstrap`은 사용자가 설치 전에 검사하는 신뢰 정보이며
+ * 서버 매니페스트가 적은 문자열이다. env의 "값"은 카탈로그에 없으므로 여기에도 없다.
+ */
+export interface McpCatalogEntry {
+  name: string;
+  description: string;
+  transport: string;
+  authType: string;
+  requiredEnv: McpCatalogRequiredEnv[];
+  command?: string;
+  args: string[];
+  url?: string;
+  installUrl?: string;
+  installRef?: string;
+  bootstrap: string[];
+  defaultEnabled: string[] | null;
+  postInstall: string;
+  /** git clone·빌드가 필요한 항목이면 true — 설치가 백그라운드 action으로 접수된다. */
+  needsInstall: boolean;
+  installed: boolean;
+  enabled: boolean;
+}
+
+export interface McpCatalogList {
+  entries: McpCatalogEntry[];
+  /** 읽지 못해 건너뛴 항목 수. 사용자에게 그대로 알린다. */
+  skipped: number;
+}
+
+/** 카탈로그 설치 입력. `env` 값은 프로필 `.env`로만 전달되며 결과·로그에 담지 않는다. */
+export interface McpCatalogInstallInput {
+  name: string;
+  env?: Record<string, string>;
+  enable?: boolean;
+}
+
+export interface McpCatalogInstallResult {
+  ok: true;
+  name: string;
+  /**
+   * true면 서버가 `mcp-install-*` action으로 백그라운드 설치를 접수한 것이다.
+   * 접수·pid만으로 설치 완료를 뜻하지 않는다 — `installStatus`로 종료를 확인하고
+   * 종료 코드가 0이어도 목록을 다시 조회해 실제 반영을 확인한다.
+   */
+  background: boolean;
+  action?: string;
+}
+
+/**
+ * Gateway `GET /api/actions/{name}/status`의 요약. 로그 꼬리(`lines`)는 명령 출력과
+ * env 값이 섞일 수 있어 renderer로 넘기지 않는다 — 실행 여부와 종료 코드만 본다.
+ */
+export interface McpActionStatus {
+  name: string;
+  running: boolean;
+  /** 종료 전이면 null. 0이어도 프로세스 종료일 뿐 설정 반영 성공과는 다르다. */
+  exitCode: number | null;
+}
+
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 export const SUPPORTED_IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"] as const;
 export type SupportedImageType = (typeof SUPPORTED_IMAGE_TYPES)[number];

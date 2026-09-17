@@ -6,6 +6,10 @@ import type {
   ConnectionSummary,
   StoredSettings,
   HermesSkill,
+  McpActionStatus,
+  McpCatalogInstallInput,
+  McpCatalogInstallResult,
+  McpCatalogList,
   McpProbeResult,
   McpOAuthCancelResult,
   McpOAuthFlowSummary,
@@ -52,6 +56,9 @@ export interface AgentClientApi {
   startMcpOauth(name: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<McpOAuthFlowSummary>;
   getMcpOauthFlow(flowId: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<McpOAuthFlowSummary>;
   cancelMcpOauthFlow(flowId: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<McpOAuthCancelResult>;
+  listMcpCatalog(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<McpCatalogList>;
+  installMcpCatalogEntry(input: McpCatalogInstallInput, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<McpCatalogInstallResult>;
+  getMcpActionStatus(action: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<McpActionStatus>;
   /** 관리 창이 닫혀(숨겨져) renderer가 언마운트되지 않아도 진행 중 작업을 정리할 수 있게 한다. */
   onManagementWindowHidden(handler: () => void): () => void;
   testMcpServer(name: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<McpProbeResult>;

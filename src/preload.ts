@@ -23,6 +23,9 @@ const api: AgentClientApi = {
   startMcpOauth: (name, target) => ipcRenderer.invoke("mcp-servers:oauth-start", name, target),
   getMcpOauthFlow: (flowId, target) => ipcRenderer.invoke("mcp-servers:oauth-status", flowId, target),
   cancelMcpOauthFlow: (flowId, target) => ipcRenderer.invoke("mcp-servers:oauth-cancel", flowId, target),
+  listMcpCatalog: (target) => ipcRenderer.invoke("mcp-catalog:list", target),
+  installMcpCatalogEntry: (input, target) => ipcRenderer.invoke("mcp-catalog:install", input, target),
+  getMcpActionStatus: (action, target) => ipcRenderer.invoke("mcp-catalog:install-status", action, target),
   onManagementWindowHidden: (handler) => {
     const listener = () => handler();
     ipcRenderer.on("management-window:hidden", listener);

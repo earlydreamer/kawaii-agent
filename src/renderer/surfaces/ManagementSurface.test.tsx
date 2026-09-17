@@ -468,6 +468,91 @@ describe("ManagementSurface MCP servers", () => {
   });
 });
 
+describe("ManagementSurface MCP catalog", () => {
+  const catalogEntry = {
+    name: "files", description: "파일 읽기 도구", transport: "stdio", authType: "env",
+    requiredEnv: [{ name: "ROOT_DIR", prompt: "기준 디렉터리", required: true }],
+    command: "uvx", args: ["files-mcp"], installUrl: "https://example/repo", installRef: "v1",
+    bootstrap: ["npm i"], defaultEnabled: ["read"], postInstall: "재시작 필요",
+    needsInstall: false, installed: false, enabled: false,
+  };
+
+  it("loads the catalog explicitly and installs only the selected entry after required env input", async () => {
+    const getMcpServers = vi.fn().mockResolvedValue({ servers: [], skipped: 0 });
+    const listMcpCatalog = vi.fn().mockResolvedValue({ entries: [catalogEntry], skipped: 0 });
+    const installMcpCatalogEntry = vi.fn().mockResolvedValue({ ok: true, name: "files", background: false });
+    Object.defineProperty(window, "agentClient", { configurable: true,
+      value: { getMcpServers, listMcpCatalog, installMcpCatalogEntry } });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+    expect(listMcpCatalog).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "카탈로그 불러오기" }));
+    await screen.findByText("파일 읽기 도구");
+    expect(screen.getByText(/실행: uvx files-mcp/)).toBeTruthy();
+    expect(screen.getByText(/설치 소스: https:\/\/example\/repo @ v1/)).toBeTruthy();
+    // 필수 env 없이 설치하면 거절하고 요청을 보내지 않는다.
+    fireEvent.click(screen.getByRole("button", { name: "설치" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("필수 입력 1개");
+    expect(installMcpCatalogEntry).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText(/ROOT_DIR/), { target: { value: "/srv" } });
+    fireEvent.click(screen.getByRole("button", { name: "설치" }));
+    await waitFor(() => expect(installMcpCatalogEntry)
+      .toHaveBeenCalledWith({ name: "files", env: { ROOT_DIR: "/srv" }, enable: true }, connection));
+    await screen.findByText(/카탈로그 설치가 저장됐어/);
+    await waitFor(() => expect(listMcpCatalog).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(getMcpServers).toHaveBeenCalledOnce());
+  });
+
+  it("tracks background install via action status until exit and re-queries", async () => {
+    const bgEntry = { ...catalogEntry, name: "big", requiredEnv: [], needsInstall: true };
+    const getMcpServers = vi.fn().mockResolvedValue({ servers: [], skipped: 0 });
+    const listMcpCatalog = vi.fn().mockResolvedValue({ entries: [bgEntry], skipped: 0 });
+    const installMcpCatalogEntry = vi.fn().mockResolvedValue(
+      { ok: true, name: "big", background: true, action: "mcp-install-big-abcd1234" });
+    const getMcpActionStatus = vi.fn()
+      .mockResolvedValueOnce({ name: "mcp-install-big-abcd1234", running: true, exitCode: null })
+      .mockResolvedValueOnce({ name: "mcp-install-big-abcd1234", running: false, exitCode: 0 });
+    Object.defineProperty(window, "agentClient", { configurable: true,
+      value: { getMcpServers, listMcpCatalog, installMcpCatalogEntry, getMcpActionStatus } });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "카탈로그 불러오기" }));
+    await screen.findByRole("button", { name: "설치" });
+    fireEvent.click(screen.getByRole("button", { name: "설치" }));
+    // 첫 폴링은 1.5초 뒤에 발생하므로 waitFor 기본 타임아웃(1초)보다 길게 잡는다.
+    await waitFor(() => expect(getMcpActionStatus).toHaveBeenCalledWith("mcp-install-big-abcd1234", connection), { timeout: 4000 });
+    await screen.findByText(/백그라운드 설치가 종료됐어\(종료 코드 0\)/, undefined, { timeout: 4000 });
+    await waitFor(() => expect(listMcpCatalog).toHaveBeenCalledTimes(2));
+  });
+
+  it("reports a non-zero exit as failure without marking the entry installed locally", async () => {
+    const bgEntry = { ...catalogEntry, name: "big", requiredEnv: [], needsInstall: true };
+    const getMcpServers = vi.fn().mockResolvedValue({ servers: [], skipped: 0 });
+    const listMcpCatalog = vi.fn().mockResolvedValue({ entries: [bgEntry], skipped: 0 });
+    const installMcpCatalogEntry = vi.fn().mockResolvedValue(
+      { ok: true, name: "big", background: true, action: "mcp-install-big-abcd1234" });
+    const getMcpActionStatus = vi.fn().mockResolvedValue(
+      { name: "mcp-install-big-abcd1234", running: false, exitCode: 1 });
+    Object.defineProperty(window, "agentClient", { configurable: true,
+      value: { getMcpServers, listMcpCatalog, installMcpCatalogEntry, getMcpActionStatus } });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "카탈로그 불러오기" }));
+    await screen.findByRole("button", { name: "설치" });
+    fireEvent.click(screen.getByRole("button", { name: "설치" }));
+    await screen.findByText(/백그라운드 설치가 실패로 끝났어\(종료 코드 1\)/, undefined, { timeout: 4000 });
+    expect(screen.getByRole("button", { name: "설치" })).toBeTruthy();
+  });
+
+  it("clears catalog state when the connection target changes", async () => {
+    const getMcpServers = vi.fn().mockResolvedValue({ servers: [], skipped: 0 });
+    const listMcpCatalog = vi.fn().mockResolvedValue({ entries: [catalogEntry], skipped: 0 });
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getMcpServers, listMcpCatalog } });
+    const { rerender } = render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "카탈로그 불러오기" }));
+    await screen.findByText("파일 읽기 도구");
+    rerender(<ManagementSurface connection={{ ...connection, profileId: "other" }} settings={settings} />);
+    expect(screen.queryByText("파일 읽기 도구")).toBeNull();
+  });
+});
+
 describe("ManagementSurface MCP OAuth", () => {
   const oauthServer = { name: "remote", transport: "http", enabled: true };
   const headerServer = { name: "keyed", transport: "http", enabled: true, auth: "header" };
@@ -654,13 +739,16 @@ describe("ManagementSurface MCP connection test", () => {
     const getMcpServers = vi.fn().mockResolvedValue({ servers: [server], skipped: 0 });
     const testMcpServer = vi.fn().mockResolvedValue({ ok: false, tools: [], prompts: 0, resources: 0 });
     Object.defineProperty(window, "agentClient", { configurable: true, value: { getMcpServers, testMcpServer } });
-    render(<ManagementSurface connection={connection} settings={settings} />);
+    const { container } = render(<ManagementSurface connection={connection} settings={settings} />);
     fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
     await screen.findByRole("button", { name: "연결 테스트" });
     fireEvent.click(screen.getByRole("button", { name: "연결 테스트" }));
     expect((await screen.findByRole("alert")).textContent).toContain("성공으로 확인되지 않았어");
-    expect(document.body.textContent).not.toContain("로그");
-    expect(document.body.textContent).not.toContain("npx");
+    // 서버 원문(로그 출력·명령 이름)이 서버 목록 영역에 새면 안 된다.
+    // 전체 문서 검사는 "카탈로그" 같은 UI 정적 문구와 충돌하므로 목록 영역으로 한정한다.
+    const listArea = container.querySelector(".mcp-servers-list");
+    expect(listArea?.textContent).not.toContain("로그");
+    expect(listArea?.textContent).not.toContain("npx");
   });
 
   it("surfaces an IPC rejection without wedging the button", async () => {
