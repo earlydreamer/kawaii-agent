@@ -26,6 +26,8 @@ import type {
   McpServerToggleResult,
   ProfileSkillList,
   SkillContent,
+  SkillDeleteResult,
+  SkillWriteResult,
   SkillHubAction,
   SkillHubInstallRef,
   SkillHubItem,
@@ -779,6 +781,124 @@ export class AgentController {
       content: item.content,
       ...(typeof item.path === "string" && item.path.trim() ? { path: item.path } : {}),
     };
+  }
+
+  /** 스킬 쓰기(생성·교체·삭제)의 공통 가드. 실행 중이면 상태와 어긋날 수 있어 거부한다. */
+  private beginSkillWrite(target: Pick<ConnectionSummary, "baseUrl" | "profileId">) {
+    this.requireModelChangeComplete();
+    if (this.activeRun || this.conversation?.busy || this.conversation?.uncertain) {
+      throw new Error("실행 상태를 확인한 뒤 스킬을 바꿔줘.");
+    }
+    const gateway = this.gateway;
+    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 스킬을 다시 불러와줘.");
+    this.profileSkillChanging = true;
+    return { gateway: gateway!, current };
+  }
+
+  private mapSkillWriteResult(value: unknown, name: string): SkillWriteResult {
+    const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
+    if (item.success !== true || typeof item.message !== "string") {
+      throw new Error("스킬 쓰기 응답 형식을 확인하지 못했어.");
+    }
+    const lintWarnings = Array.isArray(item.lint_warnings)
+      ? item.lint_warnings
+        .map((w) => (w && typeof w === "object" && typeof (w as Record<string, unknown>).message === "string"
+          ? (w as Record<string, unknown>).message as string : undefined))
+        .filter((w): w is string => Boolean(w))
+      : undefined;
+    return {
+      ok: true, name, message: item.message,
+      ...(typeof item.path === "string" && item.path.trim() ? { path: item.path } : {}),
+      ...(lintWarnings?.length ? { lintWarnings } : {}),
+    };
+  }
+
+  /**
+   * 새 스킬을 만든다. 이름·frontmatter·크기 검증과 보안 스캔·실패 롤백은 전부
+   * 서버가 수행하며, 여기서는 대상 고정과 응답 형식만 확인한다.
+   */
+  async createProfileSkill(
+    name: string, content: string, category: string | undefined,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<SkillWriteResult> {
+    if (typeof name !== "string" || !name.trim()) throw new Error("스킬 이름을 확인해줘.");
+    if (typeof content !== "string" || !content.trim()) throw new Error("스킬 본문을 확인해줘.");
+    const { gateway, current } = this.beginSkillWrite(target);
+    try {
+      let value: unknown;
+      try { value = await gateway.createSkill(name, content, category, target.profileId); } catch (error) {
+        if (error instanceof GatewayAuthError) {
+          if (error.status === 404 || error.status === 405) throw new Error("이 서버는 스킬 생성을 지원하지 않아.");
+          if (error.status === 401 || error.status === 403) throw new Error("스킬을 만들 권한이 없어. Gateway 로그인을 확인해줘.");
+          if (error.status === 400 || error.status === 422) throw new Error("서버가 스킬 생성을 거부했어. 이름·frontmatter·크기·보안 스캔 결과를 확인하고 다시 시도해줘.");
+        }
+        throw new Error("스킬 생성 여부를 확인하지 못했어. 자동으로 다시 보내지 않았어. 스킬 목록을 다시 조회해 확인해줘.");
+      }
+      if (!current()) throw new Error("스킬 생성 중 연결이 바뀌었어. 서버 상태를 다시 조회해줘.");
+      return this.mapSkillWriteResult(value, name);
+    } finally { this.profileSkillChanging = false; }
+  }
+
+  /**
+   * 기존 스킬의 SKILL.md를 전체 교체한다. hub·bundled 대상도 서버가 허용하면
+   * 쓸 수 있지만 덮어쓰기 의미는 renderer가 미리 알린다. org-mirror·보호 대상은
+   * 서버가 거부한다.
+   */
+  async updateProfileSkillContent(
+    name: string, content: string,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<SkillWriteResult> {
+    if (typeof name !== "string" || !name.trim()) throw new Error("스킬 이름을 확인해줘.");
+    if (typeof content !== "string" || !content.trim()) throw new Error("스킬 본문을 확인해줘.");
+    const { gateway, current } = this.beginSkillWrite(target);
+    try {
+      let value: unknown;
+      try { value = await gateway.updateSkillContent(name, content, target.profileId); } catch (error) {
+        if (error instanceof GatewayAuthError) {
+          if (error.status === 404) throw new Error("이 스킬을 서버에서 찾지 못했어. 목록을 다시 불러와줘.");
+          if (error.status === 405) throw new Error("이 서버는 스킬 편집을 지원하지 않아.");
+          if (error.status === 401 || error.status === 403) throw new Error("스킬을 편집할 권한이 없어. Gateway 로그인을 확인해줘.");
+          if (error.status === 400 || error.status === 422) throw new Error("서버가 스킬 편집을 거부했어. frontmatter·크기·보안 스캔 결과나 보호 대상 여부를 확인해줘.");
+        }
+        throw new Error("스킬 편집 여부를 확인하지 못했어. 자동으로 다시 보내지 않았어. 스킬 본문을 다시 불러와 확인해줘.");
+      }
+      if (!current()) throw new Error("스킬 편집 중 연결이 바뀌었어. 서버 상태를 다시 조회해줘.");
+      const result = this.mapSkillWriteResult(value, name);
+      return result;
+    } finally { this.profileSkillChanging = false; }
+  }
+
+  /**
+   * 스킬을 삭제한다. 서버의 learning-node 삭제 경로를 쓰며 영구 삭제가 아니라
+   * 아카이브(복구 가능)다. pinned·bundled·hub-installed·external 대상은 서버가
+   * 거부하고, renderer도 provenance로 1차 가드한다.
+   */
+  async deleteProfileSkill(
+    name: string,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<SkillDeleteResult> {
+    if (typeof name !== "string" || !name.trim()) throw new Error("스킬 이름을 확인해줘.");
+    const { gateway, current } = this.beginSkillWrite(target);
+    try {
+      let value: unknown;
+      try { value = await gateway.deleteSkillNode(name, target.profileId); } catch (error) {
+        if (error instanceof GatewayAuthError) {
+          if (error.status === 404) throw new Error("이 스킬을 서버에서 찾지 못했어. 목록을 다시 불러와줘.");
+          if (error.status === 405) throw new Error("이 서버는 스킬 삭제를 지원하지 않아.");
+          if (error.status === 401 || error.status === 403) throw new Error("스킬을 삭제할 권한이 없어. Gateway 로그인을 확인해줘.");
+          if (error.status === 400 || error.status === 422) throw new Error("서버가 스킬 삭제를 거부했어. pinned·bundled·hub-installed·외부 경로 대상은 삭제할 수 없어.");
+        }
+        throw new Error("스킬 삭제 여부를 확인하지 못했어. 자동으로 다시 보내지 않았어. 스킬 목록을 다시 조회해 확인해줘.");
+      }
+      if (!current()) throw new Error("스킬 삭제 중 연결이 바뀌었어. 서버 상태를 다시 조회해줘.");
+      const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
+      if (item.ok !== true || typeof item.message !== "string") {
+        throw new Error("스킬 삭제 응답 형식을 확인하지 못했어.");
+      }
+      return { ok: true, name, message: item.message };
+    } finally { this.profileSkillChanging = false; }
   }
 
   /** hub 검색·featured 항목의 공통 매핑. identifier가 없으면 호출 대상이 아니다. */

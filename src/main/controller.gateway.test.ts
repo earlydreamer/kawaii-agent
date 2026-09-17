@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   connect: vi.fn(), disconnect: vi.fn(), load: vi.fn(), save: vi.fn(),
   request: vi.fn(), readImage: vi.fn(), readFile: vi.fn(), listProfiles: vi.fn(), listToolsets: vi.fn(), setToolsetEnabled: vi.fn(),
   listProfileSkills: vi.fn(), setProfileSkillEnabled: vi.fn(), getSkillContent: vi.fn(),
+  createSkill: vi.fn(), updateSkillContent: vi.fn(), deleteSkillNode: vi.fn(),
   listSkillHubSources: vi.fn(), searchSkillHub: vi.fn(), previewSkillHub: vi.fn(), scanSkillHub: vi.fn(),
   installSkillHub: vi.fn(), uninstallSkillHub: vi.fn(), updateSkillsHub: vi.fn(),
   listMcpServers: vi.fn(), setMcpServerEnabled: vi.fn(), testMcpServer: vi.fn(),
@@ -33,6 +34,9 @@ vi.mock("./transport/gateway-connection", () => ({ GatewayConnection: class {
   listProfileSkills = mocks.listProfileSkills;
   setProfileSkillEnabled = mocks.setProfileSkillEnabled;
   getSkillContent = mocks.getSkillContent;
+  createSkill = mocks.createSkill;
+  updateSkillContent = mocks.updateSkillContent;
+  deleteSkillNode = mocks.deleteSkillNode;
   listSkillHubSources = mocks.listSkillHubSources;
   searchSkillHub = mocks.searchSkillHub;
   previewSkillHub = mocks.previewSkillHub;
@@ -217,6 +221,84 @@ it("returns skill body only when the echoed name matches the requested one", asy
   await controller.disconnect();
   finish({ name: "web-search", content: "# hi" });
   await expect(pending).rejects.toThrow("연결이 바뀌었어");
+});
+
+it("creates a skill through the server write path and reports lint advisories", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  await expect(controller.createProfileSkill("", "body", undefined, target)).rejects.toThrow("스킬 이름");
+  await expect(controller.createProfileSkill("s", "", undefined, target)).rejects.toThrow("본문");
+  await expect(controller.createProfileSkill("s", "body", undefined, { ...target, profileId: "other" }))
+    .rejects.toThrow("서버와 프로필");
+  expect(mocks.createSkill).not.toHaveBeenCalled();
+
+  mocks.createSkill.mockResolvedValueOnce({
+    success: true, message: "Skill 's' created.", path: "custom/s",
+    lint_warnings: [{ severity: "warn", rule: "desc", message: "description too long" }],
+  });
+  await expect(controller.createProfileSkill("s", "body", "cat", target))
+    .resolves.toEqual({ ok: true, name: "s", message: "Skill 's' created.", path: "custom/s", lintWarnings: ["description too long"] });
+  expect(mocks.createSkill).toHaveBeenCalledWith("s", "body", "cat", target.profileId);
+
+  for (const invalid of [{ success: false }, { success: true }, { success: true, message: 1 }]) {
+    mocks.createSkill.mockResolvedValueOnce(invalid);
+    await expect(controller.createProfileSkill("s", "body", undefined, target)).rejects.toThrow("응답 형식");
+  }
+  for (const [status, message] of [[405, "지원하지 않아"], [403, "권한"], [400, "거부했어"]] as const) {
+    mocks.createSkill.mockRejectedValueOnce(new GatewayAuthError(status));
+    await expect(controller.createProfileSkill("s", "body", undefined, target)).rejects.toThrow(message);
+  }
+
+  let finish!: (value: unknown) => void;
+  mocks.createSkill.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const pending = controller.createProfileSkill("s", "body", undefined, target);
+  await controller.disconnect();
+  finish({ success: true, message: "ok" });
+  await expect(pending).rejects.toThrow("연결이 바뀌었어");
+});
+
+it("rewrites skill content and maps server validation/not-found errors", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  await expect(controller.updateProfileSkillContent("", "body", target)).rejects.toThrow("스킬 이름");
+  await expect(controller.updateProfileSkillContent("s", "", target)).rejects.toThrow("본문");
+  await expect(controller.updateProfileSkillContent("s", "body", { ...target, profileId: "other" }))
+    .rejects.toThrow("서버와 프로필");
+  expect(mocks.updateSkillContent).not.toHaveBeenCalled();
+
+  mocks.updateSkillContent.mockResolvedValueOnce({ success: true, message: "Skill 's' updated (full rewrite).", path: "/srv/skills/s" });
+  await expect(controller.updateProfileSkillContent("s", "body", target))
+    .resolves.toEqual({ ok: true, name: "s", message: "Skill 's' updated (full rewrite).", path: "/srv/skills/s" });
+  expect(mocks.updateSkillContent).toHaveBeenCalledWith("s", "body", target.profileId);
+
+  for (const [status, message] of [[404, "찾지 못했어"], [405, "지원하지 않아"], [401, "권한"], [422, "거부했어"]] as const) {
+    mocks.updateSkillContent.mockRejectedValueOnce(new GatewayAuthError(status));
+    await expect(controller.updateProfileSkillContent("s", "body", target)).rejects.toThrow(message);
+  }
+});
+
+it("deletes a skill via the archive path and surfaces refusals", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  await expect(controller.deleteProfileSkill("", target)).rejects.toThrow("스킬 이름");
+  await expect(controller.deleteProfileSkill("s", { ...target, profileId: "other" }))
+    .rejects.toThrow("서버와 프로필");
+  expect(mocks.deleteSkillNode).not.toHaveBeenCalled();
+
+  mocks.deleteSkillNode.mockResolvedValueOnce({ ok: true, message: "archived 's' — restore with: hermes curator restore s" });
+  await expect(controller.deleteProfileSkill("s", target))
+    .resolves.toEqual({ ok: true, name: "s", message: "archived 's' — restore with: hermes curator restore s" });
+  expect(mocks.deleteSkillNode).toHaveBeenCalledWith("s", target.profileId);
+
+  for (const invalid of [{ ok: false }, { ok: true }, { ok: true, message: 7 }]) {
+    mocks.deleteSkillNode.mockResolvedValueOnce(invalid);
+    await expect(controller.deleteProfileSkill("s", target)).rejects.toThrow("응답 형식");
+  }
+  // pinned·bundled·hub-installed·외부 경로 거부는 서버가 400으로 보낸다.
+  for (const [status, message] of [[404, "찾지 못했어"], [405, "지원하지 않아"], [403, "권한"], [400, "거부했어"]] as const) {
+    mocks.deleteSkillNode.mockRejectedValueOnce(new GatewayAuthError(status));
+    await expect(controller.deleteProfileSkill("s", target)).rejects.toThrow(message);
+  }
 });
 
 it("lists hub sources with featured items and installed markers, and drops stale reads", async () => {

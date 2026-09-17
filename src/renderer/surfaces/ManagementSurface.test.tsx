@@ -330,6 +330,88 @@ describe("ManagementSurface profile skills", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("찾지 못했어");
     expect(screen.queryByRole("region", { name: "web-search SKILL.md 본문" })).toBeNull();
   });
+
+  it("creates a skill through the form, keeps input on failure, and reloads after success", async () => {
+    const getProfileSkills = vi.fn().mockResolvedValue({ skills: [skill], skipped: 0 });
+    const createProfileSkill = vi.fn()
+      .mockRejectedValueOnce(new Error("서버가 스킬 생성을 거부했어."))
+      .mockResolvedValueOnce({ ok: true, name: "my-skill", message: "Skill 'my-skill' created.", path: "custom/my-skill" });
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getProfileSkills, createProfileSkill } });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "새 스킬 만들기" }));
+    const form = screen.getByRole("region", { name: "새 스킬 만들기" });
+    fireEvent.change(within(form).getByLabelText("새 스킬 이름"), { target: { value: "my-skill" } });
+    fireEvent.change(within(form).getByLabelText("새 스킬 본문"), { target: { value: "---\nname: my-skill\n---\nbody" } });
+    fireEvent.click(within(form).getByRole("button", { name: "스킬 만들기" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("거부했어");
+    // 실패 시 입력이 보존된다.
+    expect(within(form).getByLabelText("새 스킬 이름")).toHaveProperty("value", "my-skill");
+
+    fireEvent.click(within(form).getByRole("button", { name: "스킬 만들기" }));
+    await screen.findByText(/Skill 'my-skill' created\./);
+    await waitFor(() => expect(screen.queryByRole("region", { name: "새 스킬 만들기" })).toBeNull());
+    expect(createProfileSkill).toHaveBeenLastCalledWith("my-skill", "---\nname: my-skill\n---\nbody", undefined, connection);
+    // 실패·성공 각각 서버 상태를 다시 조회한다(초기 목록 조회 없이 2회).
+    await waitFor(() => expect(getProfileSkills).toHaveBeenCalledTimes(2));
+  });
+
+  it("edits an existing skill body, keeps the draft on failure, and warns on non-agent provenance", async () => {
+    const getProfileSkills = vi.fn().mockResolvedValue({ skills: [skill], skipped: 0 });
+    const getSkillContent = vi.fn().mockResolvedValue({
+      name: "web-search", content: "---\nname: web-search\n---\nold", path: "/srv/skills/web-search/SKILL.md",
+    });
+    const updateProfileSkillContent = vi.fn()
+      .mockRejectedValueOnce(new Error("서버가 스킬 편집을 거부했어."))
+      .mockResolvedValueOnce({ ok: true, name: "web-search", message: "Skill 'web-search' updated (full rewrite)." });
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getProfileSkills, getSkillContent, updateProfileSkillContent } });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "스킬 설정 불러오기" }));
+    await screen.findByText("web-search · 켜짐");
+
+    fireEvent.click(screen.getByRole("button", { name: "편집" }));
+    const editor = await screen.findByRole("region", { name: "web-search SKILL.md 편집" });
+    expect(getSkillContent).toHaveBeenCalledWith("web-search", connection);
+    // hub provenance 경고가 보인다.
+    expect(editor.textContent).toContain("허브 설치 스킬이에요");
+    const textarea = within(editor).getByLabelText("web-search SKILL.md 편집 본문");
+    expect(textarea).toHaveProperty("value", "---\nname: web-search\n---\nold");
+
+    fireEvent.change(textarea, { target: { value: "---\nname: web-search\n---\nnew" } });
+    fireEvent.click(within(editor).getByRole("button", { name: "저장" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("거부했어");
+    // 실패 시 draft가 보존된다.
+    expect(within(editor).getByLabelText("web-search SKILL.md 편집 본문")).toHaveProperty("value", "---\nname: web-search\n---\nnew");
+
+    fireEvent.click(within(editor).getByRole("button", { name: "저장" }));
+    await screen.findByText(/Skill 'web-search' updated/);
+    await waitFor(() => expect(screen.queryByRole("region", { name: "web-search SKILL.md 편집" })).toBeNull());
+    expect(updateProfileSkillContent).toHaveBeenLastCalledWith("web-search", "---\nname: web-search\n---\nnew", connection);
+    // 초기 조회 + 실패 후 재조회 + 성공 후 재조회.
+    await waitFor(() => expect(getProfileSkills).toHaveBeenCalledTimes(3));
+  });
+
+  it("deletes an agent skill only after confirm, hides delete for hub/bundled, and reports archive", async () => {
+    const agentSkill = { name: "my-skill", description: "직접 작성", enabled: true, provenance: "agent" };
+    const getProfileSkills = vi.fn().mockResolvedValue({ skills: [skill, agentSkill], skipped: 0 });
+    const deleteProfileSkill = vi.fn().mockResolvedValue({ ok: true, name: "my-skill", message: "archived 'my-skill'" });
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getProfileSkills, deleteProfileSkill } });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "스킬 설정 불러오기" }));
+    await screen.findByText("my-skill · 켜짐");
+
+    // hub 스킬에는 삭제 버튼이 없고 agent 스킬에만 있다.
+    const skillsRegion = screen.getByRole("region", { name: "스킬 설정" });
+    expect(within(skillsRegion).getAllByRole("button", { name: "삭제" })).toHaveLength(1);
+
+    fireEvent.click(within(skillsRegion).getByRole("button", { name: "삭제" }));
+    expect(deleteProfileSkill).not.toHaveBeenCalled();
+    expect(screen.getByText(/아카이브돼요/)).toBeTruthy();
+    fireEvent.click(within(skillsRegion).getByRole("button", { name: "삭제 확인" }));
+    await screen.findByText(/영구 삭제가 아니라 아카이브야/);
+    expect(deleteProfileSkill).toHaveBeenCalledWith("my-skill", connection);
+    await waitFor(() => expect(getProfileSkills).toHaveBeenCalledTimes(2));
+  });
 });
 
 describe("ManagementSurface skills hub", () => {

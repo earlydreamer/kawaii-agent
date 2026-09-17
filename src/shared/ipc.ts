@@ -19,6 +19,8 @@ import type {
   McpServerToggleResult,
   ProfileSkillList,
   SkillContent,
+  SkillDeleteResult,
+  SkillWriteResult,
   SkillHubAction,
   SkillHubPreview,
   SkillHubScan,
@@ -56,6 +58,9 @@ export interface AgentClientApi {
   getProfileSkills(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<ProfileSkillList>;
   setProfileSkillEnabled(name: string, enabled: boolean, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<SkillToggleResult>;
   getSkillContent(name: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<SkillContent>;
+  createProfileSkill(name: string, content: string, category: string | undefined, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<SkillWriteResult>;
+  updateProfileSkillContent(name: string, content: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<SkillWriteResult>;
+  deleteProfileSkill(name: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<SkillDeleteResult>;
   listSkillHubSources(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<SkillHubSources>;
   searchSkillHub(q: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<SkillHubSearchResult>;
   previewSkillHub(identifier: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<SkillHubPreview>;

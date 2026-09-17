@@ -136,6 +136,28 @@ export interface SkillToggleResult {
   enabled: boolean;
 }
 
+/** 스킬 생성·본문 교체의 공통 결과. 서버의 검증·스캔·lint 결과를 그대로 옮긴다. */
+export interface SkillWriteResult {
+  ok: true;
+  name: string;
+  /** 서버가 보고한 완료 메시지. 사용자에게 그대로 보인다. */
+  message: string;
+  /** 서버가 보고한 SKILL.md 위치. */
+  path?: string;
+  /** advisory lint 결과. 차단이 아니라 참고용이다. */
+  lintWarnings?: string[];
+}
+
+/**
+ * 사용자 지시 스킬 삭제 결과. 서버는 영구 삭제가 아니라 아카이브(복구 가능)를
+ * 수행하며, `message`에 복구 방법이 담긴다.
+ */
+export interface SkillDeleteResult {
+  ok: true;
+  name: string;
+  message: string;
+}
+
 /**
  * `mcp_servers.<name>.tools` 필터. 항목은 정확한 이름이거나 fnmatch glob이며
  * `include`가 `exclude`보다 우선한다. 둘 다 없으면 서버의 모든 도구를 등록한다.

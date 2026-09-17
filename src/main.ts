@@ -119,6 +119,12 @@ function registerIpcHandlers(): void {
     controller.setProfileSkillEnabled(name, enabled, target));
   ipcMain.handle("profile-skills:content", (_event, name: string, target) =>
     controller.getSkillContent(name, target));
+  ipcMain.handle("profile-skills:create", (_event, name: string, content: string, category: string | undefined, target) =>
+    controller.createProfileSkill(name, content, category, target));
+  ipcMain.handle("profile-skills:update-content", (_event, name: string, content: string, target) =>
+    controller.updateProfileSkillContent(name, content, target));
+  ipcMain.handle("profile-skills:delete", (_event, name: string, target) =>
+    controller.deleteProfileSkill(name, target));
   ipcMain.handle("skills-hub:sources", (_event, target) => controller.listSkillHubSources(target));
   ipcMain.handle("skills-hub:search", (_event, q: string, target) => controller.searchSkillHub(q, target));
   ipcMain.handle("skills-hub:preview", (_event, identifier: string, target) =>

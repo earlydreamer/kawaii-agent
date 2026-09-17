@@ -1095,6 +1095,20 @@ button { cursor: pointer; }
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.skill-editor {
+  width: 100%;
+  box-sizing: border-box;
+  padding: var(--space-2);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  background: var(--panel-2, rgba(0, 0, 0, 0.03));
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 1.5;
+  resize: vertical;
+}
+.skill-content label { display: grid; gap: 2px; font-size: 11px; }
+.skill-content input[type="text"] { font-size: 12px; padding: 4px 6px; }
 .toolset-row ul { margin: var(--space-2) 0 0; padding-left: 20px; }
 
 .model-options {

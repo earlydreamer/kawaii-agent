@@ -4,6 +4,24 @@ import { toErrorMessage } from "../lib/format";
 
 const PROVENANCE_LABELS: Record<string, string> = { hub: "허브 설치", bundled: "기본 제공", agent: "직접·에이전트 작성" };
 
+/** 삭제는 사용자가 직접 작성한(agent) 스킬만 연다. hub는 Hub 제거, bundled·pinned·외부 경로는 서버가 거부한다. */
+const DELETABLE_PROVENANCE = new Set(["agent"]);
+
+interface EditingState {
+  name: string;
+  draft: string;
+  path?: string;
+  loading: boolean;
+  saving: boolean;
+}
+
+interface CreatingState {
+  name: string;
+  category: string;
+  draft: string;
+  saving: boolean;
+}
+
 export function ProfileSkillsPanel({ target, disabled }: {
   target: Pick<ConnectionSummary, "baseUrl" | "profileId">;
   disabled: boolean;
@@ -14,24 +32,34 @@ export function ProfileSkillsPanel({ target, disabled }: {
   const [togglingName, setTogglingName] = useState<string>();
   const [notice, setNotice] = useState<string>();
   const [viewing, setViewing] = useState<{ name: string; content?: SkillContent; loading: boolean }>();
+  const [editing, setEditing] = useState<EditingState>();
+  const [creating, setCreating] = useState<CreatingState>();
+  const [confirmingDelete, setConfirmingDelete] = useState<string>();
+  const [deletingName, setDeletingName] = useState<string>();
   const mounted = useRef(true);
   const epoch = useRef(0);
   const requestId = useRef(0);
   const activeLoadId = useRef<number | undefined>(undefined);
   const activeToggleId = useRef<number | undefined>(undefined);
   const activeContentId = useRef<number | undefined>(undefined);
+  const activeWriteId = useRef<number | undefined>(undefined);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
     ++epoch.current;
     activeLoadId.current = undefined;
     activeToggleId.current = undefined;
     activeContentId.current = undefined;
+    activeWriteId.current = undefined;
     setList(undefined);
     setError(undefined);
     setNotice(undefined);
     setLoading(false);
     setTogglingName(undefined);
     setViewing(undefined);
+    setEditing(undefined);
+    setCreating(undefined);
+    setConfirmingDelete(undefined);
+    setDeletingName(undefined);
   }, [target.baseUrl, target.profileId]);
 
   async function load({ clear = true } = {}): Promise<string | undefined> {
@@ -108,6 +136,129 @@ export function ProfileSkillsPanel({ target, disabled }: {
     }
   }
 
+  /** 편집기를 연다. 뷰어에 표시된 본문이 아니라 서버에서 새로 읽은 본문으로 시작한다. */
+  async function openEditor(skill: ProfileSkillSummary) {
+    if (editing?.name === skill.name) { setEditing(undefined); return; }
+    if (disabled || activeContentId.current !== undefined || activeWriteId.current !== undefined) return;
+    const id = ++requestId.current;
+    const requestEpoch = epoch.current;
+    activeContentId.current = id;
+    setEditing({ name: skill.name, draft: "", loading: true, saving: false });
+    setError(undefined);
+    setNotice(undefined);
+    try {
+      const content = await window.agentClient.getSkillContent(skill.name, target);
+      if (!(mounted.current && requestEpoch === epoch.current)) return;
+      setEditing({ name: skill.name, draft: content.content, path: content.path, loading: false, saving: false });
+    } catch (reason) {
+      if (!(mounted.current && requestEpoch === epoch.current)) return;
+      setEditing(undefined);
+      setError(toErrorMessage(reason));
+    } finally {
+      if (activeContentId.current === id) activeContentId.current = undefined;
+    }
+  }
+
+  /** 편집 내용을 서버에 저장한다. 실패하면 draft를 그대로 유지해 사용자 입력을 잃지 않는다. */
+  async function saveEdit() {
+    if (!editing || editing.saving || activeWriteId.current !== undefined) return;
+    const id = ++requestId.current;
+    const requestEpoch = epoch.current;
+    const { name, draft } = editing;
+    activeWriteId.current = id;
+    setEditing({ ...editing, saving: true });
+    setError(undefined);
+    setNotice(undefined);
+    let actionError: string | undefined;
+    let resultMessage: string | undefined;
+    let lint: string[] | undefined;
+    try {
+      const result = await window.agentClient.updateProfileSkillContent(name, draft, target);
+      resultMessage = result.message;
+      lint = result.lintWarnings;
+    } catch (reason) {
+      actionError = toErrorMessage(reason);
+    }
+    if (!(mounted.current && requestEpoch === epoch.current)) return;
+    setEditing(actionError ? { name, draft, path: editing.path, loading: false, saving: false } : undefined);
+    const reloadError = await load({ clear: false });
+    if (!(mounted.current && requestEpoch === epoch.current)) return;
+    if (actionError) {
+      setError(`${actionError}${reloadError ? ` 서버 상태도 다시 조회하지 못했어. ${reloadError}` : ""}`);
+    } else {
+      setNotice(`${resultMessage ?? "스킬을 저장했어."}${lint?.length ? ` 참고용 lint 결과 ${lint.length}건: ${lint.join(" / ")}` : ""}${reloadError ? ` 목록을 다시 조회하지 못했어. ${reloadError}` : " 같은 프로필을 다시 조회했어."}`);
+    }
+    if (activeWriteId.current === id) activeWriteId.current = undefined;
+  }
+
+  /** 새 스킬 생성. 이름·frontmatter·스캔 검증은 서버 권한이다. 실패 시 입력을 보존한다. */
+  async function saveCreate() {
+    if (!creating || creating.saving || activeWriteId.current !== undefined) return;
+    const id = ++requestId.current;
+    const requestEpoch = epoch.current;
+    const { name, category, draft } = creating;
+    activeWriteId.current = id;
+    setCreating({ ...creating, saving: true });
+    setError(undefined);
+    setNotice(undefined);
+    let actionError: string | undefined;
+    let resultMessage: string | undefined;
+    let lint: string[] | undefined;
+    try {
+      const result = await window.agentClient.createProfileSkill(name, draft, category.trim() || undefined, target);
+      resultMessage = result.message;
+      lint = result.lintWarnings;
+    } catch (reason) {
+      actionError = toErrorMessage(reason);
+    }
+    if (!(mounted.current && requestEpoch === epoch.current)) return;
+    setCreating(actionError ? { name, category, draft, saving: false } : undefined);
+    const reloadError = await load({ clear: false });
+    if (!(mounted.current && requestEpoch === epoch.current)) return;
+    if (actionError) {
+      setError(`${actionError}${reloadError ? ` 서버 상태도 다시 조회하지 못했어. ${reloadError}` : ""}`);
+    } else {
+      setNotice(`${resultMessage ?? "스킬을 만들었어."}${lint?.length ? ` 참고용 lint 결과 ${lint.length}건: ${lint.join(" / ")}` : ""}${reloadError ? ` 목록을 다시 조회하지 못했어. ${reloadError}` : " 같은 프로필을 다시 조회했어."}`);
+    }
+    if (activeWriteId.current === id) activeWriteId.current = undefined;
+  }
+
+  /**
+   * 스킬 삭제는 확인 절차 뒤 서버의 아카이브 경로로 보낸다. 영구 삭제가 아니며
+   * 복구 방법은 서버 메시지에 담겨 온다.
+   */
+  async function removeSkill(skill: ProfileSkillSummary) {
+    if (confirmingDelete !== skill.name) { setConfirmingDelete(skill.name); return; }
+    setConfirmingDelete(undefined);
+    if (disabled || activeWriteId.current !== undefined) return;
+    const id = ++requestId.current;
+    const requestEpoch = epoch.current;
+    activeWriteId.current = id;
+    setDeletingName(skill.name);
+    setError(undefined);
+    setNotice(undefined);
+    let actionError: string | undefined;
+    let resultMessage: string | undefined;
+    try {
+      const result = await window.agentClient.deleteProfileSkill(skill.name, target);
+      resultMessage = result.message;
+    } catch (reason) {
+      actionError = toErrorMessage(reason);
+    }
+    if (!(mounted.current && requestEpoch === epoch.current)) return;
+    setDeletingName(undefined);
+    if (viewing?.name === skill.name) setViewing(undefined);
+    if (editing?.name === skill.name) setEditing(undefined);
+    const reloadError = await load({ clear: false });
+    if (!(mounted.current && requestEpoch === epoch.current)) return;
+    if (actionError) {
+      setError(`${actionError}${reloadError ? ` 서버 상태도 다시 조회하지 못했어. ${reloadError}` : ""}`);
+    } else {
+      setNotice(`${resultMessage ?? "스킬을 삭제했어."} 영구 삭제가 아니라 아카이브야.${reloadError ? ` 목록을 다시 조회하지 못했어. ${reloadError}` : " 같은 프로필을 다시 조회했어."}`);
+    }
+    if (activeWriteId.current === id) activeWriteId.current = undefined;
+  }
+
   return <section className="profile-skills-panel" aria-label="스킬 설정">
     <h3>스킬 설정</h3>
     <p className="muted">{target.profileId ? `${target.profileId} 프로필` : "서버 기본 프로필"}의 스킬 사용 설정을 조회해요.
@@ -116,6 +267,40 @@ export function ProfileSkillsPanel({ target, disabled }: {
     <button className="quiet-button" type="button" disabled={disabled || loading || togglingName !== undefined} onClick={() => void load()}>
       {loading ? "스킬 설정 불러오는 중…" : "스킬 설정 불러오기"}
     </button>
+    <button className="quiet-button" type="button"
+      disabled={disabled || creating?.saving === true}
+      onClick={() => {
+        setCreating(creating ? undefined : { name: "", category: "", draft: "", saving: false });
+        setError(undefined);
+        setNotice(undefined);
+      }}>
+      {creating ? "만들기 닫기" : "새 스킬 만들기"}
+    </button>
+    {creating ? <div className="skill-content" role="region" aria-label="새 스킬 만들기">
+      <label className="muted">이름
+        <input type="text" value={creating.name} disabled={creating.saving}
+          placeholder="my-skill-name" aria-label="새 스킬 이름"
+          onChange={(event) => setCreating({ ...creating, name: event.target.value })} />
+      </label>
+      <label className="muted">카테고리(선택)
+        <input type="text" value={creating.category} disabled={creating.saving}
+          placeholder="한 단계 경로만" aria-label="새 스킬 카테고리"
+          onChange={(event) => setCreating({ ...creating, category: event.target.value })} />
+      </label>
+      <label className="muted">SKILL.md 본문
+        <textarea className="skill-editor" value={creating.draft} disabled={creating.saving}
+          rows={12} aria-label="새 스킬 본문"
+          placeholder={"---\nname: my-skill-name\ndescription: 무엇을 하는 스킬인지\n---\n\n본문"}
+          onChange={(event) => setCreating({ ...creating, draft: event.target.value })} />
+      </label>
+      <p className="muted">frontmatter의 name·description과 본문은 서버가 검증하고 보안 스캔을 거쳐요. 실패하면 입력한 내용은 그대로 남아요.</p>
+      <div className="button-row">
+        <button className="quiet-button" type="button" disabled={creating.saving || !creating.name.trim() || !creating.draft.trim()}
+          onClick={() => void saveCreate()}>
+          {creating.saving ? "만드는 중…" : "스킬 만들기"}
+        </button>
+      </div>
+    </div> : null}
     {error ? <p className="error-banner" role="alert">{error}</p> : null}
     {notice ? <p className="muted" role="status">{notice}</p> : null}
     {list?.skills.length === 0 ? <p className="muted" role="status">
@@ -149,7 +334,37 @@ export function ProfileSkillsPanel({ target, disabled }: {
                 ? "본문 불러오는 중…"
                 : viewing?.name === skill.name && viewing.content ? "본문 닫기" : "본문 보기"}
             </button>
+            <button className="quiet-button" type="button"
+              disabled={disabled || (editing !== undefined && editing.name !== skill.name) || deletingName !== undefined}
+              onClick={() => void openEditor(skill)}>
+              {editing?.name === skill.name ? (editing.loading ? "본문 불러오는 중…" : "편집 닫기") : "편집"}
+            </button>
+            {DELETABLE_PROVENANCE.has(skill.provenance ?? "") ? <button className="quiet-button" type="button"
+              disabled={disabled || deletingName !== undefined}
+              onClick={() => void removeSkill(skill)}>
+              {deletingName === skill.name ? "삭제 중…"
+                : confirmingDelete === skill.name ? "삭제 확인" : "삭제"}
+            </button> : null}
           </div>
+          {confirmingDelete === skill.name ? <p className="muted" role="status">
+            삭제하면 영구 삭제가 아니라 아카이브돼요. 복구는 서버의 restore 명령으로 가능해요. 다시 누르면 진행해요.
+          </p> : null}
+          {editing?.name === skill.name && !editing.loading ? <div className="skill-content" role="region"
+            aria-label={`${skill.name} SKILL.md 편집`}>
+            {editing.path ? <p className="muted">서버 경로: {editing.path}</p> : null}
+            {skill.provenance && skill.provenance !== "agent" ? <p className="muted" role="status">
+              {PROVENANCE_LABELS[skill.provenance] ?? skill.provenance} 스킬이에요. 덮어쓰기하면 Hub 업데이트나 서버 기본값과 어긋날 수 있어요.
+            </p> : null}
+            <textarea className="skill-editor" value={editing.draft} rows={14} disabled={editing.saving}
+              aria-label={`${skill.name} SKILL.md 편집 본문`}
+              onChange={(event) => setEditing({ ...editing, draft: event.target.value })} />
+            <div className="button-row">
+              <button className="quiet-button" type="button" disabled={editing.saving || !editing.draft.trim()}
+                onClick={() => void saveEdit()}>
+                {editing.saving ? "저장 중…" : "저장"}
+              </button>
+            </div>
+          </div> : null}
           {viewing?.name === skill.name && viewing.content ? <div className="skill-content" role="region"
             aria-label={`${skill.name} SKILL.md 본문`}>
             {viewing.content.path ? <p className="muted">서버 경로: {viewing.content.path}</p> : null}
