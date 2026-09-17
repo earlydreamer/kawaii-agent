@@ -135,5 +135,7 @@ describe("profile skill preload IPC", () => {
     expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith(
       "profile-skills:set-enabled", "web/search", true, target,
     );
+    await electronMock.exposed.api?.getSkillContent("web/search", target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("profile-skills:content", "web/search", target);
   });
 });

@@ -119,6 +119,17 @@ export interface ProfileSkillList {
   skipped: number;
 }
 
+/**
+ * Gateway `GET /api/skills/content` 응답을 renderer가 쓰는 형태로 옮긴다.
+ * 본문은 표시용 데이터이며 실행 대상이 아니다. `path`는 서버가 보고한 SKILL.md
+ * 위치로, 같은 이름의 스킬이 어느 출처에서 읽혔는지 확인하는 근거다.
+ */
+export interface SkillContent {
+  name: string;
+  content: string;
+  path?: string;
+}
+
 export interface SkillToggleResult {
   ok: true;
   name: string;

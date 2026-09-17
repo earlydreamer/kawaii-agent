@@ -288,6 +288,47 @@ describe("ManagementSurface profile skills", () => {
     expect(screen.queryByText("서버가 반환한 스킬이 없어.")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
   });
+
+  it("shows the SKILL.md body as read-only data and closes it on second click or target change", async () => {
+    const getProfileSkills = vi.fn().mockResolvedValue({ skills: [skill], skipped: 0 });
+    const getSkillContent = vi.fn().mockResolvedValue({
+      name: "web-search", content: "---\nname: web-search\n---\n# 본문 <b>태그</b>", path: "/srv/skills/web-search/SKILL.md",
+    });
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getProfileSkills, getSkillContent } });
+    const { rerender } = render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "스킬 설정 불러오기" }));
+    await screen.findByText("web-search · 켜짐");
+    expect(getSkillContent).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "본문 보기" }));
+    const region = await screen.findByRole("region", { name: "web-search SKILL.md 본문" });
+    expect(getSkillContent).toHaveBeenCalledWith("web-search", connection);
+    // 본문은 텍스트로만 렌더링한다 — 마크업이 DOM으로 해석되지 않는다.
+    expect(region.querySelector("b")).toBeNull();
+    expect(region.textContent).toContain("# 본문 <b>태그</b>");
+    expect(region.textContent).toContain("/srv/skills/web-search/SKILL.md");
+
+    fireEvent.click(screen.getByRole("button", { name: "본문 닫기" }));
+    expect(screen.queryByRole("region", { name: "web-search SKILL.md 본문" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "본문 보기" }));
+    await screen.findByRole("region", { name: "web-search SKILL.md 본문" });
+    rerender(<ManagementSurface connection={{ ...connection, profileId: "other" }} settings={settings} />);
+    expect(screen.queryByRole("region", { name: "web-search SKILL.md 본문" })).toBeNull();
+    expect(screen.queryByText("web-search · 켜짐")).toBeNull();
+  });
+
+  it("surfaces a sanitized error when the body read fails and does not keep stale content", async () => {
+    const getProfileSkills = vi.fn().mockResolvedValue({ skills: [skill], skipped: 0 });
+    const getSkillContent = vi.fn().mockRejectedValue(new Error("이 스킬이나 SKILL.md 파일을 서버에서 찾지 못했어. 목록을 다시 불러와줘."));
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getProfileSkills, getSkillContent } });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "스킬 설정 불러오기" }));
+    await screen.findByText("web-search · 켜짐");
+    fireEvent.click(screen.getByRole("button", { name: "본문 보기" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("찾지 못했어");
+    expect(screen.queryByRole("region", { name: "web-search SKILL.md 본문" })).toBeNull();
+  });
 });
 
 describe("ManagementSurface MCP servers", () => {

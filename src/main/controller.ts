@@ -25,6 +25,7 @@ import type {
   McpToolFilter,
   McpServerToggleResult,
   ProfileSkillList,
+  SkillContent,
   ProfileSkillSummary,
   SkillToggleResult,
   ToolsetSummary,
@@ -734,6 +735,41 @@ export class AgentController {
       }
       return { ok: true, name, enabled };
     } finally { this.profileSkillChanging = false; }
+  }
+
+  /**
+   * 설치된 스킬의 SKILL.md 본문을 읽는다. 반환 `name`이 요청한 이름과 다르면
+   * 다른 대상이 읽힌 것이므로 버린다. 본문은 표시용 데이터이며 실행하지 않는다.
+   */
+  async getSkillContent(
+    name: string,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<SkillContent> {
+    if (typeof name !== "string" || !name.trim()) throw new Error("스킬 이름을 확인해줘.");
+    const gateway = this.gateway;
+    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 스킬 본문을 다시 불러와줘.");
+    let value: unknown;
+    try { value = await gateway!.getSkillContent(name, target.profileId); } catch (error) {
+      if (error instanceof GatewayAuthError) {
+        if (error.status === 404) throw new Error("이 스킬이나 SKILL.md 파일을 서버에서 찾지 못했어. 목록을 다시 불러와줘.");
+        if (error.status === 405) throw new Error("이 서버는 스킬 본문 조회를 지원하지 않아.");
+        if (error.status === 401 || error.status === 403) throw new Error("스킬 본문을 읽을 권한이 없어. Gateway 로그인을 확인해줘.");
+        if (error.status === 400 || error.status === 422) throw new Error("스킬 이름을 서버가 거부했어. 현재 목록의 이름을 다시 확인해줘.");
+      }
+      throw new Error("서버에서 스킬 본문을 불러오지 못했어. 다시 시도해줘.");
+    }
+    if (!current()) throw new Error("스킬 본문을 불러오는 동안 연결이 바뀌었어. 다시 불러와줘.");
+    const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
+    if (item.name !== name || typeof item.content !== "string") {
+      throw new Error("스킬 본문 응답 형식을 확인하지 못했어.");
+    }
+    return {
+      name,
+      content: item.content,
+      ...(typeof item.path === "string" && item.path.trim() ? { path: item.path } : {}),
+    };
   }
 
   async listMcpServers(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<McpServerList> {

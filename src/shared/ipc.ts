@@ -18,6 +18,7 @@ import type {
   McpServerMutationResult,
   McpServerToggleResult,
   ProfileSkillList,
+  SkillContent,
   SkillToggleResult,
   ToolsetSummary,
   ToolsetToggleResult,
@@ -49,6 +50,7 @@ export interface AgentClientApi {
   setToolsetEnabled(name: string, enabled: boolean, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<ToolsetToggleResult>;
   getProfileSkills(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<ProfileSkillList>;
   setProfileSkillEnabled(name: string, enabled: boolean, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<SkillToggleResult>;
+  getSkillContent(name: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<SkillContent>;
   getMcpServers(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<McpServerList>;
   setMcpServerEnabled(name: string, enabled: boolean, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<McpServerToggleResult>;
   addMcpServer(input: McpServerCreateInput, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<McpServerMutationResult>;
