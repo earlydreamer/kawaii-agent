@@ -3,6 +3,10 @@ import { GatewayAuth, GatewayAuthError, gatewaySocketUrl } from "./gateway-auth"
 import { GatewayProcess, type LocalGateway } from "./gateway-process";
 import { GatewayRpc, type GatewayEvent } from "./gateway-rpc";
 
+// cron trigger는 잡이 끝날 때까지 응답을 보류하는 동기 엔드포인트다 —
+// 공식 Desktop의 CRON_TRIGGER_REQUEST_TIMEOUT_MS와 같은 24h를 이 호출에만 둔다.
+const CRON_TRIGGER_REQUEST_TIMEOUT_MS = 24 * 60 * 60 * 1000;
+
 /** Connection lifetime for one active conversation; no transcript or retry engine. */
 export class GatewayConnection {
   private owned?: GatewayProcess;
@@ -293,6 +297,20 @@ export class GatewayConnection {
     if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
     const query = profileId ? `?profile=${encodeURIComponent(profileId)}` : "";
     return this.auth.requestJson(`/api/cron/jobs/${encodeURIComponent(jobId)}/resume${query}`, "POST", true, {});
+  }
+
+  /**
+   * `POST /api/cron/jobs/{id}/trigger?profile=` — 동기 실행. 응답은 잡이
+   * 끝난 뒤 돌아오므로 이 호출에만 24h 타임아웃을 둔다(공식 Desktop의
+   * `CRON_TRIGGER_REQUEST_TIMEOUT_MS`와 동일 — 전체 timeout을 약화하지 않는다).
+   * 이미 실행 중/다른 스케줄러가 claim → 409(C01 §7).
+   */
+  async triggerCronJob(jobId: string, profileId?: string): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    const query = profileId ? `?profile=${encodeURIComponent(profileId)}` : "";
+    return this.auth.requestJson(
+      `/api/cron/jobs/${encodeURIComponent(jobId)}/trigger${query}`,
+      "POST", true, {}, CRON_TRIGGER_REQUEST_TIMEOUT_MS);
   }
 
   /** `DELETE /api/cron/jobs/{id}?profile=` — {ok:true} / 404. */

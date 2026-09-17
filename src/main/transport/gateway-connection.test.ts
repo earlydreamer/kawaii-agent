@@ -214,6 +214,11 @@ it("remote disconnect closes only the socket, never starts or stops a NAS proces
   expect(mocks.requestJson).toHaveBeenCalledWith("/api/cron/jobs/job%2F1/pause?profile=profile%2Fc", "POST", true, {});
   await connection.resumeCronJob("job/1", "profile/c");
   expect(mocks.requestJson).toHaveBeenCalledWith("/api/cron/jobs/job%2F1/resume?profile=profile%2Fc", "POST", true, {});
+  await connection.triggerCronJob("job/1 & 2", "profile/c");
+  expect(mocks.requestJson).toHaveBeenCalledWith(
+    "/api/cron/jobs/job%2F1%20%26%202/trigger?profile=profile%2Fc", "POST", true, {},
+    24 * 60 * 60 * 1000,
+  );
   await connection.deleteCronJob("job/1 & 2", "profile/c");
   expect(mocks.requestJson).toHaveBeenCalledWith("/api/cron/jobs/job%2F1%20%26%202?profile=profile%2Fc", "DELETE", true);
   await connection.getCronDeliveryTargets();

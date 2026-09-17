@@ -1896,6 +1896,54 @@ export class AgentController {
     return { ok: true, job: this.normalizeCronJob(value) };
   }
 
+  /**
+   * `POST .../{id}/trigger?profile=` — 수동 실행. 동기 호출이라 반환된 잡에는
+   * 실행 결과(last_run_at/last_status)가 이미 반영돼 있다. paused 잡은 서버가
+   * force=True로 원자적 resume+실행한다. 409는 실행 중/다른 스케줄러 claim을
+   * 뜻해 `alreadyRunning`으로, 응답 미수신(타임아웃·끊김·대상 변경)은 실패가
+   * 아니라 `outcomeUnknown`으로 돌려준다 — 서버 측 실행은 계속됐을 수 있으니
+   * 호출자는 목록을 다시 불러 회수해야 한다(C01 §7).
+   */
+  async triggerCronJob(
+    jobId: string,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<CronJobMutationResult> {
+    if (typeof jobId !== "string" || !jobId.trim()) throw new Error("작업을 확인해줘.");
+    const gateway = this.gateway;
+    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 예약 작업을 다시 실행해줘.");
+    let value: unknown;
+    try { value = await gateway!.triggerCronJob(jobId.trim(), this.summary.profileId); } catch (error) {
+      if (error instanceof GatewayAuthError) {
+        if (error.status === 409) {
+          return {
+            ok: false,
+            alreadyRunning: true,
+            error: error.detail ?? "이미 실행 중이거나 다른 스케줄러가 실행을 잡았어.",
+          };
+        }
+        if (error.status === 400) throw new Error(error.detail ?? "이 상태에서는 실행할 수 없어.");
+        if (error.status === 404) throw new Error("작업을 찾지 못했어. 목록을 다시 불러와줘.");
+        if (error.status === 405) throw new Error("이 서버는 예약 작업 수동 실행을 지원하지 않아.");
+        if (error.status === 401 || error.status === 403) throw new Error("예약 작업을 실행할 권한이 없어. Gateway 로그인을 확인해줘.");
+      }
+      return {
+        ok: false,
+        outcomeUnknown: true,
+        error: "실행 응답을 받지 못했어 — 서버에서는 계속 실행됐을 수 있어. 목록을 다시 불러와 결과를 확인해줘.",
+      };
+    }
+    if (!current()) {
+      return {
+        ok: false,
+        outcomeUnknown: true,
+        error: "실행이 끝나기 전에 연결이 바뀌었어 — 서버에서는 계속 실행됐을 수 있어. 목록을 다시 불러와줘.",
+      };
+    }
+    return { ok: true, job: this.normalizeCronJob(value) };
+  }
+
   /** `DELETE /api/cron/jobs/{id}?profile=` — 잡 삭제. 되돌릴 수 없다. */
   async deleteCronJob(
     jobId: string,

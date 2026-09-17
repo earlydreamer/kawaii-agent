@@ -159,6 +159,7 @@ function registerIpcHandlers(): void {
     controller.updateCronJob(jobId, input, target));
   ipcMain.handle("cron-jobs:set-paused", (_event, jobId: string, paused: boolean, target) =>
     controller.setCronJobPaused(jobId, paused, target));
+  ipcMain.handle("cron-jobs:trigger", (_event, jobId: string, target) => controller.triggerCronJob(jobId, target));
   ipcMain.handle("cron-jobs:delete", (_event, jobId: string, target) => controller.deleteCronJob(jobId, target));
   ipcMain.handle("cron-jobs:delivery-targets", (_event, target) => controller.getCronDeliveryTargets(target));
   ipcMain.handle("profile-skills:list", (_event, target) => controller.listProfileSkills(target));

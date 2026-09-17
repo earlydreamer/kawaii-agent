@@ -92,6 +92,7 @@ export function ScheduledJobsPanel({ target, disabled }: {
   const [editing, setEditing] = useState<{ jobId: string; draft: Draft }>();
   const [confirmDelete, setConfirmDelete] = useState<string>();
   const [mutating, setMutating] = useState<Record<string, boolean>>({});
+  const [triggering, setTriggering] = useState<Record<string, boolean>>({});
   const [formError, setFormError] = useState<string>();
   const [rowError, setRowError] = useState<Record<string, string>>({});
   const [targets, setTargets] = useState<CronDeliveryTarget[]>();
@@ -118,6 +119,7 @@ export function ScheduledJobsPanel({ target, disabled }: {
     setEditing(undefined);
     setConfirmDelete(undefined);
     setMutating({});
+    setTriggering({});
     setFormError(undefined);
     setRowError({});
     setTargets(undefined);
@@ -293,6 +295,41 @@ export function ScheduledJobsPanel({ target, disabled }: {
     }
   }
 
+  /**
+   * 수동 실행 — trigger는 동기 호출이라 반환 시점에 실행이 끝나 있다.
+   * in-flight 동안은 그 잡의 실행 버튼만 잠가 중복 클릭·자동 재실행을 막고,
+   * 결과는 돌아온 잡의 lastStatus로 표시한 뒤 목록을 다시 불러온다.
+   * 응답 미수신(끊김·타임아웃·대상 변경)은 실패로 단정하지 않고 재조회로 회수한다.
+   */
+  async function trigger(job: CronJobSummary) {
+    const requestEpoch = epoch.current;
+    setTriggering((prev) => ({ ...prev, [job.id]: true }));
+    setRowError((prev) => ({ ...prev, [job.id]: "" }));
+    setNotice(undefined);
+    try {
+      const result = await window.agentClient.triggerCronJob(job.id, target);
+      if (!fresh(requestEpoch)) return;
+      if (result.ok) {
+        const status = result.job?.lastStatus ? (STATUS_LABEL[result.job.lastStatus] ?? result.job.lastStatus) : undefined;
+        setNotice(status ? `'${job.name}' 실행이 끝났어 — ${status}.` : `'${job.name}' 실행이 끝났어.`);
+      } else if (result.alreadyRunning) {
+        setRowError((prev) => ({ ...prev, [job.id]: result.error ?? "이미 실행 중이거나 다른 스케줄러가 실행을 잡았어." }));
+      } else if (result.outcomeUnknown) {
+        setRowError((prev) => ({ ...prev, [job.id]: result.error ?? "실행 결과를 확인하지 못했어." }));
+      } else {
+        setRowError((prev) => ({ ...prev, [job.id]: result.error ?? "실행하지 못했어." }));
+      }
+      await load();
+    } catch (reason) {
+      if (fresh(requestEpoch)) {
+        setRowError((prev) => ({ ...prev, [job.id]: toErrorMessage(reason) }));
+        await load();
+      }
+    } finally {
+      if (fresh(requestEpoch)) setTriggering((prev) => ({ ...prev, [job.id]: false }));
+    }
+  }
+
   async function remove(job: CronJobSummary) {
     const requestEpoch = epoch.current;
     flag(job.id, true);
@@ -461,12 +498,18 @@ export function ScheduledJobsPanel({ target, disabled }: {
             ) : null}
             {terminal ? (
               <span className="muted cron-hint">끝난 작업이에요 — 다시 예약하려면 새로 만들어줘요.</span>
-            ) : (
+            ) : (<>
+              <button className="quiet-button" type="button"
+                disabled={disabled || triggering[job.id] === true || live}
+                title={job.enabled ? undefined : "일시정지된 작업이에요 — 실행하면 예약이 다시 켜져요"}
+                onClick={() => void trigger(job)}>
+                {triggering[job.id] === true ? "실행 중…" : "지금 실행"}
+              </button>
               <button className="quiet-button" type="button" disabled={disabled || rowBusy}
                 onClick={() => void togglePaused(job)}>
                 {job.enabled ? "일시정지" : "재개"}
               </button>
-            )}
+            </>)}
             {confirmDelete === job.id ? <>
               <button className="quiet-button danger" type="button" disabled={rowBusy}
                 onClick={() => void remove(job)}>

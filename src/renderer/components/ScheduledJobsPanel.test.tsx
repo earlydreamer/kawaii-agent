@@ -40,6 +40,7 @@ function mockClient(overrides: Record<string, unknown> = {}) {
     createCronJob: vi.fn().mockResolvedValue({ ok: true, job: scheduledJob }),
     updateCronJob: vi.fn().mockResolvedValue({ ok: true, job: scheduledJob }),
     setCronJobPaused: vi.fn().mockResolvedValue({ ok: true, job: scheduledJob }),
+    triggerCronJob: vi.fn().mockResolvedValue({ ok: true, job: scheduledJob }),
     deleteCronJob: vi.fn().mockResolvedValue({ ok: true }),
     getCronDeliveryTargets: vi.fn().mockResolvedValue([
       { id: "local", name: "Local (save only)", homeTargetSet: true },
@@ -307,5 +308,78 @@ describe("ScheduledJobsPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "일시정지" }));
     expect(await screen.findByText(/끝난 상태/)).toBeTruthy();
     expect(screen.getByText("아침 브리핑")).toBeTruthy();
+  });
+
+  it("triggers a job once, shows the returned result, and re-queries", async () => {
+    const client = mockClient({
+      getCronJobs: vi.fn().mockResolvedValue([scheduledJob]),
+      triggerCronJob: vi.fn().mockResolvedValue({ ok: true, job: { ...scheduledJob, lastStatus: "ok" } }),
+    });
+    render(<ScheduledJobsPanel target={target} disabled={false} />);
+    fireEvent.click(screen.getByRole("button", { name: "목록 불러오기" }));
+    expect(await screen.findByText("아침 브리핑")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "지금 실행" }));
+    await waitFor(() => expect(client.triggerCronJob).toHaveBeenCalledWith("job-1", target));
+    expect(await screen.findByText(/실행이 끝났어 — 성공/)).toBeTruthy();
+    await waitFor(() => expect(client.getCronJobs).toHaveBeenCalledTimes(2));
+  });
+
+  it("locks only the trigger button while the run is in flight", async () => {
+    let release: ((v: unknown) => void) | undefined;
+    const client = mockClient({
+      getCronJobs: vi.fn().mockResolvedValue([scheduledJob]),
+      triggerCronJob: vi.fn().mockImplementation(() => new Promise((resolve) => { release = resolve; })),
+    });
+    render(<ScheduledJobsPanel target={target} disabled={false} />);
+    fireEvent.click(screen.getByRole("button", { name: "목록 불러오기" }));
+    expect(await screen.findByText("아침 브리핑")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "지금 실행" }));
+    // 실행 중에는 같은 잡을 다시 실행할 수 없다 — 버튼이 잠기고 재클릭해도 호출이 늘지 않는다.
+    await waitFor(() => expect(screen.getByRole("button", { name: "실행 중…" })).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "실행 중…" }));
+    expect(client.triggerCronJob).toHaveBeenCalledTimes(1);
+    await act(async () => { release?.({ ok: true, job: scheduledJob }); });
+    await waitFor(() => expect(screen.getByRole("button", { name: "지금 실행" })).toBeTruthy());
+  });
+
+  it("surfaces a 409 as already-running and keeps the job listed", async () => {
+    const client = mockClient({
+      getCronJobs: vi.fn().mockResolvedValue([scheduledJob]),
+      triggerCronJob: vi.fn().mockResolvedValue({
+        ok: false, alreadyRunning: true, error: "이미 실행 중이거나 다른 스케줄러가 실행을 잡았어.",
+      }),
+    });
+    render(<ScheduledJobsPanel target={target} disabled={false} />);
+    fireEvent.click(screen.getByRole("button", { name: "목록 불러오기" }));
+    expect(await screen.findByText("아침 브리핑")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "지금 실행" }));
+    expect(await screen.findByText(/이미 실행 중/)).toBeTruthy();
+    await waitFor(() => expect(client.getCronJobs).toHaveBeenCalledTimes(2));
+    expect(screen.getByText("아침 브리핑")).toBeTruthy();
+  });
+
+  it("treats a missed trigger response as unknown outcome and re-queries instead of failing", async () => {
+    const client = mockClient({
+      getCronJobs: vi.fn().mockResolvedValue([scheduledJob]),
+      triggerCronJob: vi.fn().mockResolvedValue({
+        ok: false, outcomeUnknown: true,
+        error: "실행 응답을 받지 못했어 — 서버에서는 계속 실행됐을 수 있어. 목록을 다시 불러와 결과를 확인해줘.",
+      }),
+    });
+    render(<ScheduledJobsPanel target={target} disabled={false} />);
+    fireEvent.click(screen.getByRole("button", { name: "목록 불러오기" }));
+    expect(await screen.findByText("아침 브리핑")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "지금 실행" }));
+    expect(await screen.findByText(/계속 실행됐을 수 있어/)).toBeTruthy();
+    await waitFor(() => expect(client.getCronJobs).toHaveBeenCalledTimes(2));
+  });
+
+  it("offers no run verb for terminal jobs", async () => {
+    const terminalJob = { ...scheduledJob, id: "job-t", name: "완료된 잡", state: "completed", enabled: false };
+    mockClient({ getCronJobs: vi.fn().mockResolvedValue([terminalJob]) });
+    render(<ScheduledJobsPanel target={target} disabled={false} />);
+    fireEvent.click(screen.getByRole("button", { name: "목록 불러오기" }));
+    expect(await screen.findByText("완료된 잡")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "지금 실행" })).toBeNull();
   });
 });

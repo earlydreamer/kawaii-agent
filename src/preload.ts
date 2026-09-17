@@ -37,6 +37,7 @@ const api: AgentClientApi = {
   createCronJob: (input, target) => ipcRenderer.invoke("cron-jobs:create", input, target),
   updateCronJob: (jobId, input, target) => ipcRenderer.invoke("cron-jobs:update", jobId, input, target),
   setCronJobPaused: (jobId, paused, target) => ipcRenderer.invoke("cron-jobs:set-paused", jobId, paused, target),
+  triggerCronJob: (jobId, target) => ipcRenderer.invoke("cron-jobs:trigger", jobId, target),
   deleteCronJob: (jobId, target) => ipcRenderer.invoke("cron-jobs:delete", jobId, target),
   getCronDeliveryTargets: (target) => ipcRenderer.invoke("cron-jobs:delivery-targets", target),
   getProfileSkills: (target) => ipcRenderer.invoke("profile-skills:list", target),
