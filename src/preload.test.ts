@@ -81,6 +81,22 @@ describe("toolset preload IPC", () => {
       "toolsets:set-enabled", "web/tools", false, target,
     );
   });
+
+  it("forwards toolset config, models, provider/model select, post-setup, and action status", async () => {
+    const target = { baseUrl: "https://nas.example", profileId: "charlotte" };
+    await electronMock.exposed.api?.getToolsetConfig("web/tools", target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("toolsets:config", "web/tools", target);
+    await electronMock.exposed.api?.getToolsetModels("image_gen", "fal", target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("toolsets:models", "image_gen", "fal", target);
+    await electronMock.exposed.api?.selectToolsetProvider("web", "ddg", "search", target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("toolsets:select-provider", "web", "ddg", "search", target);
+    await electronMock.exposed.api?.selectToolsetModel("image_gen", "fal/a", undefined, target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("toolsets:select-model", "image_gen", "fal/a", undefined, target);
+    await electronMock.exposed.api?.runToolsetPostSetup("browser", "camofox", target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("toolsets:post-setup", "browser", "camofox", target);
+    await electronMock.exposed.api?.getToolsetActionStatus(target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("toolsets:action-status", target);
+  });
 });
 
 describe("MCP server preload IPC", () => {

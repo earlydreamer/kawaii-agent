@@ -105,6 +105,94 @@ export interface ToolsetToggleResult {
   postSetupStarted?: string;
 }
 
+/** `GET /api/tools/toolsets/{name}/config`의 provider env var 행. 값 자체는 오지 않는다. */
+export interface ToolsetProviderEnvVar {
+  key: string;
+  prompt: string;
+  url?: string;
+  default?: string;
+  isSet: boolean;
+}
+
+/**
+ * `GET /api/tools/toolsets/{name}/config`의 provider 행. `status`는 서버가
+ * 계산한 readiness 문자열을 그대로 옮긴다. env 값(비밀)은 절대 오지 않는다.
+ */
+export interface ToolsetProviderRow {
+  name: string;
+  badge: string;
+  tag: string;
+  envVars: ToolsetProviderEnvVar[];
+  /** 서버에 선언된 post-setup 키. 있으면 명시 실행 버튼을 노출할 수 있다. */
+  postSetup?: string;
+  requiresNousAuth: boolean;
+  isActive: boolean;
+  status: string;
+  /** web 전용: 이 행이 매핑되는 백엔드 키. */
+  webBackend?: string;
+  /** web 전용: 이 백엔드가 처리할 수 있는 capability 목록. */
+  capabilities?: string[];
+  /** tts 전용: 선택 시 tts.provider에 기록되는 키. */
+  ttsProvider?: string;
+}
+
+/** `GET /api/tools/toolsets/{name}/config` 응답. */
+export interface ToolsetConfig {
+  name: string;
+  hasCategory: boolean;
+  providers: ToolsetProviderRow[];
+  activeProvider?: string;
+  /** web 전용: 현재 검색/추출 capability가 실제로 탈 백엔드. */
+  activeSearchBackend?: string;
+  activeExtractBackend?: string;
+}
+
+/** `GET /api/tools/toolsets/{name}/models` 응답의 모델 항목. */
+export interface ToolsetModelEntry {
+  id: string;
+  display: string;
+  speed: string;
+  strengths: string;
+  price: string;
+}
+
+/** `GET /api/tools/toolsets/{name}/models` 응답. 카탈로그 없는 묶음은 hasModels=false다. */
+export interface ToolsetModelCatalog {
+  name: string;
+  hasModels: boolean;
+  provider?: string;
+  plugin?: string;
+  models: ToolsetModelEntry[];
+  current?: string;
+  default?: string;
+}
+
+/** `PUT /api/tools/toolsets/{name}/provider` 결과. needsNousAuth면 선택은 기록됐지만 활성화엔 Portal 로그인이 필요하다. */
+export interface ToolsetProviderSelectResult {
+  ok: true;
+  name: string;
+  provider: string;
+  capability?: string;
+  needsNousAuth?: boolean;
+  feature?: string;
+}
+
+/** `PUT /api/tools/toolsets/{name}/model` 결과. */
+export interface ToolsetModelSelectResult {
+  ok: true;
+  name: string;
+  model: string;
+  plugin?: string;
+}
+
+/** `POST /api/tools/toolsets/{name}/post-setup` 접수 결과. 완료가 아니다 — action status 폴링이 필요하다. */
+export interface ToolsetPostSetupResult {
+  ok: true;
+  pid?: number;
+  name: string;
+  key: string;
+}
+
 export interface ProfileSkillSummary {
   name: string;
   description: string;

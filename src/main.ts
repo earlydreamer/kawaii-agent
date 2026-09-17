@@ -120,6 +120,16 @@ function registerIpcHandlers(): void {
   ipcMain.handle("toolsets:list", (_event, target) => controller.listToolsets(target));
   ipcMain.handle("toolsets:set-enabled", (_event, name: string, enabled: boolean, target) =>
     controller.setToolsetEnabled(name, enabled, target));
+  ipcMain.handle("toolsets:config", (_event, name: string, target) => controller.getToolsetConfig(name, target));
+  ipcMain.handle("toolsets:models", (_event, name: string, provider: string | undefined, target) =>
+    controller.getToolsetModels(name, provider, target));
+  ipcMain.handle("toolsets:select-provider", (_event, name: string, provider: string, capability: string | undefined, target) =>
+    controller.selectToolsetProvider(name, provider, capability, target));
+  ipcMain.handle("toolsets:select-model", (_event, name: string, model: string, provider: string | undefined, target) =>
+    controller.selectToolsetModel(name, model, provider, target));
+  ipcMain.handle("toolsets:post-setup", (_event, name: string, key: string, target) =>
+    controller.runToolsetPostSetup(name, key, target));
+  ipcMain.handle("toolsets:action-status", (_event, target) => controller.getToolsetActionStatus(target));
   ipcMain.handle("profile-skills:list", (_event, target) => controller.listProfileSkills(target));
   ipcMain.handle("profile-skills:set-enabled", (_event, name: string, enabled: boolean, target) =>
     controller.setProfileSkillEnabled(name, enabled, target));

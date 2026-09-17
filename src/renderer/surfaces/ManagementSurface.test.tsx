@@ -331,6 +331,111 @@ describe("ManagementSurface toolsets", () => {
   });
 });
 
+describe("ManagementSurface toolset detail settings", () => {
+  const row = { name: "image_gen", label: "Image", description: "Generate", enabled: true, configured: false, tools: ["image_gen"], platform: "cli" };
+  const config = {
+    name: "image_gen", hasCategory: true, activeProvider: "fal",
+    providers: [
+      { name: "fal", badge: "", tag: "", isActive: true, status: "ready", requiresNousAuth: false,
+        envVars: [{ key: "FAL_KEY", prompt: "FAL API 키", isSet: true }], postSetup: "fal-install" },
+      { name: "local", badge: "", tag: "", isActive: false, status: "needs_setup", requiresNousAuth: false,
+        envVars: [{ key: "LOCAL_KEY", prompt: "로컬 키", isSet: false }] },
+    ],
+  };
+  const catalog = {
+    name: "image_gen", hasModels: true, provider: "fal", plugin: "fal",
+    models: [{ id: "fal/fast", display: "Fast", speed: "fast", strengths: "cheap", price: "$" },
+      { id: "fal/pro", display: "Pro", speed: "slow", strengths: "detail", price: "$$" }],
+    current: "fal/fast", default: "fal/fast",
+  };
+
+  function mockApi(overrides: Record<string, unknown> = {}) {
+    const api = {
+      getToolsets: vi.fn().mockResolvedValue([row]),
+      getToolsetConfig: vi.fn().mockResolvedValue(config),
+      getToolsetModels: vi.fn().mockResolvedValue(catalog),
+      selectToolsetProvider: vi.fn().mockResolvedValue({ ok: true, name: "image_gen", provider: "local" }),
+      selectToolsetModel: vi.fn().mockResolvedValue({ ok: true, name: "image_gen", model: "fal/pro", plugin: "fal" }),
+      runToolsetPostSetup: vi.fn().mockResolvedValue({ ok: true, name: "tools-post-setup", key: "fal-install", pid: 7 }),
+      getToolsetActionStatus: vi.fn().mockResolvedValue({ name: "tools-post-setup", running: false, exitCode: 0 }),
+      ...overrides,
+    };
+    Object.defineProperty(window, "agentClient", { configurable: true, value: api });
+    return api;
+  }
+
+  async function openDetail() {
+    render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "도구 구성 불러오기" }));
+    await screen.findByText("Image · 설정 켜짐 · 설정 필요");
+    fireEvent.click(screen.getByRole("button", { name: "상세 설정" }));
+    await screen.findByText("fal");
+  }
+
+  it("shows provider rows, env is_set only, T02 secret notice, and the model catalog", async () => {
+    const api = mockApi();
+    await openDetail();
+    expect(api.getToolsetConfig).toHaveBeenCalledWith("image_gen", connection);
+    expect(api.getToolsetModels).toHaveBeenCalledWith("image_gen", undefined, connection);
+    expect(screen.getByText("사용 중")).toBeTruthy();
+    expect(screen.getByText(/needs_setup/)).toBeTruthy();
+    expect(screen.getByText(/저장됨/)).toBeTruthy();
+    expect(screen.getByText(/미설정/)).toBeTruthy();
+    expect(screen.getByText(/비밀 값은 여기서 입력할 수 없어/)).toBeTruthy();
+    expect(screen.queryByDisplayValue("FAL")).toBeNull();
+    const select = screen.getByRole("combobox", { name: "image_gen 모델" });
+    expect(select).toHaveProperty("value", "fal/fast");
+    expect(screen.getByText(/Fast · 현재 · 기본/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "설치 후처리 실행" })).toBeTruthy();
+  });
+
+  it("selects a provider, refreshes, and surfaces needs_nous_auth", async () => {
+    const api = mockApi({
+      selectToolsetProvider: vi.fn().mockResolvedValue({ ok: true, name: "image_gen", provider: "local", needsNousAuth: true, feature: "image" }),
+    });
+    await openDetail();
+    fireEvent.click(screen.getByRole("button", { name: "이 provider로 변경" }));
+    await screen.findByText(/Nous Portal 로그인이 필요해/);
+    expect(api.selectToolsetProvider).toHaveBeenCalledWith("image_gen", "local", undefined, connection);
+    await waitFor(() => expect(api.getToolsetConfig).toHaveBeenCalledTimes(2));
+  });
+
+  it("selects a model and reloads the catalog", async () => {
+    const api = mockApi();
+    await openDetail();
+    fireEvent.change(screen.getByRole("combobox", { name: "image_gen 모델" }), { target: { value: "fal/pro" } });
+    await screen.findByText(/모델을 'fal\/pro'로 기록했어/);
+    expect(api.selectToolsetModel).toHaveBeenCalledWith("image_gen", "fal/pro", "fal", connection);
+    await waitFor(() => expect(api.getToolsetModels).toHaveBeenCalledTimes(2));
+  });
+
+  it("keeps a provider-select failure visible without clearing the config", async () => {
+    const api = mockApi({ selectToolsetProvider: vi.fn().mockRejectedValue(new Error("서버가 provider 선택을 거부했어.")) });
+    await openDetail();
+    fireEvent.click(screen.getByRole("button", { name: "이 provider로 변경" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("거부");
+    expect(screen.getByText("fal")).toBeTruthy();
+  });
+
+  it("runs post-setup explicitly, polls the action, and reports the exit code", async () => {
+    const api = mockApi({
+      getToolsetActionStatus: vi.fn()
+        .mockResolvedValueOnce({ name: "tools-post-setup", running: true, exitCode: null })
+        .mockResolvedValue({ name: "tools-post-setup", running: false, exitCode: 1 }),
+    });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "도구 구성 불러오기" }));
+    await screen.findByText("Image · 설정 켜짐 · 설정 필요");
+    fireEvent.click(screen.getByRole("button", { name: "상세 설정" }));
+    await screen.findByText("fal");
+    fireEvent.click(screen.getByRole("button", { name: "설치 후처리 실행" }));
+    await screen.findByText(/설치 후처리\(fal-install\)를 시작했어/);
+    expect(api.runToolsetPostSetup).toHaveBeenCalledWith("image_gen", "fal-install", connection);
+    await screen.findByText(/실패로 끝났어\(종료 코드 1\)/, undefined, { timeout: 8000 });
+    expect(api.getToolsetActionStatus).toHaveBeenCalled();
+  }, 15000);
+});
+
 describe("ManagementSurface profile skills", () => {
   const skill = { name: "web-search", description: "검색 스킬", enabled: true, category: "research", provenance: "hub" };
 

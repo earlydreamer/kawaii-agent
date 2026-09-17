@@ -1136,6 +1136,27 @@ button { cursor: pointer; }
 .quiet-button.danger { color: var(--error, #b3261e); }
 .skill-content input[type="text"] { font-size: 12px; padding: 4px 6px; }
 .toolset-row ul { margin: var(--space-2) 0 0; padding-left: 20px; }
+.toolset-config {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  padding: var(--space-2);
+  border: 1px dashed var(--hairline);
+  border-radius: var(--radius-sm);
+}
+.provider-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.provider-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  font-size: 11px;
+}
+.provider-row-name { color: var(--ink-1); }
+.provider-row-status { font-size: 10px; }
+.env-var-list { list-style: none; margin: 2px 0 0; padding-left: 12px; display: grid; gap: 2px; width: 100%; font-size: 10px; }
+.toolset-models label, .toolset-cap-select { display: grid; gap: 2px; font-size: 11px; }
+.toolset-models select, .toolset-cap-select select { font-size: 11px; padding: 4px 6px; }
 
 .model-options {
   display: grid;

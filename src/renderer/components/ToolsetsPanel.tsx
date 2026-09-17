@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import type { ConnectionSummary, ToolsetSummary } from "../../shared/protocol";
+import type { ConnectionSummary, ToolsetConfig, ToolsetModelCatalog, ToolsetProviderRow, ToolsetSummary } from "../../shared/protocol";
 import { toErrorMessage } from "../lib/format";
+
+type ProviderTarget = { provider: string; capability?: string };
 
 export function ToolsetsPanel({ target, disabled }: {
   target: Pick<ConnectionSummary, "baseUrl" | "profileId">;
@@ -11,21 +13,40 @@ export function ToolsetsPanel({ target, disabled }: {
   const [error, setError] = useState<string>();
   const [togglingName, setTogglingName] = useState<string>();
   const [notice, setNotice] = useState<string>();
+  const [configOpen, setConfigOpen] = useState<string>();
+  const [configs, setConfigs] = useState<Record<string, ToolsetConfig | "loading" | "error">>({});
+  const [models, setModels] = useState<Record<string, ToolsetModelCatalog | "loading" | "error">>({});
+  const [configError, setConfigError] = useState<string>();
+  const [mutating, setMutating] = useState(false);
+  const [postSetup, setPostSetup] = useState<{ running: boolean; done?: number }>();
   const mounted = useRef(true);
   const epoch = useRef(0);
   const requestId = useRef(0);
   const activeLoadId = useRef<number | undefined>(undefined);
   const activeToggleId = useRef<number | undefined>(undefined);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const mutatingRef = useRef(false);
+  const pollTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; if (pollTimer.current) clearTimeout(pollTimer.current); };
+  }, []);
   useEffect(() => {
     ++epoch.current;
     activeLoadId.current = undefined;
     activeToggleId.current = undefined;
+    mutatingRef.current = false;
+    if (pollTimer.current) { clearTimeout(pollTimer.current); pollTimer.current = undefined; }
     setToolsets(undefined);
     setError(undefined);
     setNotice(undefined);
     setLoading(false);
     setTogglingName(undefined);
+    setConfigOpen(undefined);
+    setConfigs({});
+    setModels({});
+    setConfigError(undefined);
+    setMutating(false);
+    setPostSetup(undefined);
   }, [target.baseUrl, target.profileId]);
 
   async function load({ clear = true } = {}): Promise<string | undefined> {
@@ -51,7 +72,7 @@ export function ToolsetsPanel({ target, disabled }: {
   }
 
   async function toggle(toolset: ToolsetSummary, enabled: boolean) {
-    if (disabled || activeLoadId.current !== undefined || activeToggleId.current !== undefined) return;
+    if (disabled || activeLoadId.current !== undefined || activeToggleId.current !== undefined || mutatingRef.current) return;
     const id = ++requestId.current;
     const requestEpoch = epoch.current;
     activeToggleId.current = id;
@@ -77,6 +98,207 @@ export function ToolsetsPanel({ target, disabled }: {
     }
     if (activeToggleId.current === id) activeToggleId.current = undefined;
     if (mounted.current && requestEpoch === epoch.current) setTogglingName(undefined);
+  }
+
+  async function loadDetail(name: string) {
+    const requestEpoch = epoch.current;
+    setConfigs((prev) => ({ ...prev, [name]: "loading" }));
+    setModels((prev) => ({ ...prev, [name]: "loading" }));
+    setConfigError(undefined);
+    const [configResult, modelsResult] = await Promise.allSettled([
+      window.agentClient.getToolsetConfig(name, target),
+      window.agentClient.getToolsetModels(name, undefined, target),
+    ]);
+    if (!(mounted.current && requestEpoch === epoch.current)) return;
+    if (configResult.status === "fulfilled") {
+      setConfigs((prev) => ({ ...prev, [name]: configResult.value }));
+    } else {
+      setConfigs((prev) => ({ ...prev, [name]: "error" }));
+      setConfigError(toErrorMessage(configResult.reason));
+    }
+    if (modelsResult.status === "fulfilled") {
+      setModels((prev) => ({ ...prev, [name]: modelsResult.value }));
+    } else {
+      setModels((prev) => ({ ...prev, [name]: "error" }));
+      setConfigError(toErrorMessage(modelsResult.reason));
+    }
+  }
+
+  function openConfig(name: string) {
+    if (configOpen === name) { setConfigOpen(undefined); return; }
+    setConfigOpen(name);
+    setConfigError(undefined);
+    void loadDetail(name);
+  }
+
+  async function selectProvider(toolset: string, sel: ProviderTarget) {
+    if (mutatingRef.current || disabled) return;
+    const requestEpoch = epoch.current;
+    mutatingRef.current = true;
+    setMutating(true);
+    setConfigError(undefined);
+    setNotice(undefined);
+    try {
+      const result = await window.agentClient.selectToolsetProvider(toolset, sel.provider, sel.capability, target);
+      if (!(mounted.current && requestEpoch === epoch.current)) return;
+      setNotice(result.needsNousAuth
+        ? `'${sel.provider}'를 기록했지만 활성화에는 Nous Portal 로그인이 필요해. 인증 설정에서 로그인한 뒤 다시 확인해줘.`
+        : `'${sel.provider}'${sel.capability ? ` (${sel.capability})` : ""} provider로 기록했어.`);
+      await loadDetail(toolset);
+    } catch (reason) {
+      if (mounted.current && requestEpoch === epoch.current) setConfigError(toErrorMessage(reason));
+    } finally {
+      mutatingRef.current = false;
+      if (mounted.current) setMutating(false);
+    }
+  }
+
+  async function selectModel(toolset: string, provider: string | undefined, model: string) {
+    if (mutatingRef.current || disabled || !model) return;
+    const requestEpoch = epoch.current;
+    mutatingRef.current = true;
+    setMutating(true);
+    setConfigError(undefined);
+    setNotice(undefined);
+    try {
+      const result = await window.agentClient.selectToolsetModel(toolset, model, provider, target);
+      if (!(mounted.current && requestEpoch === epoch.current)) return;
+      setNotice(`모델을 '${result.model}'로 기록했어.`);
+      await loadDetail(toolset);
+    } catch (reason) {
+      if (mounted.current && requestEpoch === epoch.current) setConfigError(toErrorMessage(reason));
+    } finally {
+      mutatingRef.current = false;
+      if (mounted.current) setMutating(false);
+    }
+  }
+
+  async function runPostSetup(toolset: string, key: string) {
+    if (mutatingRef.current || disabled || postSetup?.running) return;
+    const requestEpoch = epoch.current;
+    mutatingRef.current = true;
+    setMutating(true);
+    setConfigError(undefined);
+    setNotice(undefined);
+    try {
+      await window.agentClient.runToolsetPostSetup(toolset, key, target);
+      if (!(mounted.current && requestEpoch === epoch.current)) return;
+      setPostSetup({ running: true });
+      setNotice(`설치 후처리(${key})를 시작했어. 끝나는지 계속 확인할게.`);
+      pollPostSetup(requestEpoch, toolset);
+    } catch (reason) {
+      if (mounted.current && requestEpoch === epoch.current) setConfigError(toErrorMessage(reason));
+    } finally {
+      mutatingRef.current = false;
+      if (mounted.current) setMutating(false);
+    }
+  }
+
+  function pollPostSetup(requestEpoch: number, toolset: string) {
+    if (pollTimer.current) clearTimeout(pollTimer.current);
+    pollTimer.current = setTimeout(() => {
+      void (async () => {
+        try {
+          const status = await window.agentClient.getToolsetActionStatus(target);
+          if (!(mounted.current && requestEpoch === epoch.current)) return;
+          if (status.running) { pollPostSetup(requestEpoch, toolset); return; }
+          setPostSetup({ running: false, done: status.exitCode ?? undefined });
+          setNotice(status.exitCode === 0
+            ? "설치 후처리가 끝났어(종료 코드 0). 설정을 다시 조회할게 — 종료 코드 0이 설치 성공을 뜻하지는 않아."
+            : status.exitCode === null || status.exitCode === undefined
+              ? "설치 후처리 종료를 서버가 아직 기록하지 않았어. 도구 설정을 다시 조회해 확인해줘."
+              : `설치 후처리가 실패로 끝났어(종료 코드 ${status.exitCode}). 도구 설정을 다시 조회해줘.`);
+          await loadDetail(toolset);
+        } catch {
+          if (!(mounted.current && requestEpoch === epoch.current)) return;
+          setPostSetup({ running: false });
+          setConfigError("설치 후처리 상태를 확인하지 못했어. 도구 설정을 다시 조회해줘.");
+        }
+      })();
+    }, 1500);
+  }
+
+  const busy = disabled || loading || togglingName !== undefined || mutating || postSetup?.running === true;
+
+  function renderConfig(toolset: ToolsetSummary) {
+    const config = configs[toolset.name];
+    const catalog = models[toolset.name];
+    if (config === "loading" || catalog === "loading") return <p className="muted" role="status">도구 설정을 불러오는 중…</p>;
+    if (config === "error" || !config) return null;
+    const catalogData = catalog && catalog !== "error" ? catalog : undefined;
+    // 같은 백엔드 키(예: managed Nous·self-hosted·직접 Firecrawl 모두 `firecrawl`)를 쓰는
+    // provider 행은 capability select에서 하나로 합친다 — 백엔드 단위로 기록되기 때문이다.
+    const dedupeByBackend = (rows: ToolsetProviderRow[]) => {
+      const seen = new Set<string>();
+      return rows.filter((p) => { if (!p.webBackend || seen.has(p.webBackend)) return false; seen.add(p.webBackend); return true; });
+    };
+    const searchProviders = dedupeByBackend(config.providers.filter((p) => p.webBackend && p.capabilities?.includes("search")));
+    const extractProviders = dedupeByBackend(config.providers.filter((p) => p.webBackend && p.capabilities?.includes("extract")));
+    // web도 행은 전부 보여준다 — 선택 버튼만 capability select에 맡기고 상태·env·post-setup은 행에 남긴다.
+    const wholeProviders = config.providers;
+    return <div className="toolset-config">
+      {config.hasCategory === false ? <p className="muted" role="status">이 도구 묶음엔 provider 설정이 없어.</p> : null}
+      {config.providers.length > 0 ? <>
+        {toolset.name === "web" && (searchProviders.length > 0 || extractProviders.length > 0) ? <>
+          {(["search", "extract"] as const).map((cap) => {
+            const rows = cap === "search" ? searchProviders : extractProviders;
+            const active = cap === "search" ? config.activeSearchBackend : config.activeExtractBackend;
+            if (rows.length === 0) return null;
+            return <label key={cap} className="toolset-cap-select">
+              {cap === "search" ? "검색 백엔드" : "추출 백엔드"}
+              <select aria-label={`${toolset.name} ${cap} 백엔드`} value={active ?? ""}
+                disabled={busy} onChange={(event) => {
+                  const row = rows.find((p) => p.webBackend === event.target.value);
+                  if (row) void selectProvider(toolset.name, { provider: row.name, capability: cap });
+                }}>
+                {active ? null : <option value="">자동 선택</option>}
+                {rows.map((p) => <option key={p.webBackend} value={p.webBackend}>{p.name}{p.webBackend === active ? " · 현재" : ""}</option>)}
+              </select>
+            </label>;
+          })}
+        </> : null}
+        <ul className="provider-rows">
+          {wholeProviders.map((p) => <li key={p.name} className="provider-row">
+            <span className="provider-row-name">{p.name}{p.badge ? ` · ${p.badge}` : ""}{p.tag ? ` · ${p.tag}` : ""}</span>
+            <span className="provider-row-status muted">
+              {p.isActive ? "사용 중" : p.status}{p.requiresNousAuth ? " · Nous 로그인 필요" : ""}
+            </span>
+            {toolset.name !== "web" || !p.webBackend ? <button className="quiet-button" type="button" disabled={busy || p.isActive}
+              onClick={() => void selectProvider(toolset.name, { provider: p.name })}>
+              {p.isActive ? "선택됨" : "이 provider로 변경"}
+            </button> : null}
+            {p.postSetup ? <button className="quiet-button" type="button" disabled={busy}
+              onClick={() => void runPostSetup(toolset.name, p.postSetup!)}>
+              설치 후처리 실행
+            </button> : null}
+            {p.envVars.length > 0 ? <ul className="env-var-list">
+              {p.envVars.map((e) => <li key={e.key}>
+                <code>{e.key}</code> — {e.prompt}
+                <span className="muted"> · {e.isSet ? "저장됨" : "미설정"}{e.default ? ` · 기본값 ${e.default}` : ""}</span>
+              </li>)}
+            </ul> : null}
+          </li>)}
+        </ul>
+        {config.providers.some((p) => p.envVars.length > 0) ? <p className="muted" role="note">
+          API 키 같은 비밀 값은 여기서 입력할 수 없어. 저장 여부만 보여줘 — 키 입력·변경은 인증 설정(T02/T03)에서 다뤄요.
+        </p> : null}
+      </> : null}
+      {catalogData?.hasModels ? <div className="toolset-models">
+        <label>
+          모델{catalogData.provider ? ` (${catalogData.provider})` : ""}
+          <select aria-label={`${toolset.name} 모델`} value={catalogData.current ?? ""}
+            disabled={busy} onChange={(event) => void selectModel(toolset.name, catalogData.provider, event.target.value)}>
+            {catalogData.current ? null : <option value="">모델을 선택해줘</option>}
+            {catalogData.models.map((m) => <option key={m.id} value={m.id}>
+              {m.display}{m.id === catalogData.current ? " · 현재" : ""}{m.id === catalogData.default ? " · 기본" : ""}
+              {m.speed ? ` · ${m.speed}` : ""}{m.price ? ` · ${m.price}` : ""}
+            </option>)}
+          </select>
+        </label>
+        {catalogData.models.find((m) => m.id === catalogData.current)?.strengths
+          ? <p className="muted">{catalogData.models.find((m) => m.id === catalogData.current)!.strengths}</p> : null}
+      </div> : null}
+    </div>;
   }
 
   return <section className="toolsets-panel" aria-label="도구 구성">
@@ -108,6 +330,11 @@ export function ToolsetsPanel({ target, disabled }: {
           {toolset.tools.length > 0 ? <ul aria-label={`${toolset.name} 도구 이름`}>
             {toolset.tools.map((tool) => <li key={tool}><code>{tool}</code></li>)}
           </ul> : <p className="muted">포함된 도구 이름이 없어.</p>}
+          <button className="quiet-button" type="button" disabled={disabled} onClick={() => openConfig(toolset.name)}>
+            {configOpen === toolset.name ? "상세 설정 닫기" : "상세 설정"}
+          </button>
+          {configOpen === toolset.name ? renderConfig(toolset) : null}
+          {configOpen === toolset.name && configError ? <p className="error-banner" role="alert">{configError}</p> : null}
         </details>)}
       </div>
     </> : null}
