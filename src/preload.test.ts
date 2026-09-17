@@ -151,6 +151,10 @@ describe("profile skill preload IPC", () => {
     expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith(
       "profiles:create", "new", { cloneFrom: "src", description: "d" }, target,
     );
+    await electronMock.exposed.api?.renameProfile("old", "new-name", target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("profiles:rename", "old", "new-name", target);
+    await electronMock.exposed.api?.deleteProfile("old", target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("profiles:delete", "old", target);
   });
 });
 

@@ -60,6 +60,12 @@ it("remote disconnect closes only the socket, never starts or stops a NAS proces
   );
   await connection.createProfile("plain", {});
   expect(mocks.requestJson).toHaveBeenCalledWith("/api/profiles", "POST", true, { name: "plain" });
+  await connection.renameProfile("a/b & c", "new name");
+  expect(mocks.requestJson).toHaveBeenCalledWith(
+    "/api/profiles/a%2Fb%20%26%20c", "PATCH", true, { new_name: "new name" },
+  );
+  await connection.deleteProfile("a/b & c");
+  expect(mocks.requestJson).toHaveBeenCalledWith("/api/profiles/a%2Fb%20%26%20c", "DELETE", true);
   await connection.listToolsets("a/b & c");
   expect(mocks.requestJson).toHaveBeenCalledWith("/api/tools/toolsets?profile=a%2Fb%20%26%20c", "GET", true);
   await connection.setToolsetEnabled("web/tools", true, "profile/a & b");

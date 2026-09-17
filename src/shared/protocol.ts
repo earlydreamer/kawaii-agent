@@ -134,6 +134,22 @@ export interface ProfileCreateResult {
   hubInstalls: { identifier: string; pid?: number }[];
 }
 
+/** `PATCH /api/profiles/{name}` 결과. `default`는 display_name만 바뀌고 정본 id가 유지된다. */
+export interface ProfileRenameResult {
+  ok: true;
+  /** 서버 정본 id. default 표시 이름 변경이면 "default"를 유지한다. */
+  name: string;
+  /** default 전용: 실제 id 대신 설정된 표시 이름. */
+  displayName?: string;
+  path?: string;
+}
+
+/** `DELETE /api/profiles/{name}` 결과. 영구 삭제다. */
+export interface ProfileDeleteResult {
+  ok: true;
+  path?: string;
+}
+
 /**
  * Gateway `GET /api/skills/content` 응답을 renderer가 쓰는 형태로 옮긴다.
  * 본문은 표시용 데이터이며 실행 대상이 아니다. `path`는 서버가 보고한 SKILL.md

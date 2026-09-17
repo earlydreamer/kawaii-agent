@@ -82,6 +82,18 @@ export class GatewayConnection {
     });
   }
 
+  /** 프로필 이름 변경. 서버가 디렉터리·wrapper·active_profile을 함께 갱신한다. */
+  async renameProfile(name: string, newName: string): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    return this.auth.requestJson(`/api/profiles/${encodeURIComponent(name)}`, "PATCH", true, { new_name: newName });
+  }
+
+  /** 프로필 영구 삭제. 실행 중인 해당 프로필 gateway는 서버가 먼저 정지한다. */
+  async deleteProfile(name: string): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    return this.auth.requestJson(`/api/profiles/${encodeURIComponent(name)}`, "DELETE", true);
+  }
+
   async listToolsets(profileId?: string): Promise<unknown> {
     if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
     const query = profileId ? `?profile=${encodeURIComponent(profileId)}` : "";
