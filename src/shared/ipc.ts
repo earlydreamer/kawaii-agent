@@ -54,6 +54,7 @@ import type {
   ToolsetProviderSelectResult,
   ToolsetSummary,
   ToolsetToggleResult,
+  FileAttachment,
   ImageAttachment,
 } from "./protocol";
 
@@ -153,7 +154,9 @@ export interface AgentClientApi {
   selectModel(value: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<void>;
   connect(): Promise<void>;
   disconnect(): Promise<void>;
-  sendMessage(text: string, image?: ImageAttachment, sessionId?: string): Promise<{ runId: string } | void>;
+  sendMessage(text: string, image?: ImageAttachment, sessionId?: string, file?: FileAttachment): Promise<{ runId: string } | void>;
+  /** `<input type=file>`의 File 객체에서 로컬 절대경로를 읽는다. 로컬 연결의 file.attach path 파라미터용. */
+  getFilePath(file: File): string;
   readSessionImage(path: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<string>;
   readSessionFile(path: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<SessionFilePreview>;
   createSession(): Promise<void>;

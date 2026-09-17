@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { useLayoutEffect } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentClientApi } from "../../shared/ipc";
-import type { ConnectionSummary, HermesSkill } from "../../shared/protocol";
+import type { ConnectionSummary, FileAttachment, HermesSkill, ImageAttachment } from "../../shared/protocol";
 import { CharacterSurface } from "./CharacterSurface";
 
 const skills: HermesSkill[] = [
@@ -29,7 +29,7 @@ function renderSurface(
   connection: ConnectionSummary = defaultConnection,
   options: {
     activeRunId?: string;
-    onSend?: AgentClientApi["sendMessage"];
+    onSend?: (text: string, image?: ImageAttachment, file?: FileAttachment) => Promise<{ runId: string } | void>;
     onSteer?: (text: string) => Promise<void>;
   } = {},
 ) {
@@ -167,7 +167,7 @@ describe("CharacterSurface skill autocomplete", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "보내기" }));
 
-    await waitFor(() => expect(onSend).toHaveBeenCalledWith("/res", undefined));
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith("/res", undefined, undefined));
     expect(screen.queryByRole("listbox", { name: "스킬 자동완성" })).toBeNull();
     expect(screen.queryByRole("option", { name: /\/research/ })).toBeNull();
     expect(textarea.value).toBe("/res");
@@ -238,14 +238,14 @@ describe("CharacterSurface skill autocomplete", () => {
     fireEvent.change(textarea, { target: { value: "/missing" } });
     await screen.findByText("스킬 목록 오류");
     fireEvent.click(screen.getByRole("button", { name: "보내기" }));
-    await waitFor(() => expect(onSend).toHaveBeenCalledWith("/missing", undefined));
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith("/missing", undefined, undefined));
 
     cleanup();
     const empty = renderSurface(async () => []);
     fireEvent.change(empty.textarea, { target: { value: "/missing" } });
     await screen.findByText("일치하는 스킬이 없어.");
     fireEvent.click(screen.getByRole("button", { name: "보내기" }));
-    await waitFor(() => expect(empty.onSend).toHaveBeenCalledWith("/missing", undefined));
+    await waitFor(() => expect(empty.onSend).toHaveBeenCalledWith("/missing", undefined, undefined));
   });
 
   it("revalidates follow-active skills after the catalog pointer changes", async () => {
@@ -388,7 +388,7 @@ describe("CharacterSurface skill autocomplete", () => {
 
     if (submission === "send") {
       fireEvent.click(screen.getByRole("button", { name: "보내기" }));
-      await waitFor(() => expect(onSend).toHaveBeenCalledWith("/res", undefined));
+      await waitFor(() => expect(onSend).toHaveBeenCalledWith("/res", undefined, undefined));
     } else {
       fireEvent.keyDown(textarea, { key: "Enter", ctrlKey: true });
       await waitFor(() => expect(onSteer).toHaveBeenCalledWith("/res"));

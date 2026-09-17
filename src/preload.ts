@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { HarnessEvent } from "./shared/events";
 import type { ActivityWindowState, AgentClientApi } from "./shared/ipc";
 import type { ApprovalChoice, ConnectionDraft, StoredSettings } from "./shared/protocol";
@@ -77,7 +77,10 @@ const api: AgentClientApi = {
   selectModel: (value, target) => ipcRenderer.invoke("model:select", value, target),
   connect: () => ipcRenderer.invoke("connection:connect"),
   disconnect: () => ipcRenderer.invoke("connection:disconnect"),
-  sendMessage: (text, image, sessionId) => ipcRenderer.invoke("run:send", text, image, sessionId),
+  sendMessage: (text, image, sessionId, file) => ipcRenderer.invoke("run:send", text, image, sessionId, file),
+  getFilePath: (file) => {
+    try { return webUtils.getPathForFile(file); } catch { return ""; }
+  },
   readSessionImage: (path, target) => ipcRenderer.invoke("session:image", path, target),
   readSessionFile: (path, target) => ipcRenderer.invoke("session:file", path, target),
   createSession: () => ipcRenderer.invoke("session:create"),
