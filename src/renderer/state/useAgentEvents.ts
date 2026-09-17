@@ -104,6 +104,8 @@ export function useAgentEvents(role: WindowRole) {
                 sessionListIncludesHidden: event.sessionListIncludesHidden,
                 sessionListLoading: event.sessionListLoading,
                 sessionListError: event.sessionListError,
+                runningCount: event.runningCount,
+                activeSessionsUnsupported: event.activeSessionsUnsupported,
               },
               error:
                 event.state === "connected"
@@ -119,11 +121,7 @@ export function useAgentEvents(role: WindowRole) {
           break;
         case "session.history":
           setState((current) => {
-            if (
-              event.sessionId
-              && current.connection.sessionId
-              && event.sessionId !== current.connection.sessionId
-            ) {
+            if (event.sessionId !== current.connection.sessionId) {
               return current;
             }
             const incoming = event.loading
@@ -146,52 +144,67 @@ export function useAgentEvents(role: WindowRole) {
           });
           break;
         case "run.started":
-          if (reactionTimer) clearTimeout(reactionTimer);
-          setState((current) => ({
-            ...current,
-            activeRunId: event.runId,
-            error: undefined,
-            characterState: "thinking",
-          }));
+          setState((current) => {
+            if (!isForeground(current, event)) return current;
+            if (reactionTimer) clearTimeout(reactionTimer);
+            return {
+              ...current,
+              activeRunId: event.runId,
+              error: undefined,
+              characterState: "thinking",
+            };
+          });
           break;
         case "conversation.user":
-          setState((current) => ({
-            ...current,
-            messages: uniqueMessages([
-              ...current.messages,
-              { id: `user-${event.runId}`, role: "user", text: event.text, runId: event.runId, images: event.images, delivery: event.delivery },
-            ]),
-          }));
+          setState((current) => {
+            if (!isForeground(current, event)) return current;
+            return {
+              ...current,
+              messages: uniqueMessages([
+                ...current.messages,
+                { id: `user-${event.runId}`, role: "user", text: event.text, runId: event.runId, images: event.images, delivery: event.delivery },
+              ]),
+            };
+          });
           break;
         case "conversation.delivery":
-          setState((current) => ({ ...current, messages: current.messages.map((message) =>
-            message.role === "user" && message.runId === event.runId
-              ? { ...message, delivery: event.status, ...(event.images ? { images: event.images } : {}) } : message) }));
+          setState((current) => {
+            if (!isForeground(current, event)) return current;
+            return { ...current, messages: current.messages.map((message) =>
+              message.role === "user" && message.runId === event.runId
+                ? { ...message, delivery: event.status, ...(event.images ? { images: event.images } : {}) } : message) };
+          });
           break;
         case "conversation.delta":
-          setState((current) => ({
-            ...current,
-            characterState: "speaking",
-            messages: appendAssistantDelta(current.messages, event.runId, event.text),
-          }));
+          setState((current) => {
+            if (!isForeground(current, event)) return current;
+            return {
+              ...current,
+              characterState: "speaking",
+              messages: appendAssistantDelta(current.messages, event.runId, event.text),
+            };
+          });
           break;
         case "activity.started":
-          setState((current) => ({
-            ...current,
-            characterState: "working",
-            activities: uniqueActivities([
-              ...current.activities,
-              {
-                id: event.id,
-                kind: "started",
-                tool: event.tool ?? "작업",
-                detail: event.preview ? sanitizePreview(event.preview) : undefined,
-                startedAt: Date.now(),
-                args: event.args,
-                sessionId: current.connection.sessionId,
-              },
-            ]),
-          }));
+          setState((current) => {
+            const foreground = isForeground(current, event);
+            return {
+              ...current,
+              characterState: foreground ? "working" : current.characterState,
+              activities: uniqueActivities([
+                ...current.activities,
+                {
+                  id: event.id,
+                  kind: "started",
+                  tool: event.tool ?? "작업",
+                  detail: event.preview ? sanitizePreview(event.preview) : undefined,
+                  startedAt: Date.now(),
+                  args: event.args,
+                  sessionId: event.sessionId ?? current.connection.sessionId,
+                },
+              ]),
+            };
+          });
           break;
         case "activity.completed":
           setState((current) => ({
@@ -205,53 +218,67 @@ export function useAgentEvents(role: WindowRole) {
                 error: event.error,
                 duration: event.duration,
                 result: event.result,
-                sessionId: current.connection.sessionId,
+                sessionId: event.sessionId ?? current.connection.sessionId,
               },
             ]),
           }));
           break;
         case "action.required":
+          // pendingAction은 액션 창의 전역 슬롯이다. 백그라운드 세션의 승인 요청도
+          // sessionId 라벨과 함께 표시하고, 응답은 소유 세션으로 라우팅한다.
           setState((current) => ({
             ...current,
             pendingAction: {
               runId: event.runId,
               actionId: event.actionId,
               kind: "approval",
+              sessionId: event.sessionId ?? current.connection.sessionId,
               command: event.command,
               choices: event.choices,
             },
-            characterState: "awaiting-action",
+            characterState: isForeground(current, event) ? "awaiting-action" : current.characterState,
           }));
           break;
         case "conversation.interim":
-          setState((current) => ({ ...current,
-            messages: replaceAssistantFinal(current.messages, event.runId, event.text).map((message, index) =>
-              message.role === "assistant" && message.runId === event.runId
-                ? { ...message, id: `interim-${event.runId}-${index}`, runId: undefined } : message),
-          }));
+          setState((current) => {
+            if (!isForeground(current, event)) return current;
+            return { ...current,
+              messages: replaceAssistantFinal(current.messages, event.runId, event.text).map((message, index) =>
+                message.role === "assistant" && message.runId === event.runId
+                  ? { ...message, id: `interim-${event.runId}-${index}`, runId: undefined } : message),
+            };
+          });
           break;
         case "clarify.required":
           setState((current) => ({ ...current,
-            pendingAction: { runId: event.runId, actionId: event.actionId, kind: "clarify", questions: event.questions, choices: [] },
-            characterState: "awaiting-action",
+            pendingAction: { runId: event.runId, actionId: event.actionId, kind: "clarify",
+              sessionId: event.sessionId ?? current.connection.sessionId, questions: event.questions, choices: [] },
+            characterState: isForeground(current, event) ? "awaiting-action" : current.characterState,
           }));
           break;
         case "action.resolved":
-          setState((current) => event.actionId && current.pendingAction?.actionId !== event.actionId ? current : ({
-            ...current,
-            pendingAction: undefined,
-            characterState: "working",
-          }));
+          setState((current) => {
+            if (event.actionId && current.pendingAction?.actionId !== event.actionId) return current;
+            if (!event.actionId && current.pendingAction?.runId !== event.runId) return current;
+            return {
+              ...current,
+              pendingAction: undefined,
+              characterState: isForeground(current, event) ? "working" : current.characterState,
+            };
+          });
           break;
         case "run.completed":
-          setState((current) => ({
-            ...current,
-            messages: replaceAssistantFinal(current.messages, event.runId, event.output),
-            activeRunId: undefined,
-            pendingAction: undefined,
-            characterState: "celebrating",
-            error: undefined,
-          }));
+          setState((current) => {
+            const foreground = isForeground(current, event);
+            return {
+              ...current,
+              messages: foreground ? replaceAssistantFinal(current.messages, event.runId, event.output) : current.messages,
+              activeRunId: foreground ? undefined : current.activeRunId,
+              pendingAction: current.pendingAction?.runId === event.runId ? undefined : current.pendingAction,
+              characterState: foreground ? "celebrating" : current.characterState,
+              error: foreground ? undefined : current.error,
+            };
+          });
           reactionTimer = setTimeout(() => {
             if (mounted) {
               setState((current) => current.activeRunId
@@ -261,60 +288,89 @@ export function useAgentEvents(role: WindowRole) {
           }, 900);
           break;
         case "run.failed":
-          setState((current) => ({
-            ...current,
-            messages: [
-              ...current.messages,
-              {
-                id: `error-${event.runId}`,
-                role: "system",
-                text: event.message,
-                runId: event.runId,
-              },
-            ],
-            error: event.message,
-            activeRunId: undefined,
-            pendingAction: undefined,
-            characterState: "error",
-          }));
+          setState((current) => {
+            const foreground = isForeground(current, event);
+            if (!foreground) {
+              return {
+                ...current,
+                pendingAction: current.pendingAction?.runId === event.runId ? undefined : current.pendingAction,
+              };
+            }
+            return {
+              ...current,
+              messages: [
+                ...current.messages,
+                {
+                  id: `error-${event.runId}`,
+                  role: "system",
+                  text: event.message,
+                  runId: event.runId,
+                },
+              ],
+              error: event.message,
+              activeRunId: undefined,
+              pendingAction: undefined,
+              characterState: "error",
+            };
+          });
           break;
         case "run.cancelled":
-          setState((current) => ({
-            ...current,
-            messages: [
-              ...current.messages,
-              {
-                id: `cancelled-${event.runId}`,
-                role: "system",
-                text: "실행을 중단했어.",
-                runId: event.runId,
-              },
-            ],
-            activeRunId: undefined,
-            pendingAction: undefined,
-            characterState: "idle",
-            error: undefined,
-          }));
+          setState((current) => {
+            const foreground = isForeground(current, event);
+            if (!foreground) {
+              return {
+                ...current,
+                pendingAction: current.pendingAction?.runId === event.runId ? undefined : current.pendingAction,
+              };
+            }
+            return {
+              ...current,
+              messages: [
+                ...current.messages,
+                {
+                  id: `cancelled-${event.runId}`,
+                  role: "system",
+                  text: "실행을 중단했어.",
+                  runId: event.runId,
+                },
+              ],
+              activeRunId: undefined,
+              pendingAction: undefined,
+              characterState: "idle",
+              error: undefined,
+            };
+          });
           break;
         case "run.connection-gap":
           setState((current) => ({
             ...current,
             error: event.message,
-            characterState: "working",
+            characterState: isForeground(current, event) ? "working" : current.characterState,
           }));
           break;
         case "diagnostic":
           break;
         case "session.ready":
-          if (reactionTimer) clearTimeout(reactionTimer);
-          setState((current) => ({ ...current, activeRunId: undefined, pendingAction: undefined,
-            characterState: "idle", error: undefined, messages: [], historyHasMore: false }));
+          setState((current) => {
+            if (event.sessionId !== current.connection.sessionId) return current;
+            if (reactionTimer) clearTimeout(reactionTimer);
+            // 다시 열린 세션 자신의 대기 액션만 지운다 — resume 페이로드의 replay가
+            // 다시 세운다. 다른 세션의 대기 액션은 액션 창 슬롯에 그대로 둔다.
+            return { ...current, activeRunId: undefined,
+              pendingAction: current.pendingAction?.sessionId === event.sessionId ? undefined : current.pendingAction,
+              characterState: "idle", error: undefined, messages: [], historyHasMore: false };
+          });
           break;
       }
     }
   }, [role]);
 
   return state;
+}
+
+/** 이벤트가 현재 선택된 세션의 것인지 — 세션 id가 없는 이벤트는 연결 전역 이벤트로 본다. */
+function isForeground(current: AgentSurfaceState, event: HarnessEvent): boolean {
+  return event.sessionId === undefined || event.sessionId === current.connection.sessionId;
 }
 
 function uniqueActivities(activities: ActivityItem[]): ActivityItem[] {

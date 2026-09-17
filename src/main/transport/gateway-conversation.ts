@@ -37,9 +37,12 @@ export class GatewayConversation {
     private readonly emit: (event: HarnessEvent) => void,
     private readonly onIdentity: (identity: ConversationIdentity) => Promise<void>,
     private readonly profile?: string,
-    private readonly pendingImages = new Map<string, string | undefined>()) {}
+    private readonly pendingImages = new Map<string, string | undefined>(),
+    private readonly isLiveIdClaimed?: (liveId: string) => boolean) {}
 
   get busy(): boolean { return this.opening || Boolean(this.runId); }
+  get isOpening(): boolean { return this.opening; }
+  get hasPendingAction(): boolean { return this.actions.size > 0; }
   hasImage(path: string): boolean { return !this.disposed && !this.opening && this.imagePaths.has(path); }
   hasFile(path: string): boolean { return !this.disposed && !this.opening && Boolean(this.identity) && this.filePaths.has(path); }
 
@@ -62,6 +65,7 @@ export class GatewayConversation {
       const result = await this.request<Row>("session.close", { session_id: liveId });
       this.assertCurrent(epoch);
       if (result.closed !== true) throw new Error("서버의 세션 닫기를 확인하지 못했어.");
+      this.pendingImages.delete(liveId);
     } finally { this.opening = false; this.buffered = []; }
   }
 
@@ -72,13 +76,18 @@ export class GatewayConversation {
 
   private async select(method: string, params: Row, retain: boolean): Promise<void> {
     if (this.disposed || this.opening) throw new Error("세션 연결을 먼저 기다려줘.");
-    if (this.runId && !this.uncertain) throw new Error("실행 중에는 세션을 바꿀 수 없어.");
+    // Re-attaching to the same live session is always allowed: it is how the
+    // controller reconciles a session whose run survived a transport drop.
+    const reattach = method === "session.resume" && params.session_id === this.identity?.storedId;
+    if (this.runId && !this.uncertain && !reattach) throw new Error("실행 중에는 세션을 바꿀 수 없어.");
     const epoch = ++this.epoch;
     this.opening = true;
     this.buffered = [];
     try {
       // A resume may reuse the live record, including its unconsumed image queue.
+      // Upload queues owned by another live conversation are left untouched.
       for (const [liveId, path] of this.pendingImages) {
+        if (liveId !== this.identity?.liveId && this.isLiveIdClaimed?.(liveId)) continue;
         if (path) await this.detachImage(liveId, path);
         else {
           const closed = await this.request<Row>("session.close", { session_id: liveId });
@@ -229,7 +238,7 @@ export class GatewayConversation {
     try {
       const response = await this.request<Row>("prompt.submit", { session_id: liveId, text: prompt });
       this.assertCurrent(epoch);
-      if (response.status !== "streaming" && response.status !== "queued") {
+      if (!["streaming", "queued", "steered", "redirected"].includes(string(response.status))) {
         throw new Error("Hermes의 메시지 접수 상태를 확인하지 못했어.");
       }
       this.pendingImages.delete(liveId);

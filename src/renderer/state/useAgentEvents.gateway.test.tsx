@@ -26,7 +26,12 @@ it("updates one pending bubble, replaces it with canonical history, and ignores 
   });
   expect(result.current.messages).toHaveLength(1);
   expect(result.current.messages[0].delivery).toBeUndefined();
-  act(() => { emit({ type: "session.ready", sessionId: "two" }); emit({ type: "conversation.delivery", runId: "pending", status: "accepted" }); });
+  act(() => {
+    // 실제 순서: 전환은 connection.changed(sessionId)가 먼저 오고 session.ready가 뒤따른다.
+    emit({ type: "connection.changed", state: "connected", sessionId: "two" });
+    emit({ type: "session.ready", sessionId: "two" });
+    emit({ type: "conversation.delivery", runId: "pending", status: "accepted", sessionId: "one" });
+  });
   expect(result.current.messages).toEqual([]);
 });
 
@@ -38,6 +43,7 @@ it("keeps interim text, correlates action resolution, and clears live state on s
   } });
   const { result } = renderHook(() => useAgentEvents("character"));
   await act(async () => undefined);
+  act(() => emit({ type: "connection.changed", state: "connected", sessionId: "stored-1" }));
   act(() => {
     emit({ type: "run.started", runId: "display-1", sessionId: "stored-1" });
     emit({ type: "conversation.delta", runId: "display-1", text: "도구를 확인할게." });
@@ -49,8 +55,14 @@ it("keeps interim text, correlates action resolution, and clears live state on s
   });
   expect(result.current.messages.map((row) => row.text)).toEqual(["도구를 확인할게.", "최종 결과"]);
   expect(result.current.pendingAction?.actionId).toBe("current");
-  act(() => emit({ type: "session.ready", sessionId: "stored-2" }));
-  expect(result.current.pendingAction).toBeUndefined();
+  act(() => {
+    emit({ type: "connection.changed", state: "connected", sessionId: "stored-2" });
+    emit({ type: "session.ready", sessionId: "stored-2" });
+  });
+  // 이전 세션이 소유한 대기 액션은 액션 창 슬롯에 남는다 — 아직 서버에서 대기 중이며
+  // 응답은 sessionId로 원래 세션에 라우팅된다. 대화 뷰의 live 상태만 지워진다.
+  expect(result.current.pendingAction?.actionId).toBe("current");
+  expect(result.current.pendingAction?.sessionId).toBe("stored-1");
   expect(result.current.activeRunId).toBeUndefined();
   expect(result.current.messages).toEqual([]);
 });

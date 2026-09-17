@@ -47,8 +47,9 @@ function AgentApp({ role }: { role: WindowRole }) {
     return (
       <ActionSurface
         action={state.pendingAction}
-        onResolve={(choice, requestId) => window.agentClient.resolveApproval(choice, requestId)}
-        onClarify={(requestId, answers) => window.agentClient.resolveClarify(requestId, answers)}
+        connection={state.connection}
+        onResolve={(choice, requestId) => window.agentClient.resolveApproval(choice, requestId, state.pendingAction?.sessionId)}
+        onClarify={(requestId, answers) => window.agentClient.resolveClarify(requestId, answers, state.pendingAction?.sessionId)}
       />
     );
   }
@@ -65,9 +66,9 @@ function AgentApp({ role }: { role: WindowRole }) {
       error={state.error}
       historyHasMore={state.historyHasMore}
       historyLoading={state.historyLoading}
-      onSend={(text, image) => window.agentClient.sendMessage(text, image)}
-      onSteer={(text) => window.agentClient.steerActiveRun(text)}
-      onStop={() => void window.agentClient.stopActiveRun()}
+      onSend={(text, image) => window.agentClient.sendMessage(text, image, state.connection.sessionId)}
+      onSteer={(text) => window.agentClient.steerActiveRun(text, state.connection.sessionId)}
+      onStop={() => void window.agentClient.stopActiveRun(state.connection.sessionId)}
     />
   );
 }

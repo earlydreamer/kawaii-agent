@@ -281,6 +281,7 @@ button { cursor: pointer; }
   display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
 }
 .session-pill-menu button small { color: var(--ink-3); font-size: 10px; }
+.session-pill-menu button small.session-badge { color: var(--accent, #6a8dff); }
 .session-pill-error {
   padding: 8px 12px;
   color: var(--error);

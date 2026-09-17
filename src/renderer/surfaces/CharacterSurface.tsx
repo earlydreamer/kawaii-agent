@@ -125,6 +125,8 @@ export function CharacterSurface({
 
   const connected = connection.state === "connected";
   const conversationUnavailable = connected && connection.capabilities?.features?.run_submission === false;
+  // 다른 세션의 백그라운드 실행이 살아 있으면 새 제출을 막는다 (동시 실행은 B03 범위).
+  const backgroundRunning = connected && Math.max(0, (connection.runningCount ?? 0) - (activeRunId ? 1 : 0)) > 0;
   const activityWindowVisible = activityWindowState === "visible";
   const { isEnabled } = useCapabilities(connection);
   const connecting = connection.state === "connecting" || connection.state === "reconnecting";
@@ -180,6 +182,7 @@ export function CharacterSurface({
     if (conversationUnavailable) return;
     if (sendingRef.current || (!input.trim() && !image)) return;
     if (activeRunId && image) { setLocalError("이미지는 현재 실행이 끝난 뒤 새 메시지로 보내줘."); return; }
+    if (!activeRunId && backgroundRunning) { setLocalError("다른 세션의 실행이 끝난 뒤 보내줘."); return; }
     if (skillsSelectionPendingRef.current) {
       skillsSelectionValidationKeyRef.current = undefined;
     }
@@ -588,7 +591,7 @@ export function CharacterSurface({
             className="attach-button"
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            disabled={Boolean(activeRunId) || sending}
+            disabled={Boolean(activeRunId) || sending || backgroundRunning}
             aria-label="이미지 첨부"
           >
             +
@@ -686,7 +689,8 @@ export function CharacterSurface({
               <button className="stop-button" type="button" onClick={onStop}>중단</button>
             </>
           ) : (
-            <button className="send-button" type="submit" disabled={sending || (!input.trim() && !image) || conversationUnavailable} aria-label={sending ? "전송 중" : "보내기"}>
+            <button className="send-button" type="submit" disabled={sending || (!input.trim() && !image) || conversationUnavailable || backgroundRunning}
+              title={backgroundRunning ? "다른 세션의 실행이 끝난 뒤 보내줘" : undefined} aria-label={sending ? "전송 중" : "보내기"}>
               <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                 <path d="M8 13V3.5M4.2 7.3L8 3.5l3.8 3.8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
               </svg>

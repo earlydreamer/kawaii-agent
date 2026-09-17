@@ -35,6 +35,8 @@ export type HarnessEvent =
       sessionListIncludesHidden?: boolean;
       sessionListLoading?: boolean;
       sessionListError?: string;
+      runningCount?: number;
+      activeSessionsUnsupported?: boolean;
     }
   | {
       type: "session.ready";
@@ -51,6 +53,7 @@ export type HarnessEvent =
   | {
       type: "conversation.user";
       runId: string;
+      sessionId?: string;
       text: string;
       images?: import("./protocol").MessageImage[];
       delivery?: DeliveryStatus;
@@ -58,6 +61,7 @@ export type HarnessEvent =
   | {
       type: "conversation.delivery";
       runId: string;
+      sessionId?: string;
       status: DeliveryStatus;
       images?: import("./protocol").MessageImage[];
     }
@@ -69,16 +73,19 @@ export type HarnessEvent =
   | {
       type: "conversation.delta";
       runId: string;
+      sessionId?: string;
       text: string;
     }
   | {
       type: "conversation.interim";
       runId: string;
+      sessionId?: string;
       text: string;
     }
   | {
       type: "activity.started";
       runId: string;
+      sessionId?: string;
       id: string;
       tool?: string;
       preview?: string;
@@ -87,6 +94,7 @@ export type HarnessEvent =
   | {
       type: "activity.completed";
       runId: string;
+      sessionId?: string;
       id: string;
       tool?: string;
       duration?: number;
@@ -96,6 +104,7 @@ export type HarnessEvent =
   | {
       type: "action.required";
       runId: string;
+      sessionId?: string;
       actionId: string;
       kind: "approval";
       command?: string;
@@ -104,36 +113,43 @@ export type HarnessEvent =
   | {
       type: "action.resolved";
       runId: string;
+      sessionId?: string;
       choice?: ApprovalChoice;
       actionId?: string;
     }
   | {
       type: "clarify.required";
       runId: string;
+      sessionId?: string;
       actionId: string;
       questions: Array<{ id: string; question: string; choices: string[]; multiSelect: boolean }>;
     }
   | {
       type: "run.completed";
       runId: string;
+      sessionId?: string;
       output: string;
     }
   | {
       type: "run.failed";
       runId: string;
+      sessionId?: string;
       message: string;
     }
   | {
       type: "run.cancelled";
       runId: string;
+      sessionId?: string;
     }
   | {
       type: "run.connection-gap";
       runId: string;
+      sessionId?: string;
       message: string;
     }
   | {
       type: "diagnostic";
       runId?: string;
+      sessionId?: string;
       message: string;
     };

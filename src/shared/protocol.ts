@@ -811,6 +811,10 @@ export interface ConnectionSummary {
   sessionListLoading?: boolean;
   sessionListError?: string;
   sessionId?: string;
+  /** 이 프로세스가 소유한 live 세션 중 run이 진행 중인 수 */
+  runningCount?: number;
+  /** 서버가 session.active_list를 지원하지 않아 외부 활성 세션을 대조할 수 없음 */
+  activeSessionsUnsupported?: boolean;
 }
 
 export interface StoredSettings {
@@ -850,5 +854,7 @@ export function withConnectionCapabilities(
   delete next.accountUsage;
   delete next.sessions;
   delete next.sessionId;
+  delete next.runningCount;
+  delete next.activeSessionsUnsupported;
   return next;
 }

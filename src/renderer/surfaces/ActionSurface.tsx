@@ -1,14 +1,16 @@
 import { useEffect, useState } from "react";
-import type { ApprovalChoice } from "../../shared/protocol";
+import type { ApprovalChoice, ConnectionSummary } from "../../shared/protocol";
 import type { PendingAction } from "../types";
 import { approvalLabel } from "../lib/format";
 
 export function ActionSurface({
   action,
+  connection,
   onResolve,
   onClarify,
 }: {
   action?: PendingAction;
+  connection?: ConnectionSummary;
   onResolve: (choice: ApprovalChoice, requestId: string) => Promise<void>;
   onClarify: (requestId: string, answers: Record<string, string>) => Promise<void>;
 }) {
@@ -16,6 +18,9 @@ export function ActionSurface({
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [error, setError] = useState<string>();
   useEffect(() => { setAnswers({}); setError(undefined); }, [action?.actionId]);
+  const actionSession = action?.sessionId
+    ? connection?.sessions?.find((session) => session.id === action.sessionId)?.title?.trim() || action.sessionId
+    : undefined;
   async function respond(send: () => Promise<void>) {
     setBusy(true);
     setError(undefined);
@@ -43,6 +48,7 @@ export function ActionSurface({
         </button>
       </header>
       <p className="action-copy">Hermes가 다음 작업을 진행하려면 확인이 필요해.</p>
+      {actionSession ? <p className="action-copy">대상 세션: {actionSession}</p> : null}
       {error && <p role="alert">{error}</p>}
       {action?.kind === "clarify" ? <form className="clarify-form" onSubmit={(event) => {
         event.preventDefault();

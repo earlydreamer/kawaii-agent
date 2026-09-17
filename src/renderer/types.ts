@@ -28,6 +28,8 @@ export interface PendingAction {
   runId: string;
   actionId: string;
   kind: "approval" | "clarify";
+  /** 이 요청을 소유한 세션 — 다른 세션의 요청이면 표시 대상을 명시한다. */
+  sessionId?: string;
   command?: string;
   choices: ApprovalChoice[];
   questions?: Array<{ id: string; question: string; choices: string[]; multiSelect: boolean }>;

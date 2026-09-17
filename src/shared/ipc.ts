@@ -153,7 +153,7 @@ export interface AgentClientApi {
   selectModel(value: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<void>;
   connect(): Promise<void>;
   disconnect(): Promise<void>;
-  sendMessage(text: string, image?: ImageAttachment): Promise<{ runId: string } | void>;
+  sendMessage(text: string, image?: ImageAttachment, sessionId?: string): Promise<{ runId: string } | void>;
   readSessionImage(path: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<string>;
   readSessionFile(path: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<SessionFilePreview>;
   createSession(): Promise<void>;
@@ -164,10 +164,10 @@ export interface AgentClientApi {
   renameSession(title: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<void>;
   forkSession(target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<void>;
   loadOlderMessages(): Promise<void>;
-  stopActiveRun(): Promise<void>;
-  steerActiveRun(input: string): Promise<void>;
-  resolveApproval(choice: ApprovalChoice, requestId: string): Promise<void>;
-  resolveClarify(requestId: string, answers: Record<string, string>): Promise<void>;
+  stopActiveRun(sessionId?: string): Promise<void>;
+  steerActiveRun(input: string, sessionId?: string): Promise<void>;
+  resolveApproval(choice: ApprovalChoice, requestId: string, sessionId?: string): Promise<void>;
+  resolveClarify(requestId: string, answers: Record<string, string>, sessionId?: string): Promise<void>;
   openExternal(url: string): Promise<void>;
   getActivityWindowState(): Promise<ActivityWindowState>;
   toggleActivityWindow(): Promise<void>;

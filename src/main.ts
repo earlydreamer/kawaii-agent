@@ -21,7 +21,8 @@ let controller: AgentController;
 let windows: WindowManager;
 let tray: Tray | undefined;
 const recentEvents: HarnessEvent[] = [];
-let pendingActionRunId: string | undefined;
+/** actionId → 소유 run·세션. 세션 전환과 무관하게 대기 요청의 소유자를 추적한다. */
+const pendingActions = new Map<string, { runId: string; sessionId?: string }>();
 let activityLog: ActivityLogStore;
 let quitConfirmationPending = false;
 let quitFlushPending = false;
@@ -106,7 +107,7 @@ function registerIpcHandlers(): void {
   });
   ipcMain.handle("connection:connect", () => controller.connect(true));
   ipcMain.handle("connection:disconnect", () => controller.disconnect());
-  ipcMain.handle("run:send", (_event, text: string, image) => controller.sendMessage(text, image));
+  ipcMain.handle("run:send", (_event, text: string, image, sessionId?: string) => controller.sendMessage(text, image, sessionId));
   ipcMain.handle("session:image", (_event, path: string, target) => controller.readSessionImage(path, target));
   ipcMain.handle("session:file", (_event, path: string, target) => controller.readSessionFile(path, target));
   ipcMain.handle("skills:list", () => controller.listSkills());
@@ -209,14 +210,15 @@ function registerIpcHandlers(): void {
   ipcMain.handle("session:hidden", (_event, hidden, target) => controller.setSessionHidden(hidden, target));
   ipcMain.handle("session:rename", (_event, title, target) => controller.renameSession(title, target));
   ipcMain.handle("session:load-older", () => controller.loadOlderMessages());
-  ipcMain.handle("run:stop", () => controller.stopActiveRun());
-  ipcMain.handle("run:steer", (_event, input: string) => controller.steerActiveRun(input));
+  ipcMain.handle("run:stop", (_event, sessionId?: string) => controller.stopActiveRun(sessionId));
+  ipcMain.handle("run:steer", (_event, input: string, sessionId?: string) => controller.steerActiveRun(input, sessionId));
   ipcMain.handle("run:approval", (_event, payload: {
     choice: ApprovalChoice;
     requestId: string;
-  }) => controller.resolveApproval(payload.choice, payload.requestId));
-  ipcMain.handle("run:clarify", (_event, payload: { requestId: string; answers: Record<string, string> }) =>
-    controller.resolveClarify(payload.requestId, payload.answers));
+    sessionId?: string;
+  }) => controller.resolveApproval(payload.choice, payload.requestId, payload.sessionId));
+  ipcMain.handle("run:clarify", (_event, payload: { requestId: string; answers: Record<string, string>; sessionId?: string }) =>
+    controller.resolveClarify(payload.requestId, payload.answers, payload.sessionId));
   ipcMain.handle("external:open", async (_event, url: string) => {
     if (!isAllowedExternalUrl(url)) {
       throw new Error("허용되지 않는 외부 URL입니다.");
@@ -251,7 +253,8 @@ function broadcastActivityWindowState(state: ActivityWindowState): void {
 }
 
 async function requestQuitFromCharacterWindow(): Promise<void> {
-  if (!controller.getActiveRunId()) {
+  const activeRuns = controller.getActiveRuns();
+  if (!activeRuns.length) {
     app.quit();
     return;
   }
@@ -261,11 +264,14 @@ async function requestQuitFromCharacterWindow(): Promise<void> {
 
   quitConfirmationPending = true;
   try {
+    const summary = controller.getConnectionSummary();
+    const titles = activeRuns.map((run) =>
+      summary.sessions?.find((session) => session.id === run.sessionId)?.title?.trim() || run.sessionId);
     const { response } = await dialog.showMessageBox({
       type: "warning",
       title: "실행 중인 작업이 있어",
-      message: "앱을 완전히 종료할까?",
-      detail: "Hermes의 실행을 자동으로 중지하지는 않지만, 이 앱에서는 진행 상태를 더 확인할 수 없어.",
+      message: `앱을 완전히 종료할까? 실행 중인 세션 ${activeRuns.length}개`,
+      detail: `실행 중인 세션: ${titles.join(", ")}\n\n종료하면 앱의 연결이 끊겨. 서버는 잠시 뒤 실행 중인 세션을 중단할 수 있어.`,
       buttons: ["취소", "앱 종료"],
       defaultId: 0,
       cancelId: 0,
@@ -280,10 +286,21 @@ async function requestQuitFromCharacterWindow(): Promise<void> {
 }
 
 function broadcastEvent(event: HarnessEvent): void {
-  if (event.type === "session.ready" || (event.type === "connection.changed" && event.state !== "connected")) {
+  if (event.type === "connection.changed" && event.state !== "connected") {
     recentEvents.length = 0;
-    pendingActionRunId = undefined;
+    pendingActions.clear();
     windows.hideActionWindow();
+  }
+  if (event.type === "session.ready") {
+    // 재개·전환한 세션의 이전 세대 이벤트만 지운다. 다른 세션의 실행 이벤트는 유지한다.
+    for (let index = recentEvents.length - 1; index >= 0; index--) {
+      const buffered = recentEvents[index];
+      if (buffered.type !== "connection.changed" && buffered.sessionId === event.sessionId) recentEvents.splice(index, 1);
+    }
+    for (const [actionId, action] of pendingActions) {
+      if (action.sessionId === event.sessionId) pendingActions.delete(actionId);
+    }
+    if (!pendingActions.size) windows.hideActionWindow();
   }
   recentEvents.push(event);
   if (recentEvents.length > 200) {
@@ -299,21 +316,33 @@ function broadcastEvent(event: HarnessEvent): void {
       duration: event.type === "activity.completed" ? event.duration : undefined,
       args: event.type === "activity.started" ? event.args : undefined,
       result: event.type === "activity.completed" ? event.result : undefined,
-      sessionId: controller?.getConnectionSummary().sessionId,
+      sessionId: event.sessionId ?? controller?.getConnectionSummary().sessionId,
       recordedAt: Date.now(),
     }).catch(() => undefined);
   }
   if (event.type === "action.required" || event.type === "clarify.required") {
-    pendingActionRunId = event.runId;
+    pendingActions.set(event.actionId, { runId: event.runId, sessionId: event.sessionId });
     windows.showActionWindow();
   }
   for (const window of windows.getAllWindows()) {
     window.webContents.send("harness:event", event);
   }
-  if (event.type === "action.resolved" || event.type === "run.completed" || event.type === "run.failed" || event.type === "run.cancelled") {
-    if (event.type === "action.resolved" || event.runId === pendingActionRunId) {
-      pendingActionRunId = undefined;
+  if (event.type === "action.resolved") {
+    if (event.actionId) {
+      pendingActions.delete(event.actionId);
+    } else {
+      for (const [actionId, action] of pendingActions) {
+        if (action.runId === event.runId) pendingActions.delete(actionId);
+      }
     }
+  }
+  if (event.type === "run.completed" || event.type === "run.failed" || event.type === "run.cancelled") {
+    for (const [actionId, action] of pendingActions) {
+      if (action.runId === event.runId) pendingActions.delete(actionId);
+    }
+  }
+  if (!pendingActions.size
+    && (event.type === "action.resolved" || event.type === "run.completed" || event.type === "run.failed" || event.type === "run.cancelled")) {
     windows.hideActionWindow();
   }
   tray?.setContextMenu(createTrayMenu());
@@ -348,7 +377,7 @@ function createTrayMenu(): Electron.Menu {
     },
     {
       label: "대기 중인 조치 열기",
-      enabled: Boolean(pendingActionRunId),
+      enabled: pendingActions.size > 0,
       click: () => windows.showActionWindow(),
     },
     {
