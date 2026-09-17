@@ -5,11 +5,17 @@ export interface GatewayEvent {
 }
 
 export class GatewayRpcError extends Error {
-  constructor(readonly code: number | undefined) {
+  constructor(readonly code: number | undefined, readonly serverMessage?: string) {
     // Server messages may contain credentials, paths or submitted content.
     super(`Hermes Gateway 요청 실패${code === undefined ? "" : ` (${code})`}.`);
   }
 }
+
+/**
+ * 서버 오류 문구를 클라이언트에 전달해도 안전한 코드만 허용한다.
+ * 4090(동시 실행 상한)의 문구는 서버가 만든 정적 안내문이라 제출 내용을 담지 않는다.
+ */
+const SAFE_SERVER_MESSAGE_CODES = new Set([4090]);
 
 type Pending = {
   resolve: (value: unknown) => void;
@@ -81,7 +87,10 @@ export class GatewayRpc {
         this.pending.delete(frame.id);
         clearTimeout(pending.timer);
         if (frame.error) {
-          pending.reject(new GatewayRpcError(typeof frame.error.code === "number" ? frame.error.code : undefined));
+          const code = typeof frame.error.code === "number" ? frame.error.code : undefined;
+          const message = code !== undefined && SAFE_SERVER_MESSAGE_CODES.has(code)
+            && typeof frame.error.message === "string" ? frame.error.message.slice(0, 300) : undefined;
+          pending.reject(new GatewayRpcError(code, message));
         } else if (Object.hasOwn(frame, "result")) {
           pending.resolve(frame.result);
         } else {

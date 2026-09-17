@@ -378,7 +378,6 @@ export class AgentController {
 
   async createSession(): Promise<void> {
     this.requireModelChangeComplete();
-    this.requireIdleRun("세션을 바꿀");
     await this.ensureConnectionCurrent();
     this.requireModelChangeComplete();
     const gateway = this.gateway;
@@ -631,8 +630,8 @@ export class AgentController {
     const conversation = sessionId !== undefined ? this.findByStoredId(sessionId) : this.selected;
     if (sessionId !== undefined && conversation !== this.selected) throw new Error("선택한 세션이 바뀌었어. 다시 보내줘.");
     if (!conversation || this.summary.state !== "connected") throw new Error("Hermes 세션에 연결되지 않았어.");
-    // 동시 실행은 아직 허용하지 않는다. 다른 세션의 run이 살아 있으면 제출을 막는다.
-    if (!conversation.busy && this.hasActiveRun()) throw new Error("다른 세션의 실행이 끝난 뒤 보내줘. 실행 중인 세션은 목록에 표시돼 있어.");
+    // 실행 차단은 세션 단위다 — 대상 세션이 idle이면 다른 세션의 실행과 무관하게 제출한다.
+    // 같은 세션의 중복 제출은 conversation.start()의 busy 가드가 막는다.
     const invocation = skillInvocation(text.trim());
     const gateway = this.gateway!;
     return conversation.startSubmission(text.trim(), invocation ? async (identity) => {
@@ -3436,12 +3435,6 @@ export class AgentController {
       runningCount: this.activeRuns().length,
       activeSessionsUnsupported: summary.activeSessionsUnsupported,
     });
-  }
-
-  private requireIdleRun(action: string): void {
-    if (this.hasActiveRun()) {
-      throw new Error(`실행 중에는 ${action} 수 없어.`);
-    }
   }
 
   private createConversation(

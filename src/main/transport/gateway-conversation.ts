@@ -263,7 +263,10 @@ export class GatewayConversation {
           }
         }
         this.reportDelivery(runId, "failed");
-        this.finish("error", { error: "Hermes가 메시지 요청을 거부했어. 입력을 확인하고 다시 시도해." });
+        // 4090은 동시 실행 상한 — 서버의 안내 문구를 그대로 표면화한다.
+        this.finish("error", { error: error.code === 4090
+          ? (error.serverMessage || "동시에 실행할 수 있는 세션 수를 채웠어. 다른 세션의 실행이 끝난 뒤 다시 시도해.")
+          : "Hermes가 메시지 요청을 거부했어. 입력을 확인하고 다시 시도해." });
       } else {
         this.uncertain = true;
         this.reportDelivery(runId, "uncertain");
