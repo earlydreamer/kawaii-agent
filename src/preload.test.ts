@@ -240,6 +240,8 @@ describe("cron job preload IPC", () => {
     expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("cron-jobs:update", "job-1", { prompt: "p2" }, target);
     await electronMock.exposed.api?.setCronJobPaused("job-1", true, target);
     expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("cron-jobs:set-paused", "job-1", true, target);
+    await electronMock.exposed.api?.triggerCronJob("job-1", target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("cron-jobs:trigger", "job-1", target);
     await electronMock.exposed.api?.deleteCronJob("job-1", target);
     expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("cron-jobs:delete", "job-1", target);
     await electronMock.exposed.api?.getCronDeliveryTargets(target);

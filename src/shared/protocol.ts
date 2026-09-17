@@ -756,6 +756,10 @@ export interface CronJobMutationResult {
   job?: CronJobSummary;
   jobSaved?: boolean;
   jobId?: string;
+  /** 409 — 진행 중인 실행이나 다른 스케줄러가 claim을 잡고 있어 실행되지 않았다(C04). */
+  alreadyRunning?: boolean;
+  /** 응답을 받지 못함 — 서버 측 실행은 계속됐을 수 있으니 재조회로 회수해야 한다(C01 §7·C04). */
+  outcomeUnknown?: boolean;
   error?: string;
 }
 

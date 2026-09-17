@@ -109,6 +109,12 @@ export interface AgentClientApi {
   updateCronJob(jobId: string, input: CronJobInput, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<CronJobMutationResult>;
   /** 잡 일시정지(paused=true)·재개(paused=false). terminal 잡은 서버가 거절한다. */
   setCronJobPaused(jobId: string, paused: boolean, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<CronJobMutationResult>;
+  /**
+   * 수동 실행 — 동기 호출이라 반환 시점에 실행이 끝나 있다. `alreadyRunning`은
+   * 409(실행 중/다른 스케줄러 claim), `outcomeUnknown`은 응답 미수신(서버 실행은
+   * 계속됐을 수 있음 — 재조회로 회수)을 뜻한다.
+   */
+  triggerCronJob(jobId: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<CronJobMutationResult>;
   /** 잡 삭제 — 되돌릴 수 없다. */
   deleteCronJob(jobId: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<CronJobMutationResult>;
   /** deliver 선택지 — `local` + 게이트웨이가 설정한 플랫폼 대상. */
