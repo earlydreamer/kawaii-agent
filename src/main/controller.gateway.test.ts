@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   listMcpServers: vi.fn(), setMcpServerEnabled: vi.fn(), testMcpServer: vi.fn(),
   addMcpServer: vi.fn(), removeMcpServer: vi.fn(),
   startMcpOauth: vi.fn(), getMcpOauthFlow: vi.fn(), cancelMcpOauthFlow: vi.fn(),
+  listMcpCatalog: vi.fn(), installMcpCatalogEntry: vi.fn(), getActionStatus: vi.fn(),
   profile: vi.fn(() => ({ name: "charlotte", source: "active-profile" })),
   event: (_event: { type: string; session_id?: string; payload?: unknown }) => {},
 }));
@@ -36,6 +37,9 @@ vi.mock("./transport/gateway-connection", () => ({ GatewayConnection: class {
   startMcpOauth = mocks.startMcpOauth;
   getMcpOauthFlow = mocks.getMcpOauthFlow;
   cancelMcpOauthFlow = mocks.cancelMcpOauthFlow;
+  listMcpCatalog = mocks.listMcpCatalog;
+  installMcpCatalogEntry = mocks.installMcpCatalogEntry;
+  getActionStatus = mocks.getActionStatus;
   testMcpServer = mocks.testMcpServer;
 } }));
 import { AgentController } from "./controller";
@@ -1184,4 +1188,74 @@ it("keeps the restart pointer cleared when another settings snapshot is queued d
   expect(snapshots).toEqual([undefined, undefined]);
   expect(controller.getConnectionSummary().sessionId).toBe("draft");
   expect(controller.getSettings().connection.sessionId).toBeUndefined();
+});
+
+it("lists catalog entries with install state and required-env names only", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  await expect(controller.listMcpCatalog({ ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
+  expect(mocks.listMcpCatalog).not.toHaveBeenCalled();
+  mocks.listMcpCatalog.mockResolvedValueOnce({ entries: [
+    { name: "files", description: "파일 도구", transport: "stdio", auth_type: "env",
+      required_env: [{ name: "ROOT_DIR", prompt: "기준 디렉터리", required: true }],
+      command: "uvx", args: ["files-mcp"], url: null, install_url: null, install_ref: null,
+      bootstrap: [], default_enabled: ["read"], post_install: "재시작 필요",
+      needs_install: false, installed: false, enabled: false,
+      secret_hint: "private" },
+    { name: "", description: "bad", installed: false, enabled: false },
+    { name: "files", description: "dup", installed: true, enabled: true },
+  ], diagnostics: [{ name: "x", kind: "warn", message: "m" }] });
+  const result = await controller.listMcpCatalog(target);
+  expect(mocks.listMcpCatalog).toHaveBeenCalledWith(target.profileId);
+  expect(result.skipped).toBe(2);
+  expect(result.entries).toEqual([{
+    name: "files", description: "파일 도구", transport: "stdio", authType: "env",
+    requiredEnv: [{ name: "ROOT_DIR", prompt: "기준 디렉터리", required: true }],
+    command: "uvx", args: ["files-mcp"], bootstrap: [], defaultEnabled: ["read"],
+    postInstall: "재시작 필요", needsInstall: false, installed: false, enabled: false,
+  }]);
+  expect(JSON.stringify(result)).not.toContain("private");
+});
+
+it("installs a catalog entry with env and rejects invalid input", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  await expect(controller.installMcpCatalogEntry({ name: " " }, target)).rejects.toThrow("이름");
+  await expect(controller.installMcpCatalogEntry({ name: "x", env: { "": "v" } }, target)).rejects.toThrow("환경변수");
+  mocks.installMcpCatalogEntry.mockResolvedValueOnce({ ok: true, name: "files", background: false });
+  await expect(controller.installMcpCatalogEntry({ name: "files", env: { KEY: "v", EMPTY: "" } }, target))
+    .resolves.toEqual({ ok: true, name: "files", background: false });
+  expect(mocks.installMcpCatalogEntry).toHaveBeenCalledWith({ name: "files", env: { KEY: "v" } }, target.profileId);
+});
+
+it("returns background action handle and rejects malformed install responses", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  mocks.installMcpCatalogEntry.mockResolvedValueOnce({ ok: true, name: "github", background: true, action: "mcp-install-github-1234abcd" });
+  await expect(controller.installMcpCatalogEntry({ name: "github" }, target))
+    .resolves.toEqual({ ok: true, name: "github", background: true, action: "mcp-install-github-1234abcd" });
+  mocks.installMcpCatalogEntry.mockResolvedValueOnce({ ok: true, name: "github", background: true });
+  await expect(controller.installMcpCatalogEntry({ name: "github" }, target)).rejects.toThrow("추적 이름");
+  for (const bad of [{ ok: true, name: "other", background: false }, { ok: true }]) {
+    mocks.installMcpCatalogEntry.mockResolvedValueOnce(bad);
+    await expect(controller.installMcpCatalogEntry({ name: "github" }, target)).rejects.toThrow("응답 형식");
+  }
+  mocks.installMcpCatalogEntry.mockRejectedValueOnce(new GatewayAuthError(404));
+  await expect(controller.installMcpCatalogEntry({ name: "github" }, target)).rejects.toThrow("찾지 못했어");
+});
+
+it("reports action status without log lines and maps unknown actions", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  await expect(controller.getMcpActionStatus("gateway-restart", target)).rejects.toThrow("작업 이름");
+  expect(mocks.getActionStatus).not.toHaveBeenCalled();
+  mocks.getActionStatus.mockResolvedValueOnce({ name: "mcp-install-x-1", running: true, exit_code: null, pid: 42, lines: ["cloning with KEY=secret"] });
+  await expect(controller.getMcpActionStatus("mcp-install-x-1", target))
+    .resolves.toEqual({ name: "mcp-install-x-1", running: true, exitCode: null });
+  mocks.getActionStatus.mockResolvedValueOnce({ name: "mcp-install-x-1", running: false, exit_code: 0, lines: ["done"] });
+  await expect(controller.getMcpActionStatus("mcp-install-x-1", target))
+    .resolves.toEqual({ name: "mcp-install-x-1", running: false, exitCode: 0 });
+  mocks.getActionStatus.mockRejectedValueOnce(new GatewayAuthError(404));
+  await expect(controller.getMcpActionStatus("mcp-install-x-1", target))
+    .resolves.toEqual({ name: "mcp-install-x-1", running: false, exitCode: null });
 });

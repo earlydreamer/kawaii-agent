@@ -146,6 +146,32 @@ export class GatewayConnection {
     return this.auth.requestJson(`/api/mcp/oauth/flows/${encodeURIComponent(flowId)}`, "DELETE", true);
   }
 
+  /** Nous 승인 카탈로그를 조회한다. 프로필은 installed/enabled 주석에만 쓰인다. */
+  async listMcpCatalog(profileId?: string): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    const query = profileId ? `?profile=${encodeURIComponent(profileId)}` : "";
+    return this.auth.requestJson(`/api/mcp/catalog${query}`, "GET", true);
+  }
+
+  /**
+   * 카탈로그 항목을 설치한다. body의 `env`에 사용자가 입력한 값이 들어 있을 수
+   * 있으므로 이 메서드와 호출부는 body를 로그에 남기지 않는다. git bootstrap이
+   * 필요한 항목은 서버가 `mcp-install-*` action으로 백그라운드 실행한다.
+   */
+  async installMcpCatalogEntry(body: Record<string, unknown>, profileId?: string): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    const query = profileId ? `?profile=${encodeURIComponent(profileId)}` : "";
+    // 동기 설치도 서버가 대상 MCP를 실제 probe하므로 외부 네트워크 왕복이 길어질 수 있다.
+    return this.auth.requestJson(`/api/mcp/catalog/install${query}`, "POST", true, body, 60_000);
+  }
+
+  /** 백그라운드 action의 실행 여부·종료 코드·로그 꼬리를 조회한다. */
+  async getActionStatus(name: string, lines = 50): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    return this.auth.requestJson(
+      `/api/actions/${encodeURIComponent(name)}/status?lines=${lines}`, "GET", true);
+  }
+
   /** 서버가 실제로 프로세스를 띄우거나 원격에 접속하므로 느리다. 공식 Desktop과 같은 60초를 쓴다. */
   async testMcpServer(name: string, profileId?: string): Promise<unknown> {
     if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
