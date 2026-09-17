@@ -76,6 +76,21 @@ it("remote disconnect closes only the socket, never starts or stops a NAS proces
   );
   await connection.getSkillContent("plain");
   expect(mocks.requestJson).toHaveBeenCalledWith("/api/skills/content?name=plain", "GET", true);
+  await connection.createSkill("new/skill", "---\nname: x\n---\nbody", "cat/one", "profile/a & b");
+  expect(mocks.requestJson).toHaveBeenCalledWith(
+    "/api/skills", "POST", true,
+    { name: "new/skill", content: "---\nname: x\n---\nbody", category: "cat/one", profile: "profile/a & b" },
+  );
+  await connection.createSkill("no-cat", "body", undefined, undefined);
+  expect(mocks.requestJson).toHaveBeenCalledWith("/api/skills", "POST", true, { name: "no-cat", content: "body" });
+  await connection.updateSkillContent("skill/one", "new body", "profile/c");
+  expect(mocks.requestJson).toHaveBeenCalledWith(
+    "/api/skills/content", "PUT", true, { name: "skill/one", content: "new body", profile: "profile/c" },
+  );
+  await connection.deleteSkillNode("skill/one", "profile/c");
+  expect(mocks.requestJson).toHaveBeenCalledWith(
+    "/api/learning/node", "DELETE", true, { id: "skill/one", profile: "profile/c" },
+  );
   await connection.listSkillHubSources("a/b & c");
   expect(mocks.requestJson).toHaveBeenCalledWith("/api/skills/hub/sources?profile=a%2Fb%20%26%20c", "GET", true);
   await connection.searchSkillHub("pdf tools", "profile/a & b");

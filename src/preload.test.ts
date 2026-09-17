@@ -137,6 +137,12 @@ describe("profile skill preload IPC", () => {
     );
     await electronMock.exposed.api?.getSkillContent("web/search", target);
     expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("profile-skills:content", "web/search", target);
+    await electronMock.exposed.api?.createProfileSkill("s", "body", "cat", target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("profile-skills:create", "s", "body", "cat", target);
+    await electronMock.exposed.api?.updateProfileSkillContent("s", "body2", target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("profile-skills:update-content", "s", "body2", target);
+    await electronMock.exposed.api?.deleteProfileSkill("s", target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("profile-skills:delete", "s", target);
   });
 });
 

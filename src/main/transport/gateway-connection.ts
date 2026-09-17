@@ -143,6 +143,30 @@ export class GatewayConnection {
     return this.auth.requestJson(`/api/skills/hub/update${query}`, "POST", true, {});
   }
 
+  /** 새 스킬 생성. 서버가 frontmatter·이름·크기 검증과 보안 스캔을 수행한다. */
+  async createSkill(name: string, content: string, category: string | undefined, profileId?: string): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    return this.auth.requestJson("/api/skills", "POST", true,
+      { name, content, ...(category ? { category } : {}), ...(profileId ? { profile: profileId } : {}) });
+  }
+
+  /** 기존 스킬의 SKILL.md 전체 교체. 대상 존재 여부·검증·스캔은 서버 권한이다. */
+  async updateSkillContent(name: string, content: string, profileId?: string): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    return this.auth.requestJson("/api/skills/content", "PUT", true,
+      { name, content, ...(profileId ? { profile: profileId } : {}) });
+  }
+
+  /**
+   * 스킬 삭제 = learning node 삭제. 서버는 영구 삭제가 아니라 아카이브를 수행하고
+   * bundled·hub-installed·pinned·external 대상은 스스로 거부한다.
+   */
+  async deleteSkillNode(name: string, profileId?: string): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    return this.auth.requestJson("/api/learning/node", "DELETE", true,
+      { id: name, ...(profileId ? { profile: profileId } : {}) });
+  }
+
   async setProfileSkillEnabled(name: string, enabled: boolean, profileId?: string): Promise<unknown> {
     if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
     const query = profileId ? `?profile=${encodeURIComponent(profileId)}` : "";
