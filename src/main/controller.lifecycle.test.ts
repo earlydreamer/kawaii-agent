@@ -13,16 +13,22 @@ import { AgentController } from "./controller";
 import { defaultSettings } from "./settings";
 
 describe("AgentController quit lifecycle", () => {
+  function injectActiveRun(controller: AgentController): void {
+    const internals = controller as unknown as {
+      conversations: Map<string, { runId?: string; identity?: { liveId: string; storedId: string } }>;
+    };
+    internals.conversations.set("live-1", { runId: "run-1", identity: { liveId: "live-1", storedId: "session-1" } });
+  }
+
   it("saves a close-policy-only change during an active run", async () => {
     const broadcast = vi.fn();
     const controller = new AgentController(broadcast);
     const save = vi.fn(async () => undefined);
     const internals = controller as unknown as {
       settingsStore: { save: typeof save };
-      activeRun?: { runId: string; sessionId: string };
     };
     internals.settingsStore = { save };
-    internals.activeRun = { runId: "run-1", sessionId: "session-1" };
+    injectActiveRun(controller);
 
     await controller.saveConnection({
       ...defaultSettings.connection,
@@ -30,7 +36,7 @@ describe("AgentController quit lifecycle", () => {
     });
 
     expect(controller.getSettings().closeBehavior).toBe("quit");
-    expect(controller.getActiveRunId()).toBe("run-1");
+    expect(controller.getActiveRuns()).toEqual([{ runId: "run-1", sessionId: "session-1" }]);
     expect(save).toHaveBeenCalledOnce();
     expect(broadcast).toHaveBeenCalledWith(expect.objectContaining({
       type: "connection.changed",
@@ -42,10 +48,9 @@ describe("AgentController quit lifecycle", () => {
     const save = vi.fn(async () => undefined);
     const internals = controller as unknown as {
       settingsStore: { save: typeof save };
-      activeRun?: { runId: string; sessionId: string };
     };
     internals.settingsStore = { save };
-    internals.activeRun = { runId: "run-1", sessionId: "session-1" };
+    injectActiveRun(controller);
 
     await expect(controller.saveConnection({
       ...defaultSettings.connection,
@@ -62,10 +67,9 @@ describe("AgentController quit lifecycle", () => {
     const save = vi.fn(async () => { throw new Error("disk full"); });
     const internals = controller as unknown as {
       settingsStore: { save: typeof save };
-      activeRun?: { runId: string; sessionId: string };
     };
     internals.settingsStore = { save };
-    internals.activeRun = { runId: "run-1", sessionId: "session-1" };
+    injectActiveRun(controller);
 
     await expect(controller.saveConnection({
       ...defaultSettings.connection,
@@ -73,7 +77,7 @@ describe("AgentController quit lifecycle", () => {
     })).rejects.toThrow("disk full");
 
     expect(controller.getSettings().closeBehavior).toBe("tray");
-    expect(controller.getActiveRunId()).toBe("run-1");
+    expect(controller.getActiveRuns()).toEqual([{ runId: "run-1", sessionId: "session-1" }]);
   });
 
   it("refreshes skills after a follow-active profile changes", async () => {
@@ -85,14 +89,14 @@ describe("AgentController quit lifecycle", () => {
     const resolveLocalProfile = vi.fn(() => ({ name: "new", source: "active-profile" }));
     const internals = controller as unknown as {
       gateway?: { request: typeof newClient.request | typeof oldClient.request };
-      conversation?: object;
+      selected?: object;
       capabilities?: { features: { skills_api: boolean } };
       summary: { state: "connected" };
       resolvedConnection?: typeof oldConnection;
       profileResolver: { resolveLocalProfile: typeof resolveLocalProfile };
     };
     internals.gateway = oldClient;
-    internals.conversation = {};
+    internals.selected = {};
     internals.capabilities = { features: { skills_api: true } };
     internals.summary = { state: "connected" };
     internals.resolvedConnection = oldConnection;

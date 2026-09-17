@@ -90,9 +90,15 @@ export function SessionPill({ connection, busy = false }: { connection: Connecti
               onClick={() => void act(() => window.agentClient.switchSession(session.id, connection), true)}>
               <span>{session.title?.trim() || session.preview?.trim() || session.id}</span>
               {session.title?.trim() && session.preview?.trim() ? <small>{session.preview}</small> : null}
+              {session.running ? <small className="session-badge" aria-label="실행 중">● 실행 중</small> : null}
+              {session.pendingAction ? <small className="session-badge">확인 필요</small> : null}
+              {session.uncertain ? <small className="session-badge">상태 확인 필요</small> : null}
+              {session.externalActive ? <small className="session-badge">이 프로세스 외 활성</small> : null}
             </button>
           </li>)}
         </ul>
+        {connection.activeSessionsUnsupported
+          ? <p>이 서버에서는 다른 활성 세션을 확인할 수 없어.</p> : null}
         <CapabilityGate enabled={canFork}>
           <button type="button" disabled={switching} onClick={() => void act(() => window.agentClient.forkSession(connection), true)}>이 세션 포크</button>
         </CapabilityGate>

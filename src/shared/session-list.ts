@@ -4,6 +4,14 @@ export interface SessionListItem {
   model?: string;
   parentSessionId?: string;
   preview?: string;
+  /** 이 프로세스가 소유한 live 세션에 진행 중인 run이 있음 */
+  running?: boolean;
+  /** 이 프로세스가 소유한 live 세션에 대기 중인 승인·질의가 있음 */
+  pendingAction?: boolean;
+  /** live 상태를 확인하지 못한 세션 (재개 실패·단절·불확실) */
+  uncertain?: boolean;
+  /** 서버에는 활성이지만 이 프로세스가 소유하지 않는 세션 (active_list 대조) */
+  externalActive?: boolean;
 }
 
 export function parseGatewaySessionList(payload: unknown): SessionListItem[] {

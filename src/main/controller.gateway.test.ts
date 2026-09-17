@@ -1254,11 +1254,11 @@ it("returns the local receipt and user bubble while persistence is pending, with
   mocks.save.mockImplementationOnce(() => new Promise<void>((resolve) => { persist = resolve; }));
   const receipt = await controller.sendMessage("early bubble");
   expect(receipt?.runId).toBeTruthy();
-  expect(emit).toHaveBeenCalledWith({ type: "conversation.user", runId: receipt!.runId, text: "early bubble", delivery: "sending" });
+  expect(emit).toHaveBeenCalledWith({ type: "conversation.user", sessionId: "stored-new", runId: receipt!.runId, text: "early bubble", delivery: "sending" });
   expect(mocks.request.mock.calls.some(([method]) => method === "prompt.submit")).toBe(false);
   await expect(controller.sendMessage("duplicate")).rejects.toThrow("현재 실행");
   mocks.request.mockResolvedValueOnce({ status: "streaming" }); persist();
-  await vi.waitFor(() => expect(emit).toHaveBeenCalledWith({ type: "conversation.delivery", runId: receipt!.runId, status: "accepted" }));
+  await vi.waitFor(() => expect(emit).toHaveBeenCalledWith({ type: "conversation.delivery", sessionId: "stored-new", runId: receipt!.runId, status: "accepted" }));
   expect(mocks.request.mock.calls.filter(([method]) => method === "prompt.submit")).toHaveLength(1);
 });
 
@@ -1392,7 +1392,7 @@ it("rejects stale catalogs and unknown slash invocations without dispatching", a
   await controller.initialize(); await controller.connect();
   mocks.request.mockResolvedValue({ skills: {}, pairs: [], canon: {} });
   const receipt = await controller.sendMessage("/missing args");
-  await vi.waitFor(() => expect(emit).toHaveBeenCalledWith({ type: "conversation.delivery", runId: receipt!.runId, status: "failed" }));
+  await vi.waitFor(() => expect(emit).toHaveBeenCalledWith({ type: "conversation.delivery", sessionId: "stored-new", runId: receipt!.runId, status: "failed" }));
   expect(mocks.request.mock.calls.some(([method]) => method === "command.dispatch" || method === "prompt.submit")).toBe(false);
   let finish!: (value: object) => void;
   mocks.request.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
@@ -1522,7 +1522,7 @@ it("retries failed identity persistence before allowing a prompt submission", as
   await controller.connect();
   mocks.save.mockRejectedValueOnce(new Error("disk busy")).mockResolvedValueOnce(undefined);
   const receipt = await controller.sendMessage("hello");
-  await vi.waitFor(() => expect(emit).toHaveBeenCalledWith({ type: "conversation.delivery", runId: receipt!.runId, status: "failed" }));
+  await vi.waitFor(() => expect(emit).toHaveBeenCalledWith({ type: "conversation.delivery", sessionId: "stored-new", runId: receipt!.runId, status: "failed" }));
   expect(mocks.request.mock.calls.some(([method]) => method === "prompt.submit")).toBe(false);
   mocks.request.mockImplementation(async () => {
     expect(mocks.save).toHaveBeenCalledTimes(2);
@@ -2318,4 +2318,151 @@ it("lists cron delivery targets with local-first normalization", async () => {
   mocks.getCronDeliveryTargets.mockResolvedValueOnce({ targets: [{ name: "no id" }] });
   await expect(controller.getCronDeliveryTargets(target)).rejects.toThrow("응답 형식");
   await expect(controller.getCronDeliveryTargets({ ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
+});
+
+// --- B02: 세션 레지스트리 · 백그라운드 실행 · 세션별 이벤트 라우팅 ---
+
+it("keeps a background run alive across session switches and routes its completion to the owning session", async () => {
+  const emit = vi.fn();
+  const controller = new AgentController(emit);
+  await controller.initialize(); await controller.connect();
+  mocks.request.mockResolvedValueOnce({ status: "streaming" });
+  const receipt = await controller.sendMessage("오래 걸리는 작업");
+  await vi.waitFor(() => expect(mocks.request).toHaveBeenCalledWith("prompt.submit",
+    expect.objectContaining({ session_id: "live-new" })));
+
+  mocks.request.mockImplementation(async (method: string, params?: { session_id?: string }) => {
+    if (method === "session.list") return { sessions: [{ id: "stored-new", title: "실행 중 세션" }, { id: "stored-two", title: "다른 세션" }] };
+    if (method === "session.resume" && params?.session_id === "stored-two") {
+      return { session_id: "live-two", stored_session_id: "stored-two", messages: [], info: {} };
+    }
+    if (method === "session.create") return { session_id: "live-new", stored_session_id: "stored-new", messages: [], info: {} };
+    return {};
+  });
+  await controller.refreshSessions();
+  expect(controller.getConnectionSummary().sessions?.find((s) => s.id === "stored-new")?.running).toBe(true);
+
+  // 실행 중 세션에서 다른 세션으로 전환해도 run은 계속된다.
+  await controller.switchSession("stored-two", controller.getConnectionSummary());
+  expect(controller.getConnectionSummary().sessionId).toBe("stored-two");
+  expect(controller.getActiveRuns()).toEqual([{ runId: receipt!.runId, sessionId: "stored-new" }]);
+  expect(controller.getConnectionSummary().runningCount).toBe(1);
+
+  // 다른 세션 실행 중에는 선택 세션이 idle이어도 새 제출을 막는다 (동시 실행 제외).
+  await expect(controller.sendMessage("두 번째 작업")).rejects.toThrow("다른 세션의 실행");
+
+  // 백그라운드 세션의 완료는 소유 세션 id로 스탬프되어 브로드캐스트된다.
+  mocks.event({ type: "message.complete", session_id: "live-new", payload: { status: "complete", text: "끝" } });
+  expect(emit).toHaveBeenCalledWith(expect.objectContaining({
+    type: "run.completed", runId: receipt!.runId, sessionId: "stored-new", output: "끝",
+  }));
+  expect(controller.getActiveRuns()).toEqual([]);
+  await controller.refreshSessions();
+  expect(controller.getConnectionSummary().sessions?.find((s) => s.id === "stored-new")?.running).toBeUndefined();
+});
+
+it("reattaches every owned session on reconnect and replays the running session's inflight turn", async () => {
+  const emit = vi.fn();
+  const controller = new AgentController(emit);
+  await controller.initialize(); await controller.connect();
+  mocks.request.mockResolvedValueOnce({ status: "streaming" });
+  await controller.sendMessage("재접속에도 이어져야 할 작업");
+  await vi.waitFor(() => expect(mocks.request).toHaveBeenCalledWith("prompt.submit",
+    expect.objectContaining({ session_id: "live-new" })));
+
+  mocks.request.mockImplementation(async (method: string, params?: { session_id?: string }) => {
+    if (method === "session.list") return { sessions: [{ id: "stored-new", title: "실행 중 세션" }, { id: "stored-two", title: "다른 세션" }] };
+    if (method === "session.resume" && params?.session_id === "stored-two") {
+      return { session_id: "live-two", stored_session_id: "stored-two", messages: [], info: {} };
+    }
+    return {};
+  });
+  await controller.refreshSessions();
+  await controller.switchSession("stored-two", controller.getConnectionSummary());
+  expect(controller.getActiveRuns()).toHaveLength(1);
+
+  // 같은 대상 재접속 — 직전 세대의 두 세션을 모두 재개한다.
+  await controller.disconnect();
+  mocks.request.mockImplementation(async (method: string, params?: { session_id?: string }) => {
+    if (method === "session.resume" && params?.session_id === "stored-new") {
+      return { session_id: "live-new-2", stored_session_id: "stored-new", messages: [], info: {},
+        running: true, inflight: { streaming: true, user: "재접속에도 이어져야 할 작업" } };
+    }
+    if (method === "session.resume" && params?.session_id === "stored-two") {
+      return { session_id: "live-two-2", stored_session_id: "stored-two", messages: [], info: {} };
+    }
+    if (method === "session.list") return { sessions: [{ id: "stored-new" }, { id: "stored-two" }] };
+    return {};
+  });
+  await controller.connect();
+  await vi.waitFor(() => {
+    expect(mocks.request).toHaveBeenCalledWith("session.resume", expect.objectContaining({ session_id: "stored-two" }));
+    expect(mocks.request).toHaveBeenCalledWith("session.resume", expect.objectContaining({ session_id: "stored-new" }));
+  });
+  // 마지막 선택 세션이 포그라운드로 복원되고, 백그라운드 세션의 실행은 레지스트리에 되살아난다.
+  expect(controller.getConnectionSummary().sessionId).toBe("stored-two");
+  await vi.waitFor(() => expect(controller.getActiveRuns()).toEqual([
+    { runId: expect.any(String), sessionId: "stored-new" },
+  ]));
+  expect(emit).toHaveBeenCalledWith(expect.objectContaining({ type: "run.started", sessionId: "stored-new" }));
+  expect(emit).toHaveBeenCalledWith(expect.objectContaining({ type: "session.ready", sessionId: "stored-two" }));
+});
+
+it("drops events for live sessions this process does not own and marks them externalActive", async () => {
+  const emit = vi.fn();
+  mocks.request.mockImplementation(async (method: string) => {
+    if (method === "session.create") return { session_id: "live-new", stored_session_id: "stored-new", messages: [], info: {} };
+    if (method === "session.active_list") {
+      return { sessions: [{ id: "live-stray", session_key: "stored-stray", status: "working" }] };
+    }
+    if (method === "session.list") return { sessions: [{ id: "stored-new" }, { id: "stored-stray", title: "외부 세션" }] };
+    return {};
+  });
+  const controller = new AgentController(emit);
+  await controller.initialize(); await controller.connect();
+  const stray = controller.getConnectionSummary().sessions?.find((s) => s.id === "stored-stray");
+  expect(stray?.externalActive).toBe(true);
+  expect(controller.getConnectionSummary().sessions?.find((s) => s.id === "stored-new")?.externalActive).toBeUndefined();
+
+  // 이 프로세스가 소유하지 않는 live 세션의 이벤트는 어떤 conversation에도 전달되지 않는다.
+  emit.mockClear();
+  mocks.event({ type: "message.delta", session_id: "live-stray", payload: { text: "다른 클라이언트의 출력" } });
+  mocks.event({ type: "message.complete", session_id: "live-stray", payload: { status: "complete", text: "끝" } });
+  expect(emit.mock.calls.some(([event]) => event.type === "conversation.delta" || event.type === "run.completed")).toBe(false);
+});
+
+it("routes approval responses to the session that owns the request, even in the background", async () => {
+  const emit = vi.fn();
+  const controller = new AgentController(emit);
+  await controller.initialize(); await controller.connect();
+  mocks.request.mockResolvedValueOnce({ status: "streaming" });
+  await controller.sendMessage("승인이 필요한 작업");
+  await vi.waitFor(() => expect(mocks.request).toHaveBeenCalledWith("prompt.submit",
+    expect.objectContaining({ session_id: "live-new" })));
+  mocks.event({ type: "approval.request", session_id: "live-new",
+    payload: { request_id: "req-1", choices: ["once", "deny"], command: "rm -rf build" } });
+  expect(emit).toHaveBeenCalledWith(expect.objectContaining({
+    type: "action.required", sessionId: "stored-new", actionId: "req-1",
+  }));
+
+  // 승인 대기 중 다른 세션으로 전환해도 요청의 소유자는 변하지 않는다.
+  mocks.request.mockImplementation(async (method: string, params?: { session_id?: string }) => {
+    if (method === "session.list") return { sessions: [{ id: "stored-new" }, { id: "stored-two" }] };
+    if (method === "session.resume" && params?.session_id === "stored-two") {
+      return { session_id: "live-two", stored_session_id: "stored-two", messages: [], info: {} };
+    }
+    if (method === "approval.respond") return { resolved: true };
+    return {};
+  });
+  await controller.refreshSessions();
+  await controller.switchSession("stored-two", controller.getConnectionSummary());
+
+  // 다른 세션으로 응답하면 그 세션에는 해당 요청이 없어 거부된다.
+  await expect(controller.resolveApproval("once", "req-1", "stored-two")).rejects.toThrow();
+  expect(mocks.request.mock.calls.some(([method]) => method === "approval.respond")).toBe(false);
+
+  // 소유 세션을 지정하면 백그라운드 상태에서도 응답이 그 세션의 liveId로 간다.
+  await controller.resolveApproval("once", "req-1", "stored-new");
+  expect(mocks.request).toHaveBeenCalledWith("approval.respond",
+    expect.objectContaining({ session_id: "live-new", request_id: "req-1", choice: "once" }));
 });
