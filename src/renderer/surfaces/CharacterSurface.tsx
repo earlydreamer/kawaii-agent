@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import type { ActivityWindowState, AgentClientApi } from "../../shared/ipc";
-import type { ConnectionSummary, HermesSkill, ImageAttachment, StoredSettings, SupportedImageType } from "../../shared/protocol";
+import type { ConnectionSummary, FileAttachment, HermesSkill, ImageAttachment, StoredSettings, SupportedImageType } from "../../shared/protocol";
 import { MessageImage } from "../components/MessageImage";
 import { MessageFile } from "../components/MessageFile";
 import { sessionFileLinks } from "../../shared/session-file-links";
-import { MAX_IMAGE_BYTES, isSupportedImageType } from "../../shared/protocol";
+import { MAX_FILE_BYTES, MAX_IMAGE_BYTES, isSupportedImageType } from "../../shared/protocol";
 import type { ChatMessage } from "../types";
 import { characterStateLabel, profileDisplayName, toErrorMessage } from "../lib/format";
 import { Avatar } from "../components/Avatar";
@@ -49,7 +49,7 @@ export function CharacterSurface({
   error?: string;
   historyHasMore?: boolean;
   historyLoading?: boolean;
-  onSend: AgentClientApi["sendMessage"];
+  onSend: (text: string, image?: ImageAttachment, file?: FileAttachment) => Promise<{ runId: string } | void>;
   onStop: () => void;
   onSteer: (text: string) => Promise<void>;
 }) {
@@ -59,8 +59,10 @@ export function CharacterSurface({
   const [sessionCreating, setSessionCreating] = useState(false);
   const [image, setImage] = useState<ImageAttachment>();
   const [imageError, setImageError] = useState<string>();
+  const [file, setFile] = useState<FileAttachment>();
+  const [fileError, setFileError] = useState<string>();
   const [sending, setSending] = useState(false);
-  const [lastSubmitted, setLastSubmitted] = useState<{ runId: string; text: string; image?: ImageAttachment }>();
+  const [lastSubmitted, setLastSubmitted] = useState<{ runId: string; text: string; image?: ImageAttachment; file?: FileAttachment }>();
   const sendingRef = useRef(false);
   const imageReadVersion = useRef(0);
   const composerTarget = useRef("");
@@ -165,6 +167,8 @@ export function CharacterSurface({
     ++imageReadVersion.current;
     setImage(undefined);
     setImageError(undefined);
+    setFile(undefined);
+    setFileError(undefined);
     setLastSubmitted(undefined);
   }, [targetKey]);
 
@@ -178,8 +182,8 @@ export function CharacterSurface({
     event.preventDefault();
     if (isComposingRef.current) return;
     if (conversationUnavailable) return;
-    if (sendingRef.current || (!input.trim() && !image)) return;
-    if (activeRunId && image) { setLocalError("이미지는 현재 실행이 끝난 뒤 새 메시지로 보내줘."); return; }
+    if (sendingRef.current || (!input.trim() && !image && !file)) return;
+    if (activeRunId && (image || file)) { setLocalError("첨부는 현재 실행이 끝난 뒤 새 메시지로 보내줘."); return; }
     if (skillsSelectionPendingRef.current) {
       skillsSelectionValidationKeyRef.current = undefined;
     }
@@ -194,12 +198,12 @@ export function CharacterSurface({
         if (!isEnabled("run_steer")) return;
         await onSteer(value);
       } else {
-        const receipt = await onSend(value, image);
-        if (receipt && target === composerTarget.current) setLastSubmitted({ runId: receipt.runId, text: value, image });
+        const receipt = await onSend(value, image, file);
+        if (receipt && target === composerTarget.current) setLastSubmitted({ runId: receipt.runId, text: value, image, file });
       }
       if (target === composerTarget.current) {
         setInput("");
-        if (!activeRunId) setImage(undefined);
+        if (!activeRunId) { setImage(undefined); setFile(undefined); }
       }
     } catch (reason) {
       if (target === composerTarget.current) setLocalError(toErrorMessage(reason));
@@ -245,6 +249,48 @@ export function CharacterSurface({
         };
         decoded.src = attachment.dataUrl;
       } else setImage(attachment);
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function selectAttachment(file: File | undefined) {
+    if (!file) return;
+    if (isSupportedImageType(file.type)) { selectImage(file); return; }
+    selectFile(file);
+  }
+
+  function selectFile(file: File) {
+    if (sendingRef.current || activeRunId) return;
+    setFileError(undefined);
+    if (!file.size || file.size > MAX_FILE_BYTES) {
+      setFile(undefined);
+      setFileError("비어 있지 않은 파일만 64MB까지 첨부할 수 있어.");
+      return;
+    }
+    const attachment: FileAttachment = {
+      name: file.name,
+      mimeType: file.type || "application/octet-stream",
+      size: file.size,
+    };
+    const path = window.agentClient.getFilePath(file);
+    if (path) attachment.path = path;
+    // 로컬 연결은 서버가 같은 디스크를 본다 — 바이트를 읽지 않고 경로만 넘긴다(F01 §4.3).
+    if (connection.mode !== "remote" && attachment.path) { setFile(attachment); return; }
+    const readVersion = ++imageReadVersion.current;
+    const reader = new FileReader();
+    reader.onerror = () => {
+      if (readVersion !== imageReadVersion.current) return;
+      setFile(undefined);
+      setFileError("파일을 읽지 못했어.");
+    };
+    reader.onload = () => {
+      if (readVersion !== imageReadVersion.current) return;
+      if (typeof reader.result !== "string" || !reader.result.includes(";base64,")) {
+        setFile(undefined);
+        setFileError("파일을 읽지 못했어.");
+        return;
+      }
+      setFile({ ...attachment, dataUrl: reader.result });
     };
     reader.readAsDataURL(file);
   }
@@ -504,9 +550,9 @@ export function CharacterSurface({
               {message.delivery ? <div className="message-delivery" role="status">
                 <span>{({ sending: "전송 중…", accepted: "서버 접수됨", failed: "전송 실패", uncertain: "접수 여부 불명 · 다시 연결해서 서버 기록을 확인해줘." })[message.delivery]}</span>
                 {message.delivery === "failed" && lastSubmitted?.runId === message.runId ? (
-                  <button type="button" className="quiet-button" disabled={sending || Boolean(input || image)} onClick={() => {
+                  <button type="button" className="quiet-button" disabled={sending || Boolean(input || image || file)} onClick={() => {
                     if (!lastSubmitted) return;
-                    setInput(lastSubmitted.text); setImage(lastSubmitted.image); setLastSubmitted(undefined); composerRef.current?.focus();
+                    setInput(lastSubmitted.text); setImage(lastSubmitted.image); setFile(lastSubmitted.file); setLastSubmitted(undefined); composerRef.current?.focus();
                   }}>입력 복원</button>
                 ) : null}
               </div> : null}
@@ -577,19 +623,18 @@ export function CharacterSurface({
             ref={fileInputRef}
             className="image-file-input"
             type="file"
-            accept="image/png,image/jpeg,image/webp,image/gif"
             onChange={(event) => {
-              selectImage(event.target.files?.[0]);
+              selectAttachment(event.target.files?.[0]);
               event.currentTarget.value = "";
             }}
-            aria-label="이미지 첨부"
+            aria-label="파일 첨부"
           />
           <button
             className="attach-button"
             type="button"
             onClick={() => fileInputRef.current?.click()}
             disabled={Boolean(activeRunId) || sending}
-            aria-label="이미지 첨부"
+            aria-label="파일 첨부"
           >
             +
           </button>
@@ -686,7 +731,7 @@ export function CharacterSurface({
               <button className="stop-button" type="button" onClick={onStop}>중단</button>
             </>
           ) : (
-            <button className="send-button" type="submit" disabled={sending || (!input.trim() && !image) || conversationUnavailable}
+            <button className="send-button" type="submit" disabled={sending || (!input.trim() && !image && !file) || conversationUnavailable}
               aria-label={sending ? "전송 중" : "보내기"}>
               <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                 <path d="M8 13V3.5M4.2 7.3L8 3.5l3.8 3.8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
@@ -695,8 +740,8 @@ export function CharacterSurface({
           )}
         </form>
       </footer>
-      {image || imageError ? (
-        <section className="attachment-preview" aria-label="이미지 첨부 미리보기">
+      {image || imageError || file || fileError ? (
+        <section className="attachment-preview" aria-label="첨부 미리보기">
           {image ? (
             <>
               <img src={image.dataUrl} alt={image.name} />
@@ -705,6 +750,15 @@ export function CharacterSurface({
             </>
           ) : null}
           {imageError ? <p className="error-text" role="alert">{imageError}</p> : null}
+          {file ? (
+            <>
+              <span aria-hidden="true">📎</span>
+              <span>{file.name}</span>
+              <span className="muted">{file.size.toLocaleString("ko-KR")} bytes</span>
+              <button type="button" className="quiet-button" disabled={sending} onClick={() => setFile(undefined)}>제거</button>
+            </>
+          ) : null}
+          {fileError ? <p className="error-text" role="alert">{fileError}</p> : null}
         </section>
       ) : null}
 

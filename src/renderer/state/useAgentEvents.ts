@@ -172,7 +172,9 @@ export function useAgentEvents(role: WindowRole) {
             if (!isForeground(current, event)) return current;
             return { ...current, messages: current.messages.map((message) =>
               message.role === "user" && message.runId === event.runId
-                ? { ...message, delivery: event.status, ...(event.images ? { images: event.images } : {}) } : message) };
+                ? { ...message, delivery: event.status,
+                    ...(event.images ? { images: event.images } : {}),
+                    ...(event.text !== undefined ? { text: event.text } : {}) } : message) };
           });
           break;
         case "conversation.delta":

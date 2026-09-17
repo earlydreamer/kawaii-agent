@@ -771,6 +771,7 @@ export interface CronDeliveryTarget {
 }
 
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+export const MAX_FILE_BYTES = 64 * 1024 * 1024;
 export const SUPPORTED_IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"] as const;
 export type SupportedImageType = (typeof SUPPORTED_IMAGE_TYPES)[number];
 
@@ -780,6 +781,19 @@ export interface ImageAttachment {
   dataUrl: string;
   size: number;
   previewDataUrl?: string;
+}
+
+/**
+ * 비이미지 파일 첨부. `file.attach`는 MIME을 제한하지 않으므로 mimeType은
+ * 표시·힌트 용도다. `path`는 서버가 resolve할 수 있는 클라이언트 경로(로컬
+ * 연결)이며, `dataUrl`은 원격 연결의 바이트 업로드다 — 둘 중 하나는 있어야 한다.
+ */
+export interface FileAttachment {
+  name: string;
+  mimeType: string;
+  dataUrl?: string;
+  size: number;
+  path?: string;
 }
 
 export interface MessageImage {

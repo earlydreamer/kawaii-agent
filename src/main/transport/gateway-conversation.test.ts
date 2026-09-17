@@ -411,3 +411,72 @@ it("invalidates a closed runtime ID even if the close reply is lost, and permits
   await conversation.open("stored-1");
   expect(conversation.identity?.liveId).toBe("live-2");
 });
+
+const localFile = { name: "notes.txt", path: "C:/docs/notes.txt" };
+const remoteFile = { name: "report.bin", dataUrl: "data:application/octet-stream;base64,AAEC", path: "C:/docs/report.bin" };
+
+it("stages a local file by path and prepends the returned @file: ref to the prompt", async () => {
+  const { conversation, request, events } = setup(); await conversation.open();
+  request.mockResolvedValueOnce({ attached: true, name: "notes.txt", path: "/gw/attachments/notes.txt",
+    ref_path: "attachments/notes.txt", ref_text: "@file:attachments/notes.txt", uploaded: true });
+  await conversation.submit("읽어줘", undefined, undefined, localFile);
+  expect(request.mock.calls.slice(-2)).toEqual([
+    ["file.attach", { session_id: "live-1", name: "notes.txt", path: "C:/docs/notes.txt" }],
+    ["prompt.submit", { session_id: "live-1", text: "@file:attachments/notes.txt\n\n읽어줘" }],
+  ]);
+  // 라이브 표시는 저장 히스토리와 동일하게 ref + 본문이어야 한다.
+  expect(events).toContainEqual(expect.objectContaining({ type: "conversation.delivery", status: "sending", text: "@file:attachments/notes.txt\n\n읽어줘" }));
+  expect(events).toContainEqual(expect.objectContaining({ type: "conversation.delivery", status: "accepted" }));
+});
+
+it("sends uploaded bytes for a remote file and keeps the client path as a naming hint", async () => {
+  const { conversation, request } = setup(); await conversation.open();
+  request.mockResolvedValueOnce({ attached: true, name: "report.bin", path: "/gw/attachments/report.bin",
+    ref_path: "attachments/report.bin", ref_text: "@file:attachments/report.bin", uploaded: true });
+  await conversation.submit("", undefined, undefined, remoteFile);
+  expect(request.mock.calls.slice(-2)).toEqual([
+    ["file.attach", { session_id: "live-1", name: "report.bin", path: "C:/docs/report.bin", data_url: remoteFile.dataUrl }],
+    ["prompt.submit", { session_id: "live-1", text: "@file:attachments/report.bin" }],
+  ]);
+});
+
+it("fails a rejected file.attach without submitting the prompt", async () => {
+  const { conversation, request, events } = setup(); await conversation.open();
+  request.mockRejectedValueOnce(new GatewayRpcError(-32601));
+  await expect(conversation.submit("look", undefined, undefined, localFile)).rejects.toThrow("지원하지");
+  expect(conversation.busy).toBe(false);
+  expect(conversation.uncertain).toBe(false);
+  expect(request.mock.calls.some(([method]) => method === "prompt.submit")).toBe(false);
+  expect(events).toContainEqual(expect.objectContaining({ type: "conversation.delivery", status: "failed" }));
+});
+
+it("blocks retry after an uncertain file.attach without exposing the bytes", async () => {
+  const { conversation, request, events } = setup(); await conversation.open();
+  request.mockRejectedValueOnce(new Error(`lost ${remoteFile.dataUrl}`));
+  await expect(conversation.submit("look", undefined, undefined, remoteFile)).rejects.toThrow("불확실");
+  expect(conversation.uncertain).toBe(true);
+  await expect(conversation.submit("next")).rejects.toThrow();
+  expect(request.mock.calls.some(([method]) => method === "prompt.submit")).toBe(false);
+  expect(events).toContainEqual(expect.objectContaining({ type: "conversation.delivery", status: "uncertain" }));
+  expect(JSON.stringify(events)).not.toContain(remoteFile.dataUrl);
+});
+
+it("does not retry or detach after a rejected prompt following a staged file", async () => {
+  const { conversation, request } = setup(); await conversation.open();
+  request.mockResolvedValueOnce({ attached: true, ref_text: "@file:attachments/notes.txt" })
+    .mockRejectedValueOnce(new GatewayRpcError(4008));
+  await expect(conversation.submit("look", undefined, undefined, localFile)).rejects.toThrow();
+  expect(conversation.uncertain).toBe(false);
+  expect(conversation.busy).toBe(false);
+  // file.detach는 없다 — 스테이징된 파일은 서버 attachments/에 남는다(F01 §2.4).
+  expect(request.mock.calls.some(([method]) => /detach/.test(method))).toBe(false);
+});
+
+it("hides the stored attached-context block but keeps the @file: ref in history", async () => {
+  const { conversation, request, events } = setup(); await conversation.open();
+  request.mockResolvedValueOnce({ messages: [{ role: "user", text:
+    '@file:attachments/notes.txt\n\n읽어줘\n\n--- Attached Context ---\n\n📄 `attachments/notes.txt` (12 B)\n```\nhello\n```' }] });
+  await conversation.refreshHistory();
+  expect(events.at(-1)).toMatchObject({ type: "session.history",
+    messages: [{ content: "@file:attachments/notes.txt\n\n읽어줘" }] });
+});

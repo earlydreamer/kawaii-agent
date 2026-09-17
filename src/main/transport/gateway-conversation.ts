@@ -2,8 +2,10 @@ import { randomUUID } from "node:crypto";
 import type { DeliveryStatus, HarnessEvent } from "../../shared/events";
 import type { ApprovalChoice, HermesMessage, MessageImage } from "../../shared/protocol";
 import type { GatewayImage } from "./gateway-image";
+import type { GatewayFile } from "./gateway-file";
 import { GatewayRpcError, type GatewayEvent } from "./gateway-rpc";
 import { sessionFileLinks } from "../../shared/session-file-links";
+import { userMessageDisplayText } from "../../shared/user-message-text";
 
 type Row = Record<string, unknown>;
 export type GatewayRequest = <T = unknown>(method: string, params?: Row) => Promise<T>;
@@ -160,18 +162,18 @@ export class GatewayConversation {
     }
   }
 
-  async submit(text: string, prepare?: (identity: ConversationIdentity) => Promise<string>, image?: GatewayImage): Promise<void> {
-    await this.start(text, prepare, image).completion;
+  async submit(text: string, prepare?: (identity: ConversationIdentity) => Promise<string>, image?: GatewayImage, file?: GatewayFile): Promise<void> {
+    await this.start(text, prepare, image, file).completion;
   }
 
-  startSubmission(text: string, prepare?: (identity: ConversationIdentity) => Promise<string>, image?: GatewayImage): { runId: string } {
-    const { runId, completion } = this.start(text, prepare, image);
+  startSubmission(text: string, prepare?: (identity: ConversationIdentity) => Promise<string>, image?: GatewayImage, file?: GatewayFile): { runId: string } {
+    const { runId, completion } = this.start(text, prepare, image, file);
     // Local IPC receipt; subsequent server acceptance/failure is delivered by events.
     void completion.catch(() => undefined);
     return { runId };
   }
 
-  private start(text: string, prepare?: (identity: ConversationIdentity) => Promise<string>, image?: GatewayImage) {
+  private start(text: string, prepare?: (identity: ConversationIdentity) => Promise<string>, image?: GatewayImage, file?: GatewayFile) {
     if (!this.identity || this.disposed) throw new Error("Hermes 세션에 연결되지 않았어.");
     if (this.busy) throw new Error("현재 실행 상태를 확인한 뒤 새 메시지를 보내줘.");
     this.beginTurn();
@@ -180,10 +182,10 @@ export class GatewayConversation {
     this.delivery = { runId, status: "sending" };
     this.emit({ type: "conversation.user", runId, text, delivery: "sending",
       ...(image ? { images: [{ path: "", name: image.name, previewUrl: image.previewUrl }] } : {}) });
-    return { runId, completion: this.send(runId, this.epoch, text, prepare, image) };
+    return { runId, completion: this.send(runId, this.epoch, text, prepare, image, file) };
   }
 
-  private async send(runId: string, epoch: number, text: string, prepare?: (identity: ConversationIdentity) => Promise<string>, image?: GatewayImage): Promise<void> {
+  private async send(runId: string, epoch: number, text: string, prepare?: (identity: ConversationIdentity) => Promise<string>, image?: GatewayImage, file?: GatewayFile): Promise<void> {
     try {
       this.identity!.retain = true;
       await this.onIdentity(this.identity!);
@@ -234,6 +236,31 @@ export class GatewayConversation {
         throw new Error(message);
       } finally { this.uploading = false; }
     }
+    if (file) {
+      this.uploading = true;
+      try {
+        const result = await this.request<Row>("file.attach", {
+          session_id: liveId, name: file.name,
+          ...(file.path ? { path: file.path } : {}),
+          ...(file.dataUrl ? { data_url: file.dataUrl } : {}),
+        });
+        this.assertCurrent(epoch);
+        const refText = string(result.ref_text);
+        // file.detach는 없다 — 스테이징된 파일은 서버 attachments/에 남고,
+        // 제출되지 않은 ref는 아무 영향이 없다(F01 §2.4).
+        if (result.attached !== true || !refText) throw new Error("첨부 참조를 확인하지 못했어.");
+        prompt = prompt ? `${refText}\n\n${prompt}` : refText;
+        this.reportDelivery(runId, "sending", undefined, prompt);
+      } catch (error) {
+        if (this.disposed || epoch !== this.epoch) throw new Error("파일 업로드 중 연결이 바뀌었어. 서버 기록을 확인해줘.");
+        const message = error instanceof GatewayRpcError
+          ? error.code === -32601 ? "이 서버는 파일 첨부를 지원하지 않아." : "Hermes가 파일 첨부를 거부했어. 파일과 서버 상태를 확인해줘."
+          : "파일 첨부 여부가 불확실해. 다시 연결해서 서버 상태를 확인해. 자동으로 재전송하지 않았어.";
+        if (error instanceof GatewayRpcError) { this.reportDelivery(runId, "failed"); this.finish("error", { error: message }); }
+        else { this.uncertain = true; this.reportDelivery(runId, "uncertain"); this.emit({ type: "run.connection-gap", runId, message }); }
+        throw new Error(message);
+      } finally { this.uploading = false; }
+    }
     this.preparingRunId = undefined;
     try {
       const response = await this.request<Row>("prompt.submit", { session_id: liveId, text: prompt });
@@ -278,7 +305,7 @@ export class GatewayConversation {
   }
 
   async interrupt(): Promise<void> {
-    if (this.uploading) throw new Error("이미지 업로드가 끝난 뒤 중단해줘.");
+    if (this.uploading) throw new Error("첨부 업로드가 끝난 뒤 중단해줘.");
     const identity = this.requireRunning();
     const runId = this.runId!;
     if (this.preparingRunId === runId) {
@@ -438,11 +465,12 @@ export class GatewayConversation {
     this.emit({ type: "run.started", runId: this.runId, sessionId: this.identity!.storedId });
   }
 
-  private reportDelivery(runId: string, status: DeliveryStatus, images?: MessageImage[]): void {
+  private reportDelivery(runId: string, status: DeliveryStatus, images?: MessageImage[], text?: string): void {
     if (this.disposed || this.delivery?.runId !== runId || this.delivery.status === "accepted") return;
     this.delivery.status = status;
     if (status === "accepted" && this.identity) this.pendingImages.delete(this.identity.liveId);
-    this.emit({ type: "conversation.delivery", runId, status, ...(images ? { images } : {}) });
+    this.emit({ type: "conversation.delivery", runId, status,
+      ...(images ? { images } : {}), ...(text !== undefined ? { text } : {}) });
   }
 
   private finish(status: string, payload: Row): void {
@@ -465,7 +493,7 @@ export class GatewayConversation {
       if (message.role === "assistant" && typeof message.content === "string") this.rememberFiles(message.content);
       if (message.role !== "user" || typeof message.content !== "string") return message;
       const images: MessageImage[] = [];
-      const content = message.content.replace(/(?:^|\n)@image:(?:"([^"\n]+)"|'([^'\n]+)'|([^\n]+))|\[Image attached at: ([^\]\n]+)\](?:\s*\[screenshot\])?/g, (_match, double, single, plain, legacy) => {
+      const content = userMessageDisplayText(message.content).replace(/(?:^|\n)@image:(?:"([^"\n]+)"|'([^'\n]+)'|([^\n]+))|\[Image attached at: ([^\]\n]+)\](?:\s*\[screenshot\])?/g, (_match, double, single, plain, legacy) => {
         const path = String(double || single || plain || legacy).trim();
         this.imagePaths.add(path);
         images.push(this.currentImage?.path === path ? this.currentImage : { path, name: path.split(/[\\/]/).at(-1) || "이미지" });

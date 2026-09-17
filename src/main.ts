@@ -107,7 +107,7 @@ function registerIpcHandlers(): void {
   });
   ipcMain.handle("connection:connect", () => controller.connect(true));
   ipcMain.handle("connection:disconnect", () => controller.disconnect());
-  ipcMain.handle("run:send", (_event, text: string, image, sessionId?: string) => controller.sendMessage(text, image, sessionId));
+  ipcMain.handle("run:send", (_event, text: string, image, sessionId?: string, file?) => controller.sendMessage(text, image, sessionId, file));
   ipcMain.handle("session:image", (_event, path: string, target) => controller.readSessionImage(path, target));
   ipcMain.handle("session:file", (_event, path: string, target) => controller.readSessionFile(path, target));
   ipcMain.handle("skills:list", () => controller.listSkills());

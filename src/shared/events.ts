@@ -64,6 +64,8 @@ export type HarnessEvent =
       sessionId?: string;
       status: DeliveryStatus;
       images?: import("./protocol").MessageImage[];
+      /** file.attach의 ref_text가 붙은 최종 제출 텍스트 — 라이브 표시를 저장 히스토리와 맞춘다. */
+      text?: string;
     }
   | {
       type: "run.started";

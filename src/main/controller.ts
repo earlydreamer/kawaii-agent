@@ -4,6 +4,7 @@ import type {
   ConnectionDraft,
   ConnectionSummary,
   HermesCapabilities,
+  FileAttachment,
   ImageAttachment,
   PersistedWindowRole,
   ResolvedConnection,
@@ -82,6 +83,7 @@ import { GatewayConnection } from "./transport/gateway-connection";
 import { GatewayRpcError, type GatewayEvent } from "./transport/gateway-rpc";
 import { GatewayConversation, type ConversationIdentity } from "./transport/gateway-conversation";
 import { prepareGatewayImage } from "./transport/gateway-image";
+import { prepareGatewayFile } from "./transport/gateway-file";
 import { gatewaySkills, skillInvocation, dispatchSkill } from "./transport/gateway-skills";
 import { gatewayBaseUrl, GatewayAuthError } from "./transport/gateway-auth";
 import { HermesProfileResolver } from "./profile-resolver";
@@ -620,11 +622,14 @@ export class AgentController {
     }
   }
 
-  async sendMessage(text: string, image?: ImageAttachment, sessionId?: string): Promise<{ runId: string } | void> {
+  async sendMessage(text: string, image?: ImageAttachment, sessionId?: string, file?: FileAttachment): Promise<{ runId: string } | void> {
     this.requireModelChangeComplete();
-    if (typeof text !== "string" || (!text.trim() && !image)) return;
+    if (typeof text !== "string" || (!text.trim() && !image && !file)) return;
     const attachment = image ? prepareGatewayImage(image) : undefined;
-    text = text.trim() || "이 이미지에 무엇이 보이는지 알려줘.";
+    const filePayload = file ? prepareGatewayFile(file) : undefined;
+    // 로컬 연결은 서버가 같은 디스크를 본다 — path가 resolve되면 data_url은 무시되므로 생략한다(F01 §4.3).
+    if (filePayload && this.settings.connection.mode !== "remote" && filePayload.path) filePayload.dataUrl = undefined;
+    text = text.trim() || (attachment ? "이 이미지에 무엇이 보이는지 알려줘." : "이 파일을 확인해줘.");
     await this.ensureConnectionCurrent();
     this.requireModelChangeComplete();
     const conversation = sessionId !== undefined ? this.findByStoredId(sessionId) : this.selected;
@@ -644,7 +649,7 @@ export class AgentController {
       if (conversation.runId !== runId) throw new Error("스킬 전송 준비를 중단했어.");
       if (!skills.some((skill) => skill.name === invocation.name)) throw new Error("현재 서버 목록에 없는 스킬이야. 목록에서 다시 선택해줘.");
       return dispatchSkill((method, params) => gateway.request(method, params), identity.liveId, invocation);
-    } : undefined, attachment);
+    } : undefined, attachment, filePayload);
   }
 
   async readSessionImage(path: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<string> {

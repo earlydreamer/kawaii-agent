@@ -81,3 +81,19 @@ it("clears the previous explicit profile and session list when the connection sc
   expect(result.current.connection.sessionListIncludesHidden).toBe(true);
   expect(result.current.connection.sessionListLoading).toBe(false);
 });
+
+it("replaces the pending bubble text with the submitted prompt once file.attach returns its ref", async () => {
+  let emit!: (event: HarnessEvent) => void;
+  Object.defineProperty(window, "agentClient", { configurable: true, value: {
+    getSettings: async () => ({}), getConnectionSummary: async () => ({ state: "connected", sessionId: "one" }),
+    onHarnessEvent: (handler: typeof emit) => { emit = handler; return () => undefined; },
+  } });
+  const { result } = renderHook(() => useAgentEvents("character")); await act(async () => undefined);
+  act(() => {
+    emit({ type: "conversation.user", runId: "pending", text: "읽어줘", delivery: "sending" });
+    emit({ type: "conversation.delivery", runId: "pending", status: "sending", text: "@file:attachments/notes.txt\n\n읽어줘" });
+    emit({ type: "conversation.delivery", runId: "pending", status: "accepted" });
+  });
+  expect(result.current.messages).toHaveLength(1);
+  expect(result.current.messages[0]).toMatchObject({ delivery: "accepted", text: "@file:attachments/notes.txt\n\n읽어줘" });
+});
