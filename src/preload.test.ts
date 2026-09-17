@@ -99,6 +99,23 @@ describe("MCP server preload IPC", () => {
     expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("mcp-servers:add", input, target);
     await electronMock.exposed.api?.removeMcpServer("srv/two", target);
     expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("mcp-servers:remove", "srv/two", target);
+    await electronMock.exposed.api?.startMcpOauth("srv/one", target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("mcp-servers:oauth-start", "srv/one", target);
+    await electronMock.exposed.api?.getMcpOauthFlow("flow-1", target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("mcp-servers:oauth-status", "flow-1", target);
+    await electronMock.exposed.api?.cancelMcpOauthFlow("flow-1", target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("mcp-servers:oauth-cancel", "flow-1", target);
+  });
+
+  it("subscribes to the management-window hidden notification and unsubscribes cleanly", () => {
+    const handler = vi.fn();
+    const off = electronMock.exposed.api?.onManagementWindowHidden(handler);
+    expect(electronMock.ipcRenderer.on).toHaveBeenCalledWith("management-window:hidden", expect.any(Function));
+    const listener = electronMock.ipcRenderer.on.mock.calls[0][1] as () => void;
+    listener();
+    expect(handler).toHaveBeenCalledTimes(1);
+    off?.();
+    expect(electronMock.ipcRenderer.removeListener).toHaveBeenCalledWith("management-window:hidden", listener);
   });
 });
 

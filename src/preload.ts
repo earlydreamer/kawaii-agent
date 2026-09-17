@@ -20,6 +20,14 @@ const api: AgentClientApi = {
   setMcpServerEnabled: (name, enabled, target) => ipcRenderer.invoke("mcp-servers:set-enabled", name, enabled, target),
   addMcpServer: (input, target) => ipcRenderer.invoke("mcp-servers:add", input, target),
   removeMcpServer: (name, target) => ipcRenderer.invoke("mcp-servers:remove", name, target),
+  startMcpOauth: (name, target) => ipcRenderer.invoke("mcp-servers:oauth-start", name, target),
+  getMcpOauthFlow: (flowId, target) => ipcRenderer.invoke("mcp-servers:oauth-status", flowId, target),
+  cancelMcpOauthFlow: (flowId, target) => ipcRenderer.invoke("mcp-servers:oauth-cancel", flowId, target),
+  onManagementWindowHidden: (handler) => {
+    const listener = () => handler();
+    ipcRenderer.on("management-window:hidden", listener);
+    return () => ipcRenderer.removeListener("management-window:hidden", listener);
+  },
   testMcpServer: (name, target) => ipcRenderer.invoke("mcp-servers:test", name, target),
   refreshAccountUsage: () => ipcRenderer.invoke("usage:refresh"),
   selectModel: (value, target) => ipcRenderer.invoke("model:select", value, target),

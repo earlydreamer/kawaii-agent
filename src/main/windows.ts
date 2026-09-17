@@ -43,6 +43,7 @@ export class WindowManager {
       role: PersistedWindowRole,
       bounds: WindowBounds,
     ) => void = () => undefined,
+    private readonly onManagementWindowHidden: () => void = () => undefined,
   ) {}
 
   createCharacterWindow(settings: StoredSettings): BrowserWindow {
@@ -324,6 +325,13 @@ export class WindowManager {
         }
         event.preventDefault();
         window.hide();
+        // 관리 창은 파괴가 아니라 숨김이라 React 언마운트가 일어나지 않는다.
+        // 숨긴 renderer는 타이머가 스로틀되므로 서버 측 정리는 main이 직접 하고,
+        // renderer에는 UI 정리용으로만 알린다.
+        if (role === "management") {
+          this.onManagementWindowHidden();
+          window.webContents.send("management-window:hidden");
+        }
       });
     }
     void loadRenderer(window, role);

@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ConnectionSummary, StoredSettings } from "../../shared/protocol";
 import { ManagementSurface } from "./ManagementSurface";
@@ -466,6 +466,122 @@ describe("ManagementSurface MCP servers", () => {
     expect(screen.getByText("files · 켜짐")).toBeTruthy();
     expect(getMcpServers).toHaveBeenCalledTimes(2);
   });
+});
+
+describe("ManagementSurface MCP OAuth", () => {
+  const oauthServer = { name: "remote", transport: "http", enabled: true };
+  const headerServer = { name: "keyed", transport: "http", enabled: true, auth: "header" };
+  const localServer = { name: "local", transport: "stdio", enabled: true };
+
+  it("shows OAuth 인증 only for http servers without header auth", async () => {
+    const getMcpServers = vi.fn().mockResolvedValue({
+      servers: [oauthServer, headerServer, localServer], skipped: 0,
+    });
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getMcpServers } });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
+    await screen.findByText("remote · 켜짐");
+    expect(screen.getAllByRole("button", { name: "OAuth 인증" })).toHaveLength(1);
+  });
+
+  it("runs start → openExternal → poll → approved and reloads the same profile", async () => {
+    const getMcpServers = vi.fn().mockResolvedValue({ servers: [oauthServer], skipped: 0 });
+    const startMcpOauth = vi.fn().mockResolvedValue({
+      flowId: "f1", serverName: "remote", status: "authorization_required",
+      authorizationUrl: "https://provider.example/auth?state=s",
+    });
+    const getMcpOauthFlow = vi.fn().mockResolvedValue({
+      flowId: "f1", serverName: "remote", status: "approved", tools: [{ name: "read" }, { name: "write" }],
+    });
+    const openExternal = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(window, "agentClient", {
+      configurable: true,
+      value: { getMcpServers, startMcpOauth, getMcpOauthFlow, openExternal },
+    });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
+    await screen.findByText("remote · 켜짐");
+    fireEvent.click(screen.getByRole("button", { name: "OAuth 인증" }));
+
+    await waitFor(() => expect(startMcpOauth).toHaveBeenCalledWith("remote", connection));
+    await waitFor(() => expect(openExternal).toHaveBeenCalledWith("https://provider.example/auth?state=s"));
+    await waitFor(() => expect(getMcpOauthFlow).toHaveBeenCalledWith("f1", connection));
+    await screen.findByText(/remote OAuth 인증이 완료됐어\. 서버가 확인한 도구 2개/);
+    expect(getMcpServers).toHaveBeenCalledTimes(2);
+  });
+
+  it("cancels the in-flight flow server-side and reports the cancel distinctly", async () => {
+    const getMcpServers = vi.fn().mockResolvedValue({ servers: [oauthServer], skipped: 0 });
+    const startMcpOauth = vi.fn().mockResolvedValue({
+      flowId: "f2", serverName: "remote", status: "authorization_required",
+      authorizationUrl: "https://provider.example/auth?state=s",
+    });
+    const getMcpOauthFlow = vi.fn().mockResolvedValue({
+      flowId: "f2", serverName: "remote", status: "authorization_required",
+    });
+    const cancelMcpOauthFlow = vi.fn().mockResolvedValue({ ok: true, status: "error" });
+    Object.defineProperty(window, "agentClient", {
+      configurable: true,
+      value: { getMcpServers, startMcpOauth, getMcpOauthFlow, cancelMcpOauthFlow, openExternal: vi.fn() },
+    });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
+    await screen.findByText("remote · 켜짐");
+    fireEvent.click(screen.getByRole("button", { name: "OAuth 인증" }));
+    await screen.findByText(/브라우저에서 인증을 완료하면/);
+
+    fireEvent.click(screen.getByRole("button", { name: "인증 취소" }));
+    await waitFor(() => expect(cancelMcpOauthFlow).toHaveBeenCalledWith("f2", connection), { timeout: 4000 });
+    await screen.findByText(/remote OAuth 인증을 취소했어/);
+  }, 8000);
+
+  it("surfaces flow expiry and start failures as errors", async () => {
+    const getMcpServers = vi.fn().mockResolvedValue({ servers: [oauthServer], skipped: 0 });
+    const startMcpOauth = vi.fn().mockResolvedValue({
+      flowId: "f3", serverName: "remote", status: "authorization_required",
+      authorizationUrl: "https://provider.example/auth?state=s",
+    });
+    const getMcpOauthFlow = vi.fn().mockResolvedValue({ flowId: "f3", serverName: "remote", status: "expired", error: "만료" });
+    Object.defineProperty(window, "agentClient", {
+      configurable: true,
+      value: { getMcpServers, startMcpOauth, getMcpOauthFlow, openExternal: vi.fn() },
+    });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
+    await screen.findByText("remote · 켜짐");
+    fireEvent.click(screen.getByRole("button", { name: "OAuth 인증" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("만료");
+  });
+
+  it("cancels the in-flight flow when the management window is hidden", async () => {
+    const getMcpServers = vi.fn().mockResolvedValue({ servers: [oauthServer], skipped: 0 });
+    const startMcpOauth = vi.fn().mockResolvedValue({
+      flowId: "f4", serverName: "remote", status: "authorization_required",
+      authorizationUrl: "https://provider.example/auth?state=s",
+    });
+    const getMcpOauthFlow = vi.fn().mockResolvedValue({
+      flowId: "f4", serverName: "remote", status: "authorization_required",
+    });
+    const cancelMcpOauthFlow = vi.fn().mockResolvedValue({ ok: true, status: "error" });
+    let hiddenHandler: (() => void) | undefined;
+    const onManagementWindowHidden = vi.fn((handler: () => void) => {
+      hiddenHandler = handler;
+      return () => {};
+    });
+    Object.defineProperty(window, "agentClient", {
+      configurable: true,
+      value: { getMcpServers, startMcpOauth, getMcpOauthFlow, cancelMcpOauthFlow, openExternal: vi.fn(), onManagementWindowHidden },
+    });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "MCP 서버 불러오기" }));
+    await screen.findByText("remote · 켜짐");
+    fireEvent.click(screen.getByRole("button", { name: "OAuth 인증" }));
+    await screen.findByText(/브라우저에서 인증을 완료하면/);
+
+    // 창 닫기는 숨김이라 언마운트가 없다 — 통지가 진행 중 흐름을 취소해야 한다.
+    act(() => hiddenHandler?.());
+    await waitFor(() => expect(cancelMcpOauthFlow).toHaveBeenCalledWith("f4", connection), { timeout: 4000 });
+  }, 8000);
 });
 
 describe("ManagementSurface MCP tool filter", () => {

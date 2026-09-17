@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ConnectionSummary, McpProbeResult, McpServerCreateInput, McpServerList, McpServerSummary } from "../../shared/protocol";
 import { toErrorMessage } from "../lib/format";
+import { McpOAuthCancelled, runMcpOAuthFlow } from "../lib/mcp-oauth";
 
 const TRANSPORT_LABELS: Record<string, string> = { http: "HTTP", stdio: "로컬 프로세스", unknown: "확인 불가" };
 
@@ -87,22 +88,47 @@ export function McpServersPanel({ target, disabled }: {
   const [formError, setFormError] = useState<string>();
   const [mutating, setMutating] = useState<string>(); // "add" 또는 삭제 중인 서버 이름
   const [confirmDelete, setConfirmDelete] = useState<string>();
+  const [authing, setAuthing] = useState<string>(); // OAuth 진행 중인 서버 이름
   const mounted = useRef(true);
   const epoch = useRef(0);
   const requestId = useRef(0);
+  const oauthCancelRequested = useRef(false);
+  const activeOauthFlowId = useRef<string | undefined>(undefined);
   const activeLoadId = useRef<number | undefined>(undefined);
   const activeToggleId = useRef<number | undefined>(undefined);
   const activeTestId = useRef<number | undefined>(undefined);
   const activeMutateId = useRef<number | undefined>(undefined);
+  const activeAuthId = useRef<number | undefined>(undefined);
   const busyAction = () => activeLoadId.current !== undefined || activeToggleId.current !== undefined
-    || activeTestId.current !== undefined || activeMutateId.current !== undefined;
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+    || activeTestId.current !== undefined || activeMutateId.current !== undefined
+    || activeAuthId.current !== undefined;
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      // 진행 중 흐름의 폴링 루프가 다음 반복에서 서버 측 취소를 보내고 끝난다.
+      oauthCancelRequested.current = true;
+    };
+  }, []);
+  useEffect(() => window.agentClient.onManagementWindowHidden?.(() => {
+    // 관리 창은 닫혀도 파괴되지 않고 숨겨지므로(언마운트 없음) 별도 통지로 정리한다.
+    // 숨긴 창의 타이머는 수십 초 단위로 스로틀되므로 폴링 루프의 다음 반복을 기다리지
+    // 않고 여기서 바로 취소를 보낸다. 루프가 나중에 보내는 중복 취소는 멱등이다.
+    oauthCancelRequested.current = true;
+    const flowId = activeOauthFlowId.current;
+    if (flowId) void window.agentClient.cancelMcpOauthFlow(flowId, target).catch(() => {});
+  }), [target.baseUrl, target.profileId]);
   useEffect(() => {
     ++epoch.current;
     activeLoadId.current = undefined;
     activeToggleId.current = undefined;
     activeTestId.current = undefined;
     activeMutateId.current = undefined;
+    activeAuthId.current = undefined;
+    // 대상이 바뀌면 이전 대상의 흐름을 멈춘다. 서버 측 정리는 controller의 disconnect가 담당한다.
+    oauthCancelRequested.current = true;
+    activeOauthFlowId.current = undefined;
+    setAuthing(undefined);
     setList(undefined);
     setError(undefined);
     setNotice(undefined);
@@ -276,7 +302,53 @@ export function McpServersPanel({ target, disabled }: {
     if (mounted.current && requestEpoch === epoch.current) setMutating(undefined);
   }
 
-  const controlsDisabled = disabled || loading || togglingName !== undefined || testingName !== undefined || mutating !== undefined;
+  /**
+   * OAuth 인증: 시작(연결·프로필 고정) → 승인 URL을 시스템 브라우저로 열기 → 상태
+   * 폴링 → 승인 시 서버가 돌려준 도구 목록을 표시하고 같은 프로필을 재조회한다.
+   * 등록(add)·연결 테스트와는 별도 단계다. 사용자 취소·만료·대상 전환은 루프가
+   * 서버 측 취소를 보내 뒤처리한다.
+   */
+  async function authenticate(server: McpServerSummary) {
+    if (disabled || busyAction()) return;
+    const id = ++requestId.current;
+    const requestEpoch = epoch.current;
+    activeAuthId.current = id;
+    oauthCancelRequested.current = false;
+    setAuthing(server.name);
+    setError(undefined);
+    setNotice(undefined);
+    try {
+      const flow = await runMcpOAuthFlow({
+        start: async () => {
+          const started = await window.agentClient.startMcpOauth(server.name, target);
+          activeOauthFlowId.current = started.flowId;
+          return started;
+        },
+        status: (flowId) => window.agentClient.getMcpOauthFlow(flowId, target),
+        cancel: (flowId) => window.agentClient.cancelMcpOauthFlow(flowId, target),
+        openExternal: (url) => window.agentClient.openExternal(url),
+        cancelled: () => oauthCancelRequested.current,
+      });
+      if (!(mounted.current && requestEpoch === epoch.current)) return;
+      const toolCount = flow.tools?.length ?? 0;
+      const reloadError = await load({ clear: false });
+      if (!(mounted.current && requestEpoch === epoch.current)) return;
+      setNotice(`${server.name} OAuth 인증이 완료됐어. 서버가 확인한 도구 ${toolCount}개${reloadError ? ` · 다만 목록 재조회에 실패했어. ${reloadError}` : " · 같은 프로필을 다시 조회했어"}. 표시된 상태는 Gateway가 보고한 값이야.`);
+    } catch (reason) {
+      if (!(mounted.current && requestEpoch === epoch.current)) return;
+      if (reason instanceof McpOAuthCancelled) {
+        setNotice(`${server.name} OAuth 인증을 취소했어. 서버에 남은 진행 흐름도 정리를 요청했어.`);
+      } else {
+        setError(toErrorMessage(reason));
+      }
+    } finally {
+      if (activeAuthId.current === id) activeAuthId.current = undefined;
+      activeOauthFlowId.current = undefined;
+      if (mounted.current && requestEpoch === epoch.current) setAuthing(undefined);
+    }
+  }
+
+  const controlsDisabled = disabled || loading || togglingName !== undefined || testingName !== undefined || mutating !== undefined || authing !== undefined;
 
   return <section className="mcp-servers-panel" aria-label="MCP 서버">
     <h3>MCP 서버</h3>
@@ -378,12 +450,27 @@ export function McpServersPanel({ target, disabled }: {
               onClick={() => void runTest(server)}>
               {testingName === server.name ? "연결 테스트 중… 최대 1분" : "연결 테스트"}
             </button>
+            {server.transport === "http" && server.auth !== "header" ? (
+              authing === server.name
+                ? <button className="quiet-button" type="button"
+                    onClick={() => { oauthCancelRequested.current = true; }}>
+                    인증 취소
+                  </button>
+                : <button className="quiet-button" type="button"
+                    disabled={controlsDisabled}
+                    onClick={() => void authenticate(server)}>
+                    OAuth 인증
+                  </button>
+            ) : null}
             <button className="quiet-button" type="button"
               disabled={controlsDisabled}
               onClick={() => setConfirmDelete(server.name)}>
               삭제
             </button>
           </div>
+          {authing === server.name ? <p className="muted" role="status">
+            OAuth 인증이 진행 중이야. 열린 브라우저에서 인증을 완료하면 상태가 자동으로 갱신돼요. 이 창을 닫거나 프로필을 바꾸면 흐름을 정리해요.
+          </p> : null}
           {confirmDelete === server.name ? <p className="error-text" role="alert">
             {server.name} 서버를 이 프로필 설정에서 삭제할까요? 등록된 연결 설정이 제거돼요.
             <span className="button-row">
