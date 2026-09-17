@@ -78,7 +78,11 @@ import { withConnectionCapabilities, MAX_IMAGE_BYTES, isSupportedImageType } fro
 import { parseModelChoice, parseHermesModelOptions } from "../shared/model-options";
 import { readGatewaySessionUsage, readGatewayAccountUsage } from "../shared/session-usage";
 import { parseGatewaySessionList, type SessionListItem } from "../shared/session-list";
-import type { SessionFilePreview } from "../shared/session-file-links";
+import type { SessionFilePreview, SessionFileSaveResult } from "../shared/session-file-links";
+import { createWriteStream } from "node:fs";
+import { rm } from "node:fs/promises";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { GatewayConnection } from "./transport/gateway-connection";
 import { GatewayRpcError, type GatewayEvent } from "./transport/gateway-rpc";
 import { GatewayConversation, type ConversationIdentity } from "./transport/gateway-conversation";
@@ -139,7 +143,11 @@ export class AgentController {
   private autoConnect = false;
   private readonly pendingImages = new Map<string, Map<string, string | undefined>>();
 
-  constructor(private readonly broadcast: Broadcast) {}
+  constructor(
+    private readonly broadcast: Broadcast,
+    /** OS 저장 대화상자 — 사용자가 고른 로컬 경로만 반환하고 취소면 undefined. main.ts가 주입한다. */
+    private readonly pickSavePath?: (suggestedName: string) => Promise<string | undefined>,
+  ) {}
 
   async initialize(): Promise<void> {
     this.settings = await this.settingsStore.load();
@@ -696,11 +704,52 @@ export class AgentController {
     }
     if (!current()) throw new Error("파일을 읽는 동안 세션이 바뀌었어.");
     const result = value && typeof value === "object" ? value as Record<string, unknown> : {};
-    if (result.binary === true) throw new Error("바이너리 파일은 텍스트로 미리 볼 수 없어.");
-    if (result.binary !== false || typeof result.text !== "string" || result.text.length > 512 * 1024
+    if (result.binary !== true && result.binary !== false || typeof result.text !== "string" || result.text.length > 512 * 1024
       || typeof result.byteSize !== "number" || !Number.isSafeInteger(result.byteSize) || result.byteSize < 0
       || typeof result.truncated !== "boolean") throw new Error("파일 미리보기 응답 형식을 확인하지 못했어.");
-    return { text: result.text, byteSize: result.byteSize, truncated: result.truncated };
+    // 바이너리는 decode된 text를 버리고 binary 표시만 돌려준다 — renderer가 "저장만 가능" 안내를 띄운다(F01 §5.2).
+    return result.binary === true
+      ? { text: "", byteSize: result.byteSize, truncated: result.truncated, binary: true }
+      : { text: result.text, byteSize: result.byteSize, truncated: result.truncated };
+  }
+
+  /**
+   * 현재 대화가 참조한 서버 파일을 사용자가 고른 로컬 경로에 명시적으로 저장한다(F03).
+   * 다운로드는 `/api/files/download`(서버의 민감경로·크기 검사)를 main에서 스트리밍하고,
+   * 대상 경로는 OS 저장 대화상자가 반환한 값만 쓴다 — 자동 다운로드·무문의 덮어쓰기는 없다.
+   */
+  async saveSessionFile(path: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<SessionFileSaveResult> {
+    const gateway = this.gateway, conversation = this.selected;
+    const current = () => gateway && gateway === this.gateway && conversation && conversation === this.selected
+      && this.summary.state === "connected" && target?.sessionId === this.summary.sessionId
+      && target.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId
+      && typeof path === "string" && conversation.hasFile(path);
+    if (!current()) throw new Error("현재 대화가 참조한 파일이 아니야. 세션을 다시 확인해줘.");
+    if (!this.pickSavePath) throw new Error("파일 저장을 지원하지 않는 환경이야.");
+    const suggestedName = path.split(/[\\/]/).filter(Boolean).pop() || "download";
+    const destination = await this.pickSavePath(suggestedName);
+    if (!destination) return { saved: false };
+    if (!current()) throw new Error("저장 위치를 고르는 동안 세션이 바뀌었어.");
+    let response: Response;
+    try { response = await gateway!.downloadFile(path); } catch (error) {
+      if (error instanceof GatewayAuthError) {
+        if (error.status === 404 || error.status === 410) throw new Error("파일이 없거나 서버에서 지워졌어.");
+        if (error.status === 401 || error.status === 403) throw new Error("파일을 저장할 권한이 없어. Gateway 로그인이나 서버의 경로 제한을 확인해줘.");
+        if (error.status === 413) throw new Error("이 파일은 서버의 다운로드 크기 제한을 넘었어.");
+        if (error.status === 400) throw new Error("서버가 이 경로를 파일로 저장할 수 없다고 했어.");
+      }
+      throw new Error("서버에서 파일을 내려받지 못했어.");
+    }
+    if (!current()) throw new Error("파일을 내려받는 동안 세션이 바뀌었어.");
+    if (!response.body) throw new Error("서버 응답에 파일 내용이 없어.");
+    try {
+      await pipeline(Readable.fromWeb(response.body as import("node:stream/web").ReadableStream<Uint8Array>),
+        createWriteStream(destination));
+    } catch {
+      await rm(destination, { force: true }).catch(() => {});
+      throw new Error("선택한 위치에 파일을 저장하지 못했어.");
+    }
+    return { saved: true, path: destination };
   }
 
   async listProfiles(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<string[]> {

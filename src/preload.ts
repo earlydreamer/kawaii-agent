@@ -83,6 +83,7 @@ const api: AgentClientApi = {
   },
   readSessionImage: (path, target) => ipcRenderer.invoke("session:image", path, target),
   readSessionFile: (path, target) => ipcRenderer.invoke("session:file", path, target),
+  saveSessionFile: (path, target) => ipcRenderer.invoke("session:file-save", path, target),
   createSession: () => ipcRenderer.invoke("session:create"),
   switchSession: (sessionId, target) => ipcRenderer.invoke("session:switch", sessionId, target),
   refreshSessions: (includeHidden) => ipcRenderer.invoke("session:refresh", includeHidden),

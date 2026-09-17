@@ -1,5 +1,6 @@
 export interface SessionFileLink { path: string; name: string }
-export interface SessionFilePreview { text: string; byteSize: number; truncated: boolean }
+export interface SessionFilePreview { text: string; byteSize: number; truncated: boolean; binary?: boolean }
+export interface SessionFileSaveResult { saved: boolean; path?: string }
 
 /** Only explicit file links in assistant prose; never scan code or remote URLs. */
 export function sessionFileLinks(text: string): SessionFileLink[] {

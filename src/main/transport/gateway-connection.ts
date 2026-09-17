@@ -514,6 +514,12 @@ export class GatewayConnection {
     return this.auth.requestJson(`/api/fs/read-text?path=${encodeURIComponent(path)}`, "GET", true);
   }
 
+  /** `/api/files/download` — 호출자가 response.body를 스트리밍 소비한다(F01 §5.2). */
+  async downloadFile(path: string): Promise<Response> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    return this.auth.requestFile(`/api/files/download?path=${encodeURIComponent(path)}`);
+  }
+
   async disconnect(): Promise<void> {
     ++this.generation;
     this.auth?.cancelLogin();
