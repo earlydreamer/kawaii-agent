@@ -17,6 +17,7 @@ const api: AgentClientApi = {
   getProfileSkills: (target) => ipcRenderer.invoke("profile-skills:list", target),
   setProfileSkillEnabled: (name, enabled, target) => ipcRenderer.invoke("profile-skills:set-enabled", name, enabled, target),
   getSkillContent: (name, target) => ipcRenderer.invoke("profile-skills:content", name, target),
+  createProfile: (name, opts, target) => ipcRenderer.invoke("profiles:create", name, opts, target),
   createProfileSkill: (name, content, category, target) => ipcRenderer.invoke("profile-skills:create", name, content, category, target),
   updateProfileSkillContent: (name, content, target) => ipcRenderer.invoke("profile-skills:update-content", name, content, target),
   deleteProfileSkill: (name, target) => ipcRenderer.invoke("profile-skills:delete", name, target),

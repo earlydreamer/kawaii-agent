@@ -5,7 +5,7 @@ import { GatewayAuthError } from "./transport/gateway-auth";
 
 const mocks = vi.hoisted(() => ({
   connect: vi.fn(), disconnect: vi.fn(), load: vi.fn(), save: vi.fn(),
-  request: vi.fn(), readImage: vi.fn(), readFile: vi.fn(), listProfiles: vi.fn(), listToolsets: vi.fn(), setToolsetEnabled: vi.fn(),
+  request: vi.fn(), readImage: vi.fn(), readFile: vi.fn(), listProfiles: vi.fn(), createProfile: vi.fn(), listToolsets: vi.fn(), setToolsetEnabled: vi.fn(),
   listProfileSkills: vi.fn(), setProfileSkillEnabled: vi.fn(), getSkillContent: vi.fn(),
   createSkill: vi.fn(), updateSkillContent: vi.fn(), deleteSkillNode: vi.fn(),
   listSkillHubSources: vi.fn(), searchSkillHub: vi.fn(), previewSkillHub: vi.fn(), scanSkillHub: vi.fn(),
@@ -29,6 +29,7 @@ vi.mock("./transport/gateway-connection", () => ({ GatewayConnection: class {
   readImage = mocks.readImage;
   readFile = mocks.readFile;
   listProfiles = mocks.listProfiles;
+  createProfile = mocks.createProfile;
   listToolsets = mocks.listToolsets;
   setToolsetEnabled = mocks.setToolsetEnabled;
   listProfileSkills = mocks.listProfileSkills;
@@ -906,6 +907,46 @@ it("projects profile names only, validates the response and rejects a changed co
   const rejected = expect(pending).rejects.toThrow("연결이 바뀌었어");
   await controller.disconnect();
   finish({ profiles: [{ name: "stale" }] }); await rejected;
+});
+
+it("creates a profile without switching the active profile and keeps errors scoped", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  await expect(controller.createProfile("  ", {}, target)).rejects.toThrow("이름");
+  await expect(controller.createProfile("new", {}, { ...target, profileId: "other" })).rejects.toThrow("연결된 서버");
+  expect(mocks.createProfile).not.toHaveBeenCalled();
+
+  mocks.createProfile.mockResolvedValueOnce({
+    ok: true, name: "new-prof", path: "/srv/profiles/new-prof",
+    model_set: true, mcp_written: 1, skills_disabled: 2,
+    hub_installs: [{ identifier: "hub/x", pid: 9 }, { identifier: "hub/y" }, { nope: 1 }],
+  });
+  const result = await controller.createProfile("new-prof", { cloneFrom: "src", description: "d" }, target);
+  expect(result).toEqual({
+    ok: true, name: "new-prof", path: "/srv/profiles/new-prof",
+    modelSet: true, mcpWritten: 1, skillsDisabled: 2,
+    hubInstalls: [{ identifier: "hub/x", pid: 9 }, { identifier: "hub/y" }],
+  });
+  expect(mocks.createProfile).toHaveBeenCalledWith("new-prof", { cloneFrom: "src", description: "d" });
+  expect(controller.getConnectionSummary().profileId).toBe(target.profileId);
+
+  mocks.createProfile.mockRejectedValueOnce(new GatewayAuthError(404));
+  await expect(controller.createProfile("x", {}, target)).rejects.toThrow("지원하지 않아");
+  mocks.createProfile.mockRejectedValueOnce(new GatewayAuthError(403));
+  await expect(controller.createProfile("x", {}, target)).rejects.toThrow("권한");
+  mocks.createProfile.mockRejectedValueOnce(new GatewayAuthError(400));
+  await expect(controller.createProfile("x", {}, target)).rejects.toThrow("거부");
+  mocks.createProfile.mockRejectedValueOnce(new Error("boom"));
+  await expect(controller.createProfile("x", {}, target)).rejects.toThrow("확인하지 못했어");
+  mocks.createProfile.mockResolvedValueOnce({ ok: false, name: "x" });
+  await expect(controller.createProfile("x", {}, target)).rejects.toThrow("응답 형식");
+
+  let finish!: (value: unknown) => void;
+  mocks.createProfile.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const pending = controller.createProfile("late", {}, target);
+  const rejected = expect(pending).rejects.toThrow("연결이 바뀌었어");
+  await controller.disconnect();
+  finish({ ok: true, name: "late" }); await rejected;
 });
 
 it.each([true, false])("serializes a late identity behind settings and rechecks its connection (new target=%s)", async (changeTarget) => {

@@ -120,6 +120,21 @@ export interface ProfileSkillList {
 }
 
 /**
+ * `POST /api/profiles` 생성·복제 결과. 서버의 best-effort 부수 작업 결과를
+ * 그대로 옮긴다. 활성 프로필은 바뀌지 않는다.
+ */
+export interface ProfileCreateResult {
+  ok: true;
+  name: string;
+  /** 서버가 보고한 프로필 디렉터리 경로. */
+  path?: string;
+  modelSet: boolean;
+  mcpWritten: number;
+  skillsDisabled: number;
+  hubInstalls: { identifier: string; pid?: number }[];
+}
+
+/**
  * Gateway `GET /api/skills/content` 응답을 renderer가 쓰는 형태로 옮긴다.
  * 본문은 표시용 데이터이며 실행 대상이 아니다. `path`는 서버가 보고한 SKILL.md
  * 위치로, 같은 이름의 스킬이 어느 출처에서 읽혔는지 확인하는 근거다.

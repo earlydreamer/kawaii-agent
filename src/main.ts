@@ -111,6 +111,8 @@ function registerIpcHandlers(): void {
   ipcMain.handle("session:file", (_event, path: string, target) => controller.readSessionFile(path, target));
   ipcMain.handle("skills:list", () => controller.listSkills());
   ipcMain.handle("profiles:list", (_event, target) => controller.listProfiles(target));
+  ipcMain.handle("profiles:create", (_event, name: string, opts: { cloneFrom?: string; description?: string }, target) =>
+    controller.createProfile(name, opts, target));
   ipcMain.handle("toolsets:list", (_event, target) => controller.listToolsets(target));
   ipcMain.handle("toolsets:set-enabled", (_event, name: string, enabled: boolean, target) =>
     controller.setToolsetEnabled(name, enabled, target));

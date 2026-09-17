@@ -134,6 +134,53 @@ describe("ManagementSurface profile", () => {
     fireEvent.click(screen.getByRole("button", { name: "other 프로필로 전환" }));
     expect(saveConnection).not.toHaveBeenCalled();
   });
+
+  it("creates a profile, refreshes the list and selects it without switching", async () => {
+    const getProfiles = vi.fn().mockResolvedValue(["current", "other"]);
+    const createProfile = vi.fn().mockResolvedValue({ ok: true, name: "new-prof", modelSet: false, mcpWritten: 0, skillsDisabled: 0, hubInstalls: [] });
+    const saveConnection = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(window, "agentClient", {
+      configurable: true,
+      value: { getProfiles, createProfile, saveConnection },
+    });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "서버 프로필 목록 불러오기" }));
+    await screen.findByLabelText("서버 프로필 선택");
+
+    fireEvent.click(screen.getByRole("button", { name: "새 프로필 만들기" }));
+    expect(screen.queryByText(/\.env/)).toBeNull();
+    fireEvent.change(screen.getByLabelText("새 프로필 이름"), { target: { value: "new-prof" } });
+    fireEvent.change(screen.getByLabelText("복제 원본 프로필"), { target: { value: "other" } });
+    expect(screen.getByText(/\.env/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "복제해서 만들기" }));
+
+    await waitFor(() => expect(createProfile).toHaveBeenCalledWith("new-prof", { cloneFrom: "other" }, connection));
+    expect(saveConnection).not.toHaveBeenCalled();
+    await screen.findByText(/new-prof.*프로필을 만들었어/);
+    expect(screen.getByRole("button", { name: "new-prof 프로필로 전환" })).toBeTruthy();
+  });
+
+  it("keeps the form input when profile creation fails", async () => {
+    const getProfiles = vi.fn().mockResolvedValue(["current"]);
+    const createProfile = vi.fn().mockRejectedValue(new Error("이름이 이미 있어"));
+    Object.defineProperty(window, "agentClient", {
+      configurable: true,
+      value: { getProfiles, createProfile },
+    });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "서버 프로필 목록 불러오기" }));
+    await screen.findByLabelText("서버 프로필 선택");
+
+    fireEvent.click(screen.getByRole("button", { name: "새 프로필 만들기" }));
+    fireEvent.change(screen.getByLabelText("새 프로필 이름"), { target: { value: "dup" } });
+    fireEvent.change(screen.getByLabelText("새 프로필 설명"), { target: { value: "keep me" } });
+    fireEvent.click(screen.getByRole("button", { name: "프로필 만들기" }));
+
+    await screen.findByText("이름이 이미 있어");
+    expect((screen.getByLabelText("새 프로필 이름") as HTMLInputElement).value).toBe("dup");
+    expect((screen.getByLabelText("새 프로필 설명") as HTMLInputElement).value).toBe("keep me");
+    expect(screen.queryByRole("button", { name: /프로필로 전환/ })).toBeNull();
+  });
 });
 
 describe("ManagementSurface toolsets", () => {
