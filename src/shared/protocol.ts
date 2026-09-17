@@ -321,12 +321,19 @@ export interface SkillHubSource {
   rateLimited?: boolean;
 }
 
+/** 설치된 Hub 스킬의 잠금(lock) 항목 참조. 제거에는 서버가 아는 `name`이 필요하다. */
+export interface SkillHubInstallRef {
+  identifier: string;
+  /** 잠금 항목이 기록한 설치 이름. 없으면 이 경로로 제거할 수 없다. */
+  name?: string;
+}
+
 export interface SkillHubSources {
   sources: SkillHubSource[];
   indexAvailable: boolean;
   featured: SkillHubItem[];
-  /** 이미 설치된 hub identifier 목록. */
-  installed: string[];
+  /** 이미 설치된 hub identifier → 잠금 항목 참조. */
+  installed: SkillHubInstallRef[];
 }
 
 export interface SkillHubSearchResult {
@@ -335,7 +342,13 @@ export interface SkillHubSearchResult {
   sourceCounts: Record<string, number>;
   /** 시간 안에 응답하지 못한 출처 id. */
   timedOut: string[];
-  installed: string[];
+  installed: SkillHubInstallRef[];
+}
+
+/** POST /api/skills/hub/install·uninstall·update 접수. 완료가 아니라 백그라운드 action 이름이다. */
+export interface SkillHubAction {
+  /** 서버가 등록한 action 이름(`skills-install-…` 등). 종료 확인은 action status로 한다. */
+  action: string;
 }
 
 /** GET /api/skills/hub/preview — 설치 없이 읽는 SKILL.md와 파일 목록. */
