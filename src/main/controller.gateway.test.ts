@@ -1,11 +1,12 @@
 import { beforeEach, expect, it, vi } from "vitest";
+import { Readable } from "node:stream";
 import { defaultSettings } from "./settings";
 import { GatewayRpcError } from "./transport/gateway-rpc";
 import { GatewayAuthError } from "./transport/gateway-auth";
 
 const mocks = vi.hoisted(() => ({
   connect: vi.fn(), disconnect: vi.fn(), load: vi.fn(), save: vi.fn(),
-  request: vi.fn(), readImage: vi.fn(), readFile: vi.fn(), listProfiles: vi.fn(), createProfile: vi.fn(),
+  request: vi.fn(), readImage: vi.fn(), readFile: vi.fn(), downloadFile: vi.fn(), listProfiles: vi.fn(), createProfile: vi.fn(),
   renameProfile: vi.fn(), deleteProfile: vi.fn(), listToolsets: vi.fn(), setToolsetEnabled: vi.fn(),
   getToolsetConfig: vi.fn(), getToolsetModels: vi.fn(), selectToolsetProvider: vi.fn(),
   selectToolsetModel: vi.fn(), runToolsetPostSetup: vi.fn(), setToolsetEnv: vi.fn(),
@@ -38,6 +39,7 @@ vi.mock("./transport/gateway-connection", () => ({ GatewayConnection: class {
   request = mocks.request;
   readImage = mocks.readImage;
   readFile = mocks.readFile;
+  downloadFile = mocks.downloadFile;
   listProfiles = mocks.listProfiles;
   createProfile = mocks.createProfile;
   renameProfile = mocks.renameProfile;
@@ -1307,7 +1309,7 @@ it("reads only current assistant file references, validates previews and discard
   mocks.readFile.mockResolvedValueOnce(preview);
   await expect(controller.readSessionFile("/server/report.md", target)).resolves.toEqual({ text: preview.text, byteSize: 700000, truncated: true });
   mocks.readFile.mockResolvedValueOnce({ ...preview, binary: true });
-  await expect(controller.readSessionFile("/server/report.md", target)).rejects.toThrow("바이너리");
+  await expect(controller.readSessionFile("/server/report.md", target)).resolves.toEqual({ text: "", byteSize: 700000, truncated: true, binary: true });
   mocks.readFile.mockResolvedValueOnce({ ...preview, truncated: undefined });
   await expect(controller.readSessionFile("/server/report.md", target)).rejects.toThrow("응답 형식");
   for (const [status, message] of [[404, "없거나"], [403, "권한"], [413, "크기 제한"]] as const) {
@@ -1319,6 +1321,64 @@ it("reads only current assistant file references, validates previews and discard
   const reading = controller.readSessionFile("/server/report.md", target);
   const rejected = expect(reading).rejects.toThrow("세션이 바뀌었어");
   await controller.disconnect(); finish(preview); await rejected;
+});
+
+it("saves only current assistant file references to a user-picked path and maps download failures", async () => {
+  mocks.request.mockImplementation(async (method: string) => method === "session.create"
+    ? { session_id: "live-new", stored_session_id: "stored-new", messages: [
+      { role: "assistant", text: "[보고서](/server/report.md)" },
+    ], info: {} } : {});
+  const { mkdtemp, readFile: readDisk, stat } = await import("node:fs/promises");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const dir = await mkdtemp(join(tmpdir(), "f03-save-"));
+  const destination = join(dir, "picked-name.md");
+  const pickSavePath = vi.fn(async (_name: string): Promise<string | undefined> => destination);
+  const controller = new AgentController(vi.fn(), pickSavePath);
+  await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+
+  // 게이트: 참조하지 않은 경로·다른 대상 → 대화상자도 다운로드도 시작하지 않는다.
+  await expect(controller.saveSessionFile("/server/private.txt", target)).rejects.toThrow("현재 대화");
+  await expect(controller.saveSessionFile("/server/report.md", { ...target, profileId: "other" })).rejects.toThrow("현재 대화");
+  expect(pickSavePath).not.toHaveBeenCalled();
+
+  // 저장 취소 → 다운로드하지 않는다.
+  pickSavePath.mockResolvedValueOnce(undefined);
+  await expect(controller.saveSessionFile("/server/report.md", target)).resolves.toEqual({ saved: false });
+  expect(mocks.downloadFile).not.toHaveBeenCalled();
+  expect(pickSavePath).toHaveBeenCalledWith("report.md");
+
+  // 서버 오류 매핑.
+  for (const [status, message] of [[404, "없거나"], [403, "권한"], [413, "크기 제한"], [400, "경로"], [500, "내려받지 못했어"]] as const) {
+    mocks.downloadFile.mockRejectedValueOnce(new GatewayAuthError(status));
+    await expect(controller.saveSessionFile("/server/report.md", target)).rejects.toThrow(message);
+  }
+
+  // 성공: 응답 본문이 사용자가 고른 경로에 바이트 그대로 기록된다.
+  const bytes = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0xff, 0x00]);
+  mocks.downloadFile.mockResolvedValueOnce({ body: Readable.toWeb(Readable.from([bytes])) });
+  await expect(controller.saveSessionFile("/server/report.md", target)).resolves.toEqual({ saved: true, path: destination });
+  expect(await readDisk(destination)).toEqual(bytes);
+
+  // 기록 실패 → 부분 파일을 정리하고 실패를 표면화한다.
+  const directory = join(dir, "as-dir");
+  await (await import("node:fs/promises")).mkdir(directory);
+  pickSavePath.mockResolvedValueOnce(directory);
+  mocks.downloadFile.mockResolvedValueOnce({ body: Readable.toWeb(Readable.from([bytes])) });
+  await expect(controller.saveSessionFile("/server/report.md", target)).rejects.toThrow("저장하지 못했어");
+
+  // 다운로드 중 세션 전환 → 쓰기 전에 중단한다.
+  pickSavePath.mockResolvedValueOnce(join(dir, "stale.md"));
+  let finish!: (value: object) => void;
+  mocks.downloadFile.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const saving = controller.saveSessionFile("/server/report.md", target);
+  await vi.waitFor(() => expect(mocks.downloadFile).toHaveBeenCalledTimes(7));
+  const rejected = expect(saving).rejects.toThrow("세션이 바뀌었어");
+  await controller.disconnect();
+  finish({ body: Readable.toWeb(Readable.from([bytes])) });
+  await rejected;
+  await expect(stat(join(dir, "stale.md"))).rejects.toThrow();
 });
 
 function modelGateway() {

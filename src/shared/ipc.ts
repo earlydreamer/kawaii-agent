@@ -1,5 +1,5 @@
 import type { HarnessEvent } from "./events";
-import type { SessionFilePreview } from "./session-file-links";
+import type { SessionFilePreview, SessionFileSaveResult } from "./session-file-links";
 import type {
   ApprovalChoice,
   ConnectionDraft,
@@ -159,6 +159,8 @@ export interface AgentClientApi {
   getFilePath(file: File): string;
   readSessionImage(path: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<string>;
   readSessionFile(path: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<SessionFilePreview>;
+  /** 현재 대화가 참조한 서버 파일을 사용자가 OS 대화상자로 고른 로컬 경로에 저장한다. 취소면 {saved:false}. */
+  saveSessionFile(path: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<SessionFileSaveResult>;
   createSession(): Promise<void>;
   switchSession(sessionId: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<void>;
   refreshSessions(includeHidden?: boolean): Promise<void>;

@@ -123,6 +123,30 @@ export class GatewayAuth {
     try { return await response.json() as T; } catch { throw new Error("Gateway 응답 형식이 올바르지 않아."); }
   }
 
+  /** 파일 다운로드처럼 본문을 JSON으로 읽지 않는 요청. 호출자가 response.body를 소비한다. */
+  async requestFile(path: string, timeoutMs = 120_000): Promise<Response> {
+    await this.initialize();
+    if (!path.startsWith("/api/")) throw new Error("지원하지 않는 Gateway 경로야.");
+    let response: Response;
+    try {
+      const options: RequestInit = { method: "GET", redirect: "error", signal: AbortSignal.timeout(timeoutMs) };
+      if (this.token) options.headers = { "X-Hermes-Session-Token": this.token };
+      response = await this.partition.fetch(`${this.baseUrl}${path}`, options);
+    } catch { throw new Error("Gateway에 연결하지 못했어. 주소와 네트워크를 확인해."); }
+    if (!response.ok) {
+      let detail: string | undefined;
+      try {
+        const body = await response.json() as Record<string, unknown>;
+        const raw = typeof body?.detail === "string" ? body.detail
+          : typeof body?.message === "string" ? body.message
+          : typeof body?.error === "string" ? body.error : undefined;
+        if (raw && raw.trim()) detail = raw.trim().slice(0, 500);
+      } catch { /* 본문이 JSON이 아니면 상태만으로 처리한다. */ }
+      throw new GatewayAuthError(response.status, detail);
+    }
+    return response;
+  }
+
   /** Mint a fresh single-use ticket on every OAuth reconnect. Never cache it. */
   async socketUrl(): Promise<string> {
     const status = await this.requestJson<{ auth_required?: boolean }>("/api/status");

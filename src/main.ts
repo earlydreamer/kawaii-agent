@@ -38,7 +38,14 @@ void app.whenReady().then(async () => {
     () => void controller?.cancelPendingMcpOauthFlows(),
   );
   activityLog = new ActivityLogStore(join(app.getPath("userData"), "activity.jsonl"));
-  controller = new AgentController(broadcastEvent);
+  controller = new AgentController(broadcastEvent, async (suggestedName) => {
+    const window = windows.getCharacterWindow();
+    const options = { title: "파일 저장", defaultPath: suggestedName };
+    const result = window && !window.isDestroyed()
+      ? await dialog.showSaveDialog(window, options)
+      : await dialog.showSaveDialog(options);
+    return result.canceled || !result.filePath ? undefined : result.filePath;
+  });
   await controller.initialize();
 
   const settings = controller.getSettings();
@@ -110,6 +117,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle("run:send", (_event, text: string, image, sessionId?: string, file?) => controller.sendMessage(text, image, sessionId, file));
   ipcMain.handle("session:image", (_event, path: string, target) => controller.readSessionImage(path, target));
   ipcMain.handle("session:file", (_event, path: string, target) => controller.readSessionFile(path, target));
+  ipcMain.handle("session:file-save", (_event, path: string, target) => controller.saveSessionFile(path, target));
   ipcMain.handle("skills:list", () => controller.listSkills());
   ipcMain.handle("profiles:list", (_event, target) => controller.listProfiles(target));
   ipcMain.handle("profiles:create", (_event, name: string, opts: { cloneFrom?: string; description?: string }, target) =>
