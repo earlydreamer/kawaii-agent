@@ -113,6 +113,10 @@ function registerIpcHandlers(): void {
   ipcMain.handle("profiles:list", (_event, target) => controller.listProfiles(target));
   ipcMain.handle("profiles:create", (_event, name: string, opts: { cloneFrom?: string; description?: string }, target) =>
     controller.createProfile(name, opts, target));
+  ipcMain.handle("profiles:rename", (_event, name: string, newName: string, target) =>
+    controller.renameProfile(name, newName, target));
+  ipcMain.handle("profiles:delete", (_event, name: string, target) =>
+    controller.deleteProfile(name, target));
   ipcMain.handle("toolsets:list", (_event, target) => controller.listToolsets(target));
   ipcMain.handle("toolsets:set-enabled", (_event, name: string, enabled: boolean, target) =>
     controller.setToolsetEnabled(name, enabled, target));

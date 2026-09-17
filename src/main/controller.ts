@@ -25,6 +25,8 @@ import type {
   McpToolFilter,
   McpServerToggleResult,
   ProfileCreateResult,
+  ProfileDeleteResult,
+  ProfileRenameResult,
   ProfileSkillList,
   SkillContent,
   SkillDeleteResult,
@@ -84,6 +86,7 @@ export class AgentController {
   private toolsetChanging = false;
   private profileSkillChanging = false;
   private profileCreating = false;
+  private profileMutating = false;
   private mcpServerChanging = false;
   private mcpServerTesting = false;
   /** 이 프로세스가 시작한 진행 중 OAuth 흐름. 연결 해제·대상 전환 때 서버 측 정리에 쓴다. */
@@ -666,6 +669,106 @@ export class AgentController {
         hubInstalls,
       };
     } finally { this.profileCreating = false; }
+  }
+
+  /**
+   * 프로필 이름 변경. `default`와 현재 연결 대상 프로필은 보호한다 — 연결 대상을
+   * 바꾸면 서버가 해당 gateway를 정지해 현재 세션·연결 상태가 깨진다.
+   */
+  async renameProfile(
+    name: string,
+    newName: string,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<ProfileRenameResult> {
+    this.requireModelChangeComplete();
+    if (typeof name !== "string" || !name.trim() || typeof newName !== "string" || !newName.trim()) {
+      throw new Error("프로필 이름을 확인해줘.");
+    }
+    const trimmed = name.trim();
+    if (trimmed === "default") throw new Error("default 프로필은 이름을 바꿀 수 없어.");
+    if (trimmed === this.summary.profileId) {
+      throw new Error("지금 연결에 쓰는 프로필은 바꿀 수 없어. 다른 프로필로 전환한 뒤 이름을 바꿔줘.");
+    }
+    if (this.activeRun || this.conversation?.busy || this.conversation?.uncertain) {
+      throw new Error("실행 상태를 확인한 뒤 프로필 이름을 바꿔줘.");
+    }
+    const gateway = this.gateway;
+    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 프로필 목록을 다시 불러와줘.");
+    this.profileMutating = true;
+    try {
+      let value: unknown;
+      try {
+        value = await gateway!.renameProfile(trimmed, newName.trim());
+      } catch (error) {
+        if (error instanceof GatewayAuthError) {
+          if (error.status === 404) throw new Error("서버에서 프로필을 찾지 못했어. 목록을 다시 불러와줘.");
+          if (error.status === 405) throw new Error("이 서버는 프로필 이름 변경을 지원하지 않아.");
+          if (error.status === 401 || error.status === 403) throw new Error("프로필을 바꿀 권한이 없어. Gateway 로그인을 확인해줘.");
+          if (error.status === 400 || error.status === 422) throw new Error("서버가 이름 변경을 거부했어. 이름 규칙·중복 여부를 확인해줘.");
+        }
+        throw new Error("이름 변경 여부를 확인하지 못했어. 자동으로 다시 보내지 않았어. 프로필 목록을 다시 조회해 확인해줘.");
+      }
+      if (!current()) throw new Error("이름 변경 중 연결이 바뀌었어. 서버 상태를 다시 조회해줘.");
+      const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
+      if (item.ok !== true || typeof item.name !== "string" || !item.name.trim()) {
+        throw new Error("이름 변경 응답 형식을 확인하지 못했어.");
+      }
+      return {
+        ok: true,
+        name: item.name,
+        ...(typeof item.display_name === "string" && item.display_name.trim()
+          ? { displayName: item.display_name } : {}),
+        ...(typeof item.path === "string" && item.path.trim() ? { path: item.path } : {}),
+      };
+    } finally { this.profileMutating = false; }
+  }
+
+  /**
+   * 프로필 영구 삭제. `default`와 현재 연결 대상은 보호한다 — 연결 대상을 지우면
+   * 서버가 해당 gateway를 정지해 현재 세션·연결 상태가 깨진다.
+   */
+  async deleteProfile(
+    name: string,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<ProfileDeleteResult> {
+    this.requireModelChangeComplete();
+    if (typeof name !== "string" || !name.trim()) throw new Error("프로필 이름을 확인해줘.");
+    const trimmed = name.trim();
+    if (trimmed === "default") throw new Error("default 프로필은 삭제할 수 없어.");
+    if (trimmed === this.summary.profileId) {
+      throw new Error("지금 연결에 쓰는 프로필은 삭제할 수 없어. 다른 프로필로 전환한 뒤 삭제해줘.");
+    }
+    if (this.activeRun || this.conversation?.busy || this.conversation?.uncertain) {
+      throw new Error("실행 상태를 확인한 뒤 프로필을 삭제해줘.");
+    }
+    const gateway = this.gateway;
+    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 프로필 목록을 다시 불러와줘.");
+    this.profileMutating = true;
+    try {
+      let value: unknown;
+      try {
+        value = await gateway!.deleteProfile(trimmed);
+      } catch (error) {
+        if (error instanceof GatewayAuthError) {
+          if (error.status === 404) throw new Error("서버에서 프로필을 찾지 못했어. 목록을 다시 불러와줘.");
+          if (error.status === 405) throw new Error("이 서버는 프로필 삭제를 지원하지 않아.");
+          if (error.status === 401 || error.status === 403) throw new Error("프로필을 삭제할 권한이 없어. Gateway 로그인을 확인해줘.");
+          if (error.status === 400 || error.status === 422) throw new Error("서버가 프로필 삭제를 거부했어.");
+        }
+        throw new Error("프로필 삭제 여부를 확인하지 못했어. 자동으로 다시 보내지 않았어. 프로필 목록을 다시 조회해 확인해줘.");
+      }
+      if (!current()) throw new Error("프로필 삭제 중 연결이 바뀌었어. 서버 상태를 다시 조회해줘.");
+      const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
+      if (item.ok !== true) throw new Error("프로필 삭제 응답 형식을 확인하지 못했어.");
+      return {
+        ok: true,
+        ...(typeof item.path === "string" && item.path.trim() ? { path: item.path } : {}),
+      };
+    } finally { this.profileMutating = false; }
   }
 
   async listToolsets(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<ToolsetSummary[]> {
@@ -1885,6 +1988,7 @@ export class AgentController {
     if (this.toolsetChanging) throw new Error("도구 구성 변경이 끝난 뒤 다시 시도해줘.");
     if (this.profileSkillChanging) throw new Error("스킬 설정 변경이 끝난 뒤 다시 시도해줘.");
     if (this.profileCreating) throw new Error("프로필 생성이 끝난 뒤 다시 시도해줘.");
+    if (this.profileMutating) throw new Error("프로필 변경이 끝난 뒤 다시 시도해줘.");
     if (this.mcpServerChanging) throw new Error("MCP 서버 변경이 끝난 뒤 다시 시도해줘.");
   }
 

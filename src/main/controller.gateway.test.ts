@@ -5,7 +5,8 @@ import { GatewayAuthError } from "./transport/gateway-auth";
 
 const mocks = vi.hoisted(() => ({
   connect: vi.fn(), disconnect: vi.fn(), load: vi.fn(), save: vi.fn(),
-  request: vi.fn(), readImage: vi.fn(), readFile: vi.fn(), listProfiles: vi.fn(), createProfile: vi.fn(), listToolsets: vi.fn(), setToolsetEnabled: vi.fn(),
+  request: vi.fn(), readImage: vi.fn(), readFile: vi.fn(), listProfiles: vi.fn(), createProfile: vi.fn(),
+  renameProfile: vi.fn(), deleteProfile: vi.fn(), listToolsets: vi.fn(), setToolsetEnabled: vi.fn(),
   listProfileSkills: vi.fn(), setProfileSkillEnabled: vi.fn(), getSkillContent: vi.fn(),
   createSkill: vi.fn(), updateSkillContent: vi.fn(), deleteSkillNode: vi.fn(),
   listSkillHubSources: vi.fn(), searchSkillHub: vi.fn(), previewSkillHub: vi.fn(), scanSkillHub: vi.fn(),
@@ -30,6 +31,8 @@ vi.mock("./transport/gateway-connection", () => ({ GatewayConnection: class {
   readFile = mocks.readFile;
   listProfiles = mocks.listProfiles;
   createProfile = mocks.createProfile;
+  renameProfile = mocks.renameProfile;
+  deleteProfile = mocks.deleteProfile;
   listToolsets = mocks.listToolsets;
   setToolsetEnabled = mocks.setToolsetEnabled;
   listProfileSkills = mocks.listProfileSkills;
@@ -951,6 +954,51 @@ it("creates a profile without switching the active profile and keeps errors scop
   const rejected = expect(pending).rejects.toThrow("연결이 바뀌었어");
   await controller.disconnect();
   finish({ ok: true, name: "late" }); await rejected;
+});
+
+it("renames and deletes profiles while protecting default and the active target", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+
+  // default·활성 프로필 보호 — 서버 호출 없이 거부
+  await expect(controller.renameProfile("default", "x", target)).rejects.toThrow("default");
+  await expect(controller.deleteProfile("default", target)).rejects.toThrow("default");
+  await expect(controller.renameProfile(target.profileId!, "x", target)).rejects.toThrow("연결에 쓰는 프로필");
+  await expect(controller.deleteProfile(target.profileId!, target)).rejects.toThrow("연결에 쓰는 프로필");
+  await expect(controller.renameProfile("  ", "x", target)).rejects.toThrow("이름");
+  await expect(controller.deleteProfile("other", { ...target, baseUrl: "https://other.example" })).rejects.toThrow("연결된 서버");
+  expect(mocks.renameProfile).not.toHaveBeenCalled();
+  expect(mocks.deleteProfile).not.toHaveBeenCalled();
+
+  mocks.renameProfile.mockResolvedValueOnce({ ok: true, name: "new-name", path: "/srv/new-name" });
+  await expect(controller.renameProfile("old", "New-Name", target)).resolves.toEqual({
+    ok: true, name: "new-name", path: "/srv/new-name",
+  });
+  expect(mocks.renameProfile).toHaveBeenCalledWith("old", "New-Name");
+
+  mocks.deleteProfile.mockResolvedValueOnce({ ok: true, path: "/srv/old" });
+  await expect(controller.deleteProfile("old", target)).resolves.toEqual({ ok: true, path: "/srv/old" });
+  expect(mocks.deleteProfile).toHaveBeenCalledWith("old");
+
+  mocks.renameProfile.mockRejectedValueOnce(new GatewayAuthError(404));
+  await expect(controller.renameProfile("gone", "x", target)).rejects.toThrow("찾지 못했어");
+  mocks.renameProfile.mockRejectedValueOnce(new GatewayAuthError(400));
+  await expect(controller.renameProfile("dup", "x", target)).rejects.toThrow("거부");
+  mocks.renameProfile.mockRejectedValueOnce(new Error("boom"));
+  await expect(controller.renameProfile("x", "y", target)).rejects.toThrow("확인하지 못했어");
+  mocks.renameProfile.mockResolvedValueOnce({ ok: true });
+  await expect(controller.renameProfile("x", "y", target)).rejects.toThrow("응답 형식");
+  mocks.deleteProfile.mockRejectedValueOnce(new GatewayAuthError(403));
+  await expect(controller.deleteProfile("x", target)).rejects.toThrow("권한");
+  mocks.deleteProfile.mockResolvedValueOnce({ ok: false });
+  await expect(controller.deleteProfile("x", target)).rejects.toThrow("응답 형식");
+
+  let finish!: (value: unknown) => void;
+  mocks.deleteProfile.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const pending = controller.deleteProfile("late", target);
+  const rejected = expect(pending).rejects.toThrow("연결이 바뀌었어");
+  await controller.disconnect();
+  finish({ ok: true }); await rejected;
 });
 
 it.each([true, false])("serializes a late identity behind settings and rechecks its connection (new target=%s)", async (changeTarget) => {

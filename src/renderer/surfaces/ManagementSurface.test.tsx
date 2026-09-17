@@ -181,6 +181,77 @@ describe("ManagementSurface profile", () => {
     expect((screen.getByLabelText("새 프로필 설명") as HTMLInputElement).value).toBe("keep me");
     expect(screen.queryByRole("button", { name: /프로필로 전환/ })).toBeNull();
   });
+
+  it("guards default and the active profile, renames another and preserves the pending selection", async () => {
+    const getProfiles = vi.fn().mockResolvedValue(["default", "current", "other"]);
+    const renameProfile = vi.fn().mockResolvedValue({ ok: true, name: "renamed" });
+    const deleteProfile = vi.fn();
+    Object.defineProperty(window, "agentClient", {
+      configurable: true,
+      value: { getProfiles, renameProfile, deleteProfile },
+    });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "서버 프로필 목록 불러오기" }));
+    await screen.findByLabelText("서버 프로필 선택");
+
+    // default·연결 중 프로필엔 변경·삭제 버튼이 없고, other에만 있다
+    expect(screen.getAllByRole("button", { name: "이름 변경" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "삭제" })).toHaveLength(1);
+    expect(screen.getByText("· 기본")).toBeTruthy();
+    expect(screen.getByText("· 연결 중")).toBeTruthy();
+
+    // 대기 선택이 other일 때 이름 변경 → 새 이름으로 선택이 옮겨진다
+    fireEvent.change(screen.getByLabelText("서버 프로필 선택"), { target: { value: "other" } });
+    fireEvent.click(screen.getByRole("button", { name: "이름 변경" }));
+    fireEvent.change(screen.getByLabelText("other 새 이름"), { target: { value: "renamed" } });
+    fireEvent.click(screen.getByRole("button", { name: "변경 확인" }));
+
+    await waitFor(() => expect(renameProfile).toHaveBeenCalledWith("other", "renamed", connection));
+    await screen.findByText(/renamed.*이름을 바꿨어/);
+    expect(screen.getByRole("button", { name: "renamed 프로필로 전환" })).toBeTruthy();
+  });
+
+  it("requires confirmation before delete and clears a pending selection to the deleted profile", async () => {
+    const getProfiles = vi.fn().mockResolvedValue(["current", "other"]);
+    const deleteProfile = vi.fn().mockResolvedValue({ ok: true });
+    Object.defineProperty(window, "agentClient", {
+      configurable: true,
+      value: { getProfiles, deleteProfile },
+    });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "서버 프로필 목록 불러오기" }));
+    await screen.findByLabelText("서버 프로필 선택");
+    fireEvent.change(screen.getByLabelText("서버 프로필 선택"), { target: { value: "other" } });
+    expect(screen.getByRole("button", { name: "other 프로필로 전환" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "삭제" }));
+    expect(screen.getByText(/영구 삭제돼요/)).toBeTruthy();
+    expect(deleteProfile).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "삭제 확인" }));
+    await waitFor(() => expect(deleteProfile).toHaveBeenCalledWith("other", connection));
+    await screen.findByText(/other.*영구 삭제했어/);
+    expect(screen.queryByRole("button", { name: /프로필로 전환/ })).toBeNull();
+  });
+
+  it("keeps the rename draft when the server rejects it", async () => {
+    const getProfiles = vi.fn().mockResolvedValue(["current", "other"]);
+    const renameProfile = vi.fn().mockRejectedValue(new Error("이미 있는 이름이야"));
+    Object.defineProperty(window, "agentClient", {
+      configurable: true,
+      value: { getProfiles, renameProfile },
+    });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+    fireEvent.click(screen.getByRole("button", { name: "서버 프로필 목록 불러오기" }));
+    await screen.findByLabelText("서버 프로필 선택");
+
+    fireEvent.click(screen.getByRole("button", { name: "이름 변경" }));
+    fireEvent.change(screen.getByLabelText("other 새 이름"), { target: { value: "taken" } });
+    fireEvent.click(screen.getByRole("button", { name: "변경 확인" }));
+
+    await screen.findByText("이미 있는 이름이야");
+    expect((screen.getByLabelText("other 새 이름") as HTMLInputElement).value).toBe("taken");
+  });
 });
 
 describe("ManagementSurface toolsets", () => {

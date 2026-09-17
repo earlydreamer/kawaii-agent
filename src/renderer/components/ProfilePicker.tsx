@@ -6,7 +6,7 @@ export function ProfilePicker({ target, value, disabled, onSelect, selectionNote
   target: Pick<ConnectionSummary, "baseUrl" | "profileId">;
   value: string;
   disabled: boolean;
-  onSelect: (name: string) => void;
+  onSelect: (name: string | undefined) => void;
   selectionNote?: string;
 }) {
   const [profiles, setProfiles] = useState<string[]>();
@@ -19,9 +19,15 @@ export function ProfilePicker({ target, value, disabled, onSelect, selectionNote
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string>();
   const [created, setCreated] = useState<string>();
+  const [renaming, setRenaming] = useState<{ name: string; draft: string }>();
+  const [deleting, setDeleting] = useState<string>();
+  const [mutating, setMutating] = useState(false);
+  const [mutateError, setMutateError] = useState<string>();
+  const [mutateNote, setMutateNote] = useState<string>();
   const mounted = useRef(true);
   const pending = useRef(false);
   const creatingRef = useRef(false);
+  const mutatingRef = useRef(false);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
   async function load() {
@@ -71,21 +77,109 @@ export function ProfilePicker({ target, value, disabled, onSelect, selectionNote
     }
   }
 
+  async function rename() {
+    if (!renaming || mutatingRef.current) return;
+    const draft = renaming.draft.trim();
+    if (!draft) { setMutateError("새 이름을 입력해줘."); return; }
+    mutatingRef.current = true;
+    setMutating(true);
+    setMutateError(undefined);
+    setMutateNote(undefined);
+    try {
+      const result = await window.agentClient.renameProfile(renaming.name, draft, target);
+      if (!mounted.current) return;
+      setRenaming(undefined);
+      setMutateNote(`'${renaming.name}' → '${result.name}' 이름을 바꿨어.`);
+      // 대기 선택이 바뀐 프로필을 가리키면 새 이름으로 옮겨 선택을 보존한다.
+      if (value === renaming.name) onSelect(result.name);
+      await load();
+    } catch (reason) {
+      // 실패 시 편집 상태와 입력을 그대로 유지한다.
+      if (mounted.current) setMutateError(toErrorMessage(reason));
+    } finally {
+      mutatingRef.current = false;
+      if (mounted.current) setMutating(false);
+    }
+  }
+
+  async function remove(name: string) {
+    if (mutatingRef.current) return;
+    mutatingRef.current = true;
+    setMutating(true);
+    setMutateError(undefined);
+    setMutateNote(undefined);
+    try {
+      await window.agentClient.deleteProfile(name, target);
+      if (!mounted.current) return;
+      setDeleting(undefined);
+      setMutateNote(`'${name}' 프로필을 영구 삭제했어.`);
+      // 삭제된 프로필을 가리키던 대기 선택은 해제한다.
+      if (value === name) onSelect(undefined);
+      await load();
+    } catch (reason) {
+      if (mounted.current) setMutateError(toErrorMessage(reason));
+    } finally {
+      mutatingRef.current = false;
+      if (mounted.current) setMutating(false);
+    }
+  }
+
+  const busy = disabled || loading || creating || mutating;
+
   return <section aria-label="서버 프로필 목록">
-    <button className="quiet-button" type="button" disabled={disabled || loading || creating} onClick={() => void load()}>
+    <button className="quiet-button" type="button" disabled={busy} onClick={() => void load()}>
       {loading ? "프로필 불러오는 중…" : "서버 프로필 목록 불러오기"}
     </button>
     {profiles && profiles.length > 0 ? <label>
       연결된 서버의 프로필
       <select aria-label="서버 프로필 선택" value={profiles.includes(value) ? value : ""}
-        disabled={disabled || loading || creating} onChange={(event) => { if (event.target.value) onSelect(event.target.value); }}>
+        disabled={busy} onChange={(event) => { if (event.target.value) onSelect(event.target.value); }}>
         <option value="">프로필을 선택해줘</option>
         {profiles.map((name) => <option key={name} value={name}>{name}</option>)}
       </select>
     </label> : null}
     {profiles?.length === 0 ? <p className="muted" role="status">서버가 반환한 프로필이 없어. profile ID를 직접 입력할 수 있어.</p> : null}
+    {profiles && profiles.length > 0 ? <ul className="profile-rows">
+      {profiles.map((name) => {
+        const guarded = name === "default" || name === target.profileId;
+        return <li key={name} className="profile-row">
+          <span className="profile-row-name">{name}{guarded ? <span className="muted">
+            {name === "default" ? " · 기본" : " · 연결 중"}
+          </span> : null}</span>
+          {guarded ? null : <span className="profile-row-actions">
+            {renaming?.name === name ? <>
+              <input aria-label={`${name} 새 이름`} value={renaming.draft} disabled={mutating}
+                onChange={(event) => setRenaming({ name, draft: event.target.value })} />
+              <button className="quiet-button" type="button" disabled={mutating || !renaming.draft.trim()}
+                onClick={() => void rename()}>변경 확인</button>
+              <button className="quiet-button" type="button" disabled={mutating}
+                onClick={() => { setRenaming(undefined); setMutateError(undefined); }}>취소</button>
+            </> : deleting === name ? <>
+              <button className="quiet-button danger" type="button" disabled={mutating}
+                onClick={() => void remove(name)}>삭제 확인</button>
+              <button className="quiet-button" type="button" disabled={mutating}
+                onClick={() => { setDeleting(undefined); setMutateError(undefined); }}>취소</button>
+            </> : <>
+              <button className="quiet-button" type="button" disabled={busy}
+                onClick={() => { setRenaming({ name, draft: name }); setDeleting(undefined); setMutateError(undefined); setMutateNote(undefined); }}>
+                이름 변경
+              </button>
+              <button className="quiet-button" type="button" disabled={busy}
+                onClick={() => { setDeleting(name); setRenaming(undefined); setMutateError(undefined); setMutateNote(undefined); }}>
+                삭제
+              </button>
+            </>}
+          </span>}
+        </li>;
+      })}
+    </ul> : null}
+    {deleting ? <p className="muted" role="note">
+      ‘{deleting}’의 설정·메모리·세션·스킬이 서버에서 영구 삭제돼요. 실행 중이면 서버가 먼저 정지해요.
+    </p> : null}
     {error ? <p className="error-banner" role="alert">{error}</p> : null}
-    {profiles ? <button className="quiet-button" type="button" disabled={disabled || loading || creating}
+    {mutateError ? <p className="error-banner" role="alert">{mutateError}</p> : null}
+    {mutateNote ? <p className="muted" role="status">{mutateNote}</p> : null}
+    {profiles ? <button className="quiet-button" type="button" disabled={busy}
       onClick={() => { setFormOpen((open) => !open); setCreateError(undefined); }}>
       {formOpen ? "프로필 만들기 닫기" : "새 프로필 만들기"}
     </button> : null}
