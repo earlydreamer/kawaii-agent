@@ -6,7 +6,7 @@ import { GatewayAuthError } from "./transport/gateway-auth";
 const mocks = vi.hoisted(() => ({
   connect: vi.fn(), disconnect: vi.fn(), load: vi.fn(), save: vi.fn(),
   request: vi.fn(), readImage: vi.fn(), readFile: vi.fn(), listProfiles: vi.fn(), listToolsets: vi.fn(), setToolsetEnabled: vi.fn(),
-  listProfileSkills: vi.fn(), setProfileSkillEnabled: vi.fn(),
+  listProfileSkills: vi.fn(), setProfileSkillEnabled: vi.fn(), getSkillContent: vi.fn(),
   listMcpServers: vi.fn(), setMcpServerEnabled: vi.fn(), testMcpServer: vi.fn(),
   addMcpServer: vi.fn(), removeMcpServer: vi.fn(),
   startMcpOauth: vi.fn(), getMcpOauthFlow: vi.fn(), cancelMcpOauthFlow: vi.fn(),
@@ -30,6 +30,7 @@ vi.mock("./transport/gateway-connection", () => ({ GatewayConnection: class {
   setToolsetEnabled = mocks.setToolsetEnabled;
   listProfileSkills = mocks.listProfileSkills;
   setProfileSkillEnabled = mocks.setProfileSkillEnabled;
+  getSkillContent = mocks.getSkillContent;
   listMcpServers = mocks.listMcpServers;
   setMcpServerEnabled = mocks.setMcpServerEnabled;
   addMcpServer = mocks.addMcpServer;
@@ -173,6 +174,40 @@ it("changes only the current profile skill and guards stale or duplicate replies
   await controller.disconnect();
   finish({ ok: true, name: "web-search", enabled: true });
   await expect(changing).rejects.toThrow("연결이 바뀌었어");
+});
+
+it("returns skill body only when the echoed name matches the requested one", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  await expect(controller.getSkillContent("", target)).rejects.toThrow("스킬 이름");
+  await expect(controller.getSkillContent("web-search", { ...target, profileId: "other" }))
+    .rejects.toThrow("서버와 프로필");
+  expect(mocks.getSkillContent).not.toHaveBeenCalled();
+
+  mocks.getSkillContent.mockResolvedValueOnce({ name: "web-search", content: "# hi", path: "/srv/skills/web-search/SKILL.md" });
+  await expect(controller.getSkillContent("web-search", target))
+    .resolves.toEqual({ name: "web-search", content: "# hi", path: "/srv/skills/web-search/SKILL.md" });
+  expect(mocks.getSkillContent).toHaveBeenCalledWith("web-search", target.profileId);
+
+  // 다른 이름·비문자열 본문은 요청한 대상이 아니므로 버린다.
+  for (const invalid of [{ name: "other", content: "# hi" }, { name: "web-search" }, { name: "web-search", content: 42 }]) {
+    mocks.getSkillContent.mockResolvedValueOnce(invalid);
+    await expect(controller.getSkillContent("web-search", target)).rejects.toThrow("응답 형식");
+  }
+  mocks.getSkillContent.mockResolvedValueOnce({ name: "web-search", content: "" });
+  await expect(controller.getSkillContent("web-search", target)).resolves.toEqual({ name: "web-search", content: "" });
+
+  for (const [status, message] of [[404, "찾지 못했어"], [405, "지원하지 않아"], [401, "권한"], [422, "거부했어"]] as const) {
+    mocks.getSkillContent.mockRejectedValueOnce(new GatewayAuthError(status));
+    await expect(controller.getSkillContent("web-search", target)).rejects.toThrow(message);
+  }
+
+  let finish!: (value: unknown) => void;
+  mocks.getSkillContent.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const pending = controller.getSkillContent("web-search", target);
+  await controller.disconnect();
+  finish({ name: "web-search", content: "# hi" });
+  await expect(pending).rejects.toThrow("연결이 바뀌었어");
 });
 
 it("reads MCP servers, drops connection settings and rejects a changed connection", async () => {

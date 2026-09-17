@@ -87,6 +87,13 @@ export class GatewayConnection {
     return this.auth.requestJson(`/api/skills${query}`, "GET", true);
   }
 
+  /** 설치된 스킬의 SKILL.md 원문을 읽는다. 읽기 전용 — 본문을 실행하거나 쓰지 않는다. */
+  async getSkillContent(name: string, profileId?: string): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    const query = `?name=${encodeURIComponent(name)}${profileId ? `&profile=${encodeURIComponent(profileId)}` : ""}`;
+    return this.auth.requestJson(`/api/skills/content${query}`, "GET", true);
+  }
+
   async setProfileSkillEnabled(name: string, enabled: boolean, profileId?: string): Promise<unknown> {
     if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
     const query = profileId ? `?profile=${encodeURIComponent(profileId)}` : "";

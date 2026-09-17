@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { ConnectionSummary, ProfileSkillList, ProfileSkillSummary } from "../../shared/protocol";
+import type { ConnectionSummary, ProfileSkillList, ProfileSkillSummary, SkillContent } from "../../shared/protocol";
 import { toErrorMessage } from "../lib/format";
 
 const PROVENANCE_LABELS: Record<string, string> = { hub: "허브 설치", bundled: "기본 제공", agent: "직접·에이전트 작성" };
@@ -13,21 +13,25 @@ export function ProfileSkillsPanel({ target, disabled }: {
   const [error, setError] = useState<string>();
   const [togglingName, setTogglingName] = useState<string>();
   const [notice, setNotice] = useState<string>();
+  const [viewing, setViewing] = useState<{ name: string; content?: SkillContent; loading: boolean }>();
   const mounted = useRef(true);
   const epoch = useRef(0);
   const requestId = useRef(0);
   const activeLoadId = useRef<number | undefined>(undefined);
   const activeToggleId = useRef<number | undefined>(undefined);
+  const activeContentId = useRef<number | undefined>(undefined);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
     ++epoch.current;
     activeLoadId.current = undefined;
     activeToggleId.current = undefined;
+    activeContentId.current = undefined;
     setList(undefined);
     setError(undefined);
     setNotice(undefined);
     setLoading(false);
     setTogglingName(undefined);
+    setViewing(undefined);
   }, [target.baseUrl, target.profileId]);
 
   async function load({ clear = true } = {}): Promise<string | undefined> {
@@ -78,6 +82,32 @@ export function ProfileSkillsPanel({ target, disabled }: {
     if (mounted.current && requestEpoch === epoch.current) setTogglingName(undefined);
   }
 
+  /**
+   * 선택한 스킬의 SKILL.md 본문을 읽기 전용으로 표시한다. 본문은 데이터로만
+   * 렌더링하고 실행하지 않는다. 대상이 바뀌면 진행 중 조회와 열린 뷰어를 접는다.
+   */
+  async function viewContent(skill: ProfileSkillSummary) {
+    if (viewing?.name === skill.name && viewing.content) { setViewing(undefined); return; }
+    if (disabled || activeContentId.current !== undefined) return;
+    const id = ++requestId.current;
+    const requestEpoch = epoch.current;
+    activeContentId.current = id;
+    setViewing({ name: skill.name, loading: true });
+    setError(undefined);
+    setNotice(undefined);
+    try {
+      const content = await window.agentClient.getSkillContent(skill.name, target);
+      if (!(mounted.current && requestEpoch === epoch.current)) return;
+      setViewing({ name: skill.name, content, loading: false });
+    } catch (reason) {
+      if (!(mounted.current && requestEpoch === epoch.current)) return;
+      setViewing(undefined);
+      setError(toErrorMessage(reason));
+    } finally {
+      if (activeContentId.current === id) activeContentId.current = undefined;
+    }
+  }
+
   return <section className="profile-skills-panel" aria-label="스킬 설정">
     <h3>스킬 설정</h3>
     <p className="muted">{target.profileId ? `${target.profileId} 프로필` : "서버 기본 프로필"}의 스킬 사용 설정을 조회해요.
@@ -111,6 +141,21 @@ export function ProfileSkillsPanel({ target, disabled }: {
               .filter(Boolean).join(" · ")}
           </p> : null}
           <p>{skill.description || "설명이 없어."}</p>
+          <div className="button-row">
+            <button className="quiet-button" type="button"
+              disabled={disabled || (viewing?.loading === true && viewing.name !== skill.name)}
+              onClick={() => void viewContent(skill)}>
+              {viewing?.name === skill.name && viewing.loading
+                ? "본문 불러오는 중…"
+                : viewing?.name === skill.name && viewing.content ? "본문 닫기" : "본문 보기"}
+            </button>
+          </div>
+          {viewing?.name === skill.name && viewing.content ? <div className="skill-content" role="region"
+            aria-label={`${skill.name} SKILL.md 본문`}>
+            {viewing.content.path ? <p className="muted">서버 경로: {viewing.content.path}</p> : null}
+            <pre className="skill-content-body">{viewing.content.content}</pre>
+            <p className="muted">읽기 전용 본문이에요. 표시만 하고 실행하지 않아요.</p>
+          </div> : null}
         </div>)}
       </div>
     </> : null}

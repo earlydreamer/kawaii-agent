@@ -70,6 +70,12 @@ it("remote disconnect closes only the socket, never starts or stops a NAS proces
   );
   await connection.listProfileSkills();
   expect(mocks.requestJson).toHaveBeenCalledWith("/api/skills", "GET", true);
+  await connection.getSkillContent("web/search", "profile/a & b");
+  expect(mocks.requestJson).toHaveBeenCalledWith(
+    "/api/skills/content?name=web%2Fsearch&profile=profile%2Fa%20%26%20b", "GET", true,
+  );
+  await connection.getSkillContent("plain");
+  expect(mocks.requestJson).toHaveBeenCalledWith("/api/skills/content?name=plain", "GET", true);
   await connection.listMcpServers("a/b & c");
   expect(mocks.requestJson).toHaveBeenCalledWith("/api/mcp/servers?profile=a%2Fb%20%26%20c", "GET", true);
   await connection.setMcpServerEnabled("srv/one", false, "profile/a & b");
