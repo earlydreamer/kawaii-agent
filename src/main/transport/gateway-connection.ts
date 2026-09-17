@@ -240,6 +240,28 @@ export class GatewayConnection {
     return this.auth.requestJson(`/api/providers/oauth/${encodeURIComponent(providerId)}${query}`, "DELETE", true);
   }
 
+  /**
+   * `GET /api/cron/jobs?profile=` — 예약 작업 목록. `?profile`을 항상 명시한다:
+   * 생략 시 서버 기본 프로필로 해석되고 `all`은 다른 프로필 스토어까지 읽는
+   * 집계라 이 앱의 프로필 격리 규칙에 어긋난다(C01 계약).
+   */
+  async listCronJobs(profileId?: string): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    const query = profileId ? `?profile=${encodeURIComponent(profileId)}` : "";
+    return this.auth.requestJson(`/api/cron/jobs${query}`, "GET", true);
+  }
+
+  /**
+   * `GET /api/cron/jobs/{id}/runs?profile=&limit=` — 잡이 만든 실행 세션 이력.
+   * agent 실행만 session row를 남긴다. `no_agent` 실행 이력은 잡의
+   * `last_run_at`·`latest_execution`으로 확인한다.
+   */
+  async getCronJobRuns(jobId: string, profileId?: string): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    const params = [profileId ? `profile=${encodeURIComponent(profileId)}` : "", "limit=50"].filter(Boolean);
+    return this.auth.requestJson(`/api/cron/jobs/${encodeURIComponent(jobId)}/runs?${params.join("&")}`, "GET", true);
+  }
+
   async listProfileSkills(profileId?: string): Promise<unknown> {
     if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
     const query = profileId ? `?profile=${encodeURIComponent(profileId)}` : "";

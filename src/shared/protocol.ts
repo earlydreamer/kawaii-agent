@@ -664,6 +664,73 @@ export interface SkillHubScan {
   severityCounts: Record<string, number>;
 }
 
+/**
+ * `cron/executions.db`의 한 실행 행 — 잡 목록의 `latest_execution`으로 딸려 온다.
+ * `claimed`/`running`만 "지금 실행 중"으로 볼 수 있다. `unknown`은 owner 프로세스가
+ * 죽어 결과를 확인할 수 없는 중단 실행이며 자동 재시도되지 않는다(C01 계약).
+ */
+export interface CronJobExecution {
+  id: string;
+  source: string;
+  status: string;
+  claimedAt?: string;
+  startedAt?: string;
+  finishedAt?: string;
+  error?: string;
+}
+
+/**
+ * `GET /api/cron/jobs`의 한 행. `state`는 서버의 `effective_job_state`
+ * (`scheduled`/`paused`/`completed`/`error`)를 그대로 옮긴다 — `enabled=true`인 잡은
+ * 절대 paused로 표시하지 않는다. 시각 필드는 서버 설정 타임존이 anchor된 ISO 문자열.
+ */
+export interface CronJobSummary {
+  id: string;
+  name: string;
+  prompt: string;
+  scheduleDisplay?: string;
+  scheduleKind?: string;
+  enabled: boolean;
+  state: string;
+  pausedAt?: string;
+  nextRunAt?: string;
+  lastRunAt?: string;
+  lastStatus?: string;
+  lastError?: string;
+  lastDeliveryError?: string;
+  failureStreak: number;
+  deliver?: string;
+  noAgent: boolean;
+  createdAt?: string;
+  /** 서버가 주석으로 붙이는 소유 프로필 — 응답이 다른 프로필 스토어를 가리키는지 검증용. */
+  profile: string;
+  isDefaultProfile: boolean;
+  latestExecution?: CronJobExecution;
+}
+
+/**
+ * `GET /api/cron/jobs/{id}/runs`의 한 행 — agent 실행이 만든 session row다.
+ * `no_agent` 실행은 session을 남기지 않으므로 runs가 비어도 실행된 적이 있을 수 있다
+ * (그 경우는 잡의 `lastRunAt`·`latestExecution`으로 표시한다). 시각은 epoch 초다.
+ */
+export interface CronJobRun {
+  id: string;
+  title?: string;
+  preview?: string;
+  model?: string;
+  startedAt: number;
+  endedAt?: number;
+  isActive: boolean;
+  archived: boolean;
+  messageCount?: number;
+  profile?: string;
+}
+
+export interface CronJobRunList {
+  runs: CronJobRun[];
+  limit: number;
+}
+
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 export const SUPPORTED_IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"] as const;
 export type SupportedImageType = (typeof SUPPORTED_IMAGE_TYPES)[number];

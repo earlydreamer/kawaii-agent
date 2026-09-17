@@ -152,6 +152,8 @@ function registerIpcHandlers(): void {
     controller.cancelOAuthSession(sessionId, target));
   ipcMain.handle("oauth-providers:disconnect", (_event, providerId: string, target) =>
     controller.disconnectOAuthProvider(providerId, target));
+  ipcMain.handle("cron-jobs:list", (_event, target) => controller.listCronJobs(target));
+  ipcMain.handle("cron-jobs:runs", (_event, jobId: string, target) => controller.getCronJobRuns(jobId, target));
   ipcMain.handle("profile-skills:list", (_event, target) => controller.listProfileSkills(target));
   ipcMain.handle("profile-skills:set-enabled", (_event, name: string, enabled: boolean, target) =>
     controller.setProfileSkillEnabled(name, enabled, target));

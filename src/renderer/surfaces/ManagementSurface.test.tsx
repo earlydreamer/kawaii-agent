@@ -46,6 +46,7 @@ describe("ManagementSurface window chrome", () => {
     expect(screen.getByText(/서버에 연결하면 프로필 목록을 불러올 수 있어/)).toBeTruthy();
     expect(screen.getByText(/인증 · 환경 키는 서버에 연결한 뒤 조회할 수 있어/)).toBeTruthy();
     expect(screen.getByText(/계정 로그인은 서버에 연결한 뒤 조회할 수 있어/)).toBeTruthy();
+    expect(screen.getByText(/예약 작업은 서버에 연결한 뒤 조회할 수 있어/)).toBeTruthy();
     expect(screen.getByText(/도구 구성은 서버에 연결한 뒤 조회할 수 있어/)).toBeTruthy();
     expect(screen.getByText(/스킬 설정은 서버에 연결한 뒤 조회할 수 있어/)).toBeTruthy();
     expect(screen.getByText(/Skills Hub는 서버에 연결한 뒤 조회할 수 있어/)).toBeTruthy();

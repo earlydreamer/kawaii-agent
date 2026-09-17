@@ -1188,6 +1188,25 @@ button { cursor: pointer; }
 .credential-revealed { margin: 0; word-break: break-all; }
 .credential-revealed code { font-size: 10px; }
 
+.cron-job-list { margin-top: var(--space-2); }
+.cron-state-badge {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--hairline);
+  color: var(--ink-2);
+}
+.cron-live-badge {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent-soft, rgba(90, 140, 255, 0.15));
+  color: var(--accent, #4d7fe0);
+  font-weight: 600;
+}
+.cron-runs { margin-top: 2px; padding-left: var(--space-2); border-left: 2px solid var(--hairline); }
+.cron-run-preview { word-break: break-word; }
+
 .account-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .account-row {
   padding: var(--space-2);
