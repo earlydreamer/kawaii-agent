@@ -32,6 +32,9 @@ void app.whenReady().then(async () => {
     () => void requestQuitFromCharacterWindow(),
     broadcastActivityWindowState,
     (role, bounds) => void controller.persistWindowState(role, bounds).catch(() => undefined),
+    // 관리 창이 닫히면(숨겨지면) 진행 중인 MCP OAuth 흐름을 서버 측에서 정리한다.
+    // renderer는 숨긴 동안 타이머가 스로틀돼 폴링이 늦어지므로 main이 직접 취소한다.
+    () => void controller?.cancelPendingMcpOauthFlows(),
   );
   activityLog = new ActivityLogStore(join(app.getPath("userData"), "activity.jsonl"));
   controller = new AgentController(broadcastEvent);
@@ -119,6 +122,9 @@ function registerIpcHandlers(): void {
     controller.setMcpServerEnabled(name, enabled, target));
   ipcMain.handle("mcp-servers:add", (_event, input, target) => controller.addMcpServer(input, target));
   ipcMain.handle("mcp-servers:remove", (_event, name: string, target) => controller.removeMcpServer(name, target));
+  ipcMain.handle("mcp-servers:oauth-start", (_event, name: string, target) => controller.startMcpOauth(name, target));
+  ipcMain.handle("mcp-servers:oauth-status", (_event, flowId: string, target) => controller.getMcpOauthFlow(flowId, target));
+  ipcMain.handle("mcp-servers:oauth-cancel", (_event, flowId: string, target) => controller.cancelMcpOauthFlow(flowId, target));
   ipcMain.handle("mcp-servers:test", (_event, name: string, target) => controller.testMcpServer(name, target));
   ipcMain.handle("usage:refresh", () => controller.refreshAccountUsage());
   ipcMain.handle("model:select", (_event, value: string, target) => controller.selectModel(value, target));

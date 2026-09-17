@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   listProfileSkills: vi.fn(), setProfileSkillEnabled: vi.fn(),
   listMcpServers: vi.fn(), setMcpServerEnabled: vi.fn(), testMcpServer: vi.fn(),
   addMcpServer: vi.fn(), removeMcpServer: vi.fn(),
+  startMcpOauth: vi.fn(), getMcpOauthFlow: vi.fn(), cancelMcpOauthFlow: vi.fn(),
   profile: vi.fn(() => ({ name: "charlotte", source: "active-profile" })),
   event: (_event: { type: string; session_id?: string; payload?: unknown }) => {},
 }));
@@ -32,6 +33,9 @@ vi.mock("./transport/gateway-connection", () => ({ GatewayConnection: class {
   setMcpServerEnabled = mocks.setMcpServerEnabled;
   addMcpServer = mocks.addMcpServer;
   removeMcpServer = mocks.removeMcpServer;
+  startMcpOauth = mocks.startMcpOauth;
+  getMcpOauthFlow = mocks.getMcpOauthFlow;
+  cancelMcpOauthFlow = mocks.cancelMcpOauthFlow;
   testMcpServer = mocks.testMcpServer;
 } }));
 import { AgentController } from "./controller";
@@ -434,6 +438,106 @@ it("probes one MCP server and never forwards the server failure text", async () 
   await controller.disconnect();
   finish({ ok: true, tools: [], prompts: 0, resources: 0 });
   await expect(probing).rejects.toThrow("연결이 바뀌었어");
+});
+
+it("starts an MCP OAuth flow pinned to the current target and sanitizes the snapshot", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  await expect(controller.startMcpOauth("files", { ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
+  expect(mocks.startMcpOauth).not.toHaveBeenCalled();
+
+  mocks.startMcpOauth.mockResolvedValueOnce({
+    flow_id: "flow-1", server_name: "files", status: "authorization_required",
+    authorization_url: "https://provider.example/authorize?state=abc",
+    error: null,
+  });
+  await expect(controller.startMcpOauth("files", target)).resolves.toEqual({
+    flowId: "flow-1", serverName: "files", status: "authorization_required",
+    authorizationUrl: "https://provider.example/authorize?state=abc",
+  });
+  expect(mocks.startMcpOauth).toHaveBeenCalledWith("files", target.profileId);
+
+  // 시작 직후 곧바로 approved로 끝난 흐름은 정리 대상에 남기지 않는다.
+  mocks.startMcpOauth.mockResolvedValueOnce({
+    flow_id: "flow-2", server_name: "files", status: "approved", tools: [{ name: "read_file" }],
+  });
+  await expect(controller.startMcpOauth("files", target)).resolves.toMatchObject({ status: "approved", tools: [{ name: "read_file" }] });
+
+  // error 원문은 renderer로 보내지 않는다.
+  mocks.startMcpOauth.mockResolvedValueOnce({
+    flow_id: "flow-3", server_name: "files", status: "error",
+    error: "provider replied: token_endpoint https://internal.example/x?client_secret=s3cr3t",
+  });
+  const failed = await controller.startMcpOauth("files", target);
+  expect(failed.status).toBe("error");
+  expect(JSON.stringify(failed)).not.toContain("s3cr3t");
+  expect(JSON.stringify(failed)).not.toContain("internal.example");
+
+  for (const invalid of [{}, { flow_id: "f" }, { flow_id: "f", server_name: "files", status: "weird" },
+    { flow_id: "f", server_name: "other-server", status: "starting" }]) {
+    mocks.startMcpOauth.mockResolvedValueOnce(invalid);
+    await expect(controller.startMcpOauth("files", target)).rejects.toThrow("응답 형식");
+  }
+  for (const [status, message] of [[404, "찾지 못했어"], [409, "이미 진행 중"], [429, "많아"], [400, "지원하지 않아"], [401, "권한"]] as const) {
+    mocks.startMcpOauth.mockRejectedValueOnce(new GatewayAuthError(status));
+    await expect(controller.startMcpOauth("files", target)).rejects.toThrow(message);
+  }
+  mocks.startMcpOauth.mockRejectedValueOnce(new Error("timeout"));
+  await expect(controller.startMcpOauth("files", target)).rejects.toThrow("시작하지 못했어");
+});
+
+it("polls and cancels an MCP OAuth flow on the same target, maps 404 to expired, and cleans up on disconnect", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  mocks.startMcpOauth.mockResolvedValueOnce({
+    flow_id: "flow-9", server_name: "files", status: "authorization_required",
+    authorization_url: "https://provider.example/authorize?state=xyz",
+  });
+  await controller.startMcpOauth("files", target);
+
+  await expect(controller.getMcpOauthFlow("flow-9", { ...target, profileId: "other" })).rejects.toThrow("달라졌어");
+  expect(mocks.getMcpOauthFlow).not.toHaveBeenCalled();
+
+  mocks.getMcpOauthFlow.mockResolvedValueOnce({
+    flow_id: "flow-9", server_name: "files", status: "approved",
+    tools: [{ name: "read_file", description: "provider raw" }, { name: "" }, "junk"],
+  });
+  await expect(controller.getMcpOauthFlow("flow-9", target)).resolves.toEqual({
+    flowId: "flow-9", serverName: "files", status: "approved", tools: [{ name: "read_file" }],
+  });
+  expect(mocks.getMcpOauthFlow).toHaveBeenCalledWith("flow-9");
+
+  // 다른 flow_id 스냅샷이 오면 형식 오류다.
+  mocks.getMcpOauthFlow.mockResolvedValueOnce({ flow_id: "flow-other", server_name: "files", status: "starting" });
+  await expect(controller.getMcpOauthFlow("flow-9", target)).rejects.toThrow("응답 형식");
+
+  // 404는 예외가 아니라 expired 상태다.
+  mocks.getMcpOauthFlow.mockRejectedValueOnce(new GatewayAuthError(404));
+  await expect(controller.getMcpOauthFlow("flow-9", target)).resolves.toMatchObject({ status: "expired" });
+  mocks.getMcpOauthFlow.mockRejectedValueOnce(new GatewayAuthError(403));
+  await expect(controller.getMcpOauthFlow("flow-9", target)).rejects.toThrow("권한");
+
+  // 취소는 멱등 — 이미 만료된 흐름도 ok로 온다.
+  mocks.startMcpOauth.mockResolvedValueOnce({
+    flow_id: "flow-10", server_name: "files", status: "authorization_required",
+    authorization_url: "https://provider.example/authorize?state=q",
+  });
+  await controller.startMcpOauth("files", target);
+  mocks.cancelMcpOauthFlow.mockResolvedValueOnce({ ok: true, status: "error" });
+  await expect(controller.cancelMcpOauthFlow("flow-10", target)).resolves.toEqual({ ok: true, status: "error" });
+  expect(mocks.cancelMcpOauthFlow).toHaveBeenCalledWith("flow-10");
+  mocks.cancelMcpOauthFlow.mockResolvedValueOnce({ ok: true, status: "expired" });
+  await expect(controller.cancelMcpOauthFlow("flow-10", target)).resolves.toEqual({ ok: true, status: "expired" });
+
+  // 진행 중 흐름을 남긴 채 연결 해제 → 서버 측 취소를 보낸다.
+  mocks.startMcpOauth.mockResolvedValueOnce({
+    flow_id: "flow-11", server_name: "files", status: "authorization_required",
+    authorization_url: "https://provider.example/authorize?state=z",
+  });
+  await controller.startMcpOauth("files", target);
+  mocks.cancelMcpOauthFlow.mockResolvedValue({ ok: true, status: "expired" });
+  await controller.disconnect();
+  expect(mocks.cancelMcpOauthFlow).toHaveBeenCalledWith("flow-11");
 });
 
 it("projects profile names only, validates the response and rejects a changed connection", async () => {

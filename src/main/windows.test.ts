@@ -21,6 +21,7 @@ const electronMock = vi.hoisted(() => {
     destroyed = false;
     bounds: { x: number; y: number; width: number; height: number };
     readonly options: Record<string, unknown>;
+    readonly webContents = { sendCalls: [] as string[], send(channel: string) { this.sendCalls.push(channel); } };
 
     constructor(options: Record<string, unknown> = {}) {
       this.options = options;
@@ -152,7 +153,8 @@ describe("WindowManager history lifecycle", () => {
 
 describe("WindowManager management lifecycle", () => {
   it("creates one management window, refocuses it on repeat calls, and hides instead of destroying on close", () => {
-    const manager = new WindowManager();
+    const onHidden = vi.fn();
+    const manager = new WindowManager(undefined, undefined, undefined, onHidden);
     const character = manager.createCharacterWindow(settings);
     manager.showManagementWindow();
     const management = electronMock.MockBrowserWindow.instances[1];
@@ -165,6 +167,9 @@ describe("WindowManager management lifecycle", () => {
     manager.closeCurrentWindow(management as unknown as Electron.BrowserWindow);
     expect(management.destroyed).toBe(false);
     expect(management.hideCalls).toBe(1);
+    // 숨김 닫기는 언마운트를 만들지 않으므로 main 측 정리 콜백과 renderer 통지를 둘 다 보낸다.
+    expect(onHidden).toHaveBeenCalledOnce();
+    expect(management.webContents.sendCalls).toContain("management-window:hidden");
     expect(manager.getAllWindows()).toContain(management);
     expect(character.isDestroyed()).toBe(false);
     manager.showManagementWindow();

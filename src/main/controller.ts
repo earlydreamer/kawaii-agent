@@ -10,6 +10,8 @@ import type {
   StoredSettings,
   McpProbeResult,
   McpProbeTool,
+  McpOAuthCancelResult,
+  McpOAuthFlowSummary,
   McpServerCreateInput,
   McpServerList,
   McpServerMutationResult,
@@ -64,6 +66,8 @@ export class AgentController {
   private profileSkillChanging = false;
   private mcpServerChanging = false;
   private mcpServerTesting = false;
+  /** 이 프로세스가 시작한 진행 중 OAuth 흐름. 연결 해제·대상 전환 때 서버 측 정리에 쓴다. */
+  private readonly mcpOauthFlows = new Map<string, { serverName: string }>();
   private sessionDeleting = false;
   private deletingLiveId?: string;
   private capabilities?: HermesCapabilities;
@@ -261,8 +265,11 @@ export class AgentController {
     this.conversation = undefined;
     this.activeRun = undefined;
     this.capabilities = undefined;
-    const gateway = this.gateway;
+    // 연결이 바뀌면 이전 대상의 진행 중 OAuth 흐름을 서버 측에서 정리한다.
+    // 두고 가면 서버당 진행 슬롯이 최대 5분간 점유돼 재시도가 409로 막힌다.
+    await this.cancelPendingMcpOauthFlows();
     // Retain ownership until shutdown succeeds so a failed stop can be retried.
+    const gateway = this.gateway;
     await gateway?.disconnect();
     if (this.gateway === gateway) this.gateway = undefined;
     if (generation === this.connectionGeneration) {
@@ -963,6 +970,131 @@ export class AgentController {
         typeof raw === "number" && Number.isSafeInteger(raw) && raw >= 0 ? raw : 0;
       return { ok: true, tools, prompts: count(item.prompts), resources: count(item.resources) };
     } finally { this.mcpServerTesting = false; }
+  }
+
+  /**
+   * Gateway `DashboardOAuthFlow.snapshot()`을 검증·정제한다. 백엔드 `error` 원문에는
+   * 프로바이더 응답이나 명령 문자열이 섞일 수 있으므로 status가 error일 때 고정 문구만
+   * 채운다. tools는 이름만 남긴다(설명에도 서버 제공 문자열이 들어간다).
+   */
+  private static readOauthSnapshot(value: unknown, expectedFlowId?: string): McpOAuthFlowSummary {
+    const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
+    const flowId = typeof item.flow_id === "string" ? item.flow_id : "";
+    const status = item.status;
+    if (!flowId || !["starting", "authorization_required", "approved", "error"].includes(status as string)) {
+      throw new Error("OAuth 흐름 응답 형식을 확인하지 못했어.");
+    }
+    if (expectedFlowId && flowId !== expectedFlowId) throw new Error("OAuth 흐름 응답 형식을 확인하지 못했어.");
+    const summary: McpOAuthFlowSummary = {
+      flowId,
+      serverName: typeof item.server_name === "string" ? item.server_name : "",
+      status: status as McpOAuthFlowSummary["status"],
+    };
+    if (typeof item.authorization_url === "string" && item.authorization_url) {
+      summary.authorizationUrl = item.authorization_url;
+    }
+    if (status === "error") summary.error = "OAuth 인증이 완료되지 않았어. 서버 설정과 브라우저 응답을 확인해줘.";
+    if (Array.isArray(item.tools)) {
+      summary.tools = item.tools
+        .map((tool) => tool && typeof tool === "object" ? (tool as Record<string, unknown>).name : undefined)
+        .filter((name): name is string => typeof name === "string" && !!name.trim())
+        .map((name) => ({ name }));
+    }
+    return summary;
+  }
+
+  /**
+   * 이 프로세스가 시작해 아직 끝나지 않은 OAuth 흐름을 현재 연결에서 모두 취소한다.
+   * 관리 창 닫기(숨김)·연결 해제·대상 전환에서 호출한다. 개별 취소 실패는 무시한다 —
+   * 흐름은 서버 측 콜백 타임아웃(300s)으로도 끝난다.
+   */
+  async cancelPendingMcpOauthFlows(): Promise<void> {
+    const gateway = this.gateway;
+    const pendingFlows = [...this.mcpOauthFlows.keys()];
+    this.mcpOauthFlows.clear();
+    if (gateway && pendingFlows.length > 0) {
+      await Promise.allSettled(pendingFlows.map((flowId) => gateway.cancelMcpOauthFlow(flowId)));
+    }
+  }
+
+  private requireOauthFlowTarget(target: Pick<ConnectionSummary, "baseUrl" | "profileId">) {
+    const gateway = this.gateway;
+    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+    if (!current()) throw new Error("인증을 시작한 서버·프로필과 연결이 달라졌어. MCP 서버 목록을 다시 불러와줘.");
+    return { gateway: gateway!, current };
+  }
+
+  /** 등록된 서버의 OAuth 흐름을 시작하고 승인 URL을 돌려준다. 흐름은 서버 측에서 프로필에 묶인다. */
+  async startMcpOauth(
+    name: string,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<McpOAuthFlowSummary> {
+    if (typeof name !== "string" || !name.trim()) throw new Error("MCP 서버 이름을 확인해줘.");
+    const { gateway, current } = this.requireMcpMutationTarget(target);
+    let value: unknown;
+    try { value = await gateway.startMcpOauth(name, target.profileId); } catch (error) {
+      if (error instanceof GatewayAuthError) {
+        if (error.status === 404) throw new Error("서버가 이 MCP 서버를 찾지 못했어. 목록을 다시 불러와줘.");
+        if (error.status === 409) throw new Error("이 MCP 서버의 OAuth 인증이 이미 진행 중이야. 끝나거나 취소된 뒤 다시 시도해줘.");
+        if (error.status === 429) throw new Error("진행 중인 OAuth 인증이 많아. 다른 인증이 끝난 뒤 다시 시도해줘.");
+        if (error.status === 400) throw new Error("이 MCP 서버는 OAuth 인증을 지원하지 않아. 로컬 프로세스·헤더 인증 서버는 OAuth를 쓰지 않아.");
+        if (error.status === 401 || error.status === 403) throw new Error("OAuth 인증을 시작할 권한이 없어. Gateway 로그인을 확인해줘.");
+      }
+      throw new Error("OAuth 인증을 시작하지 못했어. 자동으로 다시 보내지 않았어. 연결 상태를 확인해줘.");
+    }
+    if (!current()) throw new Error("OAuth 인증 시작 중 연결이 바뀌었어. 서버에 흐름이 남았을 수 있으니 목록을 다시 조회해줘.");
+    const summary = AgentController.readOauthSnapshot(value);
+    if (summary.serverName !== name) throw new Error("OAuth 흐름 응답 형식을 확인하지 못했어.");
+    if (summary.status !== "approved" && summary.status !== "error") {
+      this.mcpOauthFlows.set(summary.flowId, { serverName: summary.serverName });
+    }
+    return summary;
+  }
+
+  async getMcpOauthFlow(
+    flowId: string,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<McpOAuthFlowSummary> {
+    if (typeof flowId !== "string" || !flowId.trim()) throw new Error("OAuth 흐름을 확인하지 못했어.");
+    const { gateway, current } = this.requireOauthFlowTarget(target);
+    let value: unknown;
+    try { value = await gateway.getMcpOauthFlow(flowId); } catch (error) {
+      // 서버가 흐름을 지웠다(GC·타임아웃)면 expired로 표시해 renderer가 종료 상태로 처리한다.
+      if (error instanceof GatewayAuthError && error.status === 404) {
+        this.mcpOauthFlows.delete(flowId);
+        return { flowId, serverName: "", status: "expired", error: "OAuth 인증 흐름이 만료됐어. 다시 시도해줘." };
+      }
+      if (error instanceof GatewayAuthError && (error.status === 401 || error.status === 403)) {
+        throw new Error("OAuth 흐름을 조회할 권한이 없어. Gateway 로그인을 확인해줘.");
+      }
+      throw new Error("OAuth 흐름 상태를 확인하지 못했어.");
+    }
+    if (!current()) throw new Error("OAuth 흐름 조회 중 연결이 바뀌었어.");
+    const summary = AgentController.readOauthSnapshot(value, flowId);
+    if (summary.status === "approved" || summary.status === "error") this.mcpOauthFlows.delete(flowId);
+    return summary;
+  }
+
+  /** 진행 중 흐름을 서버 측에서 취소한다. 이미 만료된 흐름도 ok로 돌아오는 멱등 동작이다. */
+  async cancelMcpOauthFlow(
+    flowId: string,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<McpOAuthCancelResult> {
+    if (typeof flowId !== "string" || !flowId.trim()) throw new Error("OAuth 흐름을 확인하지 못했어.");
+    const { gateway, current } = this.requireOauthFlowTarget(target);
+    let value: unknown;
+    try { value = await gateway.cancelMcpOauthFlow(flowId); } catch (error) {
+      if (error instanceof GatewayAuthError && (error.status === 401 || error.status === 403)) {
+        throw new Error("OAuth 흐름을 취소할 권한이 없어. Gateway 로그인을 확인해줘.");
+      }
+      throw new Error("OAuth 흐름 취소를 확인하지 못했어.");
+    }
+    this.mcpOauthFlows.delete(flowId);
+    if (!current()) throw new Error("OAuth 흐름 취소 중 연결이 바뀌었어.");
+    const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
+    if (item.ok !== true) throw new Error("OAuth 흐름 취소 응답 형식을 확인하지 못했어.");
+    return { ok: true, status: typeof item.status === "string" ? item.status : "" };
   }
 
   async listSkills() {

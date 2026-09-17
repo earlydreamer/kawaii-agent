@@ -198,6 +198,30 @@ export interface McpServerMutationResult {
   name: string;
 }
 
+/**
+ * Gateway `DashboardOAuthFlow.snapshot()` 계약을 renderer가 쓰는 형태로 옮긴다.
+ * `expired`는 앱이 붙이는 상태다 — Gateway는 만료·GC된 흐름 조회에 404를 돌려주므로
+ * controller가 이 값으로 바꿔 전달한다.
+ * `error`는 정제된 사용자 문구다. 백엔드 원문 오류(명령·토큰이 섞일 수 있는
+ * `str(exc)`)는 renderer로 보내지 않는다.
+ */
+export type McpOAuthFlowStatus = "starting" | "authorization_required" | "approved" | "error" | "expired";
+
+export interface McpOAuthFlowSummary {
+  flowId: string;
+  serverName: string;
+  status: McpOAuthFlowStatus;
+  /** 브라우저로 열 승인 주소. OAuth state가 실려 있지만 토큰은 아니다. */
+  authorizationUrl?: string;
+  error?: string;
+  tools?: McpProbeTool[];
+}
+
+export interface McpOAuthCancelResult {
+  ok: boolean;
+  status: string;
+}
+
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 export const SUPPORTED_IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"] as const;
 export type SupportedImageType = (typeof SUPPORTED_IMAGE_TYPES)[number];

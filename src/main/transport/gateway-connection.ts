@@ -122,6 +122,30 @@ export class GatewayConnection {
     return this.auth.requestJson(`/api/mcp/servers/${encodeURIComponent(name)}${query}`, "DELETE", true);
   }
 
+  /**
+   * MCP OAuth 흐름을 시작한다. 서버는 승인 URL 생성을 최대 30초 기다리므로
+   * 공식 Desktop과 같은 60초를 쓴다. 응답의 `authorization_url`은 브라우저로 열
+   * 주소이며 토큰이 아니다. `error` 원문은 renderer로 넘기지 않는다.
+   */
+  async startMcpOauth(name: string, profileId?: string): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    const query = profileId ? `?profile=${encodeURIComponent(profileId)}` : "";
+    return this.auth.requestJson(
+      `/api/mcp/servers/${encodeURIComponent(name)}/auth${query}`, "POST", true, undefined, 60_000);
+  }
+
+  /** 흐름은 시작 시 프로필에 묶이므로 상태 조회는 flowId만으로 식별한다. */
+  async getMcpOauthFlow(flowId: string): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    return this.auth.requestJson(`/api/mcp/oauth/flows/${encodeURIComponent(flowId)}`, "GET", true);
+  }
+
+  /** 서버 측 흐름을 취소해 서버당 진행 슬롯을 즉시 비운다. 이미 끝난 흐름에도 ok를 돌려준다. */
+  async cancelMcpOauthFlow(flowId: string): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    return this.auth.requestJson(`/api/mcp/oauth/flows/${encodeURIComponent(flowId)}`, "DELETE", true);
+  }
+
   /** 서버가 실제로 프로세스를 띄우거나 원격에 접속하므로 느리다. 공식 Desktop과 같은 60초를 쓴다. */
   async testMcpServer(name: string, profileId?: string): Promise<unknown> {
     if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
