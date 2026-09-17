@@ -2348,17 +2348,55 @@ it("keeps a background run alive across session switches and routes its completi
   expect(controller.getActiveRuns()).toEqual([{ runId: receipt!.runId, sessionId: "stored-new" }]);
   expect(controller.getConnectionSummary().runningCount).toBe(1);
 
-  // 다른 세션 실행 중에는 선택 세션이 idle이어도 새 제출을 막는다 (동시 실행 제외).
-  await expect(controller.sendMessage("두 번째 작업")).rejects.toThrow("다른 세션의 실행");
+  // 다른 세션 실행 중에도 대상 세션이 idle이면 제출할 수 있다 (B03).
+  mocks.request.mockResolvedValueOnce({ status: "streaming" });
+  const second = await controller.sendMessage("두 번째 작업");
+  await vi.waitFor(() => expect(mocks.request).toHaveBeenCalledWith("prompt.submit",
+    expect.objectContaining({ session_id: "live-two" })));
+  expect(controller.getActiveRuns()).toHaveLength(2);
+  expect(controller.getConnectionSummary().runningCount).toBe(2);
 
-  // 백그라운드 세션의 완료는 소유 세션 id로 스탬프되어 브로드캐스트된다.
+  // 백그라운드 세션의 완료는 소유 세션 id로 스탬프되어 브로드캐스트되고,
+  // 다른 세션의 run은 그대로 남는다.
   mocks.event({ type: "message.complete", session_id: "live-new", payload: { status: "complete", text: "끝" } });
   expect(emit).toHaveBeenCalledWith(expect.objectContaining({
     type: "run.completed", runId: receipt!.runId, sessionId: "stored-new", output: "끝",
   }));
-  expect(controller.getActiveRuns()).toEqual([]);
+  expect(controller.getActiveRuns()).toEqual([{ runId: second!.runId, sessionId: "stored-two" }]);
   await controller.refreshSessions();
   expect(controller.getConnectionSummary().sessions?.find((s) => s.id === "stored-new")?.running).toBeUndefined();
+  expect(controller.getConnectionSummary().sessions?.find((s) => s.id === "stored-two")?.running).toBe(true);
+});
+
+it("surfaces the server's 4090 concurrency-cap message as the session's run failure", async () => {
+  const emit = vi.fn();
+  const controller = new AgentController(emit);
+  await controller.initialize(); await controller.connect();
+  mocks.request.mockResolvedValueOnce({ status: "streaming" });
+  const first = await controller.sendMessage("실행 중인 작업");
+  await vi.waitFor(() => expect(mocks.request).toHaveBeenCalledWith("prompt.submit",
+    expect.objectContaining({ session_id: "live-new" })));
+
+  // 같은 세션의 중복 제출은 여전히 차단된다 (B03 기본값 — queued는 capability 게이트).
+  await expect(controller.sendMessage("같은 세션에 한 번 더")).rejects.toThrow("실행 상태를 확인한 뒤");
+
+  mocks.request.mockImplementation(async (method: string, params?: { session_id?: string }) => {
+    if (method === "session.list") return { sessions: [{ id: "stored-new" }, { id: "stored-two", title: "다른 세션" }] };
+    if (method === "session.resume" && params?.session_id === "stored-two") {
+      return { session_id: "live-two", stored_session_id: "stored-two", messages: [], info: {} };
+    }
+    return {};
+  });
+  await controller.refreshSessions();
+  await controller.switchSession("stored-two", controller.getConnectionSummary());
+
+  mocks.request.mockRejectedValueOnce(new GatewayRpcError(4090, "Active session limit reached (2). Stop or close a running session."));
+  await controller.sendMessage("상한에 걸리는 작업");
+  await vi.waitFor(() => expect(emit).toHaveBeenCalledWith(expect.objectContaining({
+    type: "run.failed", sessionId: "stored-two", message: expect.stringContaining("Active session limit reached"),
+  })));
+  // 첫 세션의 run은 영향 없이 계속된다.
+  expect(controller.getActiveRuns()).toEqual([{ runId: first!.runId, sessionId: "stored-new" }]);
 });
 
 it("reattaches every owned session on reconnect and replays the running session's inflight turn", async () => {
