@@ -27,6 +27,17 @@ import type {
   ProfileCreateResult,
   ProfileDeleteResult,
   ProfileRenameResult,
+  CredentialValidation,
+  EnvVarDeleteResult,
+  EnvVarRevealResult,
+  EnvVarRow,
+  EnvVarSaveResult,
+  OAuthCancelResult,
+  OAuthDisconnectResult,
+  OAuthPollResult,
+  OAuthProvider,
+  OAuthStartResult,
+  OAuthSubmitResult,
   ProfileSkillList,
   SkillContent,
   SkillDeleteResult,
@@ -43,6 +54,7 @@ import type {
   ProfileSkillSummary,
   SkillToggleResult,
   ToolsetConfig,
+  ToolsetEnvSaveResult,
   ToolsetModelCatalog,
   ToolsetModelEntry,
   ToolsetModelSelectResult,
@@ -1140,6 +1152,485 @@ export class AgentController {
     const exitCode = typeof item.exit_code === "number" && Number.isSafeInteger(item.exit_code)
       ? item.exit_code : null;
     return { name: action, running: item.running, exitCode: item.running ? null : exitCode };
+  }
+
+  /** 도구 묶음 provider의 env 키 저장. 빈 값은 "변경 없음"으로 서버가 건너뛴다. */
+  async setToolsetEnv(
+    name: string,
+    env: Record<string, string>,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<ToolsetEnvSaveResult> {
+    this.requireModelChangeComplete();
+    if (typeof name !== "string" || !name.trim() || !env || typeof env !== "object" || Array.isArray(env)) {
+      throw new Error("도구와 저장할 키를 확인해줘.");
+    }
+    const keys = Object.keys(env);
+    if (!keys.length || keys.length > 20
+      || keys.some((k) => typeof k !== "string" || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(k))
+      || Object.values(env).some((v) => typeof v !== "string")) {
+      throw new Error("저장할 환경 키와 값을 확인해줘.");
+    }
+    const gateway = this.gateway;
+    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 도구 구성을 다시 불러와줘.");
+    let value: unknown;
+    try { value = await gateway!.setToolsetEnv(name.trim(), env, target.profileId); } catch (error) {
+      if (error instanceof GatewayAuthError) {
+        if (error.status === 405) throw new Error("이 서버는 도구 키 저장을 지원하지 않아.");
+        if (error.status === 401 || error.status === 403) throw new Error("키를 저장할 권한이 없어. Gateway 로그인을 확인해줘.");
+        if (error.status === 400 || error.status === 404 || error.status === 422) {
+          throw new Error(error.detail ? `서버가 키 저장을 거부했어: ${error.detail}` : "서버가 키 저장을 거부했어. 도구에 속하지 않는 키일 수 있어.");
+        }
+      }
+      throw new Error("키 저장 여부를 확인하지 못했어. 자동으로 다시 보내지 않았어. 도구 설정을 다시 조회해 확인해줘.");
+    }
+    if (!current()) throw new Error("키 저장 중 연결이 바뀌었어. 서버 상태를 다시 조회해줘.");
+    const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
+    if (item.ok !== true || item.name !== name.trim() || !Array.isArray(item.saved)
+      || !Array.isArray(item.skipped) || !(item.is_set && typeof item.is_set === "object" && !Array.isArray(item.is_set))) {
+      throw new Error("키 저장 응답 형식을 확인하지 못했어.");
+    }
+    const isSet: Record<string, boolean> = {};
+    for (const [k, v] of Object.entries(item.is_set as Record<string, unknown>)) {
+      if (typeof k === "string" && typeof v === "boolean") isSet[k] = v;
+    }
+    return {
+      ok: true,
+      name: item.name,
+      saved: (item.saved as unknown[]).filter((k): k is string => typeof k === "string"),
+      skipped: (item.skipped as unknown[]).filter((k): k is string => typeof k === "string"),
+      isSet,
+    };
+  }
+
+  /**
+   * `GET /api/env` — 전체 env var 목록. 응답은 key-맵이며 각 행은 공개 메타만
+   * 담는다(`redacted_value`는 head/tail 일부). 원문은 어떤 경로로도 오지 않는다.
+   */
+  async getEnvVars(
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<EnvVarRow[]> {
+    const gateway = this.gateway;
+    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 환경 설정을 다시 불러와줘.");
+    let value: unknown;
+    try { value = await gateway!.getEnvVars(this.summary.profileId); } catch (error) {
+      if (error instanceof GatewayAuthError) {
+        if (error.status === 405) throw new Error("이 서버는 환경 설정 조회를 지원하지 않아.");
+        if (error.status === 401 || error.status === 403) throw new Error("환경 설정을 읽을 권한이 없어. Gateway 로그인을 확인해줘.");
+      }
+      throw new Error("서버에서 환경 설정을 불러오지 못했어. 다시 시도해줘.");
+    }
+    if (!current()) throw new Error("환경 설정을 불러오는 동안 연결이 바뀌었어. 다시 불러와줘.");
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      throw new Error("환경 설정 응답 형식을 확인하지 못했어.");
+    }
+    const rows: EnvVarRow[] = [];
+    for (const [key, row] of Object.entries(value as Record<string, unknown>)) {
+      if (typeof key !== "string" || !key.trim() || !row || typeof row !== "object" || Array.isArray(row)) {
+        throw new Error("환경 설정 응답 형식을 확인하지 못했어.");
+      }
+      const r = row as Record<string, unknown>;
+      if (typeof r.is_set !== "boolean" || (r.tools !== undefined && !Array.isArray(r.tools))) {
+        throw new Error("환경 설정 응답 형식을 확인하지 못했어.");
+      }
+      rows.push({
+        key,
+        isSet: r.is_set,
+        ...(typeof r.redacted_value === "string" && r.redacted_value ? { redactedValue: r.redacted_value } : {}),
+        description: typeof r.description === "string" ? r.description : "",
+        ...(typeof r.url === "string" && r.url.trim() ? { url: r.url } : {}),
+        category: typeof r.category === "string" ? r.category : "",
+        isPassword: r.is_password === true,
+        tools: Array.isArray(r.tools) ? (r.tools as unknown[]).filter((t): t is string => typeof t === "string") : [],
+        advanced: r.advanced === true,
+        channelManaged: r.channel_managed === true,
+        ...(typeof r.provider === "string" && r.provider.trim() ? { provider: r.provider } : {}),
+        ...(typeof r.provider_label === "string" && r.provider_label.trim() ? { providerLabel: r.provider_label } : {}),
+        custom: r.custom === true,
+      });
+    }
+    rows.sort((a, b) => a.key.localeCompare(b.key));
+    return rows;
+  }
+
+  /** `PUT /api/env` — .env 기록 + config.yaml 미러 정합. 값은 전송만 하고 응답에 없다. */
+  async setEnvVar(
+    key: string,
+    value: string,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<EnvVarSaveResult> {
+    this.requireModelChangeComplete();
+    if (typeof key !== "string" || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key.trim())
+      || typeof value !== "string" || !value.trim()) {
+      throw new Error("저장할 키와 값을 확인해줘.");
+    }
+    if (this.activeRun || this.conversation?.busy || this.conversation?.uncertain) {
+      throw new Error("실행 상태를 확인한 뒤 키를 저장해줘.");
+    }
+    const gateway = this.gateway;
+    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 환경 설정을 다시 불러와줘.");
+    let result: unknown;
+    try { result = await gateway!.setEnvVar(key.trim(), value, target.profileId); } catch (error) {
+      if (error instanceof GatewayAuthError) {
+        if (error.status === 405) throw new Error("이 서버는 환경 키 저장을 지원하지 않아.");
+        if (error.status === 401 || error.status === 403) throw new Error("키를 저장할 권한이 없어. Gateway 로그인을 확인해줘.");
+        if (error.status === 400 || error.status === 422) {
+          throw new Error(error.detail ? `서버가 저장을 거부했어: ${error.detail}` : "서버가 이 키를 저장하지 않았어.");
+        }
+      }
+      throw new Error("키 저장 여부를 확인하지 못했어. 자동으로 다시 보내지 않았어. 환경 설정을 다시 조회해 확인해줘.");
+    }
+    if (!current()) throw new Error("키 저장 중 연결이 바뀌었어. 서버 상태를 다시 조회해줘.");
+    const item = result && typeof result === "object" ? result as Record<string, unknown> : {};
+    if (item.ok !== true || item.key !== key.trim()) {
+      throw new Error("키 저장 응답 형식을 확인하지 못했어.");
+    }
+    return {
+      ok: true,
+      key: item.key,
+      configUpdates: Array.isArray(item.config_updates)
+        ? (item.config_updates as unknown[]).filter((u): u is string => typeof u === "string") : [],
+    };
+  }
+
+  /** `DELETE /api/env` — 모든 저장소에서 제거. OAuth 자격은 서버가 보존한다. */
+  async deleteEnvVar(
+    key: string,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<EnvVarDeleteResult> {
+    this.requireModelChangeComplete();
+    if (typeof key !== "string" || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key.trim())) {
+      throw new Error("삭제할 키를 확인해줘.");
+    }
+    if (this.activeRun || this.conversation?.busy || this.conversation?.uncertain) {
+      throw new Error("실행 상태를 확인한 뒤 키를 삭제해줘.");
+    }
+    const gateway = this.gateway;
+    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 환경 설정을 다시 불러와줘.");
+    let result: unknown;
+    try { result = await gateway!.deleteEnvVar(key.trim(), target.profileId); } catch (error) {
+      if (error instanceof GatewayAuthError) {
+        if (error.status === 404) throw new Error("이 키는 어떤 저장소에도 없어. 목록을 다시 불러와줘.");
+        if (error.status === 405) throw new Error("이 서버는 환경 키 삭제를 지원하지 않아.");
+        if (error.status === 401 || error.status === 403) throw new Error("키를 삭제할 권한이 없어. Gateway 로그인을 확인해줘.");
+        if (error.status === 400 || error.status === 422) {
+          throw new Error(error.detail ? `서버가 삭제를 거부했어: ${error.detail}` : "서버가 이 키를 삭제하지 않았어.");
+        }
+      }
+      throw new Error("키 삭제 여부를 확인하지 못했어. 자동으로 다시 보내지 않았어. 환경 설정을 다시 조회해 확인해줘.");
+    }
+    if (!current()) throw new Error("키 삭제 중 연결이 바뀌었어. 서버 상태를 다시 조회해줘.");
+    const item = result && typeof result === "object" ? result as Record<string, unknown> : {};
+    if (item.ok !== true || item.key !== key.trim() || typeof item.removed !== "boolean") {
+      throw new Error("키 삭제 응답 형식을 확인하지 못했어.");
+    }
+    const strList = (v: unknown) => Array.isArray(v) ? (v as unknown[]).filter((x): x is string => typeof x === "string") : [];
+    return {
+      ok: true,
+      key: item.key,
+      removed: item.removed,
+      poolPruned: strList(item.pool_pruned),
+      providers: strList(item.providers),
+      configScrubbed: strList(item.config_scrubbed),
+    };
+  }
+
+  /**
+   * `POST /api/env/reveal` — 유일한 평문 경로. 반환값은 IPC로 renderer에 전달되고
+   * controller·로그·디스크 어느 곳에도 저장하지 않는다. 서버가 30초에 5회로 제한한다.
+   */
+  async revealEnvVar(
+    key: string,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<EnvVarRevealResult> {
+    if (typeof key !== "string" || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key.trim())) {
+      throw new Error("조회할 키를 확인해줘.");
+    }
+    const gateway = this.gateway;
+    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 환경 설정을 다시 불러와줘.");
+    let result: unknown;
+    try { result = await gateway!.revealEnvVar(key.trim(), target.profileId); } catch (error) {
+      if (error instanceof GatewayAuthError) {
+        if (error.status === 429) throw new Error("조회 요청이 많아 잠시 제한됐어. 잠깐 뒤에 다시 시도해줘.");
+        if (error.status === 404) throw new Error("이 키는 설정되어 있지 않아. 목록을 다시 불러와줘.");
+        if (error.status === 405) throw new Error("이 서버는 키 조회를 지원하지 않아.");
+        if (error.status === 401 || error.status === 403) throw new Error("키를 볼 권한이 없어. Gateway 로그인을 확인해줘.");
+      }
+      throw new Error("키 조회에 실패했어. 다시 시도해줘.");
+    }
+    if (!current()) throw new Error("키 조회 중 연결이 바뀌었어.");
+    const item = result && typeof result === "object" ? result as Record<string, unknown> : {};
+    if (item.key !== key.trim() || typeof item.value !== "string") {
+      throw new Error("키 조회 응답 형식을 확인하지 못했어.");
+    }
+    return { key: item.key, value: item.value };
+  }
+
+  /**
+   * `POST /api/providers/validate` — 저장 전 라이브 probe. `reachable:false`는
+   * "확인 불가"이지 "유효"가 아니다 — UI는 경고로 표시하고 저장은 허용한다.
+   */
+  async validateProviderCredential(
+    key: string,
+    value: string,
+    apiKey: string | undefined,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<CredentialValidation> {
+    if (typeof key !== "string" || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key.trim())
+      || typeof value !== "string" || !value.trim()) {
+      throw new Error("검증할 키와 값을 확인해줘.");
+    }
+    const gateway = this.gateway;
+    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 환경 설정을 다시 불러와줘.");
+    let result: unknown;
+    try {
+      result = await gateway!.validateProviderCredential(key.trim(), value, apiKey?.trim() || undefined, target.profileId);
+    } catch (error) {
+      if (error instanceof GatewayAuthError) {
+        if (error.status === 405) throw new Error("이 서버는 키 검증을 지원하지 않아.");
+        if (error.status === 401 || error.status === 403) throw new Error("키를 검증할 권한이 없어. Gateway 로그인을 확인해줘.");
+      }
+      throw new Error("키 검증에 실패했어. 검증 없이 저장하거나 다시 시도해줘.");
+    }
+    if (!current()) throw new Error("키 검증 중 연결이 바뀌었어.");
+    const item = result && typeof result === "object" ? result as Record<string, unknown> : {};
+    if (typeof item.ok !== "boolean" || typeof item.reachable !== "boolean") {
+      throw new Error("키 검증 응답 형식을 확인하지 못했어.");
+    }
+    return {
+      ok: item.ok,
+      reachable: item.reachable,
+      message: typeof item.message === "string" ? item.message : "",
+      ...(Array.isArray(item.models)
+        ? { models: (item.models as unknown[]).filter((m): m is string => typeof m === "string") } : {}),
+    };
+  }
+
+  /** `GET /api/providers/oauth` — OAuth-capable provider 목록과 로그인 상태. */
+  async listOAuthProviders(
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<OAuthProvider[]> {
+    const gateway = this.gateway;
+    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 계정 목록을 다시 불러와줘.");
+    let value: unknown;
+    try { value = await gateway!.listOAuthProviders(this.summary.profileId); } catch (error) {
+      if (error instanceof GatewayAuthError) {
+        if (error.status === 405) throw new Error("이 서버는 계정 목록 조회를 지원하지 않아.");
+        if (error.status === 401 || error.status === 403) throw new Error("계정 목록을 읽을 권한이 없어. Gateway 로그인을 확인해줘.");
+      }
+      throw new Error("서버에서 계정 목록을 불러오지 못했어. 다시 시도해줘.");
+    }
+    if (!current()) throw new Error("계정 목록을 불러오는 동안 연결이 바뀌었어. 다시 불러와줘.");
+    const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
+    if (!Array.isArray(item.providers)) throw new Error("계정 목록 응답 형식을 확인하지 못했어.");
+    const ids = new Set<string>();
+    return (item.providers as unknown[]).map((row: unknown): OAuthProvider => {
+      const p = row && typeof row === "object" ? row as Record<string, unknown> : {};
+      const status = p.status && typeof p.status === "object" ? p.status as Record<string, unknown> : {};
+      if (typeof p.id !== "string" || !p.id.trim() || ids.has(p.id) || typeof p.flow !== "string"
+        || typeof status.logged_in !== "boolean") {
+        throw new Error("계정 목록 응답 형식을 확인하지 못했어.");
+      }
+      ids.add(p.id);
+      const optStr = (v: unknown) => typeof v === "string" && v.trim() ? v : undefined;
+      return {
+        id: p.id,
+        name: optStr(p.name) ?? p.id,
+        flow: p.flow,
+        cliCommand: optStr(p.cli_command),
+        docsUrl: optStr(p.docs_url),
+        disconnectHint: optStr(p.disconnect_hint),
+        disconnectCommand: optStr(p.disconnect_command),
+        disconnectable: p.disconnectable !== false,
+        status: {
+          loggedIn: status.logged_in,
+          source: optStr(status.source),
+          sourceLabel: optStr(status.source_label),
+          tokenPreview: optStr(status.token_preview),
+          expiresAt: optStr(status.expires_at),
+          hasRefreshToken: status.has_refresh_token === true,
+        },
+      };
+    });
+  }
+
+  /** `POST .../start` — device_code는 코드/URL을, pkce는 authUrl을 돌려준다. external은 400이다. */
+  async startOAuthLogin(
+    providerId: string,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<OAuthStartResult> {
+    if (typeof providerId !== "string" || !providerId.trim()) throw new Error("provider를 확인해줘.");
+    const gateway = this.gateway;
+    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 계정 목록을 다시 불러와줘.");
+    let result: unknown;
+    try { result = await gateway!.startOAuthLogin(providerId.trim(), target.profileId); } catch (error) {
+      if (error instanceof GatewayAuthError) {
+        if (error.status === 405) throw new Error("이 서버는 OAuth 로그인을 지원하지 않아.");
+        if (error.status === 401 || error.status === 403) throw new Error("로그인을 시작할 권한이 없어. Gateway 로그인을 확인해줘.");
+        if (error.status === 400 || error.status === 422) {
+          throw new Error(error.detail ?? "이 provider는 앱에서 로그인을 시작할 수 없어. 안내된 CLI 절차를 따라줘.");
+        }
+        if (error.status === 501) throw new Error(error.detail ?? "이 서버는 이 provider의 로그인을 지원하지 않아.");
+      }
+      throw new Error("로그인 시작 여부를 확인하지 못했어. 자동으로 다시 보내지 않았어. 다시 시도해줘.");
+    }
+    if (!current()) throw new Error("로그인 시작 중 연결이 바뀌었어. 계정 목록을 다시 조회해줘.");
+    const item = result && typeof result === "object" ? result as Record<string, unknown> : {};
+    if (typeof item.session_id !== "string" || !item.session_id.trim() || typeof item.flow !== "string") {
+      throw new Error("로그인 시작 응답 형식을 확인하지 못했어.");
+    }
+    const optStr = (v: unknown) => typeof v === "string" && v.trim() ? v : undefined;
+    const optNum = (v: unknown) => typeof v === "number" && Number.isFinite(v) ? v : undefined;
+    return {
+      sessionId: item.session_id,
+      flow: item.flow,
+      userCode: optStr(item.user_code),
+      verificationUrl: optStr(item.verification_url),
+      authUrl: optStr(item.auth_url),
+      expiresIn: optNum(item.expires_in),
+      pollInterval: optNum(item.poll_interval),
+    };
+  }
+
+  /** `POST .../submit` — PKCE 코드 제출. ok=false면 message에 사유가 온다. */
+  async submitOAuthCode(
+    providerId: string,
+    sessionId: string,
+    code: string,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<OAuthSubmitResult> {
+    if (typeof providerId !== "string" || !providerId.trim() || typeof sessionId !== "string"
+      || !sessionId.trim() || typeof code !== "string" || !code.trim()) {
+      throw new Error("provider·세션·코드를 확인해줘.");
+    }
+    const gateway = this.gateway;
+    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+    if (!current()) throw new Error("연결이 바뀌었어. 로그인을 처음부터 다시 시작해줘.");
+    let result: unknown;
+    try {
+      result = await gateway!.submitOAuthCode(providerId.trim(), sessionId.trim(), code.trim(), target.profileId);
+    } catch (error) {
+      if (error instanceof GatewayAuthError) {
+        if (error.status === 405) throw new Error("이 서버는 코드 제출을 지원하지 않아.");
+        if (error.status === 401 || error.status === 403) throw new Error("코드를 제출할 권한이 없어. Gateway 로그인을 확인해줘.");
+        if (error.status === 400 || error.status === 404 || error.status === 422) {
+          throw new Error(error.detail ?? "서버가 코드 제출을 거부했어. 세션이 만료됐을 수 있어 — 로그인을 다시 시작해줘.");
+        }
+      }
+      throw new Error("코드 제출 여부를 확인하지 못했어. 자동으로 다시 보내지 않았어.");
+    }
+    if (!current()) throw new Error("코드 제출 중 연결이 바뀌었어. 계정 목록을 다시 조회해줘.");
+    const item = result && typeof result === "object" ? result as Record<string, unknown> : {};
+    if (typeof item.ok !== "boolean") throw new Error("코드 제출 응답 형식을 확인하지 못했어.");
+    const optStr = (v: unknown) => typeof v === "string" && v.trim() ? v : undefined;
+    return { ok: item.ok, status: optStr(item.status), message: optStr(item.message) };
+  }
+
+  /** `GET .../poll/{session}` — 서버 세션의 상태를 읽는다(인증 없는 읽기 전용). */
+  async pollOAuthSession(
+    providerId: string,
+    sessionId: string,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<OAuthPollResult> {
+    if (typeof providerId !== "string" || !providerId.trim() || typeof sessionId !== "string" || !sessionId.trim()) {
+      throw new Error("provider와 세션을 확인해줘.");
+    }
+    const gateway = this.gateway;
+    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+    if (!current()) throw new Error("연결이 바뀌었어. 진행 중인 로그인 상태는 다시 확인할 수 없어.");
+    let result: unknown;
+    try { result = await gateway!.pollOAuthSession(providerId.trim(), sessionId.trim(), target.profileId); } catch (error) {
+      if (error instanceof GatewayAuthError) {
+        if (error.status === 404) throw new Error("로그인 세션이 만료되거나 없어. 로그인을 다시 시작해줘.");
+        if (error.status === 400) throw new Error(error.detail ?? "세션과 provider가 맞지 않아.");
+        if (error.status === 405) throw new Error("이 서버는 로그인 상태 조회를 지원하지 않아.");
+      }
+      throw new Error("로그인 상태를 확인하지 못했어. 다시 시도해줘.");
+    }
+    if (!current()) throw new Error("로그인 상태 조회 중 연결이 바뀌었어.");
+    const item = result && typeof result === "object" ? result as Record<string, unknown> : {};
+    if (item.session_id !== sessionId.trim() || typeof item.status !== "string" || !item.status) {
+      throw new Error("로그인 상태 응답 형식을 확인하지 못했어.");
+    }
+    const optStr = (v: unknown) => typeof v === "string" && v.trim() ? v : undefined;
+    const optNum = (v: unknown) => typeof v === "number" && Number.isFinite(v) ? v : undefined;
+    return {
+      sessionId: item.session_id,
+      status: item.status,
+      errorMessage: optStr(item.error_message),
+      expiresAt: optNum(item.expires_at),
+    };
+  }
+
+  /** `DELETE .../sessions/{session}` — 진행 중 세션을 명시 취소한다. */
+  async cancelOAuthSession(
+    sessionId: string,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<OAuthCancelResult> {
+    if (typeof sessionId !== "string" || !sessionId.trim()) throw new Error("취소할 세션을 확인해줘.");
+    const gateway = this.gateway;
+    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+    if (!current()) throw new Error("연결이 바뀌었어. 취소 여부는 서버 세션 상태로 확인해줘.");
+    let result: unknown;
+    try { result = await gateway!.cancelOAuthSession(sessionId.trim(), target.profileId); } catch (error) {
+      if (error instanceof GatewayAuthError) {
+        if (error.status === 405) throw new Error("이 서버는 로그인 취소를 지원하지 않아.");
+        if (error.status === 401 || error.status === 403) throw new Error("로그인을 취소할 권한이 없어. Gateway 로그인을 확인해줘.");
+      }
+      throw new Error("로그인 취소 여부를 확인하지 못했어. 자동으로 다시 보내지 않았어.");
+    }
+    if (!current()) throw new Error("로그인 취소 중 연결이 바뀌었어.");
+    const item = result && typeof result === "object" ? result as Record<string, unknown> : {};
+    if (typeof item.ok !== "boolean") throw new Error("로그인 취소 응답 형식을 확인하지 못했어.");
+    const optStr = (v: unknown) => typeof v === "string" && v.trim() ? v : undefined;
+    return { ok: item.ok, sessionId: optStr(item.session_id), message: optStr(item.message) };
+  }
+
+  /** `DELETE /api/providers/oauth/{id}` — 자동 해제 불가 provider는 400+안내다. */
+  async disconnectOAuthProvider(
+    providerId: string,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<OAuthDisconnectResult> {
+    if (typeof providerId !== "string" || !providerId.trim()) throw new Error("해제할 provider를 확인해줘.");
+    const gateway = this.gateway;
+    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 계정 목록을 다시 불러와줘.");
+    let result: unknown;
+    try { result = await gateway!.disconnectOAuthProvider(providerId.trim(), target.profileId); } catch (error) {
+      if (error instanceof GatewayAuthError) {
+        if (error.status === 405) throw new Error("이 서버는 계정 해제를 지원하지 않아.");
+        if (error.status === 401 || error.status === 403) throw new Error("계정을 해제할 권한이 없어. Gateway 로그인을 확인해줘.");
+        if (error.status === 400 || error.status === 422) {
+          throw new Error(error.detail ?? "이 provider는 자동 해제할 수 없어. 안내된 절차를 따라줘.");
+        }
+      }
+      throw new Error("계정 해제 여부를 확인하지 못했어. 자동으로 다시 보내지 않았어. 계정 목록을 다시 조회해줘.");
+    }
+    if (!current()) throw new Error("계정 해제 중 연결이 바뀌었어. 계정 목록을 다시 조회해줘.");
+    const item = result && typeof result === "object" ? result as Record<string, unknown> : {};
+    if (typeof item.ok !== "boolean" || item.provider !== providerId.trim()) {
+      throw new Error("계정 해제 응답 형식을 확인하지 못했어.");
+    }
+    return { ok: item.ok, provider: item.provider };
   }
 
   async listProfileSkills(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<ProfileSkillList> {

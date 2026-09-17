@@ -193,6 +193,139 @@ export interface ToolsetPostSetupResult {
   key: string;
 }
 
+/**
+ * `GET /api/env`의 한 행. 공개 메타만 온다 — `redactedValue`는 head/tail 일부만
+ * 남긴 표시용 문자열이고 원문은 절대 아니다. 원문은 `reveal` 경로뿐이다.
+ */
+export interface EnvVarRow {
+  key: string;
+  isSet: boolean;
+  redactedValue?: string;
+  description: string;
+  url?: string;
+  category: string;
+  isPassword: boolean;
+  tools: string[];
+  advanced: boolean;
+  /** Messaging 플랫폼 카드 소유 키 — Keys 표면에서는 숨긴다. */
+  channelManaged: boolean;
+  provider?: string;
+  providerLabel?: string;
+  /** 카탈로그에 없는 사용자 임의 .env 키. */
+  custom: boolean;
+}
+
+/** `PUT /api/env` 결과. 값은 절대 돌아오지 않는다 — 정합된 config 경로 이름만. */
+export interface EnvVarSaveResult {
+  ok: true;
+  key: string;
+  configUpdates: string[];
+}
+
+/** `DELETE /api/env` 결과. 어느 저장소에서 제거됐는지만 담긴다. */
+export interface EnvVarDeleteResult {
+  ok: true;
+  key: string;
+  removed: boolean;
+  poolPruned: string[];
+  providers: string[];
+  configScrubbed: string[];
+}
+
+/** `POST /api/env/reveal` 결과 — 원문이 renderer까지 오는 유일한 경로. */
+export interface EnvVarRevealResult {
+  key: string;
+  value: string;
+}
+
+/**
+ * `POST /api/providers/validate` 결과. `ok`는 provider가 키를 받아들였는지,
+ * `reachable`은 probe가 실제로 실행됐는지다 — probe 없는 키는
+ * `ok:true, reachable:false`(확인 불가, 차단하지 않음)로 온다.
+ */
+export interface CredentialValidation {
+  ok: boolean;
+  reachable: boolean;
+  message: string;
+  models?: string[];
+}
+
+/** `PUT /api/tools/toolsets/{name}/env` 결과. 빈 값은 skipped로 온다. */
+export interface ToolsetEnvSaveResult {
+  ok: true;
+  name: string;
+  saved: string[];
+  skipped: string[];
+  isSet: Record<string, boolean>;
+}
+
+/** `GET /api/providers/oauth`의 provider 상태. `tokenPreview`는 마지막 몇 자뿐이다. */
+export interface OAuthProviderStatus {
+  loggedIn: boolean;
+  source?: string;
+  sourceLabel?: string;
+  tokenPreview?: string;
+  expiresAt?: string;
+  hasRefreshToken?: boolean;
+}
+
+/** `GET /api/providers/oauth`의 provider 행. */
+export interface OAuthProvider {
+  id: string;
+  name: string;
+  flow: "pkce" | "device_code" | "external" | string;
+  cliCommand?: string;
+  docsUrl?: string;
+  /** 자동 해제가 불가능할 때 서버가 주는 안내 문구. 있으면 해제 버튼 대신 표시한다. */
+  disconnectHint?: string;
+  disconnectCommand?: string;
+  disconnectable: boolean;
+  status: OAuthProviderStatus;
+}
+
+/**
+ * `POST /api/providers/oauth/{id}/start` 결과. flow별로 다른 필드가 온다:
+ * device_code는 userCode/verificationUrl/pollInterval, pkce는 authUrl.
+ * 일부 device_code worker는 user_code를 poll을 통해 채운다 — 부재를 허용한다.
+ */
+export interface OAuthStartResult {
+  sessionId: string;
+  flow: string;
+  userCode?: string;
+  verificationUrl?: string;
+  authUrl?: string;
+  expiresIn?: number;
+  pollInterval?: number;
+}
+
+/** `GET /api/providers/oauth/{id}/poll/{session}` 결과. `expiresAt`은 epoch(초)다. */
+export interface OAuthPollResult {
+  sessionId: string;
+  status: "pending" | "approved" | "denied" | "expired" | "error" | string;
+  errorMessage?: string;
+  expiresAt?: number;
+}
+
+/** `POST .../submit` 결과. ok=false면 status/message에 사유가 온다. */
+export interface OAuthSubmitResult {
+  ok: boolean;
+  status?: string;
+  message?: string;
+}
+
+/** `DELETE .../sessions/{session}` 결과. 세션이 이미 없으면 ok=false+message다. */
+export interface OAuthCancelResult {
+  ok: boolean;
+  sessionId?: string;
+  message?: string;
+}
+
+/** `DELETE /api/providers/oauth/{id}` 결과. 해제 불가 provider는 400+detail로 온다. */
+export interface OAuthDisconnectResult {
+  ok: boolean;
+  provider: string;
+}
+
 export interface ProfileSkillSummary {
   name: string;
   description: string;

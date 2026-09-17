@@ -150,6 +150,96 @@ export class GatewayConnection {
     });
   }
 
+  /** 도구 묶음 provider의 env 키를 저장한다. allowlist 밖 키는 서버가 400으로 거부한다. */
+  async setToolsetEnv(name: string, env: Record<string, string>, profileId?: string): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    return this.auth.requestJson(`/api/tools/toolsets/${encodeURIComponent(name)}/env`, "PUT", true, {
+      env,
+      ...(profileId ? { profile: profileId } : {}),
+    });
+  }
+
+  /** `GET /api/env` — env var 목록. is_set·redacted_value 등 공개 메타만 온다. */
+  async getEnvVars(profileId?: string): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    const query = profileId ? `?profile=${encodeURIComponent(profileId)}` : "";
+    return this.auth.requestJson(`/api/env${query}`, "GET", true);
+  }
+
+  /** `PUT /api/env` — .env 기록 + config.yaml 미러 정합. 값은 전송만 하고 어디에도 남기지 않는다. */
+  async setEnvVar(key: string, value: string, profileId?: string): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    const query = profileId ? `?profile=${encodeURIComponent(profileId)}` : "";
+    return this.auth.requestJson(`/api/env${query}`, "PUT", true, { key, value });
+  }
+
+  /** `DELETE /api/env` — 모든 저장소에서 제거(OAuth 자격은 보존). 404 = 어디에도 없음. */
+  async deleteEnvVar(key: string, profileId?: string): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    const query = profileId ? `?profile=${encodeURIComponent(profileId)}` : "";
+    return this.auth.requestJson(`/api/env${query}`, "DELETE", true, { key });
+  }
+
+  /** `POST /api/env/reveal` — 원문 조회(토큰 게이트 + rate limit). 유일한 평문 경로다. */
+  async revealEnvVar(key: string, profileId?: string): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    const query = profileId ? `?profile=${encodeURIComponent(profileId)}` : "";
+    return this.auth.requestJson(`/api/env/reveal${query}`, "POST", true, { key });
+  }
+
+  /** `POST /api/providers/validate` — 저장 전 라이브 probe. probe 없는 키는 reachable:false다. */
+  async validateProviderCredential(key: string, value: string, apiKey?: string, profileId?: string): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    const query = profileId ? `?profile=${encodeURIComponent(profileId)}` : "";
+    return this.auth.requestJson(`/api/providers/validate${query}`, "POST", true, {
+      key, value, ...(apiKey ? { api_key: apiKey } : {}),
+    });
+  }
+
+  /** `GET /api/providers/oauth` — OAuth-capable provider 목록과 로그인 상태. */
+  async listOAuthProviders(profileId?: string): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    const query = profileId ? `?profile=${encodeURIComponent(profileId)}` : "";
+    return this.auth.requestJson(`/api/providers/oauth${query}`, "GET", true);
+  }
+
+  /** `POST /api/providers/oauth/{id}/start` — 토큰 게이트. external은 400+cli_command다. */
+  async startOAuthLogin(providerId: string, profileId?: string): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    const query = profileId ? `?profile=${encodeURIComponent(profileId)}` : "";
+    return this.auth.requestJson(`/api/providers/oauth/${encodeURIComponent(providerId)}/start${query}`, "POST", true);
+  }
+
+  /** `POST .../submit` — PKCE(anthropic) 코드 제출. */
+  async submitOAuthCode(providerId: string, sessionId: string, code: string, profileId?: string): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    const query = profileId ? `?profile=${encodeURIComponent(profileId)}` : "";
+    return this.auth.requestJson(`/api/providers/oauth/${encodeURIComponent(providerId)}/submit${query}`, "POST", true, {
+      session_id: sessionId, code,
+    });
+  }
+
+  /** `GET .../poll/{session}` — 인증 없는 읽기 전용 세션 상태. */
+  async pollOAuthSession(providerId: string, sessionId: string, profileId?: string): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    const query = profileId ? `?profile=${encodeURIComponent(profileId)}` : "";
+    return this.auth.requestJson(`/api/providers/oauth/${encodeURIComponent(providerId)}/poll/${encodeURIComponent(sessionId)}${query}`, "GET", true);
+  }
+
+  /** `DELETE .../sessions/{session}` — 진행 중 세션을 명시 취소한다. */
+  async cancelOAuthSession(sessionId: string, profileId?: string): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    const query = profileId ? `?profile=${encodeURIComponent(profileId)}` : "";
+    return this.auth.requestJson(`/api/providers/oauth/sessions/${encodeURIComponent(sessionId)}${query}`, "DELETE", true);
+  }
+
+  /** `DELETE /api/providers/oauth/{id}` — 자동 해제 불가 시 400+hint가 온다. */
+  async disconnectOAuthProvider(providerId: string, profileId?: string): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    const query = profileId ? `?profile=${encodeURIComponent(profileId)}` : "";
+    return this.auth.requestJson(`/api/providers/oauth/${encodeURIComponent(providerId)}${query}`, "DELETE", true);
+  }
+
   async listProfileSkills(profileId?: string): Promise<unknown> {
     if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
     const query = profileId ? `?profile=${encodeURIComponent(profileId)}` : "";

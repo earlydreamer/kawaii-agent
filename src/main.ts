@@ -130,6 +130,28 @@ function registerIpcHandlers(): void {
   ipcMain.handle("toolsets:post-setup", (_event, name: string, key: string, target) =>
     controller.runToolsetPostSetup(name, key, target));
   ipcMain.handle("toolsets:action-status", (_event, target) => controller.getToolsetActionStatus(target));
+  ipcMain.handle("toolsets:env", (_event, name: string, env: Record<string, string>, target) =>
+    controller.setToolsetEnv(name, env, target));
+  ipcMain.handle("env:list", (_event, target) => controller.getEnvVars(target));
+  ipcMain.handle("env:set", (_event, key: string, value: string, target) =>
+    controller.setEnvVar(key, value, target));
+  ipcMain.handle("env:delete", (_event, key: string, target) =>
+    controller.deleteEnvVar(key, target));
+  ipcMain.handle("env:reveal", (_event, key: string, target) =>
+    controller.revealEnvVar(key, target));
+  ipcMain.handle("providers:validate", (_event, key: string, value: string, apiKey: string | undefined, target) =>
+    controller.validateProviderCredential(key, value, apiKey, target));
+  ipcMain.handle("oauth-providers:list", (_event, target) => controller.listOAuthProviders(target));
+  ipcMain.handle("oauth-providers:start", (_event, providerId: string, target) =>
+    controller.startOAuthLogin(providerId, target));
+  ipcMain.handle("oauth-providers:submit", (_event, providerId: string, sessionId: string, code: string, target) =>
+    controller.submitOAuthCode(providerId, sessionId, code, target));
+  ipcMain.handle("oauth-providers:poll", (_event, providerId: string, sessionId: string, target) =>
+    controller.pollOAuthSession(providerId, sessionId, target));
+  ipcMain.handle("oauth-providers:cancel", (_event, sessionId: string, target) =>
+    controller.cancelOAuthSession(sessionId, target));
+  ipcMain.handle("oauth-providers:disconnect", (_event, providerId: string, target) =>
+    controller.disconnectOAuthProvider(providerId, target));
   ipcMain.handle("profile-skills:list", (_event, target) => controller.listProfileSkills(target));
   ipcMain.handle("profile-skills:set-enabled", (_event, name: string, enabled: boolean, target) =>
     controller.setProfileSkillEnabled(name, enabled, target));

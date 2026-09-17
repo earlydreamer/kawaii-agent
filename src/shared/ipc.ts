@@ -30,7 +30,19 @@ import type {
   SkillHubSearchResult,
   SkillHubSources,
   SkillToggleResult,
+  CredentialValidation,
+  EnvVarDeleteResult,
+  EnvVarRevealResult,
+  EnvVarRow,
+  EnvVarSaveResult,
+  OAuthCancelResult,
+  OAuthDisconnectResult,
+  OAuthPollResult,
+  OAuthProvider,
+  OAuthStartResult,
+  OAuthSubmitResult,
   ToolsetConfig,
+  ToolsetEnvSaveResult,
   ToolsetModelCatalog,
   ToolsetModelSelectResult,
   ToolsetPostSetupResult,
@@ -69,6 +81,19 @@ export interface AgentClientApi {
   selectToolsetModel(name: string, model: string, provider: string | undefined, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<ToolsetModelSelectResult>;
   runToolsetPostSetup(name: string, key: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<ToolsetPostSetupResult>;
   getToolsetActionStatus(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<McpActionStatus>;
+  setToolsetEnv(name: string, env: Record<string, string>, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<ToolsetEnvSaveResult>;
+  getEnvVars(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<EnvVarRow[]>;
+  setEnvVar(key: string, value: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<EnvVarSaveResult>;
+  deleteEnvVar(key: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<EnvVarDeleteResult>;
+  /** 유일하게 원문을 반환하는 경로. 반환값은 화면 표시에만 쓰고 state·로그·디스크에 저장하지 않는다. */
+  revealEnvVar(key: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<EnvVarRevealResult>;
+  validateProviderCredential(key: string, value: string, apiKey: string | undefined, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<CredentialValidation>;
+  listOAuthProviders(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<OAuthProvider[]>;
+  startOAuthLogin(providerId: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<OAuthStartResult>;
+  submitOAuthCode(providerId: string, sessionId: string, code: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<OAuthSubmitResult>;
+  pollOAuthSession(providerId: string, sessionId: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<OAuthPollResult>;
+  cancelOAuthSession(sessionId: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<OAuthCancelResult>;
+  disconnectOAuthProvider(providerId: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<OAuthDisconnectResult>;
   getProfileSkills(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<ProfileSkillList>;
   setProfileSkillEnabled(name: string, enabled: boolean, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<SkillToggleResult>;
   getSkillContent(name: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<SkillContent>;

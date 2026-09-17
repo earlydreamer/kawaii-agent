@@ -19,6 +19,8 @@ export function ToolsetsPanel({ target, disabled }: {
   const [configError, setConfigError] = useState<string>();
   const [mutating, setMutating] = useState(false);
   const [postSetup, setPostSetup] = useState<{ running: boolean; done?: number }>();
+  const [envDrafts, setEnvDrafts] = useState<Record<string, string>>({});
+  const [envSavingKey, setEnvSavingKey] = useState<string>();
   const mounted = useRef(true);
   const epoch = useRef(0);
   const requestId = useRef(0);
@@ -47,6 +49,8 @@ export function ToolsetsPanel({ target, disabled }: {
     setConfigError(undefined);
     setMutating(false);
     setPostSetup(undefined);
+    setEnvDrafts({});
+    setEnvSavingKey(undefined);
   }, [target.baseUrl, target.profileId]);
 
   async function load({ clear = true } = {}): Promise<string | undefined> {
@@ -218,6 +222,30 @@ export function ToolsetsPanel({ target, disabled }: {
     }, 1500);
   }
 
+  async function saveEnv(toolset: string, key: string) {
+    const draftKey = `${toolset}:${key}`;
+    const value = envDrafts[draftKey] ?? "";
+    if (mutatingRef.current || disabled || !value.trim()) return;
+    const requestEpoch = epoch.current;
+    mutatingRef.current = true;
+    setMutating(true);
+    setEnvSavingKey(draftKey);
+    setConfigError(undefined);
+    setNotice(undefined);
+    try {
+      await window.agentClient.setToolsetEnv(toolset, { [key]: value }, target);
+      if (!(mounted.current && requestEpoch === epoch.current)) return;
+      setEnvDrafts((prev) => ({ ...prev, [draftKey]: "" }));
+      setNotice(`'${key}'를 저장했어. 설정을 다시 확인할게.`);
+      await loadDetail(toolset);
+    } catch (reason) {
+      if (mounted.current && requestEpoch === epoch.current) setConfigError(toErrorMessage(reason));
+    } finally {
+      mutatingRef.current = false;
+      if (mounted.current) { setMutating(false); setEnvSavingKey(undefined); }
+    }
+  }
+
   const busy = disabled || loading || togglingName !== undefined || mutating || postSetup?.running === true;
 
   function renderConfig(toolset: ToolsetSummary) {
@@ -272,15 +300,31 @@ export function ToolsetsPanel({ target, disabled }: {
               설치 후처리 실행
             </button> : null}
             {p.envVars.length > 0 ? <ul className="env-var-list">
-              {p.envVars.map((e) => <li key={e.key}>
-                <code>{e.key}</code> — {e.prompt}
-                <span className="muted"> · {e.isSet ? "저장됨" : "미설정"}{e.default ? ` · 기본값 ${e.default}` : ""}</span>
-              </li>)}
+              {p.envVars.map((e) => {
+                const draftKey = `${toolset.name}:${e.key}`;
+                return <li key={e.key}>
+                  <code>{e.key}</code> — {e.prompt}
+                  <span className="muted"> · {e.isSet ? "저장됨" : "미설정"}{e.default ? ` · 기본값 ${e.default}` : ""}</span>
+                  {e.url ? <> · <button className="link-button" type="button"
+                    onClick={() => void window.agentClient.openExternal(e.url!)}>발급 페이지</button></> : null}
+                  <span className="env-var-input">
+                    <input type="password" autoComplete="off" aria-label={`${e.key} 값`}
+                      placeholder={e.isSet ? "새 값으로 교체" : "값 입력"}
+                      value={envDrafts[draftKey] ?? ""} disabled={busy}
+                      onChange={(event) => setEnvDrafts((prev) => ({ ...prev, [draftKey]: event.target.value }))} />
+                    <button className="quiet-button" type="button"
+                      disabled={busy || !(envDrafts[draftKey] ?? "").trim()}
+                      onClick={() => void saveEnv(toolset.name, e.key)}>
+                      {envSavingKey === draftKey ? "저장 중…" : "저장"}
+                    </button>
+                  </span>
+                </li>;
+              })}
             </ul> : null}
           </li>)}
         </ul>
         {config.providers.some((p) => p.envVars.length > 0) ? <p className="muted" role="note">
-          API 키 같은 비밀 값은 여기서 입력할 수 없어. 저장 여부만 보여줘 — 키 입력·변경은 인증 설정(T02/T03)에서 다뤄요.
+          키를 저장하면 서버 `.env`에 기록돼요. 저장된 값 조회·삭제와 계정 로그인은 ‘인증 · 환경 키’·‘계정 로그인’ 섹션에서 다뤄요.
         </p> : null}
       </> : null}
       {catalogData?.hasModels ? <div className="toolset-models">

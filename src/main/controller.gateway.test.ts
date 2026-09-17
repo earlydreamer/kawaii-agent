@@ -8,7 +8,11 @@ const mocks = vi.hoisted(() => ({
   request: vi.fn(), readImage: vi.fn(), readFile: vi.fn(), listProfiles: vi.fn(), createProfile: vi.fn(),
   renameProfile: vi.fn(), deleteProfile: vi.fn(), listToolsets: vi.fn(), setToolsetEnabled: vi.fn(),
   getToolsetConfig: vi.fn(), getToolsetModels: vi.fn(), selectToolsetProvider: vi.fn(),
-  selectToolsetModel: vi.fn(), runToolsetPostSetup: vi.fn(),
+  selectToolsetModel: vi.fn(), runToolsetPostSetup: vi.fn(), setToolsetEnv: vi.fn(),
+  getEnvVars: vi.fn(), setEnvVar: vi.fn(), deleteEnvVar: vi.fn(), revealEnvVar: vi.fn(),
+  validateProviderCredential: vi.fn(), listOAuthProviders: vi.fn(), startOAuthLogin: vi.fn(),
+  submitOAuthCode: vi.fn(), pollOAuthSession: vi.fn(), cancelOAuthSession: vi.fn(),
+  disconnectOAuthProvider: vi.fn(),
   listProfileSkills: vi.fn(), setProfileSkillEnabled: vi.fn(), getSkillContent: vi.fn(),
   createSkill: vi.fn(), updateSkillContent: vi.fn(), deleteSkillNode: vi.fn(),
   listSkillHubSources: vi.fn(), searchSkillHub: vi.fn(), previewSkillHub: vi.fn(), scanSkillHub: vi.fn(),
@@ -42,6 +46,18 @@ vi.mock("./transport/gateway-connection", () => ({ GatewayConnection: class {
   selectToolsetProvider = mocks.selectToolsetProvider;
   selectToolsetModel = mocks.selectToolsetModel;
   runToolsetPostSetup = mocks.runToolsetPostSetup;
+  setToolsetEnv = mocks.setToolsetEnv;
+  getEnvVars = mocks.getEnvVars;
+  setEnvVar = mocks.setEnvVar;
+  deleteEnvVar = mocks.deleteEnvVar;
+  revealEnvVar = mocks.revealEnvVar;
+  validateProviderCredential = mocks.validateProviderCredential;
+  listOAuthProviders = mocks.listOAuthProviders;
+  startOAuthLogin = mocks.startOAuthLogin;
+  submitOAuthCode = mocks.submitOAuthCode;
+  pollOAuthSession = mocks.pollOAuthSession;
+  cancelOAuthSession = mocks.cancelOAuthSession;
+  disconnectOAuthProvider = mocks.disconnectOAuthProvider;
   listProfileSkills = mocks.listProfileSkills;
   setProfileSkillEnabled = mocks.setProfileSkillEnabled;
   getSkillContent = mocks.getSkillContent;
@@ -1843,4 +1859,193 @@ it("reports action status without log lines and maps unknown actions", async () 
   mocks.getActionStatus.mockRejectedValueOnce(new GatewayAuthError(404));
   await expect(controller.getMcpActionStatus("mcp-install-x-1", target))
     .resolves.toEqual({ name: "mcp-install-x-1", running: false, exitCode: null });
+});
+
+it("lists env vars from the current profile and projects only public metadata", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  await expect(controller.getEnvVars({ ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
+  expect(mocks.getEnvVars).not.toHaveBeenCalled();
+  mocks.getEnvVars.mockResolvedValueOnce({
+    OPENAI_API_KEY: {
+      is_set: true, redacted_value: "sk-…xyz", description: "OpenAI", url: "https://x",
+      category: "model", is_password: true, tools: ["chat"], advanced: false,
+      channel_managed: false, provider: "openai", provider_label: "OpenAI",
+      value: "PRIVATE", secret: "PRIVATE",
+    },
+    TELEGRAM_BOT_TOKEN: { is_set: false, description: "", category: "", is_password: true, tools: [], advanced: false, channel_managed: true },
+    MY_CUSTOM: { is_set: true, redacted_value: "…9", description: "", category: "custom", is_password: true, tools: [], advanced: false, channel_managed: false, custom: true },
+  });
+  await expect(controller.getEnvVars(target)).resolves.toEqual([
+    { key: "MY_CUSTOM", isSet: true, redactedValue: "…9", description: "", category: "custom", isPassword: true, tools: [], advanced: false, channelManaged: false, custom: true },
+    { key: "OPENAI_API_KEY", isSet: true, redactedValue: "sk-…xyz", description: "OpenAI", url: "https://x", category: "model", isPassword: true, tools: ["chat"], advanced: false, channelManaged: false, provider: "openai", providerLabel: "OpenAI", custom: false },
+    { key: "TELEGRAM_BOT_TOKEN", isSet: false, description: "", category: "", isPassword: true, tools: [], advanced: false, channelManaged: true, custom: false },
+  ]);
+  expect(mocks.getEnvVars).toHaveBeenCalledWith(target.profileId);
+  for (const invalid of [[], { K: { is_set: "yes" } }, { K: null }, { K: { is_set: true, tools: "x" } }]) {
+    mocks.getEnvVars.mockResolvedValueOnce(invalid);
+    await expect(controller.getEnvVars(target)).rejects.toThrow("응답 형식");
+  }
+  for (const status of [405, 401]) {
+    mocks.getEnvVars.mockRejectedValueOnce(new GatewayAuthError(status));
+    await expect(controller.getEnvVars(target)).rejects.toThrow(status === 405 ? "지원하지 않아" : "권한");
+  }
+  let finish!: (value: unknown) => void;
+  mocks.getEnvVars.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const pending = controller.getEnvVars(target), rejected = expect(pending).rejects.toThrow("연결이 바뀌었어");
+  await controller.disconnect(); finish({}); await rejected;
+});
+
+it("saves, deletes, and reveals env vars on the locked target only", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  const other = { ...target, profileId: "other" };
+  await expect(controller.setEnvVar("K", "v", other)).rejects.toThrow("서버와 프로필");
+  await expect(controller.deleteEnvVar("K", other)).rejects.toThrow("서버와 프로필");
+  await expect(controller.revealEnvVar("K", other)).rejects.toThrow("서버와 프로필");
+  expect(mocks.setEnvVar).not.toHaveBeenCalled();
+  expect(mocks.deleteEnvVar).not.toHaveBeenCalled();
+  expect(mocks.revealEnvVar).not.toHaveBeenCalled();
+  for (const bad of ["", "9BAD", "has-dash"]) {
+    await expect(controller.setEnvVar(bad, "v", target)).rejects.toThrow("키");
+    await expect(controller.deleteEnvVar(bad, target)).rejects.toThrow("키");
+    await expect(controller.revealEnvVar(bad, target)).rejects.toThrow("키");
+  }
+  await expect(controller.setEnvVar("K", "   ", target)).rejects.toThrow("키");
+
+  mocks.setEnvVar.mockResolvedValueOnce({ ok: true, key: "K", config_updates: ["model.api_key"], value: "PRIVATE" });
+  await expect(controller.setEnvVar("K", "new-value", target)).resolves.toEqual({
+    ok: true, key: "K", configUpdates: ["model.api_key"],
+  });
+  expect(mocks.setEnvVar).toHaveBeenCalledWith("K", "new-value", target.profileId);
+  mocks.setEnvVar.mockResolvedValueOnce({ ok: true, key: "OTHER" });
+  await expect(controller.setEnvVar("K", "v", target)).rejects.toThrow("응답 형식");
+  mocks.setEnvVar.mockRejectedValueOnce(new GatewayAuthError(400, "denylisted"));
+  await expect(controller.setEnvVar("K", "v", target)).rejects.toThrow("denylisted");
+
+  mocks.deleteEnvVar.mockResolvedValueOnce({ ok: true, key: "K", removed: true, pool_pruned: ["openai"], providers: ["openai"], config_scrubbed: ["model.api_key"], found: true });
+  await expect(controller.deleteEnvVar("K", target)).resolves.toEqual({
+    ok: true, key: "K", removed: true, poolPruned: ["openai"], providers: ["openai"], configScrubbed: ["model.api_key"],
+  });
+  expect(mocks.deleteEnvVar).toHaveBeenCalledWith("K", target.profileId);
+  mocks.deleteEnvVar.mockRejectedValueOnce(new GatewayAuthError(404));
+  await expect(controller.deleteEnvVar("K", target)).rejects.toThrow("어떤 저장소에도 없어");
+
+  mocks.revealEnvVar.mockResolvedValueOnce({ key: "K", value: "plaintext" });
+  await expect(controller.revealEnvVar("K", target)).resolves.toEqual({ key: "K", value: "plaintext" });
+  expect(mocks.revealEnvVar).toHaveBeenCalledWith("K", target.profileId);
+  mocks.revealEnvVar.mockRejectedValueOnce(new GatewayAuthError(429));
+  await expect(controller.revealEnvVar("K", target)).rejects.toThrow("잠시 제한");
+  mocks.revealEnvVar.mockResolvedValueOnce({ key: "OTHER", value: "x" });
+  await expect(controller.revealEnvVar("K", target)).rejects.toThrow("응답 형식");
+});
+
+it("validates credentials and distinguishes unreachable probes", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  await expect(controller.validateProviderCredential("K", "v", undefined, { ...target, profileId: "other" }))
+    .rejects.toThrow("서버와 프로필");
+  await expect(controller.validateProviderCredential("K", "", undefined, target)).rejects.toThrow("키");
+  mocks.validateProviderCredential.mockResolvedValueOnce({ ok: true, reachable: true, message: "", models: ["a", 1, "b"] });
+  await expect(controller.validateProviderCredential("OPENAI_BASE_URL", "http://x", "k", target))
+    .resolves.toEqual({ ok: true, reachable: true, message: "", models: ["a", "b"] });
+  expect(mocks.validateProviderCredential).toHaveBeenCalledWith("OPENAI_BASE_URL", "http://x", "k", target.profileId);
+  mocks.validateProviderCredential.mockResolvedValueOnce({ ok: false, reachable: false, message: "down" });
+  await expect(controller.validateProviderCredential("K", "v", undefined, target))
+    .resolves.toEqual({ ok: false, reachable: false, message: "down" });
+  mocks.validateProviderCredential.mockResolvedValueOnce({ ok: "yes" });
+  await expect(controller.validateProviderCredential("K", "v", undefined, target)).rejects.toThrow("응답 형식");
+});
+
+it("saves toolset env vars only on the locked target", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  await expect(controller.setToolsetEnv("web", { K: "v" }, { ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
+  await expect(controller.setToolsetEnv("web", {}, target)).rejects.toThrow("키");
+  await expect(controller.setToolsetEnv("web", { "bad-key": "v" }, target)).rejects.toThrow("키");
+  mocks.setToolsetEnv.mockResolvedValueOnce({ ok: true, name: "web", saved: ["K"], skipped: [], is_set: { K: true }, value: "PRIVATE" });
+  await expect(controller.setToolsetEnv("web", { K: "v" }, target)).resolves.toEqual({
+    ok: true, name: "web", saved: ["K"], skipped: [], isSet: { K: true },
+  });
+  expect(mocks.setToolsetEnv).toHaveBeenCalledWith("web", { K: "v" }, target.profileId);
+  mocks.setToolsetEnv.mockRejectedValueOnce(new GatewayAuthError(400, "Unknown env var"));
+  await expect(controller.setToolsetEnv("web", { K: "v" }, target)).rejects.toThrow("Unknown env var");
+  mocks.setToolsetEnv.mockResolvedValueOnce({ ok: true, name: "other", saved: [], skipped: [], is_set: {} });
+  await expect(controller.setToolsetEnv("web", { K: "v" }, target)).rejects.toThrow("응답 형식");
+});
+
+it("lists OAuth providers and runs start/poll/submit/cancel/disconnect on the locked target", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  const other = { ...target, profileId: "other" };
+  await expect(controller.listOAuthProviders(other)).rejects.toThrow("서버와 프로필");
+  mocks.listOAuthProviders.mockResolvedValueOnce({
+    providers: [
+      { id: "nous", name: "Nous", flow: "device_code", cli_command: "hermes auth add nous", docs_url: "https://x",
+        disconnectable: true, status: { logged_in: true, source: "hermes_device", source_label: "device",
+        token_preview: "…ab", expires_at: "2027-01-01", has_refresh_token: true, access_token: "PRIVATE" } },
+      { id: "claude-code", name: "Claude", flow: "external", cli_command: "claude setup-token",
+        disconnectable: false, disconnect_hint: "run claude /logout", status: { logged_in: false } },
+      { id: "nous" },
+    ],
+  });
+  await expect(controller.listOAuthProviders(target)).rejects.toThrow("응답 형식");
+  mocks.listOAuthProviders.mockResolvedValueOnce({
+    providers: [
+      { id: "nous", name: "Nous", flow: "device_code", cli_command: "hermes auth add nous", docs_url: "https://x",
+        disconnectable: true, status: { logged_in: true, source: "hermes_device", source_label: "device",
+        token_preview: "…ab", expires_at: "2027-01-01", has_refresh_token: true, access_token: "PRIVATE" } },
+      { id: "claude-code", name: "Claude", flow: "external", cli_command: "claude setup-token",
+        disconnectable: false, disconnect_hint: "run claude /logout", status: { logged_in: false } },
+    ],
+  });
+  await expect(controller.listOAuthProviders(target)).resolves.toEqual([
+    { id: "nous", name: "Nous", flow: "device_code", cliCommand: "hermes auth add nous", docsUrl: "https://x",
+      disconnectHint: undefined, disconnectCommand: undefined, disconnectable: true,
+      status: { loggedIn: true, source: "hermes_device", sourceLabel: "device", tokenPreview: "…ab", expiresAt: "2027-01-01", hasRefreshToken: true } },
+    { id: "claude-code", name: "Claude", flow: "external", cliCommand: "claude setup-token", docsUrl: undefined,
+      disconnectHint: "run claude /logout", disconnectCommand: undefined, disconnectable: false,
+      status: { loggedIn: false, source: undefined, sourceLabel: undefined, tokenPreview: undefined, expiresAt: undefined, hasRefreshToken: false } },
+  ]);
+  expect(mocks.listOAuthProviders).toHaveBeenCalledWith(target.profileId);
+
+  await expect(controller.startOAuthLogin("nous", other)).rejects.toThrow("서버와 프로필");
+  mocks.startOAuthLogin.mockResolvedValueOnce({
+    session_id: "s1", flow: "device_code", user_code: "ABCD", verification_url: "https://verify",
+    expires_in: 600, poll_interval: 2,
+  });
+  await expect(controller.startOAuthLogin("nous", target)).resolves.toEqual({
+    sessionId: "s1", flow: "device_code", userCode: "ABCD", verificationUrl: "https://verify",
+    expiresIn: 600, pollInterval: 2,
+  });
+  mocks.startOAuthLogin.mockRejectedValueOnce(new GatewayAuthError(400, "external cli: run x"));
+  await expect(controller.startOAuthLogin("qwen-oauth", target)).rejects.toThrow("run x");
+  mocks.startOAuthLogin.mockResolvedValueOnce({ flow: "device_code" });
+  await expect(controller.startOAuthLogin("nous", target)).rejects.toThrow("응답 형식");
+
+  mocks.pollOAuthSession.mockResolvedValueOnce({ session_id: "s1", status: "pending" });
+  await expect(controller.pollOAuthSession("nous", "s1", target)).resolves.toEqual({ sessionId: "s1", status: "pending", errorMessage: undefined, expiresAt: undefined });
+  mocks.pollOAuthSession.mockRejectedValueOnce(new GatewayAuthError(404));
+  await expect(controller.pollOAuthSession("nous", "s1", target)).rejects.toThrow("만료");
+  mocks.pollOAuthSession.mockResolvedValueOnce({ session_id: "other", status: "pending" });
+  await expect(controller.pollOAuthSession("nous", "s1", target)).rejects.toThrow("응답 형식");
+
+  await expect(controller.submitOAuthCode("anthropic", "s1", "", target)).rejects.toThrow("코드");
+  mocks.submitOAuthCode.mockResolvedValueOnce({ ok: true, status: "approved" });
+  await expect(controller.submitOAuthCode("anthropic", "s1", "code#state", target))
+    .resolves.toEqual({ ok: true, status: "approved", message: undefined });
+  expect(mocks.submitOAuthCode).toHaveBeenCalledWith("anthropic", "s1", "code#state", target.profileId);
+  mocks.submitOAuthCode.mockResolvedValueOnce({ ok: false, status: "error", message: "bad code" });
+  await expect(controller.submitOAuthCode("anthropic", "s1", "bad", target))
+    .resolves.toEqual({ ok: false, status: "error", message: "bad code" });
+
+  mocks.cancelOAuthSession.mockResolvedValueOnce({ ok: true, session_id: "s1" });
+  await expect(controller.cancelOAuthSession("s1", target)).resolves.toEqual({ ok: true, sessionId: "s1", message: undefined });
+  mocks.cancelOAuthSession.mockResolvedValueOnce({ ok: false, message: "session not found" });
+  await expect(controller.cancelOAuthSession("gone", target)).resolves.toEqual({ ok: false, sessionId: undefined, message: "session not found" });
+
+  mocks.disconnectOAuthProvider.mockResolvedValueOnce({ ok: true, provider: "nous" });
+  await expect(controller.disconnectOAuthProvider("nous", target)).resolves.toEqual({ ok: true, provider: "nous" });
+  mocks.disconnectOAuthProvider.mockRejectedValueOnce(new GatewayAuthError(400, "cannot disconnect"));
+  await expect(controller.disconnectOAuthProvider("claude-code", target)).rejects.toThrow("cannot disconnect");
 });

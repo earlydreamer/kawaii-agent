@@ -195,3 +195,33 @@ describe("skills hub preload IPC", () => {
     expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("skills-hub:action-status", "skills-install-pdf-1", target);
   });
 });
+
+describe("credential and oauth preload IPC", () => {
+  it("forwards env list/set/delete/reveal, validation, toolset env, and oauth channels", async () => {
+    const target = { baseUrl: "https://nas.example", profileId: "charlotte" };
+    await electronMock.exposed.api?.setToolsetEnv("web", { K: "v" }, target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("toolsets:env", "web", { K: "v" }, target);
+    await electronMock.exposed.api?.getEnvVars(target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("env:list", target);
+    await electronMock.exposed.api?.setEnvVar("K", "v", target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("env:set", "K", "v", target);
+    await electronMock.exposed.api?.deleteEnvVar("K", target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("env:delete", "K", target);
+    await electronMock.exposed.api?.revealEnvVar("K", target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("env:reveal", "K", target);
+    await electronMock.exposed.api?.validateProviderCredential("K", "v", "ak", target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("providers:validate", "K", "v", "ak", target);
+    await electronMock.exposed.api?.listOAuthProviders(target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("oauth-providers:list", target);
+    await electronMock.exposed.api?.startOAuthLogin("nous", target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("oauth-providers:start", "nous", target);
+    await electronMock.exposed.api?.submitOAuthCode("anthropic", "s1", "code", target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("oauth-providers:submit", "anthropic", "s1", "code", target);
+    await electronMock.exposed.api?.pollOAuthSession("nous", "s1", target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("oauth-providers:poll", "nous", "s1", target);
+    await electronMock.exposed.api?.cancelOAuthSession("s1", target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("oauth-providers:cancel", "s1", target);
+    await electronMock.exposed.api?.disconnectOAuthProvider("nous", target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("oauth-providers:disconnect", "nous", target);
+  });
+});
