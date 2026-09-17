@@ -94,6 +94,11 @@ describe("MCP server preload IPC", () => {
     );
     await electronMock.exposed.api?.testMcpServer("srv/one", target);
     expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("mcp-servers:test", "srv/one", target);
+    const input = { name: "srv/two", transport: "stdio" as const, command: "npx", args: ["-y", "srv"] };
+    await electronMock.exposed.api?.addMcpServer(input, target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("mcp-servers:add", input, target);
+    await electronMock.exposed.api?.removeMcpServer("srv/two", target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("mcp-servers:remove", "srv/two", target);
   });
 });
 

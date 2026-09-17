@@ -176,6 +176,28 @@ export interface McpServerToggleResult {
   enabled: boolean;
 }
 
+/**
+ * MCP 서버 등록 입력. 공식 `MCPServerCreate` 계약을 그대로 옮긴다:
+ * `transport === "http"`는 `url`만, `transport === "stdio"`는 `command`/`args`/`env`만
+ * 가진다. `bearerToken`은 http + `auth === "header"`일 때만 허용되며 서버가 프로필
+ * `.env`에 저장하고 config에는 남지 않는다. 앱은 이 값을 로그·결과·오류에 담지 않는다.
+ */
+export interface McpServerCreateInput {
+  name: string;
+  transport: "http" | "stdio";
+  url?: string;
+  auth?: "none" | "header" | "oauth";
+  bearerToken?: string;
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+}
+
+export interface McpServerMutationResult {
+  ok: true;
+  name: string;
+}
+
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 export const SUPPORTED_IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"] as const;
 export type SupportedImageType = (typeof SUPPORTED_IMAGE_TYPES)[number];

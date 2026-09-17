@@ -10,7 +10,9 @@ import type {
   StoredSettings,
   McpProbeResult,
   McpProbeTool,
+  McpServerCreateInput,
   McpServerList,
+  McpServerMutationResult,
   McpServerSummary,
   McpToolFilter,
   McpServerToggleResult,
@@ -795,6 +797,126 @@ export class AgentController {
         throw new Error("MCP 서버 변경 응답 형식을 확인하지 못했어.");
       }
       return { ok: true, name, enabled };
+    } finally { this.mcpServerChanging = false; }
+  }
+
+  /**
+   * 공식 `MCPServerCreate` 계약으로 등록 페이로드를 만든다. http는 url·auth만,
+   * stdio는 command·args·env만 남긴다. `bearerToken`은 http+header에서만 허용하고
+   * 반환 body의 `bearer_token`으로만 실어 보낸다 — 어디에도 로그·보존하지 않는다.
+   */
+  private static normalizeMcpCreate(input: McpServerCreateInput): {
+    name: string;
+    body: Record<string, unknown>;
+  } {
+    const name = typeof input?.name === "string" ? input.name.trim() : "";
+    if (!name) throw new Error("MCP 서버 이름을 입력해줘.");
+    if (input.transport === "http") {
+      const url = typeof input.url === "string" ? input.url.trim() : "";
+      if (!url) throw new Error("HTTP MCP 서버 주소를 입력해줘.");
+      if (input.command || input.args?.length || (input.env && Object.keys(input.env).length > 0)) {
+        throw new Error("실행 명령·인자·환경변수는 로컬 프로세스 서버에만 사용해줘.");
+      }
+      const auth = input.auth ?? "none";
+      if (auth !== "none" && auth !== "header" && auth !== "oauth") {
+        throw new Error("지원하지 않는 인증 방식이야.");
+      }
+      const body: Record<string, unknown> = { name, url };
+      if (auth === "header") {
+        const token = typeof input.bearerToken === "string" ? input.bearerToken.trim() : "";
+        if (!token) throw new Error("헤더 인증에는 Bearer 토큰이 필요해.");
+        body.auth = "header";
+        body.bearer_token = token;
+      } else if (auth === "oauth") {
+        body.auth = "oauth";
+      }
+      return { name, body };
+    }
+    if (input.transport === "stdio") {
+      const command = typeof input.command === "string" ? input.command.trim() : "";
+      if (!command) throw new Error("실행할 명령을 입력해줘.");
+      if (input.url || (input.auth && input.auth !== "none") || input.bearerToken) {
+        throw new Error("HTTP 인증·주소는 로컬 프로세스 서버에 사용할 수 없어.");
+      }
+      const body: Record<string, unknown> = { name, command };
+      if (input.args !== undefined) {
+        if (!Array.isArray(input.args) || input.args.some((arg) => typeof arg !== "string")) {
+          throw new Error("인자는 문자열 목록이어야 해.");
+        }
+        if (input.args.length > 0) body.args = input.args;
+      }
+      if (input.env !== undefined) {
+        if (typeof input.env !== "object" || input.env === null
+          || Object.entries(input.env).some(([key, value]) => !key || typeof value !== "string")) {
+          throw new Error("환경변수는 KEY=문자열 목록이어야 해.");
+        }
+        if (Object.keys(input.env).length > 0) body.env = input.env;
+      }
+      return { name, body };
+    }
+    throw new Error("MCP 서버 전송 방식을 선택해줘.");
+  }
+
+  private requireMcpMutationTarget(target: Pick<ConnectionSummary, "baseUrl" | "profileId">) {
+    this.requireModelChangeComplete();
+    if (this.mcpServerTesting) throw new Error("MCP 서버 연결 테스트가 끝난 뒤 다시 시도해줘.");
+    if (this.activeRun || this.conversation?.busy || this.conversation?.uncertain) {
+      throw new Error("실행 상태를 확인한 뒤 MCP 서버를 바꿔줘.");
+    }
+    const gateway = this.gateway;
+    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 MCP 서버 목록을 다시 불러와줘.");
+    return { gateway: gateway!, current };
+  }
+
+  async addMcpServer(
+    input: McpServerCreateInput,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<McpServerMutationResult> {
+    const { name, body } = AgentController.normalizeMcpCreate(input);
+    const { gateway, current } = this.requireMcpMutationTarget(target);
+    this.mcpServerChanging = true;
+    try {
+      let value: unknown;
+      try { value = await gateway.addMcpServer(body, target.profileId); } catch (error) {
+        if (error instanceof GatewayAuthError) {
+          if (error.status === 409) throw new Error("같은 이름의 MCP 서버가 이미 있어. 다른 이름을 쓰거나 기존 서버를 먼저 지워줘.");
+          if (error.status === 405) throw new Error("이 서버는 MCP 서버 추가를 지원하지 않아.");
+          if (error.status === 401 || error.status === 403) throw new Error("MCP 서버를 추가할 권한이 없어. Gateway 로그인을 확인해줘.");
+          if (error.status === 400 || error.status === 422) throw new Error("서버가 이 MCP 서버 설정을 거부했어. 이름·주소·명령을 확인해줘.");
+        }
+        throw new Error("MCP 서버 추가 여부를 확인하지 못했어. 자동으로 다시 보내지 않았어. 목록 조회로 상태를 확인해줘.");
+      }
+      if (!current()) throw new Error("MCP 서버 추가 중 연결이 바뀌었어. 목록을 다시 조회해 상태를 확인해줘.");
+      const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
+      if (item.name !== name) throw new Error("MCP 서버 추가 응답 형식을 확인하지 못했어.");
+      return { ok: true, name };
+    } finally { this.mcpServerChanging = false; }
+  }
+
+  async removeMcpServer(
+    name: string,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<McpServerMutationResult> {
+    if (typeof name !== "string" || !name.trim()) throw new Error("MCP 서버 이름을 확인해줘.");
+    const { gateway, current } = this.requireMcpMutationTarget(target);
+    this.mcpServerChanging = true;
+    try {
+      let value: unknown;
+      try { value = await gateway.removeMcpServer(name, target.profileId); } catch (error) {
+        if (error instanceof GatewayAuthError) {
+          if (error.status === 404) throw new Error("서버가 이 MCP 서버를 찾지 못했어. 목록을 다시 불러와줘.");
+          if (error.status === 405) throw new Error("이 서버는 MCP 서버 삭제를 지원하지 않아.");
+          if (error.status === 401 || error.status === 403) throw new Error("MCP 서버를 삭제할 권한이 없어. Gateway 로그인을 확인해줘.");
+          if (error.status === 400 || error.status === 422) throw new Error("서버가 이 MCP 서버 삭제를 거부했어.");
+        }
+        throw new Error("MCP 서버 삭제 여부를 확인하지 못했어. 자동으로 다시 보내지 않았어. 목록 조회로 상태를 확인해줘.");
+      }
+      if (!current()) throw new Error("MCP 서버 삭제 중 연결이 바뀌었어. 목록을 다시 조회해 상태를 확인해줘.");
+      const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
+      if (item.ok !== true) throw new Error("MCP 서버 삭제 응답 형식을 확인하지 못했어.");
+      return { ok: true, name };
     } finally { this.mcpServerChanging = false; }
   }
 

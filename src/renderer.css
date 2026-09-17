@@ -1268,6 +1268,25 @@ button { cursor: pointer; }
 }
 .management-card > h3 { margin: 0; font-size: 13px; color: var(--ink-1); }
 .management-card > p { margin: 0; }
+.management-surface textarea {
+  min-width: 0;
+  width: 100%;
+  border: 1px solid var(--hairline);
+  outline: none;
+  border-radius: var(--radius-sm);
+  padding: 8px 11px;
+  color: var(--ink-1);
+  background: var(--surface-1);
+  font-size: 12px;
+  font-family: inherit;
+  resize: vertical;
+}
+.management-surface textarea:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.mcp-add-form { display: grid; gap: var(--space-3); padding: var(--space-2); border: 1px solid var(--hairline); border-radius: var(--radius-sm); }
+.mcp-add-form .button-row { margin-top: 2px; }
 .management-surface input, .management-surface select {
   min-width: 0;
   width: 100%;

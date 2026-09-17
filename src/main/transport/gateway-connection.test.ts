@@ -82,6 +82,15 @@ it("remote disconnect closes only the socket, never starts or stops a NAS proces
   expect(mocks.requestJson).toHaveBeenCalledWith(
     "/api/mcp/servers/srv%2Fone/test?profile=profile%2Fa%20%26%20b", "POST", true, undefined, 60_000,
   );
+  await connection.addMcpServer({ name: "srv/two", command: "npx", args: ["-y", "srv"] }, "profile/a & b");
+  expect(mocks.requestJson).toHaveBeenCalledWith(
+    "/api/mcp/servers?profile=profile%2Fa%20%26%20b", "POST", true,
+    { name: "srv/two", command: "npx", args: ["-y", "srv"] },
+  );
+  await connection.removeMcpServer("srv/two", "profile/a & b");
+  expect(mocks.requestJson).toHaveBeenCalledWith(
+    "/api/mcp/servers/srv%2Ftwo?profile=profile%2Fa%20%26%20b", "DELETE", true,
+  );
   expect(mocks.requestJson).toHaveBeenCalledWith("/api/profiles", "GET", true);
   expect(mocks.requestJson).toHaveBeenCalledWith("/api/fs/read-data-url?path=%2Fserver%2Fa%20b.png", "GET", true);
   await connection.readFile("/server/report a.md");
@@ -95,6 +104,8 @@ it("remote disconnect closes only the socket, never starts or stops a NAS proces
   await expect(connection.setProfileSkillEnabled("web", false)).rejects.toThrow("연결");
   await expect(connection.listMcpServers()).rejects.toThrow("연결");
   await expect(connection.setMcpServerEnabled("srv", false)).rejects.toThrow("연결");
+  await expect(connection.addMcpServer({ name: "srv" })).rejects.toThrow("연결");
+  await expect(connection.removeMcpServer("srv")).rejects.toThrow("연결");
   await expect(connection.testMcpServer("srv")).rejects.toThrow("연결");
   await expect(connection.readFile("/server/report a.md")).rejects.toThrow("연결");
   expect(mocks.close).toHaveBeenCalledTimes(1);
