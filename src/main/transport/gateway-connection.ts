@@ -69,6 +69,19 @@ export class GatewayConnection {
     return this.auth.requestJson("/api/profiles", "GET", true);
   }
 
+  /**
+   * 새 프로필 생성·복제. 서버 전역 대상이라 profile 쿼리를 붙이지 않는다.
+   * clone_from은 설정·스킬·메모리·.env를 함께 복사한다 — 호출자가 고지한다.
+   */
+  async createProfile(name: string, opts: { cloneFrom?: string; description?: string }): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    return this.auth.requestJson("/api/profiles", "POST", true, {
+      name,
+      ...(opts.cloneFrom ? { clone_from: opts.cloneFrom } : {}),
+      ...(opts.description ? { description: opts.description } : {}),
+    });
+  }
+
   async listToolsets(profileId?: string): Promise<unknown> {
     if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
     const query = profileId ? `?profile=${encodeURIComponent(profileId)}` : "";

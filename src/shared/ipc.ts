@@ -17,6 +17,7 @@ import type {
   McpServerList,
   McpServerMutationResult,
   McpServerToggleResult,
+  ProfileCreateResult,
   ProfileSkillList,
   SkillContent,
   SkillDeleteResult,
@@ -58,6 +59,7 @@ export interface AgentClientApi {
   getProfileSkills(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<ProfileSkillList>;
   setProfileSkillEnabled(name: string, enabled: boolean, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<SkillToggleResult>;
   getSkillContent(name: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<SkillContent>;
+  createProfile(name: string, opts: { cloneFrom?: string; description?: string }, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<ProfileCreateResult>;
   createProfileSkill(name: string, content: string, category: string | undefined, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<SkillWriteResult>;
   updateProfileSkillContent(name: string, content: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<SkillWriteResult>;
   deleteProfileSkill(name: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<SkillDeleteResult>;

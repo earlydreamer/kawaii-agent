@@ -144,6 +144,14 @@ describe("profile skill preload IPC", () => {
     await electronMock.exposed.api?.deleteProfileSkill("s", target);
     expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("profile-skills:delete", "s", target);
   });
+
+  it("forwards profile creation with clone and description options", async () => {
+    const target = { baseUrl: "https://nas.example", profileId: "charlotte" };
+    await electronMock.exposed.api?.createProfile("new", { cloneFrom: "src", description: "d" }, target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith(
+      "profiles:create", "new", { cloneFrom: "src", description: "d" }, target,
+    );
+  });
 });
 
 describe("skills hub preload IPC", () => {
