@@ -65,6 +65,14 @@ describe("activity window preload IPC", () => {
   });
 });
 
+describe("management window preload IPC", () => {
+  it("requests the main process to show the management window", async () => {
+    await electronMock.exposed.api?.showManagementWindow();
+
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("window:management-show");
+  });
+});
+
 describe("toolset preload IPC", () => {
   it("forwards a scoped toolset toggle", async () => {
     const target = { baseUrl: "https://nas.example", profileId: "charlotte" };

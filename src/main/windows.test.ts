@@ -150,6 +150,69 @@ describe("WindowManager history lifecycle", () => {
   });
 });
 
+describe("WindowManager management lifecycle", () => {
+  it("creates one management window, refocuses it on repeat calls, and hides instead of destroying on close", () => {
+    const manager = new WindowManager();
+    const character = manager.createCharacterWindow(settings);
+    manager.showManagementWindow();
+    const management = electronMock.MockBrowserWindow.instances[1];
+    manager.showManagementWindow();
+    expect(electronMock.MockBrowserWindow.instances).toHaveLength(2);
+    expect(management.showCalls).toBe(2);
+    expect(management.focusCalls).toBe(2);
+    expect(management.options.title).toBe("관리");
+    expect(manager.getAllWindows()).toContain(management);
+    manager.closeCurrentWindow(management as unknown as Electron.BrowserWindow);
+    expect(management.destroyed).toBe(false);
+    expect(management.hideCalls).toBe(1);
+    expect(manager.getAllWindows()).toContain(management);
+    expect(character.isDestroyed()).toBe(false);
+    manager.showManagementWindow();
+    expect(electronMock.MockBrowserWindow.instances).toHaveLength(2);
+    expect(management.showCalls).toBe(3);
+    manager.prepareForQuit();
+    manager.closeCurrentWindow(management as unknown as Electron.BrowserWindow);
+    expect(management.destroyed).toBe(true);
+    manager.showManagementWindow();
+    expect(electronMock.MockBrowserWindow.instances).toHaveLength(2);
+  });
+
+  it("opens at 960x720 with a 640x480 minimum centered on the character display", () => {
+    const manager = new WindowManager();
+    const character = manager.createCharacterWindow(settings) as unknown as InstanceType<
+      typeof electronMock.MockBrowserWindow
+    >;
+    character.bounds = { x: 100, y: 100, width: 460, height: 640 };
+    manager.showManagementWindow();
+    const management = electronMock.MockBrowserWindow.instances[1];
+
+    expect(management.options.width).toBe(960);
+    expect(management.options.height).toBe(720);
+    expect(management.options.minWidth).toBe(640);
+    expect(management.options.minHeight).toBe(480);
+    expect(management.options.x).toBe(480);
+    expect(management.options.y).toBe(180);
+  });
+
+  it("clamps the default and minimum sizes to a smaller work area", () => {
+    electronMock.displayState.primary = {
+      id: 9,
+      workArea: { x: 100, y: 50, width: 560, height: 400 },
+    };
+    electronMock.displayState.displays = [electronMock.displayState.primary];
+    const manager = new WindowManager();
+    manager.showManagementWindow();
+    const management = electronMock.MockBrowserWindow.instances[0];
+
+    expect(management.options.width).toBe(560);
+    expect(management.options.height).toBe(400);
+    expect(management.options.minWidth).toBe(560);
+    expect(management.options.minHeight).toBe(400);
+    expect(management.options.x).toBe(100);
+    expect(management.options.y).toBe(50);
+  });
+});
+
 describe("WindowManager character close lifecycle", () => {
   it("hides tray-mode windows and can show them again", () => {
     let quitRequests = 0;

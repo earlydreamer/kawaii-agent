@@ -1,6 +1,6 @@
 import type { ApprovalChoice } from "../shared/protocol";
 
-export type WindowRole = "character" | "activity" | "action" | "history";
+export type WindowRole = "character" | "activity" | "action" | "history" | "management";
 
 export interface ChatMessage {
   id: string;

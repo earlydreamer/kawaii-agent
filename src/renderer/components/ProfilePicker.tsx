@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import type { ConnectionSummary } from "../../shared/protocol";
 import { toErrorMessage } from "../lib/format";
 
-export function ProfilePicker({ target, value, disabled, onSelect }: {
+export function ProfilePicker({ target, value, disabled, onSelect, selectionNote }: {
   target: Pick<ConnectionSummary, "baseUrl" | "profileId">;
   value: string;
   disabled: boolean;
   onSelect: (name: string) => void;
+  selectionNote?: string;
 }) {
   const [profiles, setProfiles] = useState<string[]>();
   const [loading, setLoading] = useState(false);
@@ -46,6 +47,6 @@ export function ProfilePicker({ target, value, disabled, onSelect }: {
     </label> : null}
     {profiles?.length === 0 ? <p className="muted" role="status">서버가 반환한 프로필이 없어. profile ID를 직접 입력할 수 있어.</p> : null}
     {error ? <p className="error-banner" role="alert">{error}</p> : null}
-    <p className="muted">선택한 프로필은 ‘저장하고 연결’을 누르면 적용돼요.</p>
+    <p className="muted">{selectionNote ?? "선택한 프로필은 ‘저장하고 연결’을 누르면 적용돼요."}</p>
   </section>;
 }
