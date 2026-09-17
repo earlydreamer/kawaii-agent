@@ -106,6 +106,50 @@ export class GatewayConnection {
     return this.auth.requestJson(`/api/tools/toolsets/${encodeURIComponent(name)}${query}`, "PUT", true, { enabled });
   }
 
+  /** 도구 묶음의 provider 행렬·readiness·env is_set 상태. env 값 자체는 오지 않는다. */
+  async getToolsetConfig(name: string, profileId?: string): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    const query = profileId ? `?profile=${encodeURIComponent(profileId)}` : "";
+    return this.auth.requestJson(`/api/tools/toolsets/${encodeURIComponent(name)}/config${query}`, "GET", true);
+  }
+
+  /** 도구 묶음의 모델 카탈로그(image_gen·video_gen 등). 카탈로그 없으면 has_models=false다. */
+  async getToolsetModels(name: string, provider?: string, profileId?: string): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    const params = [provider ? `provider=${encodeURIComponent(provider)}` : "", profileId ? `profile=${encodeURIComponent(profileId)}` : ""].filter(Boolean);
+    const query = params.length ? `?${params.join("&")}` : "";
+    return this.auth.requestJson(`/api/tools/toolsets/${encodeURIComponent(name)}/models${query}`, "GET", true);
+  }
+
+  /** provider 선택 기록. web은 capability('search'|'extract')로 per-capability 백엔드를 쓸 수 있다. */
+  async selectToolsetProvider(name: string, provider: string, capability?: string, profileId?: string): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    return this.auth.requestJson(`/api/tools/toolsets/${encodeURIComponent(name)}/provider`, "PUT", true, {
+      provider,
+      ...(capability ? { capability } : {}),
+      ...(profileId ? { profile: profileId } : {}),
+    });
+  }
+
+  /** 백엔드 모델 선택 기록(image_gen.model 등). 카탈로그에 없는 id는 400이다. */
+  async selectToolsetModel(name: string, model: string, provider?: string, profileId?: string): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    return this.auth.requestJson(`/api/tools/toolsets/${encodeURIComponent(name)}/model`, "PUT", true, {
+      model,
+      ...(provider ? { provider } : {}),
+      ...(profileId ? { profile: profileId } : {}),
+    });
+  }
+
+  /** provider post-setup 훅을 백그라운드 action으로 실행 접수. 완료는 action status 폴링으로 확인한다. */
+  async runToolsetPostSetup(name: string, key: string, profileId?: string): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    return this.auth.requestJson(`/api/tools/toolsets/${encodeURIComponent(name)}/post-setup`, "POST", true, {
+      key,
+      ...(profileId ? { profile: profileId } : {}),
+    });
+  }
+
   async listProfileSkills(profileId?: string): Promise<unknown> {
     if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
     const query = profileId ? `?profile=${encodeURIComponent(profileId)}` : "";

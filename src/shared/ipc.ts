@@ -30,6 +30,11 @@ import type {
   SkillHubSearchResult,
   SkillHubSources,
   SkillToggleResult,
+  ToolsetConfig,
+  ToolsetModelCatalog,
+  ToolsetModelSelectResult,
+  ToolsetPostSetupResult,
+  ToolsetProviderSelectResult,
   ToolsetSummary,
   ToolsetToggleResult,
   ImageAttachment,
@@ -58,6 +63,12 @@ export interface AgentClientApi {
   getProfiles(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<string[]>;
   getToolsets(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<ToolsetSummary[]>;
   setToolsetEnabled(name: string, enabled: boolean, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<ToolsetToggleResult>;
+  getToolsetConfig(name: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<ToolsetConfig>;
+  getToolsetModels(name: string, provider: string | undefined, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<ToolsetModelCatalog>;
+  selectToolsetProvider(name: string, provider: string, capability: string | undefined, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<ToolsetProviderSelectResult>;
+  selectToolsetModel(name: string, model: string, provider: string | undefined, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<ToolsetModelSelectResult>;
+  runToolsetPostSetup(name: string, key: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<ToolsetPostSetupResult>;
+  getToolsetActionStatus(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<McpActionStatus>;
   getProfileSkills(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<ProfileSkillList>;
   setProfileSkillEnabled(name: string, enabled: boolean, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<SkillToggleResult>;
   getSkillContent(name: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<SkillContent>;

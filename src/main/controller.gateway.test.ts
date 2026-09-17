@@ -7,6 +7,8 @@ const mocks = vi.hoisted(() => ({
   connect: vi.fn(), disconnect: vi.fn(), load: vi.fn(), save: vi.fn(),
   request: vi.fn(), readImage: vi.fn(), readFile: vi.fn(), listProfiles: vi.fn(), createProfile: vi.fn(),
   renameProfile: vi.fn(), deleteProfile: vi.fn(), listToolsets: vi.fn(), setToolsetEnabled: vi.fn(),
+  getToolsetConfig: vi.fn(), getToolsetModels: vi.fn(), selectToolsetProvider: vi.fn(),
+  selectToolsetModel: vi.fn(), runToolsetPostSetup: vi.fn(),
   listProfileSkills: vi.fn(), setProfileSkillEnabled: vi.fn(), getSkillContent: vi.fn(),
   createSkill: vi.fn(), updateSkillContent: vi.fn(), deleteSkillNode: vi.fn(),
   listSkillHubSources: vi.fn(), searchSkillHub: vi.fn(), previewSkillHub: vi.fn(), scanSkillHub: vi.fn(),
@@ -35,6 +37,11 @@ vi.mock("./transport/gateway-connection", () => ({ GatewayConnection: class {
   deleteProfile = mocks.deleteProfile;
   listToolsets = mocks.listToolsets;
   setToolsetEnabled = mocks.setToolsetEnabled;
+  getToolsetConfig = mocks.getToolsetConfig;
+  getToolsetModels = mocks.getToolsetModels;
+  selectToolsetProvider = mocks.selectToolsetProvider;
+  selectToolsetModel = mocks.selectToolsetModel;
+  runToolsetPostSetup = mocks.runToolsetPostSetup;
   listProfileSkills = mocks.listProfileSkills;
   setProfileSkillEnabled = mocks.setProfileSkillEnabled;
   getSkillContent = mocks.getSkillContent;
@@ -118,6 +125,150 @@ it("changes only the current profile toolset, reports post-setup, and guards sta
   await controller.disconnect();
   finish({ ok: true, name: "web", enabled: true });
   await expect(changing).rejects.toThrow("연결이 바뀌었어");
+});
+
+it("reads a toolset config and projects only public provider fields, never env values", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  await expect(controller.getToolsetConfig("web", { ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
+  expect(mocks.getToolsetConfig).not.toHaveBeenCalled();
+  await expect(controller.getToolsetConfig("  ", target)).rejects.toThrow("도구 이름");
+  const provider = {
+    name: "duckduckgo", badge: "기본", tag: "무료", is_active: true, status: "ready",
+    env_vars: [{ key: "DDG_KEY", prompt: "DDG 키", url: "https://x", default: "d", is_set: true, value: "PRIVATE" }],
+    post_setup: "ddgs-install", requires_nous_auth: false, web_backend: "ddg",
+    capabilities: ["search"], secret_field: "PRIVATE",
+  };
+  mocks.getToolsetConfig.mockResolvedValueOnce({
+    name: "web", has_category: true, active_provider: "duckduckgo",
+    active_search_backend: "ddg", active_extract_backend: null, providers: [provider], internal: "PRIVATE",
+  });
+  await expect(controller.getToolsetConfig("web", target)).resolves.toEqual({
+    name: "web", hasCategory: true, activeProvider: "duckduckgo", activeSearchBackend: "ddg",
+    activeExtractBackend: undefined,
+    providers: [{
+      name: "duckduckgo", badge: "기본", tag: "무료", isActive: true, status: "ready",
+      envVars: [{ key: "DDG_KEY", prompt: "DDG 키", url: "https://x", default: "d", isSet: true }],
+      postSetup: "ddgs-install", requiresNousAuth: false, webBackend: "ddg", capabilities: ["search"],
+    }],
+  });
+  expect(mocks.getToolsetConfig).toHaveBeenCalledWith("web", target.profileId);
+  mocks.getToolsetConfig.mockResolvedValueOnce({ name: "computer", has_category: false, providers: [] });
+  await expect(controller.getToolsetConfig("computer", target)).resolves.toEqual({
+    name: "computer", hasCategory: false, providers: [],
+    activeProvider: undefined, activeSearchBackend: undefined, activeExtractBackend: undefined,
+  });
+  for (const invalid of [{ name: "web", providers: [] }, { name: "web", has_category: true, providers: [{ name: "" }] },
+    { name: "other", has_category: true, providers: [] },
+    { name: "web", has_category: true, providers: [provider, provider] }]) {
+    mocks.getToolsetConfig.mockResolvedValueOnce(invalid);
+    await expect(controller.getToolsetConfig("web", target)).rejects.toThrow("응답 형식");
+  }
+  for (const status of [405, 401, 400]) {
+    mocks.getToolsetConfig.mockRejectedValueOnce(new GatewayAuthError(status));
+    await expect(controller.getToolsetConfig("web", target)).rejects.toThrow(
+      status === 405 ? "지원하지 않아" : status === 401 ? "권한" : "알지 못해");
+  }
+  let finish!: (value: unknown) => void;
+  mocks.getToolsetConfig.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const pending = controller.getToolsetConfig("web", target), rejected = expect(pending).rejects.toThrow("연결이 바뀌었어");
+  await controller.disconnect(); finish({ name: "web", has_category: true, providers: [] }); await rejected;
+});
+
+it("reads a toolset model catalog and reports has_models false for catalog-less toolsets", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  await expect(controller.getToolsetModels("image_gen", undefined, { ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
+  expect(mocks.getToolsetModels).not.toHaveBeenCalled();
+  mocks.getToolsetModels.mockResolvedValueOnce({
+    name: "image_gen", has_models: true, provider: "fal", plugin: "fal",
+    models: [{ id: "fal/a", display: "Fast", speed: "fast", strengths: "cheap", price: "$", extra: "x" },
+      { id: "fal/b" }],
+    current: "fal/a", default: "fal/b",
+  });
+  await expect(controller.getToolsetModels("image_gen", undefined, target)).resolves.toEqual({
+    name: "image_gen", hasModels: true, provider: "fal", plugin: "fal",
+    models: [{ id: "fal/a", display: "Fast", speed: "fast", strengths: "cheap", price: "$" },
+      { id: "fal/b", display: "fal/b", speed: "", strengths: "", price: "" }],
+    current: "fal/a", default: "fal/b",
+  });
+  expect(mocks.getToolsetModels).toHaveBeenCalledWith("image_gen", undefined, target.profileId);
+  mocks.getToolsetModels.mockResolvedValueOnce({ name: "web", has_models: false, models: [], current: null, default: null });
+  await expect(controller.getToolsetModels("web", undefined, target)).resolves.toEqual({
+    name: "web", hasModels: false, models: [],
+    provider: undefined, plugin: undefined, current: undefined, default: undefined,
+  });
+  mocks.getToolsetModels.mockResolvedValueOnce({ name: "image_gen", has_models: true, models: [{ id: 3 }] });
+  await expect(controller.getToolsetModels("image_gen", undefined, target)).rejects.toThrow("응답 형식");
+});
+
+it("selects a provider with capability scope, surfaces needs_nous_auth, and guards duplicates", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  await expect(controller.selectToolsetProvider("web", "ddg", undefined, { ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
+  expect(mocks.selectToolsetProvider).not.toHaveBeenCalled();
+  await expect(controller.selectToolsetProvider("web", "ddg", "bogus", target)).rejects.toThrow("capability");
+  mocks.selectToolsetProvider.mockResolvedValueOnce({
+    ok: true, name: "web", provider: "ddg", capability: "search", needs_nous_auth: true, feature: "web_search",
+  });
+  await expect(controller.selectToolsetProvider("web", "ddg", "search", target)).resolves.toEqual({
+    ok: true, name: "web", provider: "ddg", capability: "search", needsNousAuth: true, feature: "web_search",
+  });
+  expect(mocks.selectToolsetProvider).toHaveBeenCalledWith("web", "ddg", "search", target.profileId);
+  mocks.selectToolsetProvider.mockResolvedValueOnce({ ok: true, name: "web", provider: "other" });
+  await expect(controller.selectToolsetProvider("web", "ddg", undefined, target)).rejects.toThrow("응답 형식");
+  for (const [status, message] of [[405, "지원하지 않아"], [403, "권한"], [400, "거부"]] as const) {
+    mocks.selectToolsetProvider.mockRejectedValueOnce(new GatewayAuthError(status));
+    await expect(controller.selectToolsetProvider("web", "ddg", undefined, target)).rejects.toThrow(message);
+  }
+  let finish!: (value: unknown) => void;
+  mocks.selectToolsetProvider.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const changing = controller.selectToolsetProvider("web", "ddg", undefined, target);
+  await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+  await expect(controller.selectToolsetProvider("web", "ddg", undefined, target)).rejects.toThrow("도구 구성 변경");
+  await controller.disconnect();
+  finish({ ok: true, name: "web", provider: "ddg" });
+  await expect(changing).rejects.toThrow("연결이 바뀌었어");
+});
+
+it("selects a backend model, maps errors, and validates the echoed selection", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  await expect(controller.selectToolsetModel("image_gen", "fal/a", undefined, { ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
+  expect(mocks.selectToolsetModel).not.toHaveBeenCalled();
+  mocks.selectToolsetModel.mockResolvedValueOnce({ ok: true, name: "image_gen", model: "fal/a", plugin: "fal" });
+  await expect(controller.selectToolsetModel("image_gen", "fal/a", "fal", target)).resolves.toEqual({
+    ok: true, name: "image_gen", model: "fal/a", plugin: "fal",
+  });
+  expect(mocks.selectToolsetModel).toHaveBeenCalledWith("image_gen", "fal/a", "fal", target.profileId);
+  mocks.selectToolsetModel.mockResolvedValueOnce({ ok: true, name: "image_gen", model: "fal/other" });
+  await expect(controller.selectToolsetModel("image_gen", "fal/a", undefined, target)).rejects.toThrow("응답 형식");
+  mocks.selectToolsetModel.mockRejectedValueOnce(new GatewayAuthError(400));
+  await expect(controller.selectToolsetModel("image_gen", "fal/a", undefined, target)).rejects.toThrow("거부");
+});
+
+it("spawns toolset post-setup as a background action and polls its status", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  await expect(controller.runToolsetPostSetup("browser", "camofox", { ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
+  expect(mocks.runToolsetPostSetup).not.toHaveBeenCalled();
+  mocks.runToolsetPostSetup.mockResolvedValueOnce({ ok: true, pid: 1234, name: "tools-post-setup", key: "camofox" });
+  await expect(controller.runToolsetPostSetup("browser", "camofox", target)).resolves.toEqual({
+    ok: true, pid: 1234, name: "tools-post-setup", key: "camofox",
+  });
+  expect(mocks.runToolsetPostSetup).toHaveBeenCalledWith("browser", "camofox", target.profileId);
+  mocks.runToolsetPostSetup.mockResolvedValueOnce({ ok: true, name: "other-action", key: "camofox" });
+  await expect(controller.runToolsetPostSetup("browser", "camofox", target)).rejects.toThrow("응답 형식");
+  mocks.runToolsetPostSetup.mockRejectedValueOnce(new GatewayAuthError(400));
+  await expect(controller.runToolsetPostSetup("browser", "bogus", target)).rejects.toThrow("거부");
+
+  mocks.getActionStatus.mockResolvedValueOnce({ name: "tools-post-setup", running: true, exit_code: null, pid: 1234 });
+  await expect(controller.getToolsetActionStatus(target)).resolves.toEqual({ name: "tools-post-setup", running: true, exitCode: null });
+  mocks.getActionStatus.mockResolvedValueOnce({ name: "tools-post-setup", running: false, exit_code: 0 });
+  await expect(controller.getToolsetActionStatus(target)).resolves.toEqual({ name: "tools-post-setup", running: false, exitCode: 0 });
+  mocks.getActionStatus.mockRejectedValueOnce(new GatewayAuthError(404));
+  await expect(controller.getToolsetActionStatus(target)).resolves.toEqual({ name: "tools-post-setup", running: false, exitCode: null });
+  await expect(controller.getToolsetActionStatus({ ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
 });
 
 it("reads profile skills, projects only listed fields and rejects a changed connection", async () => {

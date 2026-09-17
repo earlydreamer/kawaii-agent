@@ -74,6 +74,34 @@ it("remote disconnect closes only the socket, never starts or stops a NAS proces
   );
   await connection.listToolsets();
   expect(mocks.requestJson).toHaveBeenCalledWith("/api/tools/toolsets", "GET", true);
+  await connection.getToolsetConfig("web/tools", "a/b & c");
+  expect(mocks.requestJson).toHaveBeenCalledWith(
+    "/api/tools/toolsets/web%2Ftools/config?profile=a%2Fb%20%26%20c", "GET", true,
+  );
+  await connection.getToolsetModels("image_gen", "fal/a", "profile/c");
+  expect(mocks.requestJson).toHaveBeenCalledWith(
+    "/api/tools/toolsets/image_gen/models?provider=fal%2Fa&profile=profile%2Fc", "GET", true,
+  );
+  await connection.getToolsetModels("image_gen", undefined, undefined);
+  expect(mocks.requestJson).toHaveBeenCalledWith("/api/tools/toolsets/image_gen/models", "GET", true);
+  await connection.selectToolsetProvider("web", "duck/a & b", "search", "profile/c");
+  expect(mocks.requestJson).toHaveBeenCalledWith(
+    "/api/tools/toolsets/web/provider", "PUT", true,
+    { provider: "duck/a & b", capability: "search", profile: "profile/c" },
+  );
+  await connection.selectToolsetProvider("tts", "piper", undefined, undefined);
+  expect(mocks.requestJson).toHaveBeenCalledWith(
+    "/api/tools/toolsets/tts/provider", "PUT", true, { provider: "piper" },
+  );
+  await connection.selectToolsetModel("image_gen", "model/a & b", "fal", "profile/c");
+  expect(mocks.requestJson).toHaveBeenCalledWith(
+    "/api/tools/toolsets/image_gen/model", "PUT", true,
+    { model: "model/a & b", provider: "fal", profile: "profile/c" },
+  );
+  await connection.runToolsetPostSetup("browser", "camofox/install", "profile/c");
+  expect(mocks.requestJson).toHaveBeenCalledWith(
+    "/api/tools/toolsets/browser/post-setup", "POST", true, { key: "camofox/install", profile: "profile/c" },
+  );
   await connection.listProfileSkills("a/b & c");
   expect(mocks.requestJson).toHaveBeenCalledWith("/api/skills?profile=a%2Fb%20%26%20c", "GET", true);
   await connection.setProfileSkillEnabled("web/search", false, "profile/a & b");

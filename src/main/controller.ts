@@ -42,6 +42,14 @@ import type {
   SkillHubSources,
   ProfileSkillSummary,
   SkillToggleResult,
+  ToolsetConfig,
+  ToolsetModelCatalog,
+  ToolsetModelEntry,
+  ToolsetModelSelectResult,
+  ToolsetPostSetupResult,
+  ToolsetProviderEnvVar,
+  ToolsetProviderRow,
+  ToolsetProviderSelectResult,
   ToolsetSummary,
   ToolsetToggleResult,
   WindowBounds,
@@ -844,6 +852,294 @@ export class AgentController {
         ...(typeof postSetupStarted === "string" ? { postSetupStarted } : {}),
       };
     } finally { this.toolsetChanging = false; }
+  }
+
+  /** 도구 묶음의 provider 행렬·readiness·env is_set 상태. env 값(비밀)은 오지 않는다. */
+  async getToolsetConfig(
+    name: string,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<ToolsetConfig> {
+    if (typeof name !== "string" || !name.trim()) throw new Error("도구 이름을 확인해줘.");
+    const gateway = this.gateway;
+    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 도구 구성을 다시 불러와줘.");
+    let value: unknown;
+    try { value = await gateway!.getToolsetConfig(name.trim(), this.summary.profileId); } catch (error) {
+      if (error instanceof GatewayAuthError) {
+        if (error.status === 405) throw new Error("이 서버는 도구 상세 설정 조회를 지원하지 않아.");
+        if (error.status === 401 || error.status === 403) throw new Error("도구 설정을 읽을 권한이 없어. Gateway 로그인을 확인해줘.");
+        if (error.status === 400 || error.status === 404 || error.status === 422) throw new Error("서버가 이 도구 묶음을 알지 못해. 도구 목록을 다시 불러와줘.");
+      }
+      throw new Error("서버에서 도구 설정을 불러오지 못했어. 다시 시도해줘.");
+    }
+    if (!current()) throw new Error("도구 설정을 불러오는 동안 연결이 바뀌었어. 다시 불러와줘.");
+    const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
+    if (item.name !== name.trim() || typeof item.has_category !== "boolean" || !Array.isArray(item.providers)) {
+      throw new Error("도구 설정 응답 형식을 확인하지 못했어.");
+    }
+    const providerNames = new Set<string>();
+    const providers = (item.providers as unknown[]).map((row: unknown): ToolsetProviderRow => {
+      const p = row && typeof row === "object" ? row as Record<string, unknown> : {};
+      if (typeof p.name !== "string" || !p.name.trim() || providerNames.has(p.name)
+        || typeof p.is_active !== "boolean" || typeof p.status !== "string"
+        || !Array.isArray(p.env_vars)) throw new Error("도구 설정 응답 형식을 확인하지 못했어.");
+      providerNames.add(p.name);
+      const envVars = (p.env_vars as unknown[]).map((e: unknown): ToolsetProviderEnvVar => {
+        const ev = e && typeof e === "object" ? e as Record<string, unknown> : {};
+        if (typeof ev.key !== "string" || !ev.key.trim() || typeof ev.is_set !== "boolean") {
+          throw new Error("도구 설정 응답 형식을 확인하지 못했어.");
+        }
+        return {
+          key: ev.key,
+          prompt: typeof ev.prompt === "string" && ev.prompt.trim() ? ev.prompt : ev.key,
+          ...(typeof ev.url === "string" && ev.url.trim() ? { url: ev.url } : {}),
+          ...(typeof ev.default === "string" ? { default: ev.default } : {}),
+          isSet: ev.is_set,
+        };
+      });
+      if (Array.isArray(p.capabilities) && p.capabilities.some((c) => typeof c !== "string" || !c.trim())) {
+        throw new Error("도구 설정 응답 형식을 확인하지 못했어.");
+      }
+      return {
+        name: p.name,
+        badge: typeof p.badge === "string" ? p.badge : "",
+        tag: typeof p.tag === "string" ? p.tag : "",
+        envVars,
+        ...(typeof p.post_setup === "string" && p.post_setup.trim() ? { postSetup: p.post_setup } : {}),
+        requiresNousAuth: p.requires_nous_auth === true,
+        isActive: p.is_active,
+        status: p.status,
+        ...(typeof p.web_backend === "string" && p.web_backend.trim() ? { webBackend: p.web_backend } : {}),
+        ...(Array.isArray(p.capabilities) ? { capabilities: p.capabilities as string[] } : {}),
+        ...(typeof p.tts_provider === "string" && p.tts_provider.trim() ? { ttsProvider: p.tts_provider } : {}),
+      };
+    });
+    const optStr = (v: unknown) => typeof v === "string" && v.trim() ? v : undefined;
+    return {
+      name: item.name,
+      hasCategory: item.has_category,
+      providers,
+      activeProvider: optStr(item.active_provider),
+      activeSearchBackend: optStr(item.active_search_backend),
+      activeExtractBackend: optStr(item.active_extract_backend),
+    };
+  }
+
+  /** 도구 묶음의 모델 카탈로그. 카탈로그 없는 묶음은 hasModels=false로 반환한다. */
+  async getToolsetModels(
+    name: string,
+    provider: string | undefined,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<ToolsetModelCatalog> {
+    if (typeof name !== "string" || !name.trim()) throw new Error("도구 이름을 확인해줘.");
+    const gateway = this.gateway;
+    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 모델 목록을 다시 불러와줘.");
+    let value: unknown;
+    try {
+      value = await gateway!.getToolsetModels(name.trim(), provider?.trim() || undefined, this.summary.profileId);
+    } catch (error) {
+      if (error instanceof GatewayAuthError) {
+        if (error.status === 405) throw new Error("이 서버는 도구 모델 조회를 지원하지 않아.");
+        if (error.status === 401 || error.status === 403) throw new Error("모델 목록을 읽을 권한이 없어. Gateway 로그인을 확인해줘.");
+        if (error.status === 400 || error.status === 404 || error.status === 422) throw new Error("서버가 이 도구 묶음이나 provider를 알지 못해. 도구 설정을 다시 불러와줘.");
+      }
+      throw new Error("서버에서 모델 목록을 불러오지 못했어. 다시 시도해줘.");
+    }
+    if (!current()) throw new Error("모델 목록을 불러오는 동안 연결이 바뀌었어. 다시 불러와줘.");
+    const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
+    if (item.name !== name.trim() || typeof item.has_models !== "boolean" || !Array.isArray(item.models)) {
+      throw new Error("모델 목록 응답 형식을 확인하지 못했어.");
+    }
+    const modelIds = new Set<string>();
+    const models = (item.models as unknown[]).map((row: unknown): ToolsetModelEntry => {
+      const m = row && typeof row === "object" ? row as Record<string, unknown> : {};
+      if (typeof m.id !== "string" || !m.id.trim() || modelIds.has(m.id)) {
+        throw new Error("모델 목록 응답 형식을 확인하지 못했어.");
+      }
+      modelIds.add(m.id);
+      const str = (v: unknown) => typeof v === "string" ? v : "";
+      return { id: m.id, display: str(m.display) || m.id, speed: str(m.speed), strengths: str(m.strengths), price: str(m.price) };
+    });
+    const optStr = (v: unknown) => typeof v === "string" && v.trim() ? v : undefined;
+    return {
+      name: item.name,
+      hasModels: item.has_models,
+      provider: optStr(item.provider),
+      plugin: optStr(item.plugin),
+      models,
+      current: optStr(item.current),
+      default: optStr(item.default),
+    };
+  }
+
+  /** provider 선택 기록. web만 capability('search'|'extract') 스코프를 허용한다. */
+  async selectToolsetProvider(
+    name: string,
+    provider: string,
+    capability: string | undefined,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<ToolsetProviderSelectResult> {
+    this.requireModelChangeComplete();
+    if (typeof name !== "string" || !name.trim() || typeof provider !== "string" || !provider.trim()) {
+      throw new Error("도구와 provider를 확인해줘.");
+    }
+    if (capability !== undefined && capability !== "search" && capability !== "extract") {
+      throw new Error("capability는 search 또는 extract만 가능해.");
+    }
+    if (this.activeRun || this.conversation?.busy || this.conversation?.uncertain) {
+      throw new Error("실행 상태를 확인한 뒤 provider를 바꿔줘.");
+    }
+    this.toolsetChanging = true;
+    try {
+      const gateway = this.gateway;
+      const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+        && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+      if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 도구 구성을 다시 불러와줘.");
+      let value: unknown;
+      try {
+        value = await gateway!.selectToolsetProvider(name.trim(), provider.trim(), capability, target.profileId);
+      } catch (error) {
+        if (error instanceof GatewayAuthError) {
+          if (error.status === 405) throw new Error("이 서버는 provider 변경을 지원하지 않아.");
+          if (error.status === 401 || error.status === 403) throw new Error("provider를 바꿀 권한이 없어. Gateway 로그인을 확인해줘.");
+          if (error.status === 400 || error.status === 404 || error.status === 422) throw new Error("서버가 provider 선택을 거부했어. 도구·provider·capability를 다시 확인해줘.");
+        }
+        throw new Error("provider 변경 여부를 확인하지 못했어. 자동으로 다시 보내지 않았어. 도구 설정을 다시 조회해 확인해줘.");
+      }
+      if (!current()) throw new Error("provider 변경 중 연결이 바뀌었어. 서버 상태를 다시 조회해줘.");
+      const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
+      if (item.ok !== true || item.name !== name.trim() || item.provider !== provider.trim()) {
+        throw new Error("provider 변경 응답 형식을 확인하지 못했어.");
+      }
+      const optStr = (v: unknown) => typeof v === "string" && v.trim() ? v : undefined;
+      return {
+        ok: true,
+        name: item.name,
+        provider: item.provider,
+        capability: optStr(item.capability),
+        needsNousAuth: item.needs_nous_auth === true,
+        feature: optStr(item.feature),
+      };
+    } finally { this.toolsetChanging = false; }
+  }
+
+  /** 백엔드 모델 선택 기록. 카탈로그 밖 id는 서버가 400으로 거부한다. */
+  async selectToolsetModel(
+    name: string,
+    model: string,
+    provider: string | undefined,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<ToolsetModelSelectResult> {
+    this.requireModelChangeComplete();
+    if (typeof name !== "string" || !name.trim() || typeof model !== "string" || !model.trim()) {
+      throw new Error("도구와 모델을 확인해줘.");
+    }
+    if (this.activeRun || this.conversation?.busy || this.conversation?.uncertain) {
+      throw new Error("실행 상태를 확인한 뒤 모델을 바꿔줘.");
+    }
+    this.toolsetChanging = true;
+    try {
+      const gateway = this.gateway;
+      const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+        && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+      if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 모델 목록을 다시 불러와줘.");
+      let value: unknown;
+      try {
+        value = await gateway!.selectToolsetModel(name.trim(), model.trim(), provider?.trim() || undefined, target.profileId);
+      } catch (error) {
+        if (error instanceof GatewayAuthError) {
+          if (error.status === 405) throw new Error("이 서버는 모델 변경을 지원하지 않아.");
+          if (error.status === 401 || error.status === 403) throw new Error("모델을 바꿀 권한이 없어. Gateway 로그인을 확인해줘.");
+          if (error.status === 400 || error.status === 404 || error.status === 422) throw new Error("서버가 모델 선택을 거부했어. 카탈로그에 없는 모델이거나 모델 카탈로그가 없는 도구야.");
+        }
+        throw new Error("모델 변경 여부를 확인하지 못했어. 자동으로 다시 보내지 않았어. 모델 목록을 다시 조회해 확인해줘.");
+      }
+      if (!current()) throw new Error("모델 변경 중 연결이 바뀌었어. 서버 상태를 다시 조회해줘.");
+      const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
+      if (item.ok !== true || item.name !== name.trim() || item.model !== model.trim()) {
+        throw new Error("모델 변경 응답 형식을 확인하지 못했어.");
+      }
+      return {
+        ok: true,
+        name: item.name,
+        model: item.model,
+        ...(typeof item.plugin === "string" && item.plugin.trim() ? { plugin: item.plugin } : {}),
+      };
+    } finally { this.toolsetChanging = false; }
+  }
+
+  /**
+   * provider post-setup 훅을 백그라운드 action으로 실행 접수한다.
+   * 반환값의 ok는 "접수"일 뿐 완료가 아니다 — `getToolsetActionStatus`로
+   * `tools-post-setup`의 종료를 확인한 뒤 설정을 다시 조회해야 한다.
+   */
+  async runToolsetPostSetup(
+    name: string,
+    key: string,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<ToolsetPostSetupResult> {
+    this.requireModelChangeComplete();
+    if (typeof name !== "string" || !name.trim() || typeof key !== "string" || !key.trim()) {
+      throw new Error("도구와 post-setup 키를 확인해줘.");
+    }
+    if (this.activeRun || this.conversation?.busy || this.conversation?.uncertain) {
+      throw new Error("실행 상태를 확인한 뒤 설치 후처리를 시작해줘.");
+    }
+    const gateway = this.gateway;
+    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 도구 구성을 다시 불러와줘.");
+    let value: unknown;
+    try { value = await gateway!.runToolsetPostSetup(name.trim(), key.trim(), target.profileId); } catch (error) {
+      if (error instanceof GatewayAuthError) {
+        if (error.status === 405) throw new Error("이 서버는 설치 후처리 실행을 지원하지 않아.");
+        if (error.status === 401 || error.status === 403) throw new Error("설치 후처리를 실행할 권한이 없어. Gateway 로그인을 확인해줘.");
+        if (error.status === 400 || error.status === 404 || error.status === 422) throw new Error("서버가 설치 후처리를 거부했어. 도구·키를 다시 확인해줘.");
+      }
+      throw new Error("설치 후처리 시작 여부를 확인하지 못했어. 자동으로 다시 보내지 않았어. 도구 설정을 다시 조회해 확인해줘.");
+    }
+    if (!current()) throw new Error("설치 후처리 시작 중 연결이 바뀌었어. 서버 상태를 다시 조회해줘.");
+    const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
+    if (item.ok !== true || item.name !== "tools-post-setup" || item.key !== key.trim()) {
+      throw new Error("설치 후처리 응답 형식을 확인하지 못했어.");
+    }
+    return {
+      ok: true,
+      name: item.name,
+      key: item.key,
+      ...(typeof item.pid === "number" && Number.isSafeInteger(item.pid) ? { pid: item.pid } : {}),
+    };
+  }
+
+  /** `tools-post-setup` action의 진행 상태. 종료 코드 0은 프로세스 종료일 뿐 설정 반영 성공과는 다르다. */
+  async getToolsetActionStatus(
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<McpActionStatus> {
+    const action = "tools-post-setup";
+    const gateway = this.gateway;
+    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 설치 상태를 다시 조회해줘.");
+    let value: unknown;
+    try { value = await gateway!.getActionStatus(action); } catch (error) {
+      if (error instanceof GatewayAuthError) {
+        if (error.status === 404) return { name: action, running: false, exitCode: null };
+        if (error.status === 405) throw new Error("이 서버는 설치 상태 조회를 지원하지 않아.");
+        if (error.status === 401 || error.status === 403) throw new Error("설치 상태를 읽을 권한이 없어. Gateway 로그인을 확인해줘.");
+      }
+      throw new Error("설치 상태를 확인하지 못했어. 다시 시도해줘.");
+    }
+    if (!current()) throw new Error("설치 상태 조회 중 연결이 바뀌었어.");
+    const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
+    if (item.name !== action || typeof item.running !== "boolean") {
+      throw new Error("설치 상태 응답 형식을 확인하지 못했어.");
+    }
+    const exitCode = typeof item.exit_code === "number" && Number.isSafeInteger(item.exit_code)
+      ? item.exit_code : null;
+    return { name: action, running: item.running, exitCode: item.running ? null : exitCode };
   }
 
   async listProfileSkills(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<ProfileSkillList> {
