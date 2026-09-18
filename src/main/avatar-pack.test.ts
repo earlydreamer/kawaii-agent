@@ -1,0 +1,71 @@
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
+import { AvatarPackStore } from "./avatar-pack";
+
+const roots: string[] = [];
+async function makeRoot() {
+  const root = await mkdtemp(join(tmpdir(), "avatar-pack-"));
+  roots.push(root);
+  return root;
+}
+afterAll(async () => { for (const root of roots) await rm(root, { recursive: true, force: true }); });
+
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+async function makePack(root: string, name: string, manifest: object | string, layers: Record<string, Buffer> = {}) {
+  const dir = join(root, name);
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, "avatar.json"), typeof manifest === "string" ? manifest : JSON.stringify(manifest));
+  for (const [rel, bytes] of Object.entries(layers)) {
+    const file = join(dir, rel);
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, bytes);
+  }
+  return dir;
+}
+
+describe("AvatarPackStore", () => {
+  it("lists valid packs and marks invalid ones with an error", async () => {
+    const store = new AvatarPackStore(await makeRoot());
+    await makePack(store.root, "good", {
+      version: 1, name: "좋은 팩", states: { idle: ["base.png"] },
+    }, { "base.png": PNG });
+    await makePack(store.root, "bad", "{ not json");
+    await mkdir(join(store.root, "empty-dir"), { recursive: true });
+    await writeFile(join(store.root, "loose.png"), PNG);
+
+    const packs = await store.list();
+    expect(packs.map((pack) => pack.name)).toEqual(["bad", "empty-dir", "good"]);
+    expect(packs.find((pack) => pack.name === "good")).toMatchObject({ displayName: "좋은 팩", valid: true });
+    expect(packs.find((pack) => pack.name === "bad")?.valid).toBe(false);
+    expect(packs.find((pack) => pack.name === "empty-dir")?.valid).toBe(false);
+  });
+
+  it("rejects a manifest that references missing layer files", async () => {
+    const store = new AvatarPackStore(await makeRoot());
+    await makePack(store.root, "ghost", {
+      version: 1, name: "유령", states: { idle: ["missing.png"] },
+    });
+    await expect(store.manifest("ghost")).rejects.toThrow("missing.png");
+    const pack = (await store.list()).find((entry) => entry.name === "ghost");
+    expect(pack?.valid).toBe(false);
+    expect(pack?.error).toContain("missing.png");
+  });
+
+  it("resolves only contained png/avatar.json assets within limits", async () => {
+    const store = new AvatarPackStore(await makeRoot());
+    const dir = await makePack(store.root, "p", { version: 1, name: "p", states: { idle: ["a.png"] } }, { "a.png": PNG });
+    expect(await store.resolveAsset("p", "a.png")).toBe(join(dir, "a.png"));
+    expect(await store.resolveAsset("p", "avatar.json")).toBe(join(dir, "avatar.json"));
+    expect(await store.resolveAsset("p", "../escape.png")).toBeUndefined();
+    expect(await store.resolveAsset("p", "..")).toBeUndefined();
+    expect(await store.resolveAsset("p", "note.txt")).toBeUndefined();
+    expect(await store.resolveAsset("../p", "a.png")).toBeUndefined();
+    expect(await store.resolveAsset("p", "absent.png")).toBeUndefined();
+
+    const big = join(store.root, "p", "big.png");
+    await writeFile(big, Buffer.alloc(20 * 1024 * 1024 + 1));
+    expect(await store.resolveAsset("p", "big.png")).toBeUndefined();
+  });
+});

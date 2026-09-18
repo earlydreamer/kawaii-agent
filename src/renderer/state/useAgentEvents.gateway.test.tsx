@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { act, cleanup, renderHook } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import type { HarnessEvent } from "../../shared/events";
 import { useAgentEvents } from "./useAgentEvents";
 
@@ -96,4 +96,20 @@ it("replaces the pending bubble text with the submitted prompt once file.attach 
   });
   expect(result.current.messages).toHaveLength(1);
   expect(result.current.messages[0]).toMatchObject({ delivery: "accepted", text: "@file:attachments/notes.txt\n\n읽어줘" });
+});
+
+it("refreshes settings when a settings.changed event arrives without a session", async () => {
+  let emit!: (event: HarnessEvent) => void;
+  const getSettings = vi.fn()
+    .mockResolvedValueOnce({})
+    .mockResolvedValue({ avatarPack: "my-pack" });
+  Object.defineProperty(window, "agentClient", { configurable: true, value: {
+    getSettings, getConnectionSummary: async () => ({ state: "connected", sessionId: "one" }),
+    onHarnessEvent: (handler: typeof emit) => { emit = handler; return () => undefined; },
+  } });
+  const { result } = renderHook(() => useAgentEvents("character")); await act(async () => undefined);
+  expect(result.current.settings?.avatarPack).toBeUndefined();
+  await act(async () => emit({ type: "settings.changed" }));
+  expect(getSettings).toHaveBeenCalledTimes(2);
+  expect(result.current.settings?.avatarPack).toBe("my-pack");
 });

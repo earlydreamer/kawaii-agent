@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   listSkillHubSources: vi.fn(), searchSkillHub: vi.fn(), previewSkillHub: vi.fn(), scanSkillHub: vi.fn(),
   installSkillHub: vi.fn(), uninstallSkillHub: vi.fn(), updateSkillsHub: vi.fn(),
   listMcpServers: vi.fn(), setMcpServerEnabled: vi.fn(), testMcpServer: vi.fn(),
+  avatarEnsureRoot: vi.fn(), avatarList: vi.fn(), avatarManifest: vi.fn(), avatarResolveAsset: vi.fn(),
   addMcpServer: vi.fn(), removeMcpServer: vi.fn(),
   startMcpOauth: vi.fn(), getMcpOauthFlow: vi.fn(), cancelMcpOauthFlow: vi.fn(),
   listMcpCatalog: vi.fn(), installMcpCatalogEntry: vi.fn(), getActionStatus: vi.fn(),
@@ -33,6 +34,13 @@ vi.mock("./settings", async (original) => ({ ...await original<object>(), Settin
   load = mocks.load; save = mocks.save;
 } }));
 vi.mock("./profile-resolver", () => ({ HermesProfileResolver: class { resolveLocalProfile = mocks.profile; } }));
+vi.mock("./avatar-pack", () => ({ AvatarPackStore: class {
+  constructor(readonly root: string) {}
+  ensureRoot = mocks.avatarEnsureRoot;
+  list = mocks.avatarList;
+  manifest = mocks.avatarManifest;
+  resolveAsset = mocks.avatarResolveAsset;
+} }));
 vi.mock("./transport/gateway-connection", () => ({ GatewayConnection: class {
   constructor(onEvent: typeof mocks.event) { mocks.event = onEvent; }
   connect = mocks.connect; disconnect = mocks.disconnect;
@@ -2563,4 +2571,54 @@ it("routes approval responses to the session that owns the request, even in the 
   await controller.resolveApproval("once", "req-1", "stored-new");
   expect(mocks.request).toHaveBeenCalledWith("approval.respond",
     expect.objectContaining({ session_id: "live-new", request_id: "req-1", choice: "once" }));
+});
+
+it("lists avatar packs with the pack root and persists only validated selections", async () => {
+  const emit = vi.fn();
+  const controller = new AgentController(emit); await controller.initialize();
+  mocks.avatarList.mockResolvedValue([
+    { name: "good", displayName: "좋은 팩", valid: true },
+    { name: "bad", displayName: "bad", valid: false, error: "avatar.json이 올바르지 않아." },
+  ]);
+  const listed = await controller.listAvatarPacks();
+  expect(mocks.avatarEnsureRoot).toHaveBeenCalled();
+  expect(listed.packs).toHaveLength(2);
+  expect(listed.directory).toContain("avatars");
+  expect(listed.selected).toBeUndefined();
+
+  // 유효하지 않은 팩은 저장되지 않는다.
+  mocks.avatarManifest.mockRejectedValueOnce(new Error("레이어 파일이 없거나 읽을 수 없어: x.png"));
+  await expect(controller.selectAvatarPack("bad")).rejects.toThrow("아바타 팩을 적용하지 못했어");
+  expect(mocks.save).not.toHaveBeenCalled();
+  expect(emit).not.toHaveBeenCalledWith(expect.objectContaining({ type: "settings.changed" }));
+
+  // 유효한 팩은 검증 뒤 저장되고 settings.changed를 브로드캐스트한다.
+  mocks.avatarManifest.mockResolvedValueOnce({ version: 1, name: "좋은 팩", states: { idle: ["a.png"] } });
+  const saved = await controller.selectAvatarPack("good");
+  expect(saved.avatarPack).toBe("good");
+  expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({ avatarPack: "good" }));
+  expect(emit).toHaveBeenCalledWith(expect.objectContaining({ type: "settings.changed" }));
+  expect((await controller.listAvatarPacks()).selected).toBe("good");
+
+  // 해제는 팩 검증 없이 언제나 허용된다 — 삭제된 팩에서도 내장 PNG로 돌아갈 수 있다.
+  const cleared = await controller.selectAvatarPack(undefined);
+  expect(cleared.avatarPack).toBeUndefined();
+  expect(mocks.save).toHaveBeenLastCalledWith(expect.not.objectContaining({ avatarPack: "good" }));
+});
+
+it("delegates avatar:// asset resolution to the pack store untouched", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize();
+  mocks.avatarResolveAsset.mockResolvedValueOnce("/tmp/avatars/p/a.png");
+  await expect(controller.resolveAvatarAsset("p", "a.png")).resolves.toBe("/tmp/avatars/p/a.png");
+  expect(mocks.avatarResolveAsset).toHaveBeenCalledWith("p", "a.png");
+});
+
+it("returns the validated manifest and maps failures to undefined for the renderer fallback", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize();
+  const manifest = { version: 1, name: "p", states: { idle: ["a.png"] } };
+  mocks.avatarManifest.mockResolvedValueOnce(manifest);
+  await expect(controller.getAvatarManifest("p")).resolves.toBe(manifest);
+  expect(mocks.avatarManifest).toHaveBeenCalledWith("p");
+  mocks.avatarManifest.mockRejectedValueOnce(new Error("레이어 파일이 없거나 읽을 수 없어"));
+  await expect(controller.getAvatarManifest("broken")).resolves.toBeUndefined();
 });

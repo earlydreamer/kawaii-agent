@@ -398,6 +398,20 @@ button { cursor: pointer; }
   object-fit: contain;
   -webkit-user-drag: none;
 }
+/* 아바타 팩 레이어(A02): 첫 레이어가 프레임 크기를 잡고 나머지는 그 위에 겹친다. */
+.avatar-layer {
+  display: block;
+  height: 196px;
+  max-width: 236px;
+  width: auto;
+  object-fit: contain;
+  -webkit-user-drag: none;
+}
+.avatar-layer + .avatar-layer {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+}
 @keyframes avatar-float {
   0%, 100% { transform: translateY(0); }
   50% { transform: translateY(-5px); }

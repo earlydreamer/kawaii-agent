@@ -27,7 +27,7 @@ describe("SettingsModal", () => {
 
   it("shows the previous remote address separately and requires entering the confirmed Gateway address", async () => {
     const saveConnection = vi.fn(async () => undefined);
-    Object.defineProperty(window, "agentClient", { configurable: true, value: { saveConnection } });
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { saveConnection, listAvatarPacks: async () => ({ packs: [], directory: "avatars" }) } });
     render(<SettingsModal settings={{ ...settings, connection: { ...settings.connection, mode: "remote", baseUrl: "https://old-api.example" } }}
       onClose={() => undefined} onSaved={async () => undefined} />);
     const address = screen.getByLabelText("Hermes 주소");
@@ -67,7 +67,7 @@ describe("SettingsModal", () => {
     const onSaved = vi.fn(() => new Promise<void>((resolve) => { finishConnection = resolve; }));
     Object.defineProperty(window, "agentClient", {
       configurable: true,
-      value: { saveConnection },
+      value: { saveConnection, listAvatarPacks: async () => ({ packs: [], directory: "avatars" }) },
     });
     render(<SettingsModal settings={settings} onClose={() => undefined} onSaved={onSaved} />);
     const form = screen.getByRole("dialog", { name: "연결 설정" });
@@ -97,7 +97,7 @@ describe("SettingsModal", () => {
     const logError = vi.spyOn(console, "error").mockImplementation(() => undefined);
     Object.defineProperty(window, "agentClient", {
       configurable: true,
-      value: { saveConnection },
+      value: { saveConnection, listAvatarPacks: async () => ({ packs: [], directory: "avatars" }) },
     });
     const onSaved = vi.fn(async () => {
       unmount();
@@ -126,7 +126,7 @@ describe("SettingsModal", () => {
     const onClose = vi.fn();
     Object.defineProperty(window, "agentClient", {
       configurable: true,
-      value: { saveConnection },
+      value: { saveConnection, listAvatarPacks: async () => ({ packs: [], directory: "avatars" }) },
     });
     render(<SettingsModal settings={settings} onClose={onClose} onSaved={onSaved} />);
     const address = screen.getByLabelText("Hermes 주소");
@@ -172,7 +172,7 @@ describe("SettingsModal", () => {
     const saveConnection = vi.fn(async () => undefined);
     Object.defineProperty(window, "agentClient", {
       configurable: true,
-      value: { saveConnection },
+      value: { saveConnection, listAvatarPacks: async () => ({ packs: [], directory: "avatars" }) },
     });
     render(
       <SettingsModal
@@ -196,7 +196,7 @@ describe("SettingsModal", () => {
     const saveConnection = vi.fn(async () => undefined);
     Object.defineProperty(window, "agentClient", {
       configurable: true,
-      value: { saveConnection },
+      value: { saveConnection, listAvatarPacks: async () => ({ packs: [], directory: "avatars" }) },
     });
     render(
       <SettingsModal
@@ -349,5 +349,33 @@ describe("SettingsModal", () => {
     expect(screen.queryByRole("button", { name: "MCP 서버 불러오기" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "관리 창 열기" }));
     expect(showManagementWindow).toHaveBeenCalledOnce();
+  });
+
+  it("lists avatar packs, persists selection immediately and keeps a missing pack visible", async () => {
+    const listAvatarPacks = vi.fn(async () => ({
+      directory: "C:/userData/avatars",
+      selected: "gone",
+      packs: [
+        { name: "good", displayName: "좋은 팩", valid: true },
+        { name: "bad", displayName: "bad", valid: false, error: "avatar.json이 올바르지 않아." },
+      ],
+    }));
+    const selectAvatarPack = vi.fn(async () => settings);
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { listAvatarPacks, selectAvatarPack } });
+    render(<SettingsModal settings={{ ...settings, avatarPack: "gone" }} onClose={() => undefined} onSaved={async () => undefined} />);
+    const select = await screen.findByRole("combobox", { name: "캐릭터 팩" });
+    expect(select).toHaveProperty("value", "gone");
+    const options = [...select.querySelectorAll("option")].map((option) => option.textContent);
+    expect(options).toEqual(["기본 캐릭터", "좋은 팩", "bad (오류)", "gone (없어짐)"]);
+    expect(select.querySelector('option[value="bad"]')).toHaveProperty("disabled", true);
+
+    fireEvent.change(select, { target: { value: "good" } });
+    await waitFor(() => expect(selectAvatarPack).toHaveBeenCalledWith("good"));
+
+    // 선택 저장이 실패하면 이전 값으로 되돌리고 오류를 표시한다.
+    selectAvatarPack.mockRejectedValueOnce(new Error("레이어 파일이 없거나 읽을 수 없어"));
+    fireEvent.change(select, { target: { value: "" } });
+    await screen.findByRole("alert");
+    expect(select).toHaveProperty("value", "gone");
   });
 });

@@ -4,6 +4,59 @@ import { toErrorMessage } from "../lib/format";
 import { ModelSelector } from "./ModelSelector";
 import { getTheme, storeTheme, type Theme } from "../theme";
 import { CapabilityGate } from "./CapabilityGate";
+import type { AvatarPackInfo } from "../../shared/avatar-pack";
+
+/** 아바타 팩 선택 — 선택 즉시 저장되며 목록은 `<userData>/avatars`를 열거한 결과다(A02). */
+function AvatarPackField({ selected }: { selected?: string }) {
+  const [packs, setPacks] = useState<AvatarPackInfo[]>();
+  const [directory, setDirectory] = useState<string>();
+  const [error, setError] = useState<string>();
+  const [value, setValue] = useState(selected ?? "");
+  useEffect(() => { setValue(selected ?? ""); }, [selected]);
+  useEffect(() => {
+    let mounted = true;
+    void Promise.resolve().then(() => window.agentClient.listAvatarPacks())
+      .then((result) => {
+        if (!mounted) return;
+        setPacks(result.packs);
+        setDirectory(result.directory);
+      })
+      .catch((reason) => { if (mounted) setError(toErrorMessage(reason)); });
+    return () => { mounted = false; };
+  }, []);
+  const selectedMissing = packs !== undefined && selected !== undefined
+    && !packs.some((pack) => pack.name === selected && pack.valid);
+  return (
+    <>
+      <label>
+        캐릭터 팩
+        <select
+          value={value}
+          onChange={(event) => {
+            const name = event.target.value || undefined;
+            setValue(event.target.value);
+            void window.agentClient.selectAvatarPack(name).catch((reason) => {
+              setValue(selected ?? "");
+              setError(toErrorMessage(reason));
+            });
+          }}
+        >
+          <option value="">기본 캐릭터</option>
+          {packs?.map((pack) => (
+            <option key={pack.name} value={pack.name} disabled={!pack.valid}>
+              {pack.displayName}{pack.valid ? "" : " (오류)"}
+            </option>
+          ))}
+          {selectedMissing ? <option value={selected}>{selected} (없어짐)</option> : null}
+        </select>
+      </label>
+      <p className="muted">
+        사용 권리가 있는 자산만 골라줘. <code>{directory}</code> 아래 폴더에 avatar.json과 PNG 레이어를 두면 목록에 나타나.
+      </p>
+      {error ? <p className="error-banner" role="alert">아바타 팩을 불러오지 못했어. {error}</p> : null}
+    </>
+  );
+}
 
 export function SettingsModal({
   settings,
@@ -177,6 +230,7 @@ export function SettingsModal({
             <option value="dark">다크</option>
           </select>
         </label>
+        <AvatarPackField selected={settings.avatarPack} />
         <label>
           창 닫기
           <select
