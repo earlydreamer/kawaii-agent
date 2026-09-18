@@ -4,6 +4,9 @@ import type { ActivityWindowState, AgentClientApi } from "./shared/ipc";
 import type { ApprovalChoice, ConnectionDraft, StoredSettings } from "./shared/protocol";
 
 const api: AgentClientApi = {
+  listAvatarPacks: () => ipcRenderer.invoke("avatar:list"),
+  getAvatarManifest: (name) => ipcRenderer.invoke("avatar:manifest", name),
+  selectAvatarPack: (name) => ipcRenderer.invoke("avatar:select", name),
   getSettings: () => ipcRenderer.invoke("settings:get") as Promise<StoredSettings>,
   getRecentEvents: () => ipcRenderer.invoke("events:recent"),
   getActivityLog: (sessionId?: string) => ipcRenderer.invoke("activity:list", sessionId),

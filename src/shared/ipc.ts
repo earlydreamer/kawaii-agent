@@ -62,6 +62,12 @@ export type ActivityWindowState = "hidden" | "visible" | "closed";
 
 export interface AgentClientApi {
   getSettings(): Promise<StoredSettings>;
+  /** `<userData>/avatars` 아래의 아바타 팩 목록과 팩 루트 경로 */
+  listAvatarPacks(): Promise<{ packs: import("./avatar-pack").AvatarPackInfo[]; directory: string; selected?: string }>;
+  /** 팩의 검증된 avatar.json — 없거나 올바르지 않으면 undefined(내장 PNG 폴백) */
+  getAvatarManifest(name: string): Promise<import("./avatar-pack").AvatarPackManifest | undefined>;
+  /** 아바타 팩을 선택·해제(undefined면 내장 PNG)하고 설정에 저장한다 */
+  selectAvatarPack(name?: string): Promise<StoredSettings>;
   getRecentEvents(): Promise<HarnessEvent[]>;
   getActivityLog(sessionId?: string): Promise<Array<{
     id: string;

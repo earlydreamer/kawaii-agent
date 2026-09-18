@@ -1,9 +1,15 @@
+import { useEffect, useState } from "react";
 import idleArt from "../assets/char/idle.png";
 import thinkingArt from "../assets/char/thinking.png";
 import speakingArt from "../assets/char/speaking.png";
 import workingArt from "../assets/char/working.png";
 import awaitingArt from "../assets/char/awaiting.png";
 import errorArt from "../assets/char/error.png";
+import {
+  avatarAssetUrl,
+  resolveStateLayers,
+  type AvatarPackManifest,
+} from "../../shared/avatar-pack";
 
 const EMOTES: Record<string, string> = {
   idle: idleArt,
@@ -14,7 +20,27 @@ const EMOTES: Record<string, string> = {
   error: errorArt,
 };
 
-export function Avatar({ state }: { state: string }) {
+/** 선택된 팩의 avatar.json을 IPC로 읽는다. 실패·미선택이면 undefined → 내장 PNG 폴백. */
+function useAvatarManifest(pack: string | undefined): AvatarPackManifest | undefined {
+  const [manifest, setManifest] = useState<AvatarPackManifest>();
+  useEffect(() => {
+    setManifest(undefined);
+    if (!pack) return;
+    let stale = false;
+    void Promise.resolve().then(() => window.agentClient.getAvatarManifest(pack))
+      .then((value) => { if (!stale) setManifest(value); })
+      .catch(() => { if (!stale) setManifest(undefined); });
+    return () => { stale = true; };
+  }, [pack]);
+  return manifest;
+}
+
+export function Avatar({ state, pack }: { state: string; pack?: string }) {
+  const manifest = useAvatarManifest(pack);
+  // 실행 중 레이어 파일이 삭제·손상되면 부분 렌더 대신 내장 PNG로 내린다.
+  const [layerError, setLayerError] = useState(false);
+  useEffect(() => { setLayerError(false); }, [pack, manifest]);
+  const layers = pack && manifest && !layerError ? resolveStateLayers(manifest, state) : undefined;
   return (
     <section
       className={`avatar avatar-${state}`}
@@ -26,12 +52,25 @@ export function Avatar({ state }: { state: string }) {
       </div>
       <div className="avatar-glow" aria-hidden="true" />
       <div className="avatar-image-frame" aria-hidden="true">
-        <img
-          className="avatar-image"
-          src={EMOTES[state] ?? idleArt}
-          alt=""
-          draggable={false}
-        />
+        {layers && pack
+          ? layers.map((rel) => (
+            <img
+              key={rel}
+              className="avatar-layer"
+              src={avatarAssetUrl(pack, rel)}
+              alt=""
+              draggable={false}
+              onError={() => setLayerError(true)}
+            />
+          ))
+          : (
+            <img
+              className="avatar-image"
+              src={EMOTES[state] ?? idleArt}
+              alt=""
+              draggable={false}
+            />
+          )}
       </div>
       <div className="avatar-orbit" aria-hidden="true">
         <span className="avatar-particle" />

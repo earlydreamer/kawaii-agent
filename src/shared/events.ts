@@ -154,4 +154,9 @@ export type HarnessEvent =
       runId?: string;
       sessionId?: string;
       message: string;
+    }
+  | {
+      /** 아바타 팩 선택처럼 연결과 무관한 설정이 바뀌었을 때 — renderer는 getSettings를 다시 읽는다 */
+      type: "settings.changed";
+      sessionId?: string;
     };

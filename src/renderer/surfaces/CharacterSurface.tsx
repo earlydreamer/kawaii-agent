@@ -488,7 +488,7 @@ export function CharacterSurface({
       </header>
 
       <section className="hero" aria-label="캐릭터">
-        <Avatar state={characterState} />
+        <Avatar state={characterState} pack={settings?.avatarPack} />
         <div className="hero-meta">
           <span className={`state-pill state-${characterState}`} role="status">
             <i className="state-dot" aria-hidden="true" />

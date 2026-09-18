@@ -5,6 +5,8 @@ import {
   ipcMain,
   Menu,
   nativeImage,
+  net,
+  protocol,
   shell,
   Tray,
 } from "electron";
@@ -16,6 +18,13 @@ import { ActivityLogStore, filterActivitiesBySession } from "./main/activity-log
 import { isAllowedExternalUrl } from "./main/external-url";
 import { WindowManager } from "./main/windows";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+// avatar:// — renderer가 <img>로 팩 레이어를 읽는 전용 scheme(A02).
+// 매니페스트는 IPC로 읽으므로 fetch 권한은 주지 않는다. app ready 전에 privileged 등록이 필요하다.
+protocol.registerSchemesAsPrivileged([
+  { scheme: "avatar", privileges: { standard: true, secure: true, stream: true } },
+]);
 
 let controller: AgentController;
 let windows: WindowManager;
@@ -47,6 +56,23 @@ void app.whenReady().then(async () => {
     return result.canceled || !result.filePath ? undefined : result.filePath;
   });
   await controller.initialize();
+
+  // `avatar://pack/<인코딩된 팩명>/<레이어>` → `<userData>/avatars/<팩>/<레이어>`.
+  // 경로 검증은 AvatarPackStore가 소유 — 탈출·비PNG·초대형은 404로 거절한다.
+  protocol.handle("avatar", async (request) => {
+    try {
+      const url = new URL(request.url);
+      if (url.hostname !== "pack") return new Response("unknown avatar host", { status: 400 });
+      const segments = url.pathname.split("/").filter(Boolean);
+      const pack = decodeURIComponent(segments.shift() ?? "");
+      const rel = segments.map(decodeURIComponent).join("/");
+      const file = await controller.resolveAvatarAsset(pack, rel);
+      if (!file) return new Response("not found", { status: 404 });
+      return net.fetch(pathToFileURL(file).toString());
+    } catch {
+      return new Response("bad request", { status: 400 });
+    }
+  });
 
   const settings = controller.getSettings();
   const characterWindow = windows.createCharacterWindow(settings);
@@ -99,6 +125,9 @@ app.on("activate", () => {
 
 function registerIpcHandlers(): void {
   ipcMain.handle("settings:get", () => controller.getSettings());
+  ipcMain.handle("avatar:list", () => controller.listAvatarPacks());
+  ipcMain.handle("avatar:manifest", (_event, name: string) => controller.getAvatarManifest(name));
+  ipcMain.handle("avatar:select", (_event, name: string | undefined) => controller.selectAvatarPack(name));
   ipcMain.handle("events:recent", () => [...recentEvents]);
   ipcMain.handle("activity:list", async (_event, sessionId?: string) => {
     const activities = await activityLog.readAll();

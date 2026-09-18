@@ -83,6 +83,10 @@ import { createWriteStream } from "node:fs";
 import { rm } from "node:fs/promises";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { app } from "electron";
+import { join } from "node:path";
+import { AvatarPackStore } from "./avatar-pack";
+import type { AvatarPackInfo, AvatarPackManifest } from "../shared/avatar-pack";
 import { GatewayConnection } from "./transport/gateway-connection";
 import { GatewayRpcError, type GatewayEvent } from "./transport/gateway-rpc";
 import { GatewayConversation, type ConversationIdentity } from "./transport/gateway-conversation";
@@ -142,6 +146,8 @@ export class AgentController {
   private summary: ConnectionSummary = { state: "disconnected" };
   private autoConnect = false;
   private readonly pendingImages = new Map<string, Map<string, string | undefined>>();
+  /** `<userData>/avatars`의 사용자 소유 팩 저장소 — A01 ①안(A02). */
+  private readonly avatarPacks = new AvatarPackStore(join(app.getPath("userData"), "avatars"));
 
   constructor(
     private readonly broadcast: Broadcast,
@@ -170,6 +176,51 @@ export class AgentController {
 
   getSettings(): StoredSettings {
     return structuredClone(this.settings);
+  }
+
+  async listAvatarPacks(): Promise<{ packs: AvatarPackInfo[]; directory: string; selected?: string }> {
+    await this.avatarPacks.ensureRoot();
+    return {
+      packs: await this.avatarPacks.list(),
+      directory: this.avatarPacks.root,
+      ...(this.settings.avatarPack ? { selected: this.settings.avatarPack } : {}),
+    };
+  }
+
+  /**
+   * 아바타 팩을 선택·해제한다. 선택은 유효한 매니페스트가 있을 때만 저장되고,
+   * 해제(undefined)는 언제나 허용 — 팩 삭제 후에도 내장 PNG로 돌아갈 수 있다.
+   */
+  async selectAvatarPack(name?: string): Promise<StoredSettings> {
+    if (name !== undefined) {
+      try {
+        const manifest = await this.avatarPacks.manifest(name);
+        if (!manifest) throw new Error("avatar.json을 읽지 못했어.");
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : "알 수 없는 오류";
+        throw new Error(`아바타 팩을 적용하지 못했어. ${detail}`);
+      }
+    }
+    const next = structuredClone(this.settings);
+    if (name === undefined) delete next.avatarPack; else next.avatarPack = name;
+    this.settings = next;
+    await this.settingsStore.save(next);
+    this.broadcast({ type: "settings.changed" });
+    return structuredClone(next);
+  }
+
+  /** avatar:// 프로토콜 핸들러용 — 팩 안의 파일만 안전한 절대 경로로 해석한다. */
+  resolveAvatarAsset(pack: string, rel: string): Promise<string | undefined> {
+    return this.avatarPacks.resolveAsset(pack, rel);
+  }
+
+  /** renderer의 팩 매니페스트 조회 — 실패는 undefined로 내려 내장 PNG 폴백을 유도한다. */
+  async getAvatarManifest(name: string): Promise<AvatarPackManifest | undefined> {
+    try {
+      return await this.avatarPacks.manifest(name);
+    } catch {
+      return undefined;
+    }
   }
 
   getConnectionSummary(): ConnectionSummary {

@@ -837,6 +837,8 @@ export interface StoredSettings {
   alwaysOnTop: boolean;
   clickThrough: boolean;
   characterState: string;
+  /** `<userData>/avatars/<팩>`의 선택 아바타 팩 — 미설정이면 내장 PNG */
+  avatarPack?: string;
   preferredRunModel?: string;
   preferredRunProvider?: string;
   lockCurrentSessionModel?: boolean;

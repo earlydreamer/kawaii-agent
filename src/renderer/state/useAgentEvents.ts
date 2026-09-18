@@ -119,6 +119,11 @@ export function useAgentEvents(role: WindowRole) {
             setState((current) => ({ ...current, settings: value }));
           });
           break;
+        case "settings.changed":
+          void window.agentClient.getSettings().then((value) => {
+            if (mounted) setState((current) => ({ ...current, settings: value }));
+          });
+          break;
         case "session.history":
           setState((current) => {
             if (event.sessionId !== current.connection.sessionId) {

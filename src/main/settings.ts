@@ -168,6 +168,9 @@ export function normalizeSettings(value: PartialStoredSettings): {
       preferredRunProvider: typeof value.preferredRunProvider === "string" && value.preferredRunProvider.trim()
         ? value.preferredRunProvider.trim()
         : undefined,
+      avatarPack: typeof value.avatarPack === "string" && value.avatarPack.trim()
+        ? value.avatarPack.trim()
+        : undefined,
       lockCurrentSessionModel: value.lockCurrentSessionModel === true,
       sessionModelLock: isSessionModelLock(value.sessionModelLock) ? value.sessionModelLock : undefined,
     },
