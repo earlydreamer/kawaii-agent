@@ -529,3 +529,11 @@ event queue 공유를 뜻하지 않는다.
 현재 Gateway 숨김·복원은 session.set_hidden에 선택한 runtime session_id와 hidden을 보내 hidden/session_key를 확인한다. 숨김 성공 뒤 새 draft로 전환한다. session.list(include_hidden:true)는 숨긴 세션과 일반 세션을 함께 반환하며 개별 hidden 필드가 없으므로 UI도 "숨긴 세션 포함"으로 표시한다. 설치 NAS는 set_hidden에 -32601을 반환하며 미지원 안내를 유지한다.
 
 현재 Gateway 영구 삭제는 확인된 현재 저장 세션만 대상으로 한다. session.delete는 live registry에 등록된 세션을 4023으로 거부하므로 먼저 session.close(runtime ID)를 호출한 뒤 session.delete(stored ID, profile)의 deleted ID를 확인한다. 삭제 전 재시작 포인터 저장 실패는 중단하고, 삭제 실패는 원래 세션 재개를 시도하며 성공 뒤 기본 목록의 첫 세션 또는 새 draft로 전환한다. 앱은 transcript/첨부 경로를 직접 정리하지 않는다.
+
+## 알려진 경계: REST 보고값과 런타임 적용의 불일치
+
+MCP `enabled` 문자열 형태, 스킬 `skills.disabled` 문자열 형태와 토글 덮어쓰기,
+`platform_disabled` 미조회, `/api/mcp/servers`의 per-item 방어 부재와 `tools` 형태 미검사
+등 Gateway REST가 보고하는 값과 에이전트 런타임이 실제 적용하는 상태가 갈리는 지점은
+[gateway-rest-runtime-divergence](gateway-rest-runtime-divergence.md)(#174)에 기록한다.
+UI는 이 값들을 "서버 설정 상태"로 단정하지 않고 Gateway REST의 보고값으로 취급한다.
