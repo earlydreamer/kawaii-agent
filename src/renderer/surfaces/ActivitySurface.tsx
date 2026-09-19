@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import type { ConnectionSummary } from "../../shared/protocol";
+import { serverProfileSuffix } from "../lib/format";
 import type { ActivityItem } from "../types";
 
 export function ActivitySurface({
@@ -45,7 +46,7 @@ export function ActivitySurface({
         </button>
       </header>
       <p className="connection-line">
-        {connection.state} · {connection.profileId ?? "profile 확인 중"} ·{" "}
+        {connection.state} · {(connection.profileId ?? "profile 확인 중") + serverProfileSuffix(connection.profileId, connection.serverProfile)} ·{" "}
         {connection.executionHost ?? "server"}
       </p>
       <label className="activity-filter">

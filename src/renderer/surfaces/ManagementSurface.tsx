@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { ConnectionDraft, ConnectionSummary, StoredSettings } from "../../shared/protocol";
-import { profileDisplayName, toErrorMessage } from "../lib/format";
+import { profileDisplayName, serverProfileSuffix, toErrorMessage } from "../lib/format";
 import { ProfilePicker } from "../components/ProfilePicker";
 import { CredentialsPanel } from "../components/CredentialsPanel";
 import { AccountsPanel } from "../components/AccountsPanel";
@@ -68,7 +68,7 @@ export function ManagementSurface({
         </button>
       </header>
       <p className="connection-line">
-        {connection.state} · {companionName} · {connection.baseUrl ?? "주소 확인 중"}
+        {connection.state} · {companionName + serverProfileSuffix(connection.profileId, connection.serverProfile)} · {connection.baseUrl ?? "주소 확인 중"}
         {busy ? " · 실행 중" : ""}
       </p>
       <div className="management-body">

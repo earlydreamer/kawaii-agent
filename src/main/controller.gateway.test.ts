@@ -2622,3 +2622,24 @@ it("returns the validated manifest and maps failures to undefined for the render
   mocks.avatarManifest.mockRejectedValueOnce(new Error("레이어 파일이 없거나 읽을 수 없어"));
   await expect(controller.getAvatarManifest("broken")).resolves.toBeUndefined();
 });
+
+it("surfaces the server-reported profile from session info and keeps it current via session.info events", async () => {
+  // 0.18.x isolated serve reports its real profile in info.profile_name while the
+  // configured label stays a client-side routing name (e.g. pinned "alice").
+  mocks.request.mockImplementation(async (method: string) => method === "session.create"
+    ? { session_id: "live-new", stored_session_id: "stored-new", messages: [], info: { profile_name: "default" } }
+    : { output: "status" });
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  expect(controller.getConnectionSummary()).toMatchObject({ sessionId: "stored-new", serverProfile: "default" });
+
+  // deferred session.info events refresh the same field
+  mocks.event({ type: "session.info", session_id: "live-new", payload: { profile_name: "actual" } });
+  await vi.waitFor(() => expect(controller.getConnectionSummary().serverProfile).toBe("actual"));
+  mocks.event({ type: "session.info", session_id: "live-new", payload: { model: "x" } });
+  await vi.waitFor(() => expect(controller.getConnectionSummary().serverProfile).toBe("actual"));
+});
+
+it("leaves serverProfile unset when the server does not report one", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  expect(controller.getConnectionSummary().serverProfile).toBeUndefined();
+});

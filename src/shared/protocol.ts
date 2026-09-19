@@ -812,6 +812,8 @@ export interface ConnectionSummary {
   mode?: ConnectionMode;
   routing?: ProfileRouting;
   profileId?: string;
+  /** 서버가 session.info로 보고한 실제 프로필 — 고정 profileId 라벨과 다를 수 있다 */
+  serverProfile?: string;
   profileSource?: ProfileResolutionSource;
   model?: string;
   executionHost?: string;
@@ -870,6 +872,7 @@ export function withConnectionCapabilities(
   delete next.accountUsage;
   delete next.sessions;
   delete next.sessionId;
+  delete next.serverProfile;
   delete next.runningCount;
   delete next.activeSessionsUnsupported;
   return next;
