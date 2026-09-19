@@ -135,4 +135,25 @@ describe("ActivitySurface", () => {
     expect(screen.getByRole("region", { name: "활동 상세" })).toBeTruthy();
     expect(screen.getByText(/"q": "hermes"/)).toBeTruthy();
   });
+
+  it("annotates the profile when the server reports a different one", () => {
+    render(
+      <ActivitySurface
+        connection={{ state: "connected", profileId: "alice", serverProfile: "default" }}
+        activities={[]}
+      />,
+    );
+    expect(screen.getByText(/alice → default/)).toBeTruthy();
+  });
+
+  it("shows the configured profile alone when the server agrees or stays silent", () => {
+    const { rerender } = render(
+      <ActivitySurface connection={{ state: "connected", profileId: "alice", serverProfile: "alice" }} activities={[]} />,
+    );
+    expect(screen.queryByText(/→/)).toBeNull();
+    rerender(
+      <ActivitySurface connection={{ state: "connected", profileId: "alice" }} activities={[]} />,
+    );
+    expect(screen.queryByText(/→/)).toBeNull();
+  });
 });

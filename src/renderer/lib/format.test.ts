@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { characterStateLabel, toChatMessages } from "./format";
+import { characterStateLabel, serverProfileSuffix, toChatMessages } from "./format";
 
 describe("toChatMessages", () => {
   it("prefers Hermes message ids over positional history keys", () => {
@@ -22,5 +22,18 @@ describe("toChatMessages", () => {
 describe("characterStateLabel", () => {
   it("labels the transient completion reaction", () => {
     expect(characterStateLabel("celebrating")).toBe("완료했어");
+  });
+});
+
+describe("serverProfileSuffix", () => {
+  it("annotates only a differing server-reported profile", () => {
+    expect(serverProfileSuffix("alice", "default")).toBe(" → default");
+    expect(serverProfileSuffix("alice", "alice")).toBe("");
+    expect(serverProfileSuffix("alice", " alice ")).toBe("");
+    expect(serverProfileSuffix("alice", undefined)).toBe("");
+    expect(serverProfileSuffix("alice", "")).toBe("");
+    expect(serverProfileSuffix("alice", "  ")).toBe("");
+    expect(serverProfileSuffix(undefined, "default")).toBe(" → default");
+    expect(serverProfileSuffix(undefined, undefined)).toBe("");
   });
 });

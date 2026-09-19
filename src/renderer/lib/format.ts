@@ -14,6 +14,13 @@ export function profileDisplayName(profileId?: string, model?: string): string {
   return profileId?.trim() || model?.trim() || "Hermes";
 }
 
+/** 서버가 session.info로 보고한 실제 프로필 — 고정 라벨과 다를 때만 ` → <실제>`를 붙인다. */
+export function serverProfileSuffix(profileId: string | undefined, serverProfile: string | undefined): string {
+  const actual = serverProfile?.trim();
+  if (!actual || actual === profileId?.trim()) return "";
+  return ` → ${actual}`;
+}
+
 export function appendAssistantDelta(
   messages: ChatMessage[],
   runId: string,

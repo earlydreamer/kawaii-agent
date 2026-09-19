@@ -3330,7 +3330,9 @@ export class AgentController {
     }
     const model = typeof identity.info.model === "string" ? identity.info.model : undefined;
     const provider = typeof identity.info.provider === "string" ? identity.info.provider : undefined;
-    this.setSummary({ ...this.summary, sessionId: identity.storedId,
+    const serverProfile = typeof identity.info.profile_name === "string" && identity.info.profile_name.trim()
+      ? identity.info.profile_name.trim() : undefined;
+    this.setSummary({ ...this.summary, sessionId: identity.storedId, serverProfile,
       usage: readGatewaySessionUsage(identity.info.usage),
       accountUsage: this.summary.sessionId === identity.storedId ? this.summary.accountUsage : undefined,
       model,

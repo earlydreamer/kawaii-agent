@@ -6,7 +6,7 @@ import { MessageFile } from "../components/MessageFile";
 import { sessionFileLinks } from "../../shared/session-file-links";
 import { MAX_FILE_BYTES, MAX_IMAGE_BYTES, isSupportedImageType } from "../../shared/protocol";
 import type { ChatMessage } from "../types";
-import { characterStateLabel, profileDisplayName, toErrorMessage } from "../lib/format";
+import { characterStateLabel, profileDisplayName, serverProfileSuffix, toErrorMessage } from "../lib/format";
 import { Avatar } from "../components/Avatar";
 import { ContextUsageMeter } from "../components/ContextUsageMeter";
 import { AccountUsagePanel } from "../components/AccountUsagePanel";
@@ -154,7 +154,7 @@ export function CharacterSurface({
   const connectionMeta = conversationUnavailable
     ? connection.message ?? "Hermes에 연결됐어. 대화 기능은 아직 준비 중이야."
     : connected
-    ? `${companionName} · ${connection.baseUrl ?? "주소 확인 중"}`
+    ? `${companionName}${serverProfileSuffix(connection.profileId, connection.serverProfile)} · ${connection.baseUrl ?? "주소 확인 중"}`
     : connecting
       ? `${companionName}에 연결 중…`
       : connection.profileId
