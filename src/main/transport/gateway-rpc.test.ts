@@ -89,4 +89,24 @@ describe("Gateway RPC", () => {
     expect(active.onClose).toHaveBeenCalledTimes(1);
     expect(active.socket.sent.every((frame) => frame.method === "gateway.ping")).toBe(true);
   });
+
+  it("probes liveness even when the server does not advertise heartbeat", async () => {
+    vi.useFakeTimers();
+    const { socket, onClose } = await connected(false);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(socket.sent.some((frame) => frame.method === "gateway.ping")).toBe(true);
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("counts an error response to gateway.ping as proof of liveness", async () => {
+    vi.useFakeTimers();
+    const { socket, onClose } = await connected(false);
+    await vi.advanceTimersByTimeAsync(15_000);
+    socket.receive({ id: "heartbeat", error: { code: -32601, message: "Method not found" } });
+    await vi.advanceTimersByTimeAsync(44_000);
+    expect(onClose).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });

@@ -69,13 +69,13 @@ export class GatewayRpc {
             this.ready = true;
             clearTimeout(timer);
             this.rejectConnect = undefined;
-            if ((event.payload as { heartbeat?: boolean } | undefined)?.heartbeat === true) {
-              this.heartbeat = setInterval(() => {
-                if (Date.now() - this.lastInbound >= 45_000) { this.close(); return; }
-                try { socket.send(JSON.stringify({ jsonrpc: "2.0", id: "heartbeat", method: "gateway.ping", params: {} })); }
-                catch { this.close(); }
-              }, 15_000);
-            }
+            // heartbeat 광고 여부와 무관하게 감시한다. 미지원 서버의 -32601
+            // 응답도 인바운드 프레임이라 lastInbound를 갱신해 생존을 증명한다.
+            this.heartbeat = setInterval(() => {
+              if (Date.now() - this.lastInbound >= 45_000) { this.close(); return; }
+              try { socket.send(JSON.stringify({ jsonrpc: "2.0", id: "heartbeat", method: "gateway.ping", params: {} })); }
+              catch { this.close(); }
+            }, 15_000);
             resolve();
           }
           for (const listener of this.listeners) listener(event);
