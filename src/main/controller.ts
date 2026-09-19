@@ -121,6 +121,11 @@ export class AgentController {
   private currentPendingImages?: Map<string, string | undefined>;
   private connectionTask?: Promise<void>;
   private connectionGeneration = 0;
+  private reconnectTimer?: ReturnType<typeof setTimeout>;
+  private reconnectAttempt = 0;
+  private reconnectDeadline = 0;
+  private static readonly reconnectDelaysMs = [2_000, 4_000, 8_000, 16_000, 30_000];
+  private static readonly reconnectWindowMs = 5 * 60_000;
   private quitting = false;
   private readonly profileResolver = new HermesProfileResolver();
   private settings: StoredSettings = structuredClone(defaultSettings);
@@ -319,7 +324,7 @@ export class AgentController {
     }
     if (this.hasActiveRun()) throw new Error("실행 중에는 활성 프로필을 바꿀 수 없어.");
     const generation = this.connectionGeneration + 1;
-    await this.disconnect();
+    await this.teardownConnection();
     if (this.quitting || generation !== this.connectionGeneration) return;
     this.resolvedConnection = resolved;
     this.setSummary(withConnectionCapabilities(this.buildSummary("connecting", resolved)));
@@ -330,10 +335,7 @@ export class AgentController {
       () => {
         if (generation !== this.connectionGeneration || this.quitting) return;
         this.detachAllConversations();
-        this.setSummary(withConnectionCapabilities({
-          ...this.buildSummary("error", this.resolvedConnection),
-          message: "Hermes Gateway 연결이 종료됐어. 다시 연결해.",
-        }));
+        this.scheduleReconnect();
       },
     );
     this.gateway = gateway;
@@ -407,7 +409,10 @@ export class AgentController {
       await this.refreshGatewayModels();
       await this.refreshGatewaySessions();
     } catch (error) {
-      if (generation === this.connectionGeneration && !this.quitting) {
+      // 자동 재연결 중엔 시도 실패를 error 상태로 노출하지 않는다.
+      // 렌더러가 마지막 error 메시지를 끈적하게 보관하므로, reconnecting
+      // 표시 옆에 지난 실패 문구가 계속 남는 것을 막는다(#251).
+      if (generation === this.connectionGeneration && !this.quitting && !this.reconnectDeadline) {
         this.setSummary(withConnectionCapabilities({
           ...this.buildSummary("error", resolved), message: toUserError(error),
         }));
@@ -417,6 +422,11 @@ export class AgentController {
   }
 
   async disconnect(): Promise<void> {
+    this.clearReconnect();
+    await this.teardownConnection();
+  }
+
+  private async teardownConnection(): Promise<void> {
     const generation = ++this.connectionGeneration;
     ++this.sessionListRequest;
     this.detachAllConversations();
@@ -435,6 +445,90 @@ export class AgentController {
     if (generation === this.connectionGeneration) {
       this.setSummary(withConnectionCapabilities(this.buildSummary("disconnected", this.tryResolveConnection())));
     }
+  }
+
+  /**
+   * 예기치 않은 소켓 단절 — 백오프로 자동 재연결을 시도한다(#251).
+   * 진행 중 요청은 재전송하지 않고, 성공 시 openGateway가 세션 재개까지 처리한다.
+   * 수동 disconnect·설정 변경·종료가 중단한다.
+   */
+  private scheduleReconnect(): void {
+    if (this.quitting) return;
+    if (!this.reconnectDeadline) {
+      this.reconnectDeadline = Date.now() + AgentController.reconnectWindowMs;
+      this.reconnectAttempt = 0;
+    }
+    this.setSummary(withConnectionCapabilities({
+      ...this.buildSummary("reconnecting", this.resolvedConnection),
+      message: "연결이 끊겼어. 자동으로 다시 연결하고 있어…",
+    }));
+    if (!this.reconnectTimer) this.queueReconnectAttempt();
+  }
+
+  private queueReconnectAttempt(): void {
+    const delays = AgentController.reconnectDelaysMs;
+    const delay = delays[Math.min(this.reconnectAttempt, delays.length - 1)];
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = undefined;
+      void this.attemptReconnect();
+    }, delay);
+  }
+
+  private async attemptReconnect(): Promise<void> {
+    if (this.quitting) return;
+    if (this.isConnected()) {
+      this.clearReconnect();
+      return;
+    }
+    if (this.connectionTask) {
+      // 수동 연결이 진행 중이면 그 결과를 기다린 뒤 상태를 다시 판단한다.
+      try { await this.connectionTask; } catch { /* 아래에서 상태로 판단한다 */ }
+      if (this.quitting) return;
+      if (this.isConnected()) {
+        this.clearReconnect();
+        return;
+      }
+    }
+    if (Date.now() >= this.reconnectDeadline) {
+      this.giveUpReconnect();
+      return;
+    }
+    ++this.reconnectAttempt;
+    try {
+      await this.connect();
+      this.clearReconnect();
+    } catch {
+      if (Date.now() >= this.reconnectDeadline) {
+        this.giveUpReconnect();
+        return;
+      }
+      this.setSummary(withConnectionCapabilities({
+        ...this.buildSummary("reconnecting", this.resolvedConnection),
+        message: "연결이 끊겼어. 자동으로 다시 연결하고 있어…",
+      }));
+      this.queueReconnectAttempt();
+    }
+  }
+
+  private isConnected(): boolean {
+    return this.summary.state === "connected";
+  }
+
+  private giveUpReconnect(): void {
+    this.clearReconnect();
+    this.setSummary(withConnectionCapabilities({
+      ...this.buildSummary("error", this.resolvedConnection),
+      message: "Hermes Gateway 연결이 종료됐어. 다시 연결해.",
+    }));
+  }
+
+  private clearReconnect(): void {
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = undefined;
+    }
+    this.reconnectDeadline = 0;
+    this.reconnectAttempt = 0;
   }
 
   async createSession(): Promise<void> {

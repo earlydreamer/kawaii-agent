@@ -28,6 +28,7 @@ const mocks = vi.hoisted(() => ({
   listMcpCatalog: vi.fn(), installMcpCatalogEntry: vi.fn(), getActionStatus: vi.fn(),
   profile: vi.fn(() => ({ name: "charlotte", source: "active-profile" })),
   event: (_event: { type: string; session_id?: string; payload?: unknown }) => {},
+  close: () => {},
 }));
 vi.mock("electron", () => ({ app: { getPath: () => "C:/temp/controller-gateway" }, nativeImage: { createFromBuffer: () => ({ isEmpty: () => false, getSize: () => ({ width: 1, height: 1 }), resize: () => ({ toJPEG: () => Buffer.from("thumbnail") }) }) } }));
 vi.mock("./settings", async (original) => ({ ...await original<object>(), SettingsStore: class {
@@ -42,7 +43,10 @@ vi.mock("./avatar-pack", () => ({ AvatarPackStore: class {
   resolveAsset = mocks.avatarResolveAsset;
 } }));
 vi.mock("./transport/gateway-connection", () => ({ GatewayConnection: class {
-  constructor(onEvent: typeof mocks.event) { mocks.event = onEvent; }
+  constructor(onEvent: typeof mocks.event, onClose: typeof mocks.close) {
+    mocks.event = onEvent;
+    mocks.close = onClose;
+  }
   connect = mocks.connect; disconnect = mocks.disconnect;
   request = mocks.request;
   readImage = mocks.readImage;
@@ -2642,4 +2646,103 @@ it("surfaces the server-reported profile from session info and keeps it current 
 it("leaves serverProfile unset when the server does not report one", async () => {
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   expect(controller.getConnectionSummary().serverProfile).toBeUndefined();
+});
+
+it("reconnects automatically after an unexpected socket close and resumes the session", async () => {
+  vi.useFakeTimers();
+  try {
+    const controller = new AgentController(vi.fn());
+    await controller.initialize();
+    await controller.connect();
+    expect(controller.getConnectionSummary().state).toBe("connected");
+    const connectCalls = mocks.connect.mock.calls.length;
+
+    // 예기치 않은 소켓 단절 — reconnecting 상태로 내려가고 자동 재연결을 예약한다.
+    mocks.close();
+    expect(controller.getConnectionSummary().state).toBe("reconnecting");
+    mocks.request.mockImplementation(async (method: string, params?: { session_id?: string }) => {
+      if (method === "session.resume" && params?.session_id === "stored-new") {
+        return { session_id: "live-again", stored_session_id: "stored-new", messages: [], info: {} };
+      }
+      if (method === "session.list") return { sessions: [{ id: "stored-new" }] };
+      return {};
+    });
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(mocks.connect.mock.calls.length).toBe(connectCalls + 1);
+    await vi.waitFor(() => expect(controller.getConnectionSummary()).toMatchObject({ state: "connected", sessionId: "stored-new" }));
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("backs off between failed reconnect attempts and keeps retrying", async () => {
+  vi.useFakeTimers();
+  try {
+    const controller = new AgentController(vi.fn());
+    await controller.initialize();
+    await controller.connect();
+    const connectCalls = mocks.connect.mock.calls.length;
+    mocks.close();
+    expect(controller.getConnectionSummary().state).toBe("reconnecting");
+
+    // 첫 시도는 실패 — 다음 백오프 이후 다시 시도한다.
+    mocks.connect.mockRejectedValueOnce(new Error("서버에 아직 연결할 수 없어"));
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(mocks.connect.mock.calls.length).toBe(connectCalls + 1);
+    expect(controller.getConnectionSummary().state).toBe("reconnecting");
+    mocks.request.mockImplementation(async (method: string, params?: { session_id?: string }) => {
+      if (method === "session.resume" && params?.session_id === "stored-new") {
+        return { session_id: "live-again", stored_session_id: "stored-new", messages: [], info: {} };
+      }
+      if (method === "session.list") return { sessions: [{ id: "stored-new" }] };
+      return {};
+    });
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(mocks.connect.mock.calls.length).toBe(connectCalls + 2);
+    await vi.waitFor(() => expect(controller.getConnectionSummary().state).toBe("connected"));
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("stops auto-reconnect when the user disconnects during the retry window", async () => {
+  vi.useFakeTimers();
+  try {
+    const controller = new AgentController(vi.fn());
+    await controller.initialize();
+    await controller.connect();
+    const connectCalls = mocks.connect.mock.calls.length;
+    mocks.close();
+    expect(controller.getConnectionSummary().state).toBe("reconnecting");
+
+    await controller.disconnect();
+    expect(controller.getConnectionSummary().state).toBe("disconnected");
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(mocks.connect.mock.calls.length).toBe(connectCalls);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("gives up after the reconnect window and asks for a manual reconnect", async () => {
+  vi.useFakeTimers();
+  try {
+    const controller = new AgentController(vi.fn());
+    await controller.initialize();
+    await controller.connect();
+    mocks.connect.mockRejectedValue(new Error("서버에 연결할 수 없어"));
+    mocks.close();
+    expect(controller.getConnectionSummary().state).toBe("reconnecting");
+
+    await vi.advanceTimersByTimeAsync(6 * 60_000);
+    expect(controller.getConnectionSummary()).toMatchObject({
+      state: "error",
+      message: "Hermes Gateway 연결이 종료됐어. 다시 연결해.",
+    });
+    const calls = mocks.connect.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(mocks.connect.mock.calls.length).toBe(calls);
+  } finally {
+    vi.useRealTimers();
+  }
 });
