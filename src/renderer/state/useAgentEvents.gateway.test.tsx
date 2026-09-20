@@ -2,6 +2,7 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { HarnessEvent } from "../../shared/events";
+import type { ConnectionSummary } from "../../shared/protocol";
 import { useAgentEvents } from "./useAgentEvents";
 
 afterEach(cleanup);
@@ -67,19 +68,40 @@ it("keeps interim text, correlates action resolution, and clears live state on s
   expect(result.current.messages).toEqual([]);
 });
 
-it("clears the previous explicit profile and session list when the connection scope changes", async () => {
+it.each(["character", "activity", "action", "history", "management"] as const)(
+  "A08: replaces the complete local/remote summary and clears previous target values in the %s window", async (role) => {
   let emit!: (event: HarnessEvent) => void;
+  const local: ConnectionSummary = {
+    state: "connected", mode: "local-attach", baseUrl: "http://127.0.0.1:32123", routing: "follow-active",
+    profileId: "local", profileSource: "active-profile", serverProfile: "local", executionHost: "local-host",
+    sessionId: "old", sessions: [{ id: "old" }], model: "old-model", message: "previous message",
+    capabilities: { features: { run_submission: true } }, sessionListError: "previous list error",
+    sessionListIncludesHidden: false, sessionListLoading: true, runningCount: 2, activeSessionsUnsupported: true,
+  };
   Object.defineProperty(window, "agentClient", { configurable: true, value: {
-    getSettings: async () => ({}), getConnectionSummary: async () => ({ state: "connected", profileId: "old", sessions: [{ id: "old" }] }),
+    getSettings: async () => ({}), getConnectionSummary: async () => local,
+    getActivityLog: async () => [], getRecentEvents: async () => [],
     onHarnessEvent: (handler: typeof emit) => { emit = handler; return () => undefined; },
   } });
-  const { result } = renderHook(() => useAgentEvents("character"));
+  const { result } = renderHook(() => useAgentEvents(role));
   await act(async () => undefined);
-  await act(async () => emit({ type: "connection.changed", state: "connected", baseUrl: "https://new", sessions: [], sessionListIncludesHidden: true, sessionListLoading: false }));
-  expect(result.current.connection.profileId).toBeUndefined();
-  expect(result.current.connection.sessions).toEqual([]);
-  expect(result.current.connection.sessionListIncludesHidden).toBe(true);
-  expect(result.current.connection.sessionListLoading).toBe(false);
+  expect(result.current.connection).toEqual(local);
+  const remote: ConnectionSummary = {
+    state: "connected", mode: "remote", baseUrl: "https://remote.example", profileId: "requested",
+    serverProfile: "actual", executionHost: undefined, sessions: [], sessionListIncludesHidden: true, sessionListLoading: false,
+  };
+  await act(async () => emit({ type: "connection.changed", ...remote }));
+  expect(result.current.connection).toEqual(remote);
+  expect(result.current.connection.profileId).toBe("requested");
+  const reconnecting: ConnectionSummary = { state: "connecting", mode: "local-attach", routing: "follow-active" };
+  await act(async () => emit({ type: "connection.changed", ...reconnecting }));
+  expect(result.current.connection).toEqual(reconnecting);
+  const nextLocal: ConnectionSummary = {
+    state: "connected", mode: "local-attach", baseUrl: "http://127.0.0.1:45678", profileId: "next-local",
+    profileSource: "active-profile", sessionId: "next",
+  };
+  await act(async () => emit({ type: "connection.changed", ...nextLocal }));
+  expect(result.current.connection).toEqual(nextLocal);
 });
 
 it("replaces the pending bubble text with the submitted prompt once file.attach returns its ref", async () => {

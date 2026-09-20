@@ -241,8 +241,7 @@ export class GatewayConversation {
       try {
         const result = await this.request<Row>("file.attach", {
           session_id: liveId, name: file.name,
-          ...(file.path ? { path: file.path } : {}),
-          ...(file.dataUrl ? { data_url: file.dataUrl } : {}),
+          ...(file.dataUrl ? { data_url: file.dataUrl } : { path: file.path }),
         });
         this.assertCurrent(epoch);
         const refText = string(result.ref_text);

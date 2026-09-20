@@ -1286,6 +1286,48 @@ beforeEach(() => {
     : { output: "status" });
 });
 
+it.each(["remote", "local-attach"] as const)("A07: normalizes file attachments for the actual %s connection", async (mode) => {
+  const baseUrl = mode === "remote" ? "https://remote.example" : "http://127.0.0.1:32123";
+  mocks.load.mockResolvedValue({ ...structuredClone(defaultSettings), connection: {
+    mode, routing: "pinned", transport: "gateway", baseUrl, profileId: "charlotte",
+  } });
+  mocks.connect.mockResolvedValue({ baseUrl, profileId: "charlotte", source: mode === "remote" ? "remote" : "pinned" });
+  const baseRequest = mocks.request.getMockImplementation()!;
+  mocks.request.mockImplementation(async (method, params) => method === "file.attach"
+    ? { attached: true, ref_text: "@file:attachments/client.txt" }
+    : method === "prompt.submit" ? { status: "streaming" } : baseRequest(method, params));
+  const emit = vi.fn(), controller = new AgentController(emit);
+  await controller.initialize(); await controller.connect();
+  const file = { name: "client.txt", size: 6, mimeType: "text/plain", path: "C:/client/client.txt",
+    dataUrl: "data:text/plain;base64,Q0xJRU5U" };
+  if (mode === "remote") {
+    await expect(controller.sendMessage("keep draft", undefined, undefined, { ...file, dataUrl: undefined }))
+      .rejects.toThrow("다시 선택");
+    expect(emit.mock.calls.some(([event]) => event.type === "conversation.user")).toBe(false);
+    expect(mocks.request.mock.calls.some(([method]) => method === "file.attach")).toBe(false);
+  }
+  await controller.sendMessage("read selected bytes", undefined, undefined, file);
+  await vi.waitFor(() => expect(mocks.request).toHaveBeenCalledWith("prompt.submit", expect.anything()));
+  expect(mocks.request).toHaveBeenCalledWith("file.attach", {
+    session_id: "live-new", name: file.name,
+    ...(mode === "remote" ? { data_url: file.dataUrl } : { path: file.path }),
+  });
+});
+
+it("does not send prepared attachments to a changed active profile", async () => {
+  const controller = new AgentController(vi.fn());
+  await controller.initialize(); await controller.connect();
+  mocks.profile.mockReturnValue({ name: "next-profile", source: "active-profile" });
+  mocks.connect.mockResolvedValue({ baseUrl: "http://127.0.0.1:45678", profileId: "next-profile", source: "active-profile" });
+  try {
+    await expect(controller.sendMessage("keep input", undefined, undefined, {
+      name: "client.txt", mimeType: "text/plain", size: 6, path: "C:/client/client.txt",
+    })).rejects.toThrow("전송 준비 중 연결이나 세션이 바뀌었어");
+    expect(controller.getConnectionSummary().profileId).toBe("next-profile");
+    expect(mocks.request.mock.calls.some(([method]) => method === "file.attach" || method === "prompt.submit")).toBe(false);
+  } finally { mocks.profile.mockReturnValue({ name: "charlotte", source: "active-profile" }); }
+});
+
 it("reads only the selected session's server image references and discards a reply after switching", async () => {
   mocks.request.mockImplementation(async (method: string) => method === "session.create"
     ? { session_id: "live-new", stored_session_id: "stored-new", messages: [{ role: "user", text: "look\n@image:/server/a.png" }], info: {} } : {});
@@ -1391,6 +1433,83 @@ it("saves only current assistant file references to a user-picked path and maps 
   finish({ body: Readable.toWeb(Readable.from([bytes])) });
   await rejected;
   await expect(stat(join(dir, "stale.md"))).rejects.toThrow();
+});
+
+it.each(["stream failure", "stream abort", "connection change", "success"])(
+  "A01: preserves the destination until a completed download can replace it (%s)", async (outcome) => {
+    const { mkdtemp, writeFile, readFile, readdir, rm, rmdir } = await import("node:fs/promises");
+    const { join } = await import("node:path");
+    const { tmpdir } = await import("node:os");
+    const directory = await mkdtemp(join(tmpdir(), "r1-save-"));
+    const destination = join(directory, "original.txt");
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    try {
+      await writeFile(destination, "ORIGINAL");
+      mocks.request.mockImplementation(async (method) => method === "session.create"
+        ? { session_id: "live-new", stored_session_id: "stored-new", info: {},
+          messages: [{ role: "assistant", text: "[report](/server/report.txt)" }] } : {});
+      const controller = new AgentController(vi.fn(), async () => destination);
+      await controller.initialize(); await controller.connect();
+      mocks.downloadFile.mockResolvedValueOnce({ body: Readable.toWeb(Readable.from((async function* () {
+        yield Buffer.from("PARTIAL");
+        await gate;
+        if (outcome === "stream failure") throw new Error("transfer failed");
+        if (outcome === "stream abort") throw Object.assign(new Error("transfer cancelled"), { name: "AbortError" });
+        yield Buffer.from(" COMPLETE");
+      })())) });
+      const saving = controller.saveSessionFile("/server/report.txt", controller.getConnectionSummary());
+      const result = outcome === "success"
+        ? expect(saving).resolves.toEqual({ saved: true, path: destination })
+        : expect(saving).rejects.toThrow("저장하지 못했어");
+      await vi.waitFor(async () => {
+        const temporary = (await readdir(directory)).find((name) => name !== "original.txt");
+        expect(temporary).toMatch(/^\.hermes-download-.+\.tmp$/);
+        expect(await readFile(join(directory, temporary!), "utf8")).toBe("PARTIAL");
+      });
+      expect(await readFile(destination, "utf8")).toBe("ORIGINAL");
+      if (outcome === "connection change") await controller.disconnect();
+      release(); await result;
+      expect(await readFile(destination, "utf8")).toBe(outcome === "success" ? "PARTIAL COMPLETE" : "ORIGINAL");
+      expect(await readdir(directory)).toEqual(["original.txt"]);
+    } finally {
+      release();
+      await rm(destination, { force: true });
+      await rmdir(directory);
+    }
+  },
+);
+
+it.runIf(process.platform === "win32")("preserves a Windows destination locked against replacement and removes only the temporary file", async () => {
+  const { mkdtemp, writeFile, readFile, readdir, rm, rmdir } = await import("node:fs/promises");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const { spawn } = await import("node:child_process");
+  const { once } = await import("node:events");
+  const directory = await mkdtemp(join(tmpdir(), "r1-locked-save-"));
+  const destination = join(directory, "original.txt");
+  await writeFile(destination, "ORIGINAL");
+  const lock = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+    "$f = [IO.File]::Open($env:R1_LOCK_FILE, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read); try { [Console]::WriteLine('locked'); [Console]::ReadLine() | Out-Null } finally { $f.Dispose() }"],
+  { windowsHide: true, env: { ...process.env, R1_LOCK_FILE: destination }, stdio: ["pipe", "pipe", "pipe"] });
+  const exited = once(lock, "exit");
+  try {
+    const [ready] = await once(lock.stdout, "data");
+    expect(ready.toString().trim()).toBe("locked");
+    mocks.request.mockImplementation(async (method) => method === "session.create"
+      ? { session_id: "live-new", stored_session_id: "stored-new", info: {},
+        messages: [{ role: "assistant", text: "[report](/server/report.txt)" }] } : {});
+    mocks.downloadFile.mockResolvedValueOnce({ body: Readable.toWeb(Readable.from([Buffer.from("NEW")])) });
+    const controller = new AgentController(vi.fn(), async () => destination);
+    await controller.initialize(); await controller.connect();
+    await expect(controller.saveSessionFile("/server/report.txt", controller.getConnectionSummary())).rejects.toThrow("저장하지 못했어");
+    expect(await readFile(destination, "utf8")).toBe("ORIGINAL");
+    expect(await readdir(directory)).toEqual(["original.txt"]);
+  } finally {
+    lock.stdin.end("\n"); await exited;
+    await rm(destination, { force: true });
+    await rmdir(directory);
+  }
 });
 
 function modelGateway() {
@@ -2627,20 +2746,28 @@ it("returns the validated manifest and maps failures to undefined for the render
   await expect(controller.getAvatarManifest("broken")).resolves.toBeUndefined();
 });
 
-it("surfaces the server-reported profile from session info and keeps it current via session.info events", async () => {
+it("A04: delivers the same server-reported profile in the getter and connection event without changing auth scope", async () => {
   // 0.18.x isolated serve reports its real profile in info.profile_name while the
   // configured label stays a client-side routing name (e.g. pinned "alice").
   mocks.request.mockImplementation(async (method: string) => method === "session.create"
     ? { session_id: "live-new", stored_session_id: "stored-new", messages: [], info: { profile_name: "default" } }
     : { output: "status" });
-  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
-  expect(controller.getConnectionSummary()).toMatchObject({ sessionId: "stored-new", serverProfile: "default" });
+  const emit = vi.fn(), controller = new AgentController(emit); await controller.initialize(); await controller.connect();
+  const latestSummary = () => emit.mock.calls.map(([event]) => event).filter((event) => event.type === "connection.changed").at(-1);
+  expect(controller.getConnectionSummary()).toMatchObject({ sessionId: "stored-new", serverProfile: "default", profileId: "charlotte" });
+  expect(latestSummary()).toEqual({ type: "connection.changed", ...controller.getConnectionSummary() });
 
   // deferred session.info events refresh the same field
   mocks.event({ type: "session.info", session_id: "live-new", payload: { profile_name: "actual" } });
   await vi.waitFor(() => expect(controller.getConnectionSummary().serverProfile).toBe("actual"));
+  expect(latestSummary()).toEqual({ type: "connection.changed", ...controller.getConnectionSummary() });
+  expect(controller.getConnectionSummary().profileId).toBe("charlotte");
+  expect(mocks.request).toHaveBeenCalledWith("session.list", expect.objectContaining({ profile: "charlotte" }));
   mocks.event({ type: "session.info", session_id: "live-new", payload: { model: "x" } });
   await vi.waitFor(() => expect(controller.getConnectionSummary().serverProfile).toBe("actual"));
+  await controller.disconnect();
+  expect(latestSummary()).toEqual({ type: "connection.changed", ...controller.getConnectionSummary() });
+  expect(latestSummary().serverProfile).toBeUndefined();
 });
 
 it("leaves serverProfile unset when the server does not report one", async () => {

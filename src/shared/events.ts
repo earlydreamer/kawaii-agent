@@ -1,43 +1,15 @@
 import type {
   ApprovalChoice,
-  HermesCapabilities,
+  ConnectionSummary,
   HermesMessage,
-  ProfileResolutionSource,
-  ProfileRouting,
 } from "./protocol";
-import type { SessionUsage } from "./session-usage";
 
-export type ConnectionState =
-  | "disconnected"
-  | "connecting"
-  | "connected"
-  | "reconnecting"
-  | "error";
+export type ConnectionState = ConnectionSummary["state"];
 
 export type DeliveryStatus = "sending" | "accepted" | "failed" | "uncertain";
 
 export type HarnessEvent =
-  | {
-      type: "connection.changed";
-      state: ConnectionState;
-      baseUrl?: string;
-      routing?: ProfileRouting;
-      profileId?: string;
-      profileSource?: ProfileResolutionSource;
-      message?: string;
-      model?: string;
-      capabilities?: HermesCapabilities;
-      modelOptions?: import("./model-options").HermesModelCatalog;
-      usage?: SessionUsage;
-      accountUsage?: import("./session-usage").AccountUsage;
-      sessionId?: string;
-      sessions?: import("./session-list").SessionListItem[];
-      sessionListIncludesHidden?: boolean;
-      sessionListLoading?: boolean;
-      sessionListError?: string;
-      runningCount?: number;
-      activeSessionsUnsupported?: boolean;
-    }
+  | ({ type: "connection.changed" } & ConnectionSummary)
   | {
       type: "session.ready";
       sessionId: string;

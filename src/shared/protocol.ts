@@ -806,6 +806,7 @@ export function isSupportedImageType(value: string): value is SupportedImageType
   return (SUPPORTED_IMAGE_TYPES as readonly string[]).includes(value);
 }
 
+/** Getter와 connection.changed가 전달하는 전체 스냅샷. 생략한 값은 이전 값을 지운다. */
 export interface ConnectionSummary {
   state: "disconnected" | "connecting" | "connected" | "reconnecting" | "error";
   baseUrl?: string;

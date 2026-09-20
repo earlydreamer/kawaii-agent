@@ -9,14 +9,19 @@ const file: FileAttachment = {
   size: 5,
 };
 
-it("accepts a data_url upload and keeps a gateway-visible path as a naming hint", () => {
-  expect(prepareGatewayFile({ ...file, path: "C:/docs/notes.txt" }))
-    .toEqual({ name: "notes.txt", dataUrl: file.dataUrl, path: "C:/docs/notes.txt" });
+it.each(["remote", undefined] as const)("uses only selected bytes without a confirmed local connection (%s)", (mode) => {
+  expect(prepareGatewayFile({ ...file, path: "C:/docs/notes.txt" }, mode))
+    .toEqual({ name: "notes.txt", dataUrl: file.dataUrl });
+  expect(() => prepareGatewayFile({ ...file, dataUrl: undefined, path: "C:/docs/notes.txt" }, mode))
+    .toThrow("다시 선택");
 });
 
 it("accepts a local path without bytes so local connections skip the upload", () => {
-  expect(prepareGatewayFile({ name: "notes.txt", mimeType: "text/plain", size: 5, path: "C:/docs/notes.txt" }))
-    .toEqual({ name: "notes.txt", dataUrl: undefined, path: "C:/docs/notes.txt" });
+  expect(prepareGatewayFile({ name: "notes.txt", mimeType: "text/plain", size: 5, path: "C:/docs/notes.txt" }, "local-attach"))
+    .toEqual({ name: "notes.txt", path: "C:/docs/notes.txt" });
+  expect(prepareGatewayFile({ ...file, path: "C:/docs/notes.txt" }, "local-attach"))
+    .toEqual({ name: "notes.txt", path: "C:/docs/notes.txt" });
+  expect(prepareGatewayFile(file, "local-attach")).toEqual({ name: file.name, dataUrl: file.dataUrl });
 });
 
 it("rejects attachments with neither a readable path nor bytes", () => {
@@ -25,7 +30,7 @@ it("rejects attachments with neither a readable path nor bytes", () => {
     { dataUrl: "", path: "" },
     { dataUrl: undefined, path: "bad\x07path" },
   ]) {
-    expect(() => prepareGatewayFile({ ...file, ...invalid } as FileAttachment)).toThrow("64MB");
+    expect(() => prepareGatewayFile({ ...file, ...invalid } as FileAttachment, "local-attach")).toThrow("다시 선택");
   }
 });
 
@@ -39,6 +44,6 @@ it("rejects empty, oversized, or malformed uploads", () => {
     { dataUrl: "file:///etc/passwd" },
     { dataUrl: "data:text/plain;base64,%%%%" },
   ]) {
-    expect(() => prepareGatewayFile({ ...file, ...invalid } as FileAttachment)).toThrow("64MB");
+    expect(() => prepareGatewayFile({ ...file, ...invalid } as FileAttachment, "remote")).toThrow("64MB");
   }
 });

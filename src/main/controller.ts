@@ -79,12 +79,12 @@ import { parseModelChoice, parseHermesModelOptions } from "../shared/model-optio
 import { readGatewaySessionUsage, readGatewayAccountUsage } from "../shared/session-usage";
 import { parseGatewaySessionList, type SessionListItem } from "../shared/session-list";
 import type { SessionFilePreview, SessionFileSaveResult } from "../shared/session-file-links";
-import { createWriteStream } from "node:fs";
-import { rm } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { open, rename, rm, type FileHandle } from "node:fs/promises";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { app } from "electron";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { AvatarPackStore } from "./avatar-pack";
 import type { AvatarPackInfo, AvatarPackManifest } from "../shared/avatar-pack";
 import { GatewayConnection } from "./transport/gateway-connection";
@@ -779,15 +779,18 @@ export class AgentController {
     this.requireModelChangeComplete();
     if (typeof text !== "string" || (!text.trim() && !image && !file)) return;
     const attachment = image ? prepareGatewayImage(image) : undefined;
-    const filePayload = file ? prepareGatewayFile(file) : undefined;
-    // 로컬 연결은 서버가 같은 디스크를 본다 — path가 resolve되면 data_url은 무시되므로 생략한다(F01 §4.3).
-    if (filePayload && this.settings.connection.mode !== "remote" && filePayload.path) filePayload.dataUrl = undefined;
+    const gatewayBefore = this.gateway;
+    const generation = this.connectionGeneration;
+    const selectedBefore = this.selected;
     text = text.trim() || (attachment ? "이 이미지에 무엇이 보이는지 알려줘." : "이 파일을 확인해줘.");
     await this.ensureConnectionCurrent();
     this.requireModelChangeComplete();
+    if (gatewayBefore && (gatewayBefore !== this.gateway || generation !== this.connectionGeneration
+      || selectedBefore !== this.selected)) throw new Error("전송 준비 중 연결이나 세션이 바뀌었어. 입력을 확인하고 다시 보내줘.");
     const conversation = sessionId !== undefined ? this.findByStoredId(sessionId) : this.selected;
     if (sessionId !== undefined && conversation !== this.selected) throw new Error("선택한 세션이 바뀌었어. 다시 보내줘.");
     if (!conversation || this.summary.state !== "connected") throw new Error("Hermes 세션에 연결되지 않았어.");
+    const filePayload = file ? prepareGatewayFile(file, this.summary.mode) : undefined;
     // 실행 차단은 세션 단위다 — 대상 세션이 idle이면 다른 세션의 실행과 무관하게 제출한다.
     // 같은 세션의 중복 제출은 conversation.start()의 busy 가드가 막는다.
     const invocation = skillInvocation(text.trim());
@@ -865,7 +868,8 @@ export class AgentController {
    */
   async saveSessionFile(path: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<SessionFileSaveResult> {
     const gateway = this.gateway, conversation = this.selected;
-    const current = () => gateway && gateway === this.gateway && conversation && conversation === this.selected
+    const generation = this.connectionGeneration;
+    const current = () => generation === this.connectionGeneration && gateway && gateway === this.gateway && conversation && conversation === this.selected
       && this.summary.state === "connected" && target?.sessionId === this.summary.sessionId
       && target.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId
       && typeof path === "string" && conversation.hasFile(path);
@@ -885,14 +889,26 @@ export class AgentController {
       }
       throw new Error("서버에서 파일을 내려받지 못했어.");
     }
-    if (!current()) throw new Error("파일을 내려받는 동안 세션이 바뀌었어.");
+    if (!current()) {
+      await response.body?.cancel().catch(() => {});
+      throw new Error("파일을 내려받는 동안 세션이 바뀌었어.");
+    }
     if (!response.body) throw new Error("서버 응답에 파일 내용이 없어.");
+    const temporary = join(dirname(destination), `.hermes-download-${randomUUID()}.tmp`);
+    let temporaryFile: FileHandle | undefined;
     try {
+      temporaryFile = await open(temporary, "wx");
       await pipeline(Readable.fromWeb(response.body as import("node:stream/web").ReadableStream<Uint8Array>),
-        createWriteStream(destination));
+        temporaryFile.createWriteStream());
+      if (!current()) throw new Error("파일을 내려받는 동안 세션이 바뀌었어.");
+      // Windows에서 잠긴 대상의 교체가 실패해도 원본을 지우는 fallback은 하지 않는다.
+      await rename(temporary, destination);
     } catch {
-      await rm(destination, { force: true }).catch(() => {});
       throw new Error("선택한 위치에 파일을 저장하지 못했어.");
+    } finally {
+      await temporaryFile?.close().catch(() => {});
+      // 배타 생성에 성공한 이번 임시 파일만 정리한다.
+      if (temporaryFile) await rm(temporary, { force: true }).catch(() => {});
     }
     return { saved: true, path: destination };
   }
@@ -3615,27 +3631,7 @@ export class AgentController {
 
   private setSummary(summary: ConnectionSummary): void {
     this.summary = summary;
-    this.broadcast({
-      type: "connection.changed",
-      state: summary.state,
-      baseUrl: summary.baseUrl,
-      routing: summary.routing,
-      profileId: summary.profileId,
-      profileSource: summary.profileSource,
-      model: summary.model,
-      message: summary.message,
-      capabilities: summary.capabilities,
-      modelOptions: summary.modelOptions,
-      usage: summary.usage,
-      accountUsage: summary.accountUsage,
-      sessionId: summary.sessionId,
-      sessions: summary.sessions,
-      sessionListIncludesHidden: summary.sessionListIncludesHidden,
-      sessionListLoading: summary.sessionListLoading,
-      sessionListError: summary.sessionListError,
-      runningCount: this.activeRuns().length,
-      activeSessionsUnsupported: summary.activeSessionsUnsupported,
-    });
+    this.broadcast({ type: "connection.changed", ...this.getConnectionSummary() });
   }
 
   private createConversation(
