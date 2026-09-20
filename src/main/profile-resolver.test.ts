@@ -152,6 +152,16 @@ describe("official Desktop profile locations", () => {
     expect(new HermesProfileResolver(options).resolveActiveProfile()).toEqual({ name: "default", source: "active-profile" });
   });
 
+  it("uses default when the current Desktop preference is cleared and no CLI pointer exists", () => {
+    const root = createRuntime();
+    const appData = join(root, "app-data");
+    writePreference(join(appData, "Hermes"), null);
+    writePreference(join(root, "desktop", "user-data"), "charlotte");
+    const resolver = new HermesProfileResolver({ runtimeRoot: root, homeDir: root, platform: "win32", env: { APPDATA: appData } });
+
+    expect(resolver.resolveActiveProfile()).toEqual({ name: "default", source: "fallback" });
+  });
+
   it.each([
     ["missing", {}],
     ["non-string", { profile: 7 }],
@@ -199,27 +209,27 @@ describe("HermesProfileResolver", () => {
     });
   });
 
-  it("gives the Desktop profile preference precedence over the root pointer", () => {
+  it.each(["charlotte", "work"])("gives the Desktop %s preference precedence over the root pointer", (profile) => {
     const root = createRuntime();
     writeFileSync(join(root, "active_profile"), "charlotte\n");
     mkdirSync(join(root, "desktop", "user-data"), { recursive: true });
     writeFileSync(
       join(root, "desktop", "user-data", "active-profile.json"),
-      JSON.stringify({ profile: "work" }),
+      JSON.stringify({ profile }),
     );
 
     const resolver = new HermesProfileResolver({ runtimeRoot: root, platform: "linux", env: {}, homeDir: root });
 
     expect(resolver.resolveActiveProfile()).toEqual({
-      name: "work",
+      name: profile,
       source: "desktop-preference",
     });
     expect(resolver.resolveLocalProfile({
       routing: "follow-active",
-    }).name).toBe("work");
+    }).name).toBe(profile);
   });
 
-  it("uses a pinned profile instead of the active profile", () => {
+  it.each(["charlotte", "work"])("uses a pinned %s profile instead of the active profile", (profileId) => {
     const root = createRuntime();
     writeFileSync(join(root, "active_profile"), "charlotte\n");
 
@@ -227,17 +237,38 @@ describe("HermesProfileResolver", () => {
 
     expect(resolver.resolveLocalProfile({
       routing: "pinned",
-      profileId: "work",
+      profileId,
     })).toEqual({
-      name: "work",
+      name: profileId,
       source: "pinned",
     });
   });
 
-  it("uses the existing fallback when no profile pointer exists", () => {
+  it("uses default when named profiles exist without a profile pointer", () => {
     const root = createRuntime();
     const resolver = new HermesProfileResolver({ runtimeRoot: root, platform: "linux", env: {}, homeDir: root });
 
-    expect(resolver.resolveActiveProfile()).toEqual({ name: "charlotte", source: "fallback" });
+    expect(resolver.resolveActiveProfile()).toEqual({ name: "default", source: "fallback" });
+  });
+
+  it("uses default when charlotte is not installed and no profile pointer exists", () => {
+    const homeDir = createRuntime();
+    const runtimeRoot = join(homeDir, "without-charlotte");
+    mkdirSync(join(runtimeRoot, "profiles", "work"), { recursive: true });
+    const resolver = new HermesProfileResolver({ runtimeRoot, platform: "linux", env: {}, homeDir });
+
+    expect(resolver.resolveLocalProfile({ routing: "follow-active" })).toEqual({ name: "default", source: "fallback" });
+  });
+
+  it.each([
+    ["empty", ""],
+    ["whitespace", " \n "],
+    ["invalid", "../charlotte"],
+  ])("uses default when the CLI profile pointer is %s", (_label, value) => {
+    const root = createRuntime();
+    writeFileSync(join(root, "active_profile"), value);
+    const resolver = new HermesProfileResolver({ runtimeRoot: root, platform: "linux", env: {}, homeDir: root });
+
+    expect(resolver.resolveActiveProfile()).toEqual({ name: "default", source: "fallback" });
   });
 });
