@@ -107,9 +107,67 @@ it("uses a selected local path only for a confirmed local connection", async () 
   expect(send).toHaveBeenCalledWith("", undefined, { name: "selected.txt", mimeType: "text/plain", size: 6, path: "C:/client/selected.txt" });
 });
 
-it.each(["mode", "connection epoch"])("discards file reads from the previous %s while preserving the draft", async (change) => {
-  let reader!: FileReader;
-  vi.spyOn(FileReader.prototype, "readAsDataURL").mockImplementation(function (this: FileReader) { reader = this; });
+it.each(["file", "image"] as const)("keeps the other pending attachment when removing a %s chip", async (removed) => {
+  const readers: FileReader[] = [];
+  vi.spyOn(FileReader.prototype, "readAsDataURL").mockImplementation(function (this: FileReader) { readers.push(this); });
+  Object.defineProperty(window, "agentClient", { configurable: true, value: {
+    getActivityWindowState: async () => "closed", onActivityWindowStateChanged: () => () => {}, getFilePath: vi.fn(),
+  } });
+  const send = vi.fn(async () => undefined);
+  const view = render(<CharacterSurface messages={[]} activities={0} characterState="idle"
+    connection={{ state: "connected", mode: "remote", sessionId: "one" }} onSend={send} onStop={() => {}} onSteer={vi.fn()} />);
+  const attachmentInput = view.container.querySelector('input[type="file"]')!;
+  const first = new File(["CLIENT"], removed === "file" ? "removed.txt" : "removed.png", { type: removed === "file" ? "text/plain" : "image/png" });
+  const next = new File(["CLIENT"], removed === "file" ? "kept.png" : "kept.txt", { type: removed === "file" ? "image/png" : "text/plain" });
+  fireEvent.change(attachmentInput, { target: { files: [first] } });
+  act(() => {
+    Object.defineProperty(readers[0], "result", { value: `data:${first.type};base64,Q0xJRU5U` });
+    readers[0].dispatchEvent(new ProgressEvent("load"));
+  });
+  expect(screen.getByText(first.name)).toBeTruthy();
+  fireEvent.change(attachmentInput, { target: { files: [next] } });
+  fireEvent.click(screen.getByRole("button", { name: "제거" }));
+  await act(async () => {
+    Object.defineProperty(readers[1], "result", { value: `data:${next.type};base64,Q0xJRU5U` });
+    readers[1].dispatchEvent(new ProgressEvent("load"));
+  });
+  expect(screen.queryByText(first.name)).toBeNull();
+  expect(screen.getByText(next.name)).toBeTruthy();
+  await act(async () => fireEvent.submit(view.container.querySelector("form")!));
+  const attachment = { name: next.name, mimeType: next.type, size: 6, dataUrl: `data:${next.type};base64,Q0xJRU5U` };
+  expect(send).toHaveBeenCalledWith("", removed === "file" ? attachment : undefined, removed === "image" ? attachment : undefined);
+});
+
+it.each(["file", "image"] as const)("replaces an earlier %s read without cancelling the other attachment kind", async (replaced) => {
+  const readers: FileReader[] = [];
+  vi.spyOn(FileReader.prototype, "readAsDataURL").mockImplementation(function (this: FileReader) { readers.push(this); });
+  Object.defineProperty(window, "agentClient", { configurable: true, value: {
+    getActivityWindowState: async () => "closed", onActivityWindowStateChanged: () => () => {}, getFilePath: vi.fn(),
+  } });
+  const view = render(<CharacterSurface messages={[]} activities={0} characterState="idle"
+    connection={{ state: "connected", mode: "remote", sessionId: "one" }} onSend={vi.fn()} onStop={() => {}} onSteer={vi.fn()} />);
+  const attachmentInput = view.container.querySelector('input[type="file"]')!;
+  const mime = replaced === "file" ? "text/plain" : "image/png", extension = replaced === "file" ? "txt" : "png";
+  const files = [new File(["CLIENT"], `old.${extension}`, { type: mime }),
+    new File(["CLIENT"], replaced === "file" ? "other.png" : "other.txt", { type: replaced === "file" ? "image/png" : "text/plain" }),
+    new File(["CLIENT"], `new.${extension}`, { type: mime })];
+  for (const file of files) fireEvent.change(attachmentInput, { target: { files: [file] } });
+  await act(async () => {
+    for (const index of [1, 2, 0]) {
+      Object.defineProperty(readers[index], "result", { value: `data:${files[index].type};base64,Q0xJRU5U` });
+      readers[index].dispatchEvent(new ProgressEvent("load"));
+    }
+    readers[0].dispatchEvent(new ProgressEvent("error"));
+  });
+  expect(screen.queryByText(files[0].name)).toBeNull();
+  expect(screen.getByText(files[1].name)).toBeTruthy();
+  expect(screen.getByText(files[2].name)).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it.each(["mode", "connection epoch"])("discards both attachment reads from the previous %s while preserving the draft", async (change) => {
+  const readers: FileReader[] = [];
+  vi.spyOn(FileReader.prototype, "readAsDataURL").mockImplementation(function (this: FileReader) { readers.push(this); });
   Object.defineProperty(window, "agentClient", { configurable: true, value: {
     getActivityWindowState: async () => "closed", onActivityWindowStateChanged: () => () => {}, getFilePath: vi.fn(),
   } });
@@ -123,16 +181,23 @@ it.each(["mode", "connection epoch"])("discards file reads from the previous %s 
   fireEvent.change(view.container.querySelector('input[type="file"]')!, {
     target: { files: [new File(["CLIENT"], "old.txt", { type: "text/plain" })] },
   });
+  fireEvent.change(view.container.querySelector('input[type="file"]')!, {
+    target: { files: [new File(["CLIENT"], "old.png", { type: "image/png" })] },
+  });
   view.rerender(<CharacterSurface {...props}
     connection={{ ...props.connection, mode: change === "mode" ? "local-attach" : "remote" }}
     connectionEpoch={change === "connection epoch" ? 1 : 0} />);
   act(() => {
-    Object.defineProperty(reader, "result", { value: "data:text/plain;base64,Q0xJRU5U" });
-    reader.dispatchEvent(new ProgressEvent("load"));
-    reader.dispatchEvent(new ProgressEvent("error"));
+    for (const [index, reader] of readers.entries()) {
+      Object.defineProperty(reader, "result", { value: `data:${index ? "image/png" : "text/plain"};base64,Q0xJRU5U` });
+      reader.dispatchEvent(new ProgressEvent("load"));
+      reader.dispatchEvent(new ProgressEvent("error"));
+    }
   });
   expect(screen.queryByText("old.txt")).toBeNull();
+  expect(screen.queryByAltText("old.png")).toBeNull();
   expect(screen.queryByText("파일을 읽지 못했어.")).toBeNull();
+  expect(screen.queryByText("이미지 미리보기를 읽지 못했어.")).toBeNull();
   expect(input.value).toBe("  draft to keep  ");
   await act(async () => fireEvent.submit(view.container.querySelector("form")!));
   expect(send).toHaveBeenCalledWith("  draft to keep  ", undefined, undefined);
