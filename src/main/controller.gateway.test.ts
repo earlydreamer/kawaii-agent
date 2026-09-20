@@ -3151,3 +3151,90 @@ it("keeps live IDs inside main and rejects old display references after a stored
   expect(mocks.request).toHaveBeenCalledWith("clarify.respond", { session_id: "live-rebound", request_id: "shared", answer: "answer" });
   expect(controller.getPendingActions()).toEqual([]);
 });
+
+
+it.each(["existing", "new", "recovery"] as const)("owns the conversation through deletion %s reopening, early actions, guards and disconnect", async (mode) => {
+  const controller = await visibilityController();
+  const internals = controller as unknown as {
+    conversations: Map<string, unknown>; ownedConversations: Set<unknown>;
+    anyOpening(): boolean; anyBusyOrUncertain(): boolean;
+  };
+  const owner = [...internals.ownedConversations][0];
+  const liveId = `live-reopened-${mode}`, storedId = mode === "recovery" ? "stored-new" : mode === "existing" ? "next" : "draft";
+  let reopen!: (value: unknown) => void;
+  mocks.request.mockImplementation(async (method: string) => {
+    if (method === "session.close") return { closed: true };
+    if (method === "session.delete") {
+      if (mode === "recovery") throw new GatewayRpcError(-32601);
+      return { deleted: "stored-new" };
+    }
+    if (method === "session.list") return { sessions: mode === "new" ? [] : [{ id: storedId }] };
+    if (method === "session.resume" || method === "session.create") return new Promise((resolve) => { reopen = resolve; });
+    if (method === "prompt.submit") throw new Error("lost prompt reply");
+    return { messages: [] };
+  });
+  const deletion = controller.deleteSession(controller.getConnectionSummary());
+  const outcome = mode === "recovery" ? expect(deletion).rejects.toThrow("필요한 기능을 지원하지") : expect(deletion).resolves.toBeUndefined();
+  await vi.waitFor(() => expect(reopen).toBeTypeOf("function"));
+  expect(internals.anyOpening()).toBe(true);
+  expect(internals.ownedConversations.has(owner)).toBe(true);
+  expect(internals.conversations.has("live-new")).toBe(false);
+  mocks.event({ type: "approval.request", session_id: liveId, payload: { request_id: "early-a", choices: ["deny"] } });
+  mocks.event({ type: "clarify.request", session_id: liveId, payload: { request_id: "early-q", question: "early question" } });
+  reopen({ session_id: liveId, stored_session_id: storedId, messages: [], info: {} });
+  await outcome;
+  expect(internals.anyOpening()).toBe(false);
+  expect(internals.conversations.get(liveId)).toBe(owner);
+  expect(controller.getPendingActions().map((action) => [action.sessionId, action.kind, action.actionId])).toEqual([
+    [storedId, "approval", "early-a"], [storedId, "clarify", "early-q"],
+  ]);
+  expect(internals.anyBusyOrUncertain()).toBe(true);
+  await expect(controller.createProfile("guard-test", {}, controller.getConnectionSummary())).rejects.toThrow("실행 상태를 확인");
+  expect(mocks.createProfile).not.toHaveBeenCalled();
+  mocks.event({ type: "message.complete", session_id: liveId, payload: { status: "complete" } });
+  expect(controller.getPendingActions()).toEqual([]);
+  expect(internals.anyBusyOrUncertain()).toBe(false);
+  await controller.sendMessage("uncertain submission");
+  await vi.waitFor(() => expect(controller.getSurfaceState().display?.messages.some((message) => message.delivery === "uncertain")).toBe(true));
+  expect(internals.anyBusyOrUncertain()).toBe(true);
+  await expect(controller.createProfile("guard-test", {}, controller.getConnectionSummary())).rejects.toThrow("실행 상태를 확인");
+  const oldEvent = mocks.event;
+  await controller.disconnect();
+  expect(internals.conversations.size).toBe(0);
+  expect(internals.ownedConversations.size).toBe(0);
+  expect(controller.getActiveRuns()).toEqual([]);
+  oldEvent({ type: "approval.request", session_id: liveId, payload: { request_id: "late" } });
+  expect(controller.getPendingActions()).toEqual([]);
+  expect(mocks.request.mock.calls.filter(([method]) => method === "prompt.submit")).toHaveLength(1);
+});
+
+it.each([false, true])("retains a failed deletion reopen only until teardown (delete rejected=%s)", async (rejected) => {
+  const controller = await visibilityController();
+  const internals = controller as unknown as {
+    conversations: Map<string, unknown>; ownedConversations: Set<unknown>; anyOpening(): boolean;
+  };
+  let fail!: (error: Error) => void;
+  mocks.request.mockImplementation(async (method: string) => {
+    if (method === "session.close") return { closed: true };
+    if (method === "session.delete") {
+      if (rejected) throw new GatewayRpcError(-32601);
+      return { deleted: "stored-new" };
+    }
+    if (method === "session.list") return { sessions: [] };
+    if (method === "session.create" || method === "session.resume") return new Promise((_resolve, reject) => { fail = reject; });
+    return {};
+  });
+  const deletion = controller.deleteSession(controller.getConnectionSummary());
+  const outcome = expect(deletion).rejects.toThrow(rejected ? "원래 세션 재개를 확인하지" : "다음 대화를 열지");
+  await vi.waitFor(() => expect(fail).toBeTypeOf("function"));
+  expect(internals.anyOpening()).toBe(true);
+  fail(new Error("reopen failed")); await outcome;
+  expect(internals.anyOpening()).toBe(false);
+  expect(internals.conversations.size).toBe(0);
+  expect(controller.getPendingActions()).toEqual([]);
+  await expect(controller.sendMessage("must not submit")).rejects.toThrow("세션에 연결되지");
+  await controller.disconnect();
+  expect(internals.ownedConversations.size).toBe(0);
+  expect(internals.conversations.size).toBe(0);
+  expect(mocks.request.mock.calls.some(([method]) => method === "prompt.submit")).toBe(false);
+});

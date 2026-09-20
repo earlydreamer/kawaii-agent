@@ -707,7 +707,7 @@ export class AgentController {
       this.persistedSessionIdentity = undefined;
       closing = true;
       this.conversations.delete(identity.liveId);
-      this.ownedConversations.delete(conversation!);
+      // 교체·복구에서 같은 객체를 다시 열므로 live 주소만 제거하고 소유권은 teardown까지 유지한다.
       this.resumeFailures.delete(storedId);
       await conversation.closeForDeletion();
       if (!current()) throw new Error("연결이 바뀌었어. 삭제를 다시 확인해줘.");
