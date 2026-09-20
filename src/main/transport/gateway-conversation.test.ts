@@ -413,7 +413,7 @@ it("invalidates a closed runtime ID even if the close reply is lost, and permits
 });
 
 const localFile = { name: "notes.txt", path: "C:/docs/notes.txt" };
-const remoteFile = { name: "report.bin", dataUrl: "data:application/octet-stream;base64,AAEC", path: "C:/docs/report.bin" };
+const remoteFile = { name: "report.bin", dataUrl: "data:application/octet-stream;base64,AAEC" };
 
 it("stages a local file by path and prepends the returned @file: ref to the prompt", async () => {
   const { conversation, request, events } = setup(); await conversation.open();
@@ -429,13 +429,13 @@ it("stages a local file by path and prepends the returned @file: ref to the prom
   expect(events).toContainEqual(expect.objectContaining({ type: "conversation.delivery", status: "accepted" }));
 });
 
-it("sends uploaded bytes for a remote file and keeps the client path as a naming hint", async () => {
+it("sends uploaded bytes without a client path for a remote file", async () => {
   const { conversation, request } = setup(); await conversation.open();
   request.mockResolvedValueOnce({ attached: true, name: "report.bin", path: "/gw/attachments/report.bin",
     ref_path: "attachments/report.bin", ref_text: "@file:attachments/report.bin", uploaded: true });
   await conversation.submit("", undefined, undefined, remoteFile);
   expect(request.mock.calls.slice(-2)).toEqual([
-    ["file.attach", { session_id: "live-1", name: "report.bin", path: "C:/docs/report.bin", data_url: remoteFile.dataUrl }],
+    ["file.attach", { session_id: "live-1", name: "report.bin", data_url: remoteFile.dataUrl }],
     ["prompt.submit", { session_id: "live-1", text: "@file:attachments/report.bin" }],
   ]);
 });

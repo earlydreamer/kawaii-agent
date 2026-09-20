@@ -77,6 +77,7 @@ export function useAgentEvents(role: WindowRole) {
       switch (event.type) {
         case "connection.changed":
           setState((current) => {
+            const { type: _type, ...connection } = event;
             const wasConnected = current.connection.state === "connected";
             const isConnected = event.state === "connected";
             return {
@@ -86,27 +87,7 @@ export function useAgentEvents(role: WindowRole) {
                 : current.connectionEpoch + 1,
               activeRunId: isConnected ? current.activeRunId : undefined,
               pendingAction: isConnected ? current.pendingAction : undefined,
-              connection: {
-                ...current.connection,
-                state: event.state,
-                baseUrl: event.baseUrl ?? current.connection.baseUrl,
-                routing: event.routing ?? current.connection.routing,
-                profileId: event.profileId,
-                profileSource: event.profileSource ?? current.connection.profileSource,
-                model: event.model,
-                message: event.message,
-                capabilities: event.capabilities,
-                modelOptions: event.modelOptions,
-                usage: event.usage,
-                accountUsage: event.accountUsage,
-                sessionId: event.sessionId,
-                sessions: event.sessions,
-                sessionListIncludesHidden: event.sessionListIncludesHidden,
-                sessionListLoading: event.sessionListLoading,
-                sessionListError: event.sessionListError,
-                runningCount: event.runningCount,
-                activeSessionsUnsupported: event.activeSessionsUnsupported,
-              },
+              connection,
               error:
                 event.state === "connected"
                   ? undefined

@@ -65,6 +65,7 @@ export function CharacterSurface({
   const [lastSubmitted, setLastSubmitted] = useState<{ runId: string; text: string; image?: ImageAttachment; file?: FileAttachment }>();
   const sendingRef = useRef(false);
   const imageReadVersion = useRef(0);
+  const fileReadVersion = useRef(0);
   const composerTarget = useRef("");
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [skillsOpen, setSkillsOpen] = useState(false);
@@ -161,10 +162,11 @@ export function CharacterSurface({
         ? `${companionName} · 연결 필요`
         : `${companionName} 연결 필요`;
 
-  const targetKey = JSON.stringify([connection.baseUrl, connection.profileId, connection.sessionId]);
+  const targetKey = JSON.stringify([connection.mode, connection.baseUrl, connection.profileId, connection.sessionId, connectionEpoch]);
   composerTarget.current = targetKey;
   useEffect(() => {
     ++imageReadVersion.current;
+    ++fileReadVersion.current;
     setImage(undefined);
     setImageError(undefined);
     setFile(undefined);
@@ -261,6 +263,8 @@ export function CharacterSurface({
 
   function selectFile(file: File) {
     if (sendingRef.current || activeRunId) return;
+    const readVersion = ++fileReadVersion.current;
+    const target = composerTarget.current;
     setFileError(undefined);
     if (!file.size || file.size > MAX_FILE_BYTES) {
       setFile(undefined);
@@ -272,19 +276,17 @@ export function CharacterSurface({
       mimeType: file.type || "application/octet-stream",
       size: file.size,
     };
-    const path = window.agentClient.getFilePath(file);
-    if (path) attachment.path = path;
-    // 로컬 연결은 서버가 같은 디스크를 본다 — 바이트를 읽지 않고 경로만 넘긴다(F01 §4.3).
-    if (connection.mode !== "remote" && attachment.path) { setFile(attachment); return; }
-    const readVersion = ++imageReadVersion.current;
+    // 로컬 연결이 확인된 경우에만 경로를 사용한다. 원격·초기 상태는 선택한 파일의 bytes를 읽는다.
+    const path = connection.mode === "local-attach" ? window.agentClient.getFilePath(file) : undefined;
+    if (path) { setFile({ ...attachment, path }); return; }
     const reader = new FileReader();
     reader.onerror = () => {
-      if (readVersion !== imageReadVersion.current) return;
+      if (readVersion !== fileReadVersion.current || target !== composerTarget.current) return;
       setFile(undefined);
       setFileError("파일을 읽지 못했어.");
     };
     reader.onload = () => {
-      if (readVersion !== imageReadVersion.current) return;
+      if (readVersion !== fileReadVersion.current || target !== composerTarget.current) return;
       if (typeof reader.result !== "string" || !reader.result.includes(";base64,")) {
         setFile(undefined);
         setFileError("파일을 읽지 못했어.");
@@ -755,7 +757,7 @@ export function CharacterSurface({
               <span aria-hidden="true">📎</span>
               <span>{file.name}</span>
               <span className="muted">{file.size.toLocaleString("ko-KR")} bytes</span>
-              <button type="button" className="quiet-button" disabled={sending} onClick={() => setFile(undefined)}>제거</button>
+              <button type="button" className="quiet-button" disabled={sending} onClick={() => { ++fileReadVersion.current; setFile(undefined); }}>제거</button>
             </>
           ) : null}
           {fileError ? <p className="error-text" role="alert">{fileError}</p> : null}
