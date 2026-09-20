@@ -910,6 +910,7 @@ export class AgentController {
       // Windows에서 잠긴 대상의 교체가 실패해도 원본을 지우는 fallback은 하지 않는다.
       await rename(temporary, destination);
     } catch {
+      if (!temporaryFile) await response.body.cancel().catch(() => {});
       throw new Error("선택한 위치에 파일을 저장하지 못했어.");
     } finally {
       await temporaryFile?.close().catch(() => {});

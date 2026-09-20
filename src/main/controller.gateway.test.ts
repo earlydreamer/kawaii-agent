@@ -1480,37 +1480,88 @@ it.each(["stream failure", "stream abort", "connection change", "success"])(
   },
 );
 
+it("cancels an unconsumed download body when the temporary file cannot be opened", async () => {
+  const { mkdtemp, writeFile, readFile, readdir, rm, rmdir } = await import("node:fs/promises");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const directory = await mkdtemp(join(tmpdir(), "r1-unopened-save-"));
+  const original = join(directory, "original.txt");
+  try {
+    await writeFile(original, "ORIGINAL");
+    mocks.request.mockImplementation(async (method) => method === "session.create"
+      ? { session_id: "live-new", stored_session_id: "stored-new", info: {},
+        messages: [{ role: "assistant", text: "[report](/server/report.txt)" }] } : {});
+    const cancel = vi.fn();
+    mocks.downloadFile.mockResolvedValueOnce({ body: new ReadableStream<Uint8Array>({ cancel }) });
+    const controller = new AgentController(vi.fn(), async () => join(directory, "missing", "download.txt"));
+    await controller.initialize(); await controller.connect();
+    await expect(controller.saveSessionFile("/server/report.txt", controller.getConnectionSummary())).rejects.toThrow("저장하지 못했어");
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(await readFile(original, "utf8")).toBe("ORIGINAL");
+    expect(await readdir(directory)).toEqual(["original.txt"]);
+  } finally {
+    await rm(original, { force: true });
+    await rmdir(directory);
+  }
+});
+
 it.runIf(process.platform === "win32")("preserves a Windows destination locked against replacement and removes only the temporary file", async () => {
   const { mkdtemp, writeFile, readFile, readdir, rm, rmdir } = await import("node:fs/promises");
   const { join } = await import("node:path");
   const { tmpdir } = await import("node:os");
   const { spawn } = await import("node:child_process");
   const { once } = await import("node:events");
+  const { createInterface } = await import("node:readline");
+  const { setTimeout: delay } = await import("node:timers/promises");
   const directory = await mkdtemp(join(tmpdir(), "r1-locked-save-"));
   const destination = join(directory, "original.txt");
   await writeFile(destination, "ORIGINAL");
-  const lock = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+  const powershell = join(process.env.SystemRoot ?? "C:/Windows", "System32/WindowsPowerShell/v1.0/powershell.exe");
+  const lock = spawn(powershell, ["-NoProfile", "-NonInteractive", "-Command",
     "$f = [IO.File]::Open($env:R1_LOCK_FILE, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read); try { [Console]::WriteLine('locked'); [Console]::ReadLine() | Out-Null } finally { $f.Dispose() }"],
   { windowsHide: true, env: { ...process.env, R1_LOCK_FILE: destination }, stdio: ["pipe", "pipe", "pipe"] });
-  const exited = once(lock, "exit");
+  let spawnError: Error | undefined, stderr = "";
+  lock.once("error", (error) => { spawnError = error; });
+  lock.stderr.on("data", (chunk) => { stderr += chunk.toString(); });
+  const exited = new Promise<number | null>((resolve) => lock.once("close", (code) => resolve(code)));
+  const output = createInterface({ input: lock.stdout });
   try {
-    const [ready] = await once(lock.stdout, "data");
-    expect(ready.toString().trim()).toBe("locked");
+    const [ready] = await Promise.race([
+      once(output, "line", { signal: AbortSignal.timeout(8_000) }).catch((cause) => {
+        throw new Error(`Windows lock fixture: no ready signal within 8s. ${stderr}`, { cause });
+      }),
+      exited.then((code) => { throw new Error(`Windows lock fixture exited before ready (${code}): ${spawnError?.message ?? stderr}`); }),
+    ]);
+    expect(ready).toBe("locked");
     mocks.request.mockImplementation(async (method) => method === "session.create"
       ? { session_id: "live-new", stored_session_id: "stored-new", info: {},
         messages: [{ role: "assistant", text: "[report](/server/report.txt)" }] } : {});
     mocks.downloadFile.mockResolvedValueOnce({ body: Readable.toWeb(Readable.from([Buffer.from("NEW")])) });
     const controller = new AgentController(vi.fn(), async () => destination);
     await controller.initialize(); await controller.connect();
-    await expect(controller.saveSessionFile("/server/report.txt", controller.getConnectionSummary())).rejects.toThrow("저장하지 못했어");
+    await Promise.race([
+      expect(controller.saveSessionFile("/server/report.txt", controller.getConnectionSummary())).rejects.toThrow("저장하지 못했어"),
+      delay(2_000, undefined, { ref: false }).then(() => { throw new Error("Windows lock fixture: save did not finish within 2s"); }),
+    ]);
     expect(await readFile(destination, "utf8")).toBe("ORIGINAL");
     expect(await readdir(directory)).toEqual(["original.txt"]);
   } finally {
-    lock.stdin.end("\n"); await exited;
-    await rm(destination, { force: true });
-    await rmdir(directory);
+    try {
+      lock.stdin.end();
+      const code = await Promise.race([exited, delay(2_000, "timeout", { ref: false })]);
+      if (code === "timeout") {
+        lock.kill();
+        const stopped = await Promise.race([exited, delay(1_000, "timeout", { ref: false })]);
+        throw new Error(`Windows lock fixture: exit exceeded 2s; owned child kill result: ${stopped}. ${stderr}`);
+      }
+      if (code !== 0) throw new Error(`Windows lock fixture exited with ${code}: ${spawnError?.message ?? stderr}`);
+    } finally {
+      output.close();
+      await rm(destination, { force: true });
+      await rmdir(directory);
+    }
   }
-});
+}, 15_000);
 
 it.runIf(process.platform !== "win32").each([undefined, 0o600, 0o640])(
   "keeps temporary downloads private and preserves POSIX destination permissions (%s)", async (mode) => {
