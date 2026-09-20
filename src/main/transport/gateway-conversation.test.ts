@@ -162,7 +162,7 @@ it("closes an uncertain upload's old live record before a resume can reuse its q
   await expect(conversation.submit("look", undefined, image)).rejects.toThrow();
   request.mockResolvedValueOnce({ closed: true });
   await conversation.open("stored-1");
-  expect(request.mock.calls.slice(-3).map(([method]) => method)).toEqual(["session.close", "session.resume", "session.status"]);
+  expect(request.mock.calls.slice(-2).map(([method]) => method)).toEqual(["session.close", "session.resume"]);
   expect(conversation.uncertain).toBe(false);
   await conversation.submit("next text");
   expect(request).toHaveBeenLastCalledWith("prompt.submit", { session_id: "live-2", text: "next text" });
@@ -235,7 +235,7 @@ describe("Gateway conversation contract", () => {
     const { conversation, request, identity, events } = setup();
     await conversation.open("stored-original");
     expect(request).toHaveBeenCalledWith("session.resume", { session_id: "stored-original", profile: "charlotte" });
-    expect(request).toHaveBeenCalledWith("session.status", { session_id: "live-2" });
+    expect(request.mock.calls.some(([method]) => method === "session.status")).toBe(false);
     expect(identity).toHaveBeenLastCalledWith(expect.objectContaining({ liveId: "live-2", storedId: "stored-tip", retain: true }));
     expect(events).toContainEqual(expect.objectContaining({ type: "session.history", sessionId: "stored-tip", messages: [expect.objectContaining({ content: "previous" })] }));
     conversation.event({ type: "session.info", session_id: "live-2", payload: { stored_session_id: "next-tip" } });
@@ -479,4 +479,58 @@ it("hides the stored attached-context block but keeps the @file: ref in history"
   await conversation.refreshHistory();
   expect(events.at(-1)).toMatchObject({ type: "session.history",
     messages: [{ content: "@file:attachments/notes.txt\n\n읽어줘" }] });
+});
+
+
+it("does not clear a new live request when the old approval reply finally arrives", async () => {
+  const { conversation, request } = setup(); await conversation.open();
+  conversation.event({ type: "approval.request", session_id: "live-1", payload: { request_id: "same", choices: ["deny"] } });
+  let reply!: (value: Record<string, unknown>) => void;
+  request.mockImplementationOnce(() => new Promise((resolve) => { reply = resolve; }));
+  const response = conversation.respondApproval("same", "deny");
+  const rejected = expect(response).rejects.toThrow("요청이 바뀌었어");
+  request.mockResolvedValueOnce({ session_id: "live-next", stored_session_id: "stored-1", messages: [], info: {}, running: true,
+    pending_approval: { request_id: "same", choices: ["deny"] } });
+  await conversation.open("stored-1");
+  reply({ resolved: true }); await rejected;
+  expect(conversation.getPendingActions()).toMatchObject([{ liveSessionId: "live-next", actionId: "same", submission: undefined }]);
+});
+
+it("stops multi-question clarify after its epoch changes and never resends an uncertain answer", async () => {
+  const { conversation, request } = setup(); await conversation.open();
+  const payload = { request_id: "q", questions: [{ qid: "one", question: "one" }, { qid: "two", question: "two" }] };
+  conversation.event({ type: "clarify.request", session_id: "live-1", payload });
+  let reply!: (value: Record<string, unknown>) => void;
+  request.mockImplementationOnce(() => new Promise((resolve) => { reply = resolve; }));
+  const response = conversation.respondClarify("q", { one: "A", two: "B" });
+  const rejected = expect(response).rejects.toThrow("요청이 바뀌었어");
+  conversation.detach(); reply({ status: "ok" }); await rejected;
+  expect(request.mock.calls.filter(([method]) => method === "clarify.respond")).toHaveLength(1);
+
+  const next = setup(); await next.conversation.open();
+  next.conversation.event({ type: "clarify.request", session_id: "live-1", payload });
+  next.request.mockRejectedValueOnce(new Error("response lost"));
+  await expect(next.conversation.respondClarify("q", { one: "A", two: "B" })).rejects.toThrow("response lost");
+  expect(next.conversation.getPendingActions()[0].submission).toBe("uncertain");
+  await expect(next.conversation.respondClarify("q", { one: "A", two: "B" })).rejects.toThrow("불확실");
+  next.conversation.detach();
+  expect(next.request.mock.calls.filter(([method]) => method === "clarify.respond")).toHaveLength(1);
+});
+
+
+it("keeps an in-flight request omitted by a same-live resume snapshot uncertain, without replay", async () => {
+  const { conversation, request } = setup(); await conversation.open();
+  conversation.event({ type: "approval.request", session_id: "live-1", payload: { request_id: "a", choices: ["deny"] } });
+  conversation.event({ type: "approval.request", session_id: "live-1", payload: { request_id: "b", choices: ["deny"] } });
+  let reply!: (value: Record<string, unknown>) => void;
+  request.mockImplementationOnce(() => new Promise((resolve) => { reply = resolve; }));
+  const response = conversation.respondApproval("b", "deny");
+  const rejected = expect(response).rejects.toThrow("요청이 바뀌었어");
+  request.mockResolvedValueOnce({ session_id: "live-1", stored_session_id: "stored-1", messages: [], info: {}, running: true,
+    pending_approval: { request_id: "a", choices: ["deny"] } });
+  await conversation.open("stored-1");
+  reply({ resolved: true }); await rejected;
+  expect(conversation.getPendingActions().map((action) => [action.actionId, action.submission])).toEqual([["a", undefined], ["b", "uncertain"]]);
+  await expect(conversation.respondApproval("b", "deny")).rejects.toThrow("불확실");
+  expect(request.mock.calls.filter(([method]) => method === "approval.respond")).toHaveLength(1);
 });

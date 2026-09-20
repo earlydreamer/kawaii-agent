@@ -1,5 +1,5 @@
-import type { ApprovalChoice, HermesMessage } from "../../shared/protocol";
-import type { ChatMessage, WindowRole } from "../types";
+import type { ApprovalChoice } from "../../shared/protocol";
+import type { WindowRole } from "../types";
 
 export function resolveWindowRole(): WindowRole {
   const value = new URLSearchParams(window.location.search).get("window");
@@ -21,61 +21,7 @@ export function serverProfileSuffix(profileId: string | undefined, serverProfile
   return ` → ${actual}`;
 }
 
-export function appendAssistantDelta(
-  messages: ChatMessage[],
-  runId: string,
-  delta: string,
-): ChatMessage[] {
-  const last = messages.at(-1);
-  if (last?.role === "assistant" && last.runId === runId) {
-    return [...messages.slice(0, -1), { ...last, text: `${last.text}${delta}` }];
-  }
-  return [...messages, { id: `assistant-${runId}`, role: "assistant", text: delta, runId }];
-}
-
-export function replaceAssistantFinal(
-  messages: ChatMessage[],
-  runId: string,
-  output: string,
-): ChatMessage[] {
-  const index = messages.findIndex(
-    (message) => message.role === "assistant" && message.runId === runId,
-  );
-  if (index < 0) {
-    return output
-      ? [...messages, { id: `assistant-${runId}`, role: "assistant", text: output, runId }]
-      : messages;
-  }
-  const next = [...messages];
-  next[index] = { ...next[index], text: output || next[index].text };
-  return next;
-}
-
-export function toChatMessages(messages: HermesMessage[], keyPrefix = "history"): ChatMessage[] {
-  return messages
-    .map((message, index) => {
-      const text = contentToText(message.content);
-      const role = message.role === "user" || message.role === "assistant" ? message.role : undefined;
-      const hermesId = typeof message.id === "string" && message.id.trim() ? message.id.trim() : undefined;
-      return role && (text || message.images?.length)
-        ? { id: hermesId ?? `${keyPrefix}-${index}`, role, text, ...(message.images ? { images: message.images } : {}) }
-        : undefined;
-    })
-    .filter((message): message is ChatMessage => Boolean(message));
-}
-
-export function contentToText(content: unknown): string {
-  if (typeof content === "string") return content;
-  if (Array.isArray(content)) {
-    return content
-      .map((item) =>
-        typeof item === "object" && item !== null && "text" in item ? String(item.text) : "",
-      )
-      .filter(Boolean)
-      .join("\n");
-  }
-  return "";
-}
+export { appendAssistantDelta, replaceAssistantFinal, toChatMessages, contentToText } from "../../shared/display-messages";
 
 export function sanitizePreview(value: string): string {
   return value.replace(/\s+/g, " ").trim().slice(0, 160);

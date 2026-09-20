@@ -110,6 +110,8 @@ vi.mock("./transport/gateway-connection", () => ({ GatewayConnection: class {
   testMcpServer = mocks.testMcpServer;
 } }));
 import { AgentController } from "./controller";
+import { SurfaceEvents } from "./surface-events";
+import type { SurfaceEvent } from "../shared/surface-state";
 
 it("reads toolsets from the current profile and projects only public configuration fields", async () => {
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
@@ -2782,11 +2784,11 @@ it("routes approval responses to the session that owns the request, even in the 
   await controller.switchSession("stored-two", controller.getConnectionSummary());
 
   // 다른 세션으로 응답하면 그 세션에는 해당 요청이 없어 거부된다.
-  await expect(controller.resolveApproval("once", "req-1", "stored-two")).rejects.toThrow();
+  await expect(controller.resolveApproval("once", { ...controller.getPendingActions()[0], sessionId: "stored-two" })).rejects.toThrow();
   expect(mocks.request.mock.calls.some(([method]) => method === "approval.respond")).toBe(false);
 
   // 소유 세션을 지정하면 백그라운드 상태에서도 응답이 그 세션의 liveId로 간다.
-  await controller.resolveApproval("once", "req-1", "stored-new");
+  await controller.resolveApproval("once", controller.getPendingActions()[0]);
   expect(mocks.request).toHaveBeenCalledWith("approval.respond",
     expect.objectContaining({ session_id: "live-new", request_id: "req-1", choice: "once" }));
 });
@@ -2967,4 +2969,144 @@ it("gives up after the reconnect window and asks for a manual reconnect", async 
   } finally {
     vi.useRealTimers();
   }
+});
+
+
+it.each([
+  ["create", "before"], ["create", "after"], ["resume", "before"], ["resume", "after"], ["resume", "saving"],
+] as const)("R2 routes opening %s events %s the reply through the controller", async (method, timing) => {
+  if (method === "resume") mocks.load.mockResolvedValue({ ...structuredClone(defaultSettings), connection: {
+    ...defaultSettings.connection, sessionId: "old-stored", sessionProfileId: "charlotte",
+  } });
+  let reply!: (value: unknown) => void, saved!: () => void;
+  const saving = new Promise<void>((resolve) => { saved = resolve; });
+  if (timing === "saving") mocks.save.mockImplementationOnce(() => saving);
+  mocks.request.mockImplementation((name: string) => {
+    if (name === `session.${method}`) return new Promise((resolve) => { reply = resolve; });
+    if (name === "session.list") return Promise.resolve({ sessions: [{ id: "stored-open" }] });
+    return Promise.resolve({ messages: [] });
+  });
+  const events: SurfaceEvent[] = [];
+  let stream!: SurfaceEvents;
+  const controller = new AgentController((event) => events.push(stream.publish(event)));
+  stream = new SurfaceEvents(controller);
+  await controller.initialize();
+  const opening = controller.connect();
+  await vi.waitFor(() => expect(reply).toBeTypeOf("function"));
+  const inject = () => {
+    mocks.event({ type: "approval.request", session_id: "foreign", payload: { request_id: "foreign", command: "must not leak" } });
+    mocks.event({ type: "approval.request", session_id: "live-open", payload: { request_id: "a", command: "early command" } });
+    mocks.event({ type: "clarify.request", session_id: "live-open", payload: { request_id: "q", question: "early question" } });
+  };
+  if (timing === "before") inject();
+  reply({ session_id: "live-open", stored_session_id: "stored-open", info: {}, messages: [], running: true });
+  if (timing === "after") inject();
+  if (timing === "saving") {
+    await vi.waitFor(() => expect(mocks.save).toHaveBeenCalled());
+    inject(); saved();
+  }
+  await opening;
+  expect(controller.getPendingActions().map((action) => [action.kind, action.actionId, action.sessionId])).toEqual([
+    ["approval", "a", "stored-open"], ["clarify", "q", "stored-open"],
+  ]);
+  expect(events.some((entry) => JSON.stringify(entry).includes("must not leak"))).toBe(false);
+  mocks.event({ type: "message.complete", session_id: "live-open", payload: { status: "complete", text: "finished" } });
+  const completed = [...events].reverse().find((entry) => entry.event.type === "run.completed")!;
+  expect(completed).toMatchObject({ activeRuns: [], pendingActions: [], connection: { runningCount: 0, sessions: [{ running: undefined, pendingAction: undefined }] } });
+  expect(controller.getSurfaceState().display?.messages.some((message) => message.text === "finished")).toBe(true);
+  expect(mocks.request.mock.calls.some(([name]) => name === "session.status")).toBe(false);
+});
+
+it.each(["before", "after", "saving"] as const)("A02 completes a running resume %s the response without a stuck run or badge", async (timing) => {
+  mocks.load.mockResolvedValue({ ...structuredClone(defaultSettings), connection: {
+    ...defaultSettings.connection, sessionId: "old-stored", sessionProfileId: "charlotte",
+  } });
+  let reply!: (value: unknown) => void, saved!: () => void;
+  if (timing === "saving") mocks.save.mockImplementationOnce(() => new Promise<void>((resolve) => { saved = resolve; }));
+  mocks.request.mockImplementation((method: string) => method === "session.resume"
+    ? new Promise((resolve) => { reply = resolve; })
+    : Promise.resolve(method === "session.list" ? { sessions: [{ id: "stored-open" }] } : { messages: [] }));
+  const emit = vi.fn(), controller = new AgentController(emit);
+  await controller.initialize(); const opening = controller.connect();
+  await vi.waitFor(() => expect(reply).toBeTypeOf("function"));
+  const complete = () => mocks.event({ type: "message.complete", session_id: "live-open", payload: { status: "complete", text: "done" } });
+  if (timing === "before") complete();
+  reply({ session_id: "live-open", stored_session_id: "stored-open", running: true, info: {}, messages: [] });
+  if (timing === "after") complete();
+  if (timing === "saving") { await vi.waitFor(() => expect(saved).toBeTypeOf("function")); complete(); saved(); }
+  await opening;
+  expect(emit.mock.calls.filter(([event]) => event.type === "run.completed")).toHaveLength(1);
+  expect(controller.getActiveRuns()).toEqual([]);
+  expect(controller.getConnectionSummary()).toMatchObject({ runningCount: 0, sessions: [{ running: undefined }] });
+});
+
+it("cleans an unopened owner on failure and excludes detached opening replies and old-generation callbacks", async () => {
+  mocks.request.mockRejectedValueOnce(new Error("create failed"));
+  const controller = new AgentController(vi.fn()); await controller.initialize();
+  await expect(controller.connect()).rejects.toThrow("create failed");
+  const internals = controller as unknown as { ownedConversations: Set<unknown>; conversations: Map<string, unknown> };
+  expect(internals.ownedConversations.size).toBe(0);
+  let reply!: (value: unknown) => void;
+  mocks.request.mockImplementation((method: string) => method === "session.create"
+    ? new Promise((resolve) => { reply = resolve; }) : Promise.resolve({}));
+  const opening = controller.connect();
+  const settled = expect(opening).resolves.toBeUndefined();
+  await vi.waitFor(() => expect(reply).toBeTypeOf("function"));
+  const oldEvent = mocks.event;
+  await controller.disconnect();
+  oldEvent({ type: "approval.request", session_id: "late", payload: { request_id: "late" } });
+  reply({ session_id: "late", stored_session_id: "late", messages: [], info: {} });
+  await settled;
+  expect(internals.ownedConversations.size).toBe(0);
+  expect(internals.conversations.size).toBe(0);
+  expect(controller.getSurfaceState()).toMatchObject({ pendingActions: [], activeRuns: [], connection: { state: "disconnected" } });
+});
+
+it("A05 keeps all observed requests across same-live resume, other-session resolution, duplicates and 230 later events", async () => {
+  const events: SurfaceEvent[] = [];
+  let stream!: SurfaceEvents;
+  const controller = new AgentController((event) => events.push(stream.publish(event)));
+  stream = new SurfaceEvents(controller);
+  await controller.initialize(); await controller.connect();
+  const approval = { request_id: "same", command: "session A command", choices: ["deny"] };
+  mocks.event({ type: "approval.request", session_id: "live-new", payload: approval });
+  mocks.event({ type: "clarify.request", session_id: "live-new", payload: { request_id: "same", question: "session A question" } });
+  const original = controller.getPendingActions();
+  mocks.request.mockImplementation(async (method: string, params?: { session_id?: string }) => {
+    if (method === "session.list") return { sessions: [{ id: "stored-new" }, { id: "stored-two" }] };
+    if (method === "session.resume") return params?.session_id === "stored-new"
+      ? { session_id: "live-new", stored_session_id: "stored-new", messages: [], info: {}, running: true, pending_approval: approval }
+      : { session_id: "live-two", stored_session_id: "stored-two", messages: [], info: {} };
+    if (method === "approval.respond") return { resolved: true };
+    return {};
+  });
+  await controller.refreshSessions();
+  events.length = 0;
+  await controller.switchSession("stored-new", controller.getConnectionSummary());
+  expect(events.every((entry) => entry.pendingActions.length === 2)).toBe(true);
+  await expect(controller.resolveApproval("deny", original[0])).rejects.toThrow("대기 요청");
+  await controller.switchSession("stored-two", controller.getConnectionSummary());
+  mocks.event({ type: "approval.request", session_id: "live-two", payload: { ...approval, command: "session B command" } });
+  const b = controller.getPendingActions().find((action) => action.sessionId === "stored-two")!;
+  await controller.resolveApproval("deny", b);
+  mocks.event({ type: "approval.request", session_id: "live-two", payload: approval });
+  expect(controller.getPendingActions()).toHaveLength(2);
+  for (let i = 0; i < 230; i++) mocks.event({ type: "tool.start", session_id: "live-new", payload: { tool_id: `t${i}`, name: "tool" } });
+  expect(events.slice(-200).some((entry) => entry.event.type === "action.required")).toBe(false);
+  const snapshot = stream.snapshot();
+  expect(snapshot.pendingActions.map((action) => [action.kind, action.sessionId])).toEqual([
+    ["approval", "stored-new"], ["clarify", "stored-new"],
+  ]);
+  expect(snapshot.pendingActions[0].command).toBe("session A command");
+  mocks.event({ type: "approval.expire", session_id: "live-new", payload: { request_id: "same" } });
+  mocks.event({ type: "approval.expire", session_id: "live-new", payload: { request_id: "same" } });
+  mocks.event({ type: "approval.request", session_id: "live-new", payload: approval });
+  expect(controller.getPendingActions().map((action) => action.kind)).toEqual(["clarify"]);
+  mocks.event({ type: "message.complete", session_id: "live-two", payload: { status: "complete" } });
+  expect(controller.getPendingActions()).toHaveLength(1);
+  mocks.event({ type: "message.complete", session_id: "live-new", payload: { status: "complete" } });
+  mocks.event({ type: "clarify.request", session_id: "live-new", payload: { request_id: "same", question: "late" } });
+  expect(controller.getPendingActions()).toEqual([]);
+  // Snapshot and old envelopes are immutable copies of the earlier projection.
+  expect(snapshot.pendingActions).toHaveLength(2);
 });

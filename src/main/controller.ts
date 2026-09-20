@@ -1,3 +1,5 @@
+import type { ActionReference, PendingAction, SurfaceRuntime, SurfaceSnapshot } from "../shared/surface-state";
+import { actionKey } from "../shared/surface-state";
 import type { HarnessEvent } from "../shared/events";
 import type {
   ApprovalChoice,
@@ -109,6 +111,9 @@ export class AgentController {
   private gateway?: GatewayConnection;
   /** liveId → conversation. 각 세션이 자기 run·승인·이벤트를 소유한다. */
   private readonly conversations = new Map<string, GatewayConversation>();
+  /** Ownership begins before create/resume sends its first request. */
+  private readonly ownedConversations = new Set<GatewayConversation>();
+  private actionSequence = 0;
   /** 현재 포커스된 세션. 선택만 바뀌고 백그라운드 세션의 실행은 그대로 둔다. */
   private selected?: GatewayConversation;
   /** 직전 연결 세대의 세션 스냅샷 — 같은 대상 재접속 때 병렬 resume에 쓴다. */
@@ -229,7 +234,25 @@ export class AgentController {
   }
 
   getConnectionSummary(): ConnectionSummary {
-    return { ...this.summary, runningCount: this.activeRuns().length };
+    return { ...this.summary, sessions: this.summary.sessions ? this.withRuntimeFlags(this.summary.sessions) : undefined,
+      runningCount: this.activeRuns().length };
+  }
+
+  getPendingActions(): PendingAction[] {
+    return [...this.ownedConversations].flatMap((conversation) => conversation.getPendingActions())
+      .sort((a, b) => a.order - b.order)
+      .map(({ order: _order, ...action }) => ({ ...action, generation: this.connectionGeneration }));
+  }
+
+  getSurfaceRuntime(): SurfaceRuntime {
+    return { generation: this.connectionGeneration, connection: this.getConnectionSummary(),
+      activeRuns: this.activeRuns(), pendingActions: this.getPendingActions() };
+  }
+
+  getSurfaceState(): Omit<SurfaceSnapshot, "revision"> {
+    const runtime = this.getSurfaceRuntime();
+    const display = this.selected?.getDisplay();
+    return { ...runtime, display: display?.sessionId === runtime.connection.sessionId ? display : undefined };
   }
 
   shouldAutoConnect(): boolean {
@@ -685,6 +708,7 @@ export class AgentController {
       this.persistedSessionIdentity = undefined;
       closing = true;
       this.conversations.delete(identity.liveId);
+      this.ownedConversations.delete(conversation!);
       this.resumeFailures.delete(storedId);
       await conversation.closeForDeletion();
       if (!current()) throw new Error("연결이 바뀌었어. 삭제를 다시 확인해줘.");
@@ -3405,34 +3429,28 @@ export class AgentController {
     await conversation.steer(input);
   }
 
-  async resolveApproval(choice: ApprovalChoice, requestId: string, sessionId?: string): Promise<void> {
-    const conversation = sessionId !== undefined ? this.findByStoredId(sessionId) : this.selected;
-    if (!conversation) throw new Error("승인 대기 중인 실행이 없어.");
-    await conversation.respondApproval(requestId, choice);
+  async resolveApproval(choice: ApprovalChoice, action: ActionReference): Promise<void> {
+    await this.requirePendingAction(action, "approval").respondApproval(action.actionId, choice);
   }
 
-  async resolveClarify(requestId: string, answers: Record<string, string>, sessionId?: string): Promise<void> {
-    const conversation = sessionId !== undefined ? this.findByStoredId(sessionId) : this.selected;
-    if (!conversation) throw new Error("질문 대기 중인 실행이 없어.");
-    await conversation.respondClarify(requestId, answers);
+  async resolveClarify(action: ActionReference, answers: Record<string, string>): Promise<void> {
+    await this.requirePendingAction(action, "clarify").respondClarify(action.actionId, answers);
+  }
+
+  private requirePendingAction(action: ActionReference, kind: ActionReference["kind"]): GatewayConversation {
+    if (!action || action.generation !== this.connectionGeneration || action.kind !== kind
+      || !this.getPendingActions().some((pending) => pending.sessionId === action.sessionId && actionKey(pending) === actionKey(action))) {
+      throw new Error("현재 세션의 대기 요청이 아니야. 현재 상태를 확인해줘.");
+    }
+    return this.conversations.get(action.liveSessionId)!;
   }
 
   private async updateGatewayIdentity(conversation: GatewayConversation, identity: ConversationIdentity, generation: number): Promise<void> {
-    // 레지스트리 갱신은 영속화 생략 조건과 무관하게 항상 먼저 반영한다.
-    const previousLiveId = conversation.identity?.liveId;
-    if (previousLiveId && previousLiveId !== identity.liveId && this.conversations.get(previousLiveId) === conversation) {
-      this.conversations.delete(previousLiveId);
-    }
-    if (generation === this.connectionGeneration && !this.quitting && this.deletingLiveId !== identity.liveId) {
-      this.conversations.set(identity.liveId, conversation);
-    }
     // Never enqueue an old endpoint snapshot behind an in-flight settings change.
     // A same-target update still persists its latest identity after that save.
     if (this.settingsSaveTask) await this.settingsSaveTask.catch(() => undefined);
     if (generation !== this.connectionGeneration || this.quitting || this.deletingLiveId === identity.liveId) return;
-    // 백그라운드 세션의 identity는 선택 포인터와 요약을 움직이지 않는다.
-    if (conversation !== this.selected) return;
-    if (identity.retain) {
+    if (conversation === this.selected && identity.retain) {
       const connection = this.settings.connection;
       const target = this.resolvedConnection!;
       const persistenceKey = JSON.stringify([identity.storedId, target.profileId, target.baseUrl]);
@@ -3445,6 +3463,16 @@ export class AgentController {
         this.persistedSessionIdentity = persistenceKey;
       }
     }
+    for (const [liveId, owned] of this.conversations) {
+      if (owned === conversation && liveId !== identity.liveId) this.conversations.delete(liveId);
+    }
+    this.conversations.set(identity.liveId, conversation);
+    // select commits identity/run/actions before session.ready publishes the new focus.
+    if (!conversation.isOpening) this.publishIdentity(conversation, identity);
+  }
+
+  private publishIdentity(conversation: GatewayConversation, identity: ConversationIdentity): void {
+    if (conversation !== this.selected) return;
     const model = typeof identity.info.model === "string" ? identity.info.model : undefined;
     const provider = typeof identity.info.provider === "string" ? identity.info.provider : undefined;
     const serverProfile = typeof identity.info.profile_name === "string" && identity.info.profile_name.trim()
@@ -3662,19 +3690,18 @@ export class AgentController {
         }
         return false;
       },
+      () => ++this.actionSequence,
     );
+    this.ownedConversations.add(conversation);
     return conversation;
   }
 
   /** 세션 이벤트를 소유 conversation으로 보낸다. open 진행 중이면 버퍼에 쌓인다. */
   private routeGatewayEvent(event: GatewayEvent): void {
     const direct = event.session_id ? this.conversations.get(event.session_id) : undefined;
-    if (direct) {
-      direct.event(event);
-      return;
-    }
-    for (const conversation of this.conversations.values()) {
-      if (conversation.isOpening) conversation.event(event);
+    direct?.event(event);
+    for (const conversation of this.ownedConversations) {
+      if (conversation !== direct && conversation.isOpening) conversation.event(event);
     }
   }
 
@@ -3683,8 +3710,9 @@ export class AgentController {
     const stamped = storedId !== undefined && event.sessionId === undefined
       ? ({ ...event, sessionId: storedId } as HarnessEvent)
       : event;
-    this.broadcast(stamped);
+    if (event.type === "session.ready" && conversation.identity) this.publishIdentity(conversation, conversation.identity);
     this.syncSessionRuntimeFlags();
+    this.broadcast(stamped);
     if (["run.completed", "run.failed", "run.cancelled"].includes(event.type)) void this.refreshGatewaySessions();
   }
 
@@ -3705,7 +3733,10 @@ export class AgentController {
       } catch (error) {
         const code = error instanceof GatewayRpcError ? error.code : undefined;
         const retry = storedId !== undefined && (code === 4009 ? attempt < 3 : code === 4007 && attempt === 1);
-        if (!retry) throw error;
+        if (!retry) {
+          this.discardUnopened(conversation);
+          throw error;
+        }
         await new Promise((resolve) => setTimeout(resolve, 1000));
       }
     }
@@ -3797,14 +3828,14 @@ export class AgentController {
 
   /** 열기 진행 중인 세션이 있는지 — 설정 저장처럼 세션 정합성이 필요한 작업의 가드. */
   private anyOpening(): boolean {
-    for (const conversation of this.conversations.values()) {
-      if (conversation.busy && !conversation.runId) return true;
+    for (const conversation of this.ownedConversations) {
+      if (conversation.isOpening) return true;
     }
     return false;
   }
 
   private anyBusyOrUncertain(): boolean {
-    for (const conversation of this.conversations.values()) {
+    for (const conversation of this.ownedConversations) {
       if (conversation.busy || conversation.uncertain) return true;
     }
     return false;
@@ -3815,9 +3846,9 @@ export class AgentController {
    * 스냅샷을 남긴다. 레지스트리를 비운 뒤 재개에 실패한 세션도 다음 연결에서 재시도한다.
    */
   private detachAllConversations(): void {
-    if (this.conversations.size) {
+    if (this.ownedConversations.size) {
       const sessions: Array<{ storedId: string; running: boolean }> = [];
-      for (const conversation of this.conversations.values()) {
+      for (const conversation of this.ownedConversations) {
         if (conversation.identity) sessions.push({ storedId: conversation.identity.storedId, running: Boolean(conversation.runId) });
         conversation.detach();
       }
@@ -3829,12 +3860,21 @@ export class AgentController {
         ? { scope: JSON.stringify([resolved.baseUrl, resolved.profileId]), sessions }
         : undefined;
       this.conversations.clear();
+      this.ownedConversations.clear();
     }
     this.selected = undefined;
   }
 
   /** 전환·생성이 실패했을 때 선택을 직전 live 세션으로 되돌린다. */
+  private discardUnopened(conversation: GatewayConversation): void {
+    if (conversation.identity) return;
+    this.ownedConversations.delete(conversation);
+    for (const [id, candidate] of this.conversations) if (candidate === conversation) this.conversations.delete(id);
+    conversation.detach();
+  }
+
   private revertSelected(previous: GatewayConversation | undefined, failed: GatewayConversation): void {
+    this.discardUnopened(failed);
     if (this.selected !== failed) return;
     const liveId = previous?.identity?.liveId;
     this.selected = liveId && this.conversations.get(liveId) === previous ? previous : undefined;

@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
-import type { HarnessEvent } from "./shared/events";
+import type { SurfaceEvent } from "./shared/surface-state";
 import type { ActivityWindowState, AgentClientApi } from "./shared/ipc";
-import type { ApprovalChoice, ConnectionDraft, StoredSettings } from "./shared/protocol";
+import type { ConnectionDraft, StoredSettings } from "./shared/protocol";
 
 const api: AgentClientApi = {
   listAvatarPacks: () => ipcRenderer.invoke("avatar:list"),
@@ -9,6 +9,7 @@ const api: AgentClientApi = {
   selectAvatarPack: (name) => ipcRenderer.invoke("avatar:select", name),
   getSettings: () => ipcRenderer.invoke("settings:get") as Promise<StoredSettings>,
   getRecentEvents: () => ipcRenderer.invoke("events:recent"),
+  getSurfaceSnapshot: () => ipcRenderer.invoke("surface:snapshot"),
   getActivityLog: (sessionId?: string) => ipcRenderer.invoke("activity:list", sessionId),
   saveConnection: (connection: ConnectionDraft, apiKey) =>
     ipcRenderer.invoke("connection:save", { connection, apiKey }),
@@ -97,9 +98,8 @@ const api: AgentClientApi = {
   loadOlderMessages: () => ipcRenderer.invoke("session:load-older"),
   stopActiveRun: (sessionId) => ipcRenderer.invoke("run:stop", sessionId),
   steerActiveRun: (input, sessionId) => ipcRenderer.invoke("run:steer", input, sessionId),
-  resolveApproval: (choice: ApprovalChoice, requestId: string, sessionId?: string) =>
-    ipcRenderer.invoke("run:approval", { choice, requestId, sessionId }),
-  resolveClarify: (requestId, answers, sessionId) => ipcRenderer.invoke("run:clarify", { requestId, answers, sessionId }),
+  resolveApproval: (choice, action) => ipcRenderer.invoke("run:approval", { choice, action }),
+  resolveClarify: (action, answers) => ipcRenderer.invoke("run:clarify", { action, answers }),
   openExternal: (url) => ipcRenderer.invoke("external:open", url),
   getActivityWindowState: () => ipcRenderer.invoke("window:activity-state"),
   toggleActivityWindow: () => ipcRenderer.invoke("window:activity-toggle"),
@@ -114,7 +114,7 @@ const api: AgentClientApi = {
   setClickThrough: (enabled) => ipcRenderer.invoke("window:click-through", enabled),
   setAlwaysOnTop: (enabled) => ipcRenderer.invoke("window:always-on-top", enabled),
   onHarnessEvent: (listener) => {
-    const handler = (_event: Electron.IpcRendererEvent, payload: HarnessEvent) => listener(payload);
+    const handler = (_event: Electron.IpcRendererEvent, payload: SurfaceEvent) => listener(payload);
     ipcRenderer.on("harness:event", handler);
     return () => ipcRenderer.removeListener("harness:event", handler);
   },

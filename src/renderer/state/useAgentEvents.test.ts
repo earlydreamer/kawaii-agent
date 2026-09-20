@@ -3,6 +3,7 @@
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { SurfaceEvent } from "../../shared/surface-state";
 import type { HarnessEvent } from "../../shared/events";
 import type { AgentClientApi } from "../../shared/ipc";
 import type { ConnectionSummary, StoredSettings } from "../../shared/protocol";
@@ -15,6 +16,7 @@ afterEach(() => {
 
 describe("useAgentEvents connection epoch", () => {
   it("counts connectedness edges from same-batch connection events", async () => {
+    let revision = 0;
     let listener: ((event: HarnessEvent) => void) | undefined;
     const connectedSummary: ConnectionSummary = {
       state: "connected",
@@ -23,9 +25,12 @@ describe("useAgentEvents connection epoch", () => {
     };
     const agentClient = {
       getSettings: vi.fn(async () => undefined as unknown as StoredSettings),
-      getConnectionSummary: vi.fn(async () => connectedSummary),
-      onHarnessEvent: vi.fn((next: (event: HarnessEvent) => void) => {
-        listener = next;
+      getSurfaceSnapshot: vi.fn(async () => ({ revision: 0, generation: 1, connection: connectedSummary, activeRuns: [], pendingActions: [] })),
+      onHarnessEvent: vi.fn((next: (event: SurfaceEvent) => void) => {
+        listener = (event) => {
+          const { type: _type, ...connection } = event as Extract<HarnessEvent, { type: "connection.changed" }>;
+          next({ revision: ++revision, generation: 1, connection, activeRuns: [], pendingActions: [], event });
+        };
         return () => undefined;
       }),
     } as unknown as AgentClientApi;
