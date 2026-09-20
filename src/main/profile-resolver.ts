@@ -64,13 +64,8 @@ export class HermesProfileResolver {
       return { name: activeProfile, source: "active-profile" };
     }
 
-    if (isDefaultOnlyRuntimeRoot(runtimeRoot)) {
-      return { name: "default", source: "fallback" };
-    }
-
-    // Charlotte is the user's main support profile and the safe fallback for
-    // a local client with named profiles but no explicit active-profile pointer.
-    return { name: "charlotte", source: "fallback" };
+    validateProfilesDirectory(runtimeRoot);
+    return { name: "default", source: "fallback" };
   }
 
   findRuntimeRoot(): string {
@@ -196,15 +191,12 @@ function isHermesRuntimeRoot(path: string | undefined): path is string {
     || isPathKind(join(path, "hermes-agent", "hermes_cli", "main.py"), "file");
 }
 
-function isDefaultOnlyRuntimeRoot(runtimeRoot: string): boolean {
+function validateProfilesDirectory(runtimeRoot: string): void {
   try {
-    return !readdirSync(join(runtimeRoot, "profiles"), { withFileTypes: true })
-      .some((entry) => entry.isDirectory() && entry.name.toLowerCase() !== "default");
+    readdirSync(join(runtimeRoot, "profiles"));
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ENOENT") return true;
     if (code === "ENOTDIR") throw new Error(`Hermes profiles 경로를 디렉터리로 읽을 수 없어: ${join(runtimeRoot, "profiles")}`);
-    return false;
   }
 }
 
