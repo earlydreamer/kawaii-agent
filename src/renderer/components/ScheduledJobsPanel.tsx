@@ -410,7 +410,7 @@ export function ScheduledJobsPanel({ target, disabled }: {
     <h3>예약 작업</h3>
     <p className="muted">
       {target.profileId ? `${target.profileId} 프로필` : "서버 기본 프로필"}에 저장된 예약 작업이에요.
-      실행은 서버 측 스케줄러가 담당해요 — 로컬 serve는 앱을 닫으면 함께 꺼지고, NAS처럼 상시 서버는 계속 실행돼요.
+      최신 상태와 실행 결과는 목록을 다시 불러와 확인해줘요.
     </p>
     <div className="button-row">
       <button className="quiet-button" type="button" disabled={busy} onClick={() => void load()}>
@@ -457,8 +457,8 @@ export function ScheduledJobsPanel({ target, disabled }: {
           </div>
           <p className="muted">
             {job.scheduleDisplay ?? job.scheduleKind ?? "일정 없음"}
-            {job.nextRunAt ? ` · 다음 ${formatIso(job.nextRunAt)}` : ""}
-            {overdue(job) ? " · 예정 시각이 지났어 — 다음 스케줄러 tick에서 실행돼요" : ""}
+            {job.nextRunAt ? ` · 저장된 예약 시각 ${formatIso(job.nextRunAt)}` : ""}
+            {overdue(job) ? " · 예정 시각이 지났어요 — 목록을 다시 불러와 실행 결과를 확인해줘요" : ""}
           </p>
           {job.lastRunAt ? <p className="muted">
             마지막 실행 {formatIso(job.lastRunAt)}
