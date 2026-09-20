@@ -1,10 +1,9 @@
 import type { DeliveryStatus, HarnessEvent } from "./events";
 import type { ApprovalChoice, ConnectionSummary, MessageImage } from "./protocol";
 
-/** Main-process display references; never backend request/idempotency IDs. */
+/** Stored-session anchor plus main-generated generation/run tokens; live IDs stay in main. */
 export interface ActionReference {
   generation: number;
-  liveSessionId: string;
   sessionId: string;
   runId: string;
   actionId: string;
@@ -19,7 +18,7 @@ export interface PendingAction extends ActionReference {
 }
 
 export function actionKey(action: ActionReference): string {
-  return JSON.stringify([action.generation, action.liveSessionId, action.runId, action.kind, action.actionId]);
+  return JSON.stringify([action.generation, action.sessionId, action.runId, action.kind, action.actionId]);
 }
 
 export interface DisplayMessage {

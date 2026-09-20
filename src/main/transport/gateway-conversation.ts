@@ -54,7 +54,7 @@ export class GatewayConversation {
   getPendingActions(): Array<Omit<PendingAction, "generation"> & { order: number }> {
     if (this.disposed || !this.identity || !this.runId) return [];
     return [...this.actions.values()].map((action) => ({
-      liveSessionId: this.identity!.liveId, sessionId: this.identity!.storedId, runId: this.runId!,
+      sessionId: this.identity!.storedId, runId: this.runId!,
       actionId: string(action.payload.request_id), kind: action.kind, order: action.order,
       submission: action.submission,
       ...(action.kind === "approval" ? { command: string(action.payload.command), choices: approvalChoices(action.payload.choices) }

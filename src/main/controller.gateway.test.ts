@@ -3110,3 +3110,44 @@ it("A05 keeps all observed requests across same-live resume, other-session resol
   // Snapshot and old envelopes are immutable copies of the earlier projection.
   expect(snapshot.pendingActions).toHaveLength(2);
 });
+
+
+it("keeps live IDs inside main and rejects old display references after a stored session rebind", async () => {
+  const events: SurfaceEvent[] = [];
+  let stream!: SurfaceEvents;
+  const controller = new AgentController((event) => events.push(stream.publish(event)));
+  stream = new SurfaceEvents(controller);
+  await controller.initialize(); await controller.connect();
+  const payload = { request_id: "shared", choices: ["deny"] };
+  mocks.event({ type: "approval.request", session_id: "live-new", payload });
+  const previous = controller.getPendingActions()[0];
+  mocks.request.mockImplementation(async (method: string) => {
+    if (method === "session.list") return { sessions: [{ id: "stored-new" }] };
+    if (method === "session.resume") return { session_id: "live-rebound", stored_session_id: "stored-new",
+      running: true, info: {}, messages: [], pending_approval: payload };
+    if (method === "approval.respond") return { resolved: true };
+    if (method === "clarify.respond") return { status: "ok" };
+    return {};
+  });
+  await controller.refreshSessions();
+  await controller.switchSession("stored-new", controller.getConnectionSummary());
+  const rebound = controller.getPendingActions()[0];
+  expect(rebound.sessionId).toBe(previous.sessionId);
+  expect(rebound.runId).not.toBe(previous.runId);
+  await expect(controller.resolveApproval("deny", previous)).rejects.toThrow("대기 요청");
+  await expect(controller.resolveApproval("deny", { ...rebound, generation: rebound.generation - 1 })).rejects.toThrow("대기 요청");
+  expect(mocks.request.mock.calls.some(([method]) => method === "approval.respond")).toBe(false);
+  mocks.event({ type: "clarify.request", session_id: "live-rebound", payload: { request_id: "shared", question: "choose" } });
+  const question = controller.getPendingActions().find((action) => action.kind === "clarify")!;
+  await expect(controller.resolveApproval("deny", question)).rejects.toThrow("대기 요청");
+  await expect(controller.resolveClarify(rebound, { single: "answer" })).rejects.toThrow("대기 요청");
+  const published = JSON.stringify({ snapshot: stream.snapshot(), events });
+  expect(published).not.toContain("liveSessionId");
+  expect(published).not.toContain("live-new");
+  expect(published).not.toContain("live-rebound");
+  await controller.resolveApproval("deny", rebound);
+  await controller.resolveClarify(question, { single: "answer" });
+  expect(mocks.request).toHaveBeenCalledWith("approval.respond", { session_id: "live-rebound", request_id: "shared", choice: "deny", all: false });
+  expect(mocks.request).toHaveBeenCalledWith("clarify.respond", { session_id: "live-rebound", request_id: "shared", answer: "answer" });
+  expect(controller.getPendingActions()).toEqual([]);
+});

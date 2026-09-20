@@ -493,7 +493,8 @@ it("does not clear a new live request when the old approval reply finally arrive
     pending_approval: { request_id: "same", choices: ["deny"] } });
   await conversation.open("stored-1");
   reply({ resolved: true }); await rejected;
-  expect(conversation.getPendingActions()).toMatchObject([{ liveSessionId: "live-next", actionId: "same", submission: undefined }]);
+  expect(conversation.identity?.liveId).toBe("live-next");
+  expect(conversation.getPendingActions()).toMatchObject([{ sessionId: "stored-1", actionId: "same", submission: undefined }]);
 });
 
 it("stops multi-question clarify after its epoch changes and never resends an uncertain answer", async () => {

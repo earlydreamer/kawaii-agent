@@ -145,8 +145,9 @@ function applyRuntime(current: AgentSurfaceState, runtime: SurfaceRuntime, chang
   const changedSession = current.connection.sessionId !== connection.sessionId;
   const connected = connection.state === "connected";
   const activeRunId = runtime.activeRuns.find((run) => run.sessionId === connection.sessionId)?.runId;
-  const pendingAction = runtime.pendingActions.find((action) => current.pendingAction && actionKey(action) === actionKey(current.pendingAction))
-    ?? runtime.pendingActions[0];
+  const selected = runtime.pendingActions.find((action) => current.pendingAction && actionKey(action) === actionKey(current.pendingAction));
+  const pendingAction = (selected && !selected.submission ? selected : runtime.pendingActions.find((action) => !action.submission))
+    ?? selected ?? runtime.pendingActions[0];
   return { ...current, connection, activeRunId, pendingActions: runtime.pendingActions, pendingAction,
     connectionEpoch: current.connectionEpoch + (changedGeneration || (current.connection.state === "connected") !== connected ? 1 : 0),
     messages: changedSession || changedGeneration ? [] : current.messages,

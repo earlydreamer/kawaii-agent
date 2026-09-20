@@ -34,7 +34,7 @@ function client(connection: ConnectionSummary = { state: "connected", sessionId:
   };
 }
 
-const pending: PendingAction = { generation: 1, liveSessionId: "live-1", sessionId: "stored-1",
+const pending: PendingAction = { generation: 1, sessionId: "stored-1",
   runId: "display-2", actionId: "current", kind: "approval", choices: ["deny"] };
 
 it("updates one pending bubble, replaces it with canonical history, and ignores late delivery from the old session", async () => {
@@ -189,7 +189,7 @@ it("keeps a newer connected event after an older disconnected snapshot and ignor
 
 it("A05: derives the visible request from all sessions and keeps A after background B resolves or fails", async () => {
   const a = { ...pending, sessionId: "one" };
-  const b: PendingAction = { ...pending, liveSessionId: "live-2", sessionId: "two", kind: "clarify", questions: [] };
+  const b: PendingAction = { ...pending, sessionId: "two", kind: "clarify", questions: [] };
   const { emit } = client();
   const { result } = renderHook(() => useAgentEvents("action")); await act(async () => undefined);
   act(() => {
@@ -218,4 +218,22 @@ it("restores pending detail, running turn and uncertain delivery on a fresh moun
   expect(next.result.current.activeRunId).toBe("r");
   expect(next.result.current.messages[0].delivery).toBe("uncertain");
   expect(api.getSurfaceSnapshot).toHaveBeenCalledTimes(2);
+});
+
+
+it.each(["sending", "uncertain"] as const)("keeps another session actionable while the displayed request is %s, then restores its blocked notice", async (submission) => {
+  const a = { ...pending, sessionId: "one" };
+  const b: PendingAction = { ...pending, sessionId: "two", runId: "run-b" };
+  const { emit } = client();
+  const { result } = renderHook(() => useAgentEvents("action")); await act(async () => undefined);
+  act(() => emit({ type: "action.required", ...a, kind: "approval" }, { pendingActions: [a, b] }));
+  expect(result.current.pendingAction).toEqual(a);
+  const blocked = { ...a, submission };
+  act(() => emit({ type: "action.required", ...a, kind: "approval" }, { pendingActions: [blocked, b] }));
+  expect(result.current.pendingAction).toEqual(b);
+  // A later confirmation of A must not displace the actionable B already shown.
+  act(() => emit({ type: "diagnostic", message: "A refreshed" }, { pendingActions: [a, b] }));
+  expect(result.current.pendingAction).toEqual(b);
+  act(() => emit({ type: "action.resolved", sessionId: b.sessionId, runId: b.runId, actionId: b.actionId }, { pendingActions: [{ ...a, submission: "uncertain" }] }));
+  expect(result.current.pendingAction).toEqual({ ...a, submission: "uncertain" });
 });

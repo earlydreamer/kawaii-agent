@@ -252,7 +252,7 @@ describe("cron job preload IPC", () => {
 
 describe("surface snapshot and scoped action IPC", () => {
   it("gets the synchronous main snapshot and passes the displayed action reference unchanged", async () => {
-    const action = { generation: 4, liveSessionId: "live", sessionId: "stored", runId: "run", actionId: "same", kind: "approval" as const };
+    const action = { generation: 4, sessionId: "stored", runId: "run", actionId: "same", kind: "approval" as const };
     await electronMock.exposed.api!.getSurfaceSnapshot();
     await electronMock.exposed.api!.resolveApproval("deny", action);
     await electronMock.exposed.api!.resolveClarify({ ...action, kind: "clarify" }, { q: "answer" });

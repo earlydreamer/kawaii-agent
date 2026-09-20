@@ -1,5 +1,4 @@
 import type { ActionReference, PendingAction, SurfaceRuntime, SurfaceSnapshot } from "../shared/surface-state";
-import { actionKey } from "../shared/surface-state";
 import type { HarnessEvent } from "../shared/events";
 import type {
   ApprovalChoice,
@@ -3438,11 +3437,13 @@ export class AgentController {
   }
 
   private requirePendingAction(action: ActionReference, kind: ActionReference["kind"]): GatewayConversation {
-    if (!action || action.generation !== this.connectionGeneration || action.kind !== kind
-      || !this.getPendingActions().some((pending) => pending.sessionId === action.sessionId && actionKey(pending) === actionKey(action))) {
+    const conversation = action && this.findByStoredId(action.sessionId);
+    if (!conversation || action.generation !== this.connectionGeneration || action.kind !== kind
+      || conversation.runId !== action.runId
+      || !conversation.getPendingActions().some((pending) => pending.actionId === action.actionId && pending.kind === kind)) {
       throw new Error("현재 세션의 대기 요청이 아니야. 현재 상태를 확인해줘.");
     }
-    return this.conversations.get(action.liveSessionId)!;
+    return conversation;
   }
 
   private async updateGatewayIdentity(conversation: GatewayConversation, identity: ConversationIdentity, generation: number): Promise<void> {
