@@ -29,7 +29,7 @@ export class GatewayConversation {
   private revision = 0;
   private buffered: GatewayEvent[] = [];
   private readonly actions = new Map<string, {
-    kind: "approval" | "clarify"; payload: Row; order: number;
+    kind: "approval" | "clarify"; payload: Row; order: number; fromEvent: boolean;
     submission?: "sending" | "uncertain"; answered: Set<string>;
   }>();
   private readonly resolvedActions = new Set<string>();
@@ -157,21 +157,32 @@ export class GatewayConversation {
       this.imagePaths.clear();
       this.uncertain = false;
       const inflight = record(result.inflight);
-      if (!sameLive || !(result.running === true || info.running === true || inflight.streaming === true
-        || result.pending_approval || result.pending_clarify)) {
+      // Omitted fields do not prove that the observed requests have all ended.
+      const confirmedIdle = result.running === false && info.running !== true && inflight.streaming !== true
+        && result.pending_approval === null && result.pending_clarify === null;
+      if (!sameLive || confirmedIdle) {
         if (sameLive) for (const key of this.actions.keys()) this.resolvedActions.add(key);
         this.actions.clear();
       }
       const staged: string[] = [];
-      // The server may report only its oldest unresolved request. Preserve other
-      // observed requests, and prepare the complete projection before publishing.
+      // Each snapshot reports the oldest unresolved request of its kind. Only
+      // an event-observed request has an order that can close earlier requests;
+      // a request first learned from a snapshot has no proven relative order.
       for (const [kind, payload] of [["approval", result.pending_approval], ["clarify", result.pending_clarify]] as const) {
         const value = record(payload), id = string(value.request_id), key = actionId(kind, id);
         if (!id || this.resolvedActions.has(key)) continue;
         const existing = this.actions.get(key);
-        if (existing) existing.submission = undefined;
+        if (existing) {
+          for (const [previousKey, previous] of this.actions) {
+            if (existing.fromEvent && previous.kind === kind && previous.order < existing.order) {
+              this.actions.delete(previousKey);
+              this.resolvedActions.add(previousKey);
+            }
+          }
+          existing.submission = undefined;
+        }
         else {
-          this.actions.set(key, { kind, payload: value, order: this.nextActionOrder(), answered: new Set() });
+          this.actions.set(key, { kind, payload: value, order: this.nextActionOrder(), fromEvent: false, answered: new Set() });
           staged.push(key);
         }
       }
@@ -479,7 +490,7 @@ export class GatewayConversation {
       const key = actionId(kind, id);
       if (this.resolvedActions.has(key) || this.actions.has(key)) return;
       if (!this.runId) this.beginTurn();
-      this.actions.set(key, { kind, payload, order: this.nextActionOrder(), answered: new Set() });
+      this.actions.set(key, { kind, payload, order: this.nextActionOrder(), fromEvent: true, answered: new Set() });
       this.emitAction(key);
       return;
     }
