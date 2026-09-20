@@ -80,7 +80,7 @@ import { readGatewaySessionUsage, readGatewayAccountUsage } from "../shared/sess
 import { parseGatewaySessionList, type SessionListItem } from "../shared/session-list";
 import type { SessionFilePreview, SessionFileSaveResult } from "../shared/session-file-links";
 import { randomUUID } from "node:crypto";
-import { open, rename, rm, type FileHandle } from "node:fs/promises";
+import { chmod, open, rename, rm, stat, type FileHandle } from "node:fs/promises";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { app } from "electron";
@@ -897,9 +897,15 @@ export class AgentController {
     const temporary = join(dirname(destination), `.hermes-download-${randomUUID()}.tmp`);
     let temporaryFile: FileHandle | undefined;
     try {
-      temporaryFile = await open(temporary, "wx");
+      temporaryFile = await open(temporary, "wx", 0o600);
       await pipeline(Readable.fromWeb(response.body as import("node:stream/web").ReadableStream<Uint8Array>),
         temporaryFile.createWriteStream());
+      let destinationMode: number | undefined;
+      try { destinationMode = (await stat(destination)).mode & 0o777; } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
+      // 스트리밍 중에는 비공개 권한을 유지하고, 완료 뒤 기존 대상의 접근 권한을 보존한다.
+      if (destinationMode !== undefined) await chmod(temporary, destinationMode);
       if (!current()) throw new Error("파일을 내려받는 동안 세션이 바뀌었어.");
       // Windows에서 잠긴 대상의 교체가 실패해도 원본을 지우는 fallback은 하지 않는다.
       await rename(temporary, destination);

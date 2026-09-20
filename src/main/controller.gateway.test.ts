@@ -1512,6 +1512,50 @@ it.runIf(process.platform === "win32")("preserves a Windows destination locked a
   }
 });
 
+it.runIf(process.platform !== "win32").each([undefined, 0o600, 0o640])(
+  "keeps temporary downloads private and preserves POSIX destination permissions (%s)", async (mode) => {
+    const { chmod, mkdtemp, writeFile, readFile, stat, readdir, rm, rmdir } = await import("node:fs/promises");
+    const { join } = await import("node:path");
+    const { tmpdir } = await import("node:os");
+    const directory = await mkdtemp(join(tmpdir(), "r1-save-mode-"));
+    const destination = join(directory, "private.txt");
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    try {
+      if (mode !== undefined) {
+        await writeFile(destination, "ORIGINAL");
+        await chmod(destination, mode);
+      }
+      mocks.request.mockImplementation(async (method) => method === "session.create"
+        ? { session_id: "live-new", stored_session_id: "stored-new", info: {},
+          messages: [{ role: "assistant", text: "[report](/server/report.txt)" }] } : {});
+      const controller = new AgentController(vi.fn(), async () => destination);
+      await controller.initialize(); await controller.connect();
+      mocks.downloadFile.mockResolvedValueOnce({ body: Readable.toWeb(Readable.from((async function* () {
+        yield Buffer.from("PRIVATE");
+        await gate;
+        yield Buffer.from(" COMPLETE");
+      })())) });
+      const saving = controller.saveSessionFile("/server/report.txt", controller.getConnectionSummary());
+      const result = expect(saving).resolves.toEqual({ saved: true, path: destination });
+      await vi.waitFor(async () => {
+        const temporary = (await readdir(directory)).find((name) => name.startsWith(".hermes-download-"));
+        expect(temporary).toBeDefined();
+        expect(await readFile(join(directory, temporary!), "utf8")).toBe("PRIVATE");
+        expect((await stat(join(directory, temporary!))).mode & 0o777).toBe(0o600 & ~process.umask());
+      });
+      release(); await result;
+      expect(await readFile(destination, "utf8")).toBe("PRIVATE COMPLETE");
+      expect((await stat(destination)).mode & 0o777).toBe(mode ?? (0o600 & ~process.umask()));
+      expect(await readdir(directory)).toEqual(["private.txt"]);
+    } finally {
+      release();
+      await rm(destination, { force: true });
+      await rmdir(directory);
+    }
+  },
+);
+
 function modelGateway() {
   mocks.request.mockImplementation(async (method: string) => {
     if (method === "session.create") return { session_id: "live-new", stored_session_id: "stored-new", messages: [], info: { model: "a", provider: "p" } };
