@@ -5,7 +5,7 @@ import { GatewayRpcError } from "./transport/gateway-rpc";
 import { GatewayAuthError } from "./transport/gateway-auth";
 
 const mocks = vi.hoisted(() => ({
-  connect: vi.fn(), disconnect: vi.fn(), load: vi.fn(), save: vi.fn(),
+  connect: vi.fn(), disconnect: vi.fn(), closeSocket: vi.fn(), load: vi.fn(), save: vi.fn(),
   request: vi.fn(), readImage: vi.fn(), readFile: vi.fn(), downloadFile: vi.fn(), listProfiles: vi.fn(), createProfile: vi.fn(),
   renameProfile: vi.fn(), deleteProfile: vi.fn(), listToolsets: vi.fn(), setToolsetEnabled: vi.fn(),
   getToolsetConfig: vi.fn(), getToolsetModels: vi.fn(), selectToolsetProvider: vi.fn(),
@@ -26,7 +26,7 @@ const mocks = vi.hoisted(() => ({
   addMcpServer: vi.fn(), removeMcpServer: vi.fn(),
   startMcpOauth: vi.fn(), getMcpOauthFlow: vi.fn(), cancelMcpOauthFlow: vi.fn(),
   listMcpCatalog: vi.fn(), installMcpCatalogEntry: vi.fn(), getActionStatus: vi.fn(),
-  profile: vi.fn(() => ({ name: "charlotte", source: "active-profile" })),
+  profile: vi.fn(() => ({ name: "charlotte", source: "active-profile" as const })),
   event: (_event: { type: string; session_id?: string; payload?: unknown }) => {},
   close: () => {},
 }));
@@ -34,7 +34,10 @@ vi.mock("electron", () => ({ app: { getPath: () => "C:/temp/controller-gateway" 
 vi.mock("./settings", async (original) => ({ ...await original<object>(), SettingsStore: class {
   load = mocks.load; save = mocks.save;
 } }));
-vi.mock("./profile-resolver", () => ({ HermesProfileResolver: class { resolveLocalProfile = mocks.profile; } }));
+vi.mock("./profile-resolver", async (original) => ({ ...await original<object>(), HermesProfileResolver: class {
+  resolveLocalProfile = mocks.profile;
+  findRuntimeRoot = () => process.cwd();
+} }));
 vi.mock("./avatar-pack", () => ({ AvatarPackStore: class {
   constructor(readonly root: string) {}
   ensureRoot = mocks.avatarEnsureRoot;
@@ -48,6 +51,7 @@ vi.mock("./transport/gateway-connection", () => ({ GatewayConnection: class {
     mocks.close = onClose;
   }
   connect = mocks.connect; disconnect = mocks.disconnect;
+  closeSocket = mocks.closeSocket;
   request = mocks.request;
   readImage = mocks.readImage;
   readFile = mocks.readFile;
@@ -110,8 +114,15 @@ vi.mock("./transport/gateway-connection", () => ({ GatewayConnection: class {
   testMcpServer = mocks.testMcpServer;
 } }));
 import { AgentController } from "./controller";
+import { resolveLocalGatewayTarget } from "./profile-resolver";
 import { SurfaceEvents } from "./surface-events";
 import type { SurfaceEvent } from "../shared/surface-state";
+
+function fixtureLocalTarget() {
+  return resolveLocalGatewayTarget(defaultSettings.connection, {
+    resolveLocalProfile: mocks.profile, findRuntimeRoot: () => process.cwd(),
+  });
+}
 
 it("reads toolsets from the current profile and projects only public configuration fields", async () => {
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
@@ -1237,7 +1248,7 @@ it("requires explicit Gateway address confirmation for an older remote setting w
   expect(controller.getSettings().connection).toEqual({ baseUrl: "https://old-api.example", mode: "remote", routing: "pinned", profileId: "remote", transport: "gateway" });
   mocks.connect.mockResolvedValueOnce({ baseUrl: "https://old-api.example", profileId: "remote", source: "remote" });
   await controller.connect(true);
-  expect(mocks.connect).toHaveBeenCalledWith(expect.objectContaining({ transport: "gateway", baseUrl: "https://old-api.example", profileId: "remote" }), true);
+  expect(mocks.connect).toHaveBeenCalledWith(expect.objectContaining({ transport: "gateway", baseUrl: "https://old-api.example", profileId: "remote" }), true, undefined);
 });
 
 it("keeps the selected connection and complete settings after a failed save, and blocks concurrent mutations", async () => {
@@ -1282,7 +1293,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.load.mockResolvedValue(structuredClone(defaultSettings));
   mocks.disconnect.mockResolvedValue(undefined);
-  mocks.connect.mockResolvedValue({ baseUrl: "http://127.0.0.1:32123", profileId: "charlotte", source: "active-profile" });
+  mocks.connect.mockImplementation(async (_connection, _interactive, target) => ({ baseUrl: "http://127.0.0.1:32123",
+    profileId: "charlotte", source: "active-profile", localTargetId: target?.targetId }));
   mocks.request.mockImplementation(async (method: string) => method === "session.create"
     ? { session_id: "live-new", stored_session_id: "stored-new", messages: [], info: {} }
     : { output: "status" });
@@ -1293,7 +1305,8 @@ it.each(["remote", "local-attach"] as const)("A07: normalizes file attachments f
   mocks.load.mockResolvedValue({ ...structuredClone(defaultSettings), connection: {
     mode, routing: "pinned", transport: "gateway", baseUrl, profileId: "charlotte",
   } });
-  mocks.connect.mockResolvedValue({ baseUrl, profileId: "charlotte", source: mode === "remote" ? "remote" : "pinned" });
+  mocks.connect.mockResolvedValue({ baseUrl, profileId: "charlotte", source: mode === "remote" ? "remote" : "pinned",
+    ...(mode === "local-attach" ? { localTargetId: fixtureLocalTarget().targetId } : {}) });
   const baseRequest = mocks.request.getMockImplementation()!;
   mocks.request.mockImplementation(async (method, params) => method === "file.attach"
     ? { attached: true, ref_text: "@file:attachments/client.txt" }
@@ -1754,6 +1767,30 @@ it("prevents sends during model mutation and ignores its reply after disconnect"
   expect(controller.getConnectionSummary().modelOptions).toBeUndefined();
 });
 
+it.each([undefined, "a".repeat(64)])("does not auto-resume a local saved session with an unknown or different target: %s", async (sessionTargetId) => {
+  mocks.load.mockResolvedValue({ ...structuredClone(defaultSettings), connection: { ...defaultSettings.connection,
+    sessionId: "foreign-stored", sessionProfileId: "charlotte", sessionTargetId } });
+  const controller = new AgentController(vi.fn());
+  await controller.initialize(); await controller.connect();
+  expect(mocks.request.mock.calls.some(([method]) => method === "session.resume")).toBe(false);
+  expect(controller.getConnectionSummary().sessionId).toBe("stored-new");
+  expect(controller.getSettings().connection.sessionId).toBe("foreign-stored");
+  await controller.disconnect();
+});
+
+it("drops the previous local restore snapshot when the home changes under the same profile name", async () => {
+  const controller = new AgentController(vi.fn());
+  await controller.initialize(); await controller.connect();
+  const internals = controller as unknown as { profileResolver: { resolveLocalProfile: typeof mocks.profile; findRuntimeRoot: () => string } };
+  internals.profileResolver = { resolveLocalProfile: mocks.profile, findRuntimeRoot: () => `${process.cwd()}/other-home` };
+  mocks.request.mockClear();
+  await controller.connect();
+  expect(mocks.disconnect).toHaveBeenCalledOnce();
+  expect(mocks.request.mock.calls.some(([method]) => method === "session.resume")).toBe(false);
+  expect(mocks.request.mock.calls.some(([method]) => method === "session.create")).toBe(true);
+  await controller.disconnect();
+});
+
 it("auto-connects without API keys, uses the ready endpoint, and preserves stored history identity", async () => {
   const stored = structuredClone(defaultSettings);
   stored.connection.sessionId = "saved-session";
@@ -1764,7 +1801,7 @@ it("auto-connects without API keys, uses the ready endpoint, and preserves store
   expect(controller.shouldAutoConnect()).toBe(true);
   await Promise.all([controller.connect(), controller.connect()]);
   expect(mocks.connect).toHaveBeenCalledOnce();
-  expect(mocks.connect).toHaveBeenCalledWith(stored.connection, false);
+  expect(mocks.connect).toHaveBeenCalledWith(stored.connection, false, fixtureLocalTarget());
   expect(controller.getConnectionSummary()).toMatchObject({ state: "connected", baseUrl: "http://127.0.0.1:32123", capabilities: { features: { run_submission: true } } });
   expect(controller.getConnectionSummary().sessionId).toBe("stored-new");
   expect(controller.getSettings().connection).toEqual(stored.connection);
@@ -2687,7 +2724,7 @@ it("surfaces the server's 4090 concurrency-cap message as the session's run fail
   expect(controller.getActiveRuns()).toEqual([{ runId: first!.runId, sessionId: "stored-new" }]);
 });
 
-it("reattaches every owned session on reconnect and replays the running session's inflight turn", async () => {
+it("reattaches selected and background sessions after the same local target gets a new port", async () => {
   const emit = vi.fn();
   const controller = new AgentController(emit);
   await controller.initialize(); await controller.connect();
@@ -2709,6 +2746,8 @@ it("reattaches every owned session on reconnect and replays the running session'
 
   // 같은 대상 재접속 — 직전 세대의 두 세션을 모두 재개한다.
   await controller.disconnect();
+  mocks.connect.mockResolvedValueOnce({ baseUrl: "http://127.0.0.1:45678", profileId: "charlotte",
+    source: "active-profile", localTargetId: fixtureLocalTarget().targetId });
   mocks.request.mockImplementation(async (method: string, params?: { session_id?: string }) => {
     if (method === "session.resume" && params?.session_id === "stored-new") {
       return { session_id: "live-new-2", stored_session_id: "stored-new", messages: [], info: {},
@@ -2727,6 +2766,7 @@ it("reattaches every owned session on reconnect and replays the running session'
   });
   // 마지막 선택 세션이 포그라운드로 복원되고, 백그라운드 세션의 실행은 레지스트리에 되살아난다.
   expect(controller.getConnectionSummary().sessionId).toBe("stored-two");
+  expect(controller.getConnectionSummary().baseUrl).toBe("http://127.0.0.1:45678");
   await vi.waitFor(() => expect(controller.getActiveRuns()).toEqual([
     { runId: expect.any(String), sessionId: "stored-new" },
   ]));
@@ -2880,6 +2920,7 @@ it("reconnects automatically after an unexpected socket close and resumes the se
     await controller.connect();
     expect(controller.getConnectionSummary().state).toBe("connected");
     const connectCalls = mocks.connect.mock.calls.length;
+    const disconnectCalls = mocks.disconnect.mock.calls.length;
 
     // 예기치 않은 소켓 단절 — reconnecting 상태로 내려가고 자동 재연결을 예약한다.
     mocks.close();
@@ -2893,10 +2934,48 @@ it("reconnects automatically after an unexpected socket close and resumes the se
     });
     await vi.advanceTimersByTimeAsync(2_000);
     expect(mocks.connect.mock.calls.length).toBe(connectCalls + 1);
+    expect(mocks.disconnect.mock.calls.length).toBe(disconnectCalls);
+    expect(mocks.closeSocket).toHaveBeenCalledOnce();
     await vi.waitFor(() => expect(controller.getConnectionSummary()).toMatchObject({ state: "connected", sessionId: "stored-new" }));
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("keeps retrying when the socket closes again while post-resume metadata is pending", async () => {
+  vi.useFakeTimers();
+  try {
+    const controller = new AgentController(vi.fn());
+    await controller.initialize(); await controller.connect();
+    let finishModels!: (value: unknown) => void;
+    mocks.request.mockImplementation(async (method: string) => {
+      if (method === "session.resume") return { session_id: "live-again", stored_session_id: "stored-new", messages: [], info: {} };
+      if (method === "model.options") return new Promise((resolve) => { finishModels = resolve; });
+      return {};
+    });
+    mocks.close();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(finishModels).toBeTypeOf("function");
+    mocks.close(); finishModels({});
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(mocks.connect).toHaveBeenCalledTimes(3);
+    await controller.disconnect(); finishModels({});
+  } finally { vi.useRealTimers(); }
+});
+
+it("keeps manual disconnect final when an in-flight retry rejects later", async () => {
+  vi.useFakeTimers();
+  try {
+    const controller = new AgentController(vi.fn());
+    await controller.initialize(); await controller.connect();
+    let rejectConnect!: (error: Error) => void;
+    mocks.connect.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectConnect = reject; }));
+    mocks.close(); await vi.advanceTimersByTimeAsync(2_000);
+    await controller.disconnect(); rejectConnect(new Error("cancelled"));
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(controller.getConnectionSummary().state).toBe("disconnected");
+    expect(mocks.connect).toHaveBeenCalledTimes(2);
+  } finally { vi.useRealTimers(); }
 });
 
 it("backs off between failed reconnect attempts and keeps retrying", async () => {
@@ -2976,7 +3055,7 @@ it.each([
   ["create", "before"], ["create", "after"], ["resume", "before"], ["resume", "after"], ["resume", "saving"],
 ] as const)("R2 routes opening %s events %s the reply through the controller", async (method, timing) => {
   if (method === "resume") mocks.load.mockResolvedValue({ ...structuredClone(defaultSettings), connection: {
-    ...defaultSettings.connection, sessionId: "old-stored", sessionProfileId: "charlotte",
+    ...defaultSettings.connection, sessionId: "old-stored", sessionProfileId: "charlotte", sessionTargetId: fixtureLocalTarget().targetId,
   } });
   let reply!: (value: unknown) => void, saved!: () => void;
   const saving = new Promise<void>((resolve) => { saved = resolve; });
@@ -3019,7 +3098,7 @@ it.each([
 
 it.each(["before", "after", "saving"] as const)("A02 completes a running resume %s the response without a stuck run or badge", async (timing) => {
   mocks.load.mockResolvedValue({ ...structuredClone(defaultSettings), connection: {
-    ...defaultSettings.connection, sessionId: "old-stored", sessionProfileId: "charlotte",
+    ...defaultSettings.connection, sessionId: "old-stored", sessionProfileId: "charlotte", sessionTargetId: fixtureLocalTarget().targetId,
   } });
   let reply!: (value: unknown) => void, saved!: () => void;
   if (timing === "saving") mocks.save.mockImplementationOnce(() => new Promise<void>((resolve) => { saved = resolve; }));

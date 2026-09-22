@@ -95,7 +95,7 @@ import { prepareGatewayImage } from "./transport/gateway-image";
 import { prepareGatewayFile } from "./transport/gateway-file";
 import { gatewaySkills, skillInvocation, dispatchSkill } from "./transport/gateway-skills";
 import { gatewayBaseUrl, GatewayAuthError } from "./transport/gateway-auth";
-import { HermesProfileResolver } from "./profile-resolver";
+import { HermesProfileResolver, resolveLocalGatewayTarget, type LocalGatewayTarget } from "./profile-resolver";
 import { SettingsStore, defaultSettings, normalizeCloseBehavior } from "./settings";
 
 type Broadcast = (event: HarnessEvent) => void;
@@ -167,7 +167,7 @@ export class AgentController {
   async initialize(): Promise<void> {
     this.settings = await this.settingsStore.load();
     this.persistedSessionIdentity = JSON.stringify([this.settings.connection.sessionId,
-      this.settings.connection.sessionProfileId, this.settings.connection.sessionBaseUrl]);
+      this.settings.connection.sessionProfileId, this.settings.connection.sessionBaseUrl, this.settings.connection.sessionTargetId]);
 
     try {
       this.resolvedConnection = this.resolveConnection();
@@ -304,6 +304,7 @@ export class AgentController {
       delete next.connection.sessionId;
       delete next.connection.sessionProfileId;
       delete next.connection.sessionBaseUrl;
+      delete next.connection.sessionTargetId;
     }
     this.settingsSaving = true;
     try {
@@ -330,7 +331,7 @@ export class AgentController {
 
   private async openGateway(interactive: boolean): Promise<void> {
     if (this.quitting) return;
-    let resolved: ResolvedConnection;
+    let resolved: ResolvedConnection & { localTarget?: LocalGatewayTarget };
     try { resolved = this.resolveConnection(); } catch (error) {
       this.setSummary({ state: "error", message: toUserError(error) });
       throw error;
@@ -346,23 +347,23 @@ export class AgentController {
     }
     if (this.hasActiveRun()) throw new Error("실행 중에는 활성 프로필을 바꿀 수 없어.");
     const generation = this.connectionGeneration + 1;
-    await this.teardownConnection();
+    await this.teardownConnection(Boolean(this.gateway && this.isSameConnection(resolved)));
     if (this.quitting || generation !== this.connectionGeneration) return;
     this.resolvedConnection = resolved;
     this.setSummary(withConnectionCapabilities(this.buildSummary("connecting", resolved)));
-    const gateway = new GatewayConnection(
+    const gateway: GatewayConnection = this.gateway ?? new GatewayConnection(
       (event) => {
-        if (generation === this.connectionGeneration) this.routeGatewayEvent(event);
+        if (gateway === this.gateway && !this.quitting) this.routeGatewayEvent(event);
       },
       () => {
-        if (generation !== this.connectionGeneration || this.quitting) return;
+        if (gateway !== this.gateway || this.quitting) return;
         this.detachAllConversations();
         this.scheduleReconnect();
       },
     );
     this.gateway = gateway;
     try {
-      const target = await gateway.connect(this.settings.connection, interactive);
+      const target = await gateway.connect(this.settings.connection, interactive, resolved.localTarget);
       if (generation !== this.connectionGeneration || this.quitting) return;
       this.resolvedConnection = target;
       this.capabilities = { features: {
@@ -386,9 +387,11 @@ export class AgentController {
       // 마지막 선택 세션 → 직전에 실행 중이던 세션 → 나머지다.
       const stored = this.settings.connection;
       const sameProfile = (stored.sessionProfileId ?? "") === (target.profileId ?? "");
-      const sameEndpoint = stored.mode === "local-attach" || stored.sessionBaseUrl === target.baseUrl;
+      const sameEndpoint = stored.mode === "local-attach"
+        ? Boolean(target.localTargetId && stored.sessionTargetId === target.localTargetId)
+        : stored.sessionBaseUrl === target.baseUrl;
       const preferred = sameProfile && sameEndpoint ? stored.sessionId : undefined;
-      const tracked = this.resumeSnapshot?.scope === imageScope ? this.resumeSnapshot.sessions : [];
+      const tracked = this.resumeSnapshot?.scope === connectionScope(target) ? this.resumeSnapshot.sessions : [];
       this.resumeSnapshot = undefined;
       const ordered: Array<{ storedId?: string; running: boolean }> = [
         ...(preferred ? [{ storedId: preferred, running: tracked.some((s) => s.storedId === preferred && s.running) }] : []),
@@ -396,6 +399,8 @@ export class AgentController {
         ...tracked.filter((s) => s.storedId !== preferred && !s.running),
       ];
       if (!ordered.length) ordered.push({ storedId: undefined, running: false });
+      // Keep every stored ID even if the socket drops before its resume reply.
+      for (const entry of ordered) if (entry.storedId) this.resumeFailures.add(entry.storedId);
       const attempts = ordered.map((entry) => ({
         entry,
         conversation: this.createConversation(gateway, generation, target, pendingImages),
@@ -404,6 +409,7 @@ export class AgentController {
       try {
         await this.resumeConversation(attempts[0].conversation, attempts[0].entry.storedId, generation);
         if (generation !== this.connectionGeneration || this.quitting) return;
+        if (attempts[0].entry.storedId) this.resumeFailures.delete(attempts[0].entry.storedId);
         this.setSummary(withConnectionCapabilities({ ...this.summary, message: undefined }, this.capabilities));
       } catch (error) {
         if (generation !== this.connectionGeneration || this.quitting) return;
@@ -420,6 +426,9 @@ export class AgentController {
       for (const attempt of attempts.slice(1)) {
         const storedId = attempt.entry.storedId!;
         void this.resumeConversation(attempt.conversation, storedId, generation)
+          .then(() => {
+            if (generation === this.connectionGeneration && !this.quitting) this.resumeFailures.delete(storedId);
+          })
           .catch(() => {
             if (generation === this.connectionGeneration && !this.quitting) this.resumeFailures.add(storedId);
           })
@@ -448,7 +457,7 @@ export class AgentController {
     await this.teardownConnection();
   }
 
-  private async teardownConnection(): Promise<void> {
+  private async teardownConnection(preserveProcess = false): Promise<void> {
     const generation = ++this.connectionGeneration;
     ++this.sessionListRequest;
     this.detachAllConversations();
@@ -462,8 +471,11 @@ export class AgentController {
     await this.cancelPendingMcpOauthFlows();
     // Retain ownership until shutdown succeeds so a failed stop can be retried.
     const gateway = this.gateway;
-    await gateway?.disconnect();
-    if (this.gateway === gateway) this.gateway = undefined;
+    if (preserveProcess) gateway?.closeSocket();
+    else {
+      await gateway?.disconnect();
+      if (this.gateway === gateway) this.gateway = undefined;
+    }
     if (generation === this.connectionGeneration) {
       this.setSummary(withConnectionCapabilities(this.buildSummary("disconnected", this.tryResolveConnection())));
     }
@@ -497,7 +509,7 @@ export class AgentController {
   }
 
   private async attemptReconnect(): Promise<void> {
-    if (this.quitting) return;
+    if (this.quitting || !this.reconnectDeadline) return;
     if (this.isConnected()) {
       this.clearReconnect();
       return;
@@ -505,7 +517,7 @@ export class AgentController {
     if (this.connectionTask) {
       // 수동 연결이 진행 중이면 그 결과를 기다린 뒤 상태를 다시 판단한다.
       try { await this.connectionTask; } catch { /* 아래에서 상태로 판단한다 */ }
-      if (this.quitting) return;
+      if (this.quitting || !this.reconnectDeadline) return;
       if (this.isConnected()) {
         this.clearReconnect();
         return;
@@ -518,8 +530,11 @@ export class AgentController {
     ++this.reconnectAttempt;
     try {
       await this.connect();
-      this.clearReconnect();
+      // The socket can close again while post-resume metadata is still loading.
+      // That close owns the next timer; finishing this older attempt must not cancel it.
+      if (this.isConnected()) this.clearReconnect();
     } catch {
+      if (this.quitting || !this.reconnectDeadline) return;
       if (Date.now() >= this.reconnectDeadline) {
         this.giveUpReconnect();
         return;
@@ -528,7 +543,7 @@ export class AgentController {
         ...this.buildSummary("reconnecting", this.resolvedConnection),
         message: "연결이 끊겼어. 자동으로 다시 연결하고 있어…",
       }));
-      this.queueReconnectAttempt();
+      if (!this.reconnectTimer) this.queueReconnectAttempt();
     }
   }
 
@@ -3454,10 +3469,12 @@ export class AgentController {
     if (conversation === this.selected && identity.retain) {
       const connection = this.settings.connection;
       const target = this.resolvedConnection!;
-      const persistenceKey = JSON.stringify([identity.storedId, target.profileId, target.baseUrl]);
+      const persistenceKey = JSON.stringify([identity.storedId, target.profileId, target.baseUrl, target.localTargetId]);
       if (connection.sessionId !== identity.storedId || connection.sessionProfileId !== target.profileId
-        || connection.sessionBaseUrl !== target.baseUrl || this.persistedSessionIdentity !== persistenceKey) {
-        const savedIdentity = { sessionId: identity.storedId, sessionProfileId: target.profileId, sessionBaseUrl: target.baseUrl };
+        || connection.sessionBaseUrl !== target.baseUrl || connection.sessionTargetId !== target.localTargetId
+        || this.persistedSessionIdentity !== persistenceKey) {
+        const savedIdentity = { sessionId: identity.storedId, sessionProfileId: target.profileId,
+          sessionBaseUrl: target.baseUrl, sessionTargetId: target.localTargetId };
         await this.settingsStore.save({ ...this.settings, connection: { ...connection, ...savedIdentity } });
         if (generation !== this.connectionGeneration || this.quitting || this.deletingLiveId === identity.liveId) return;
         this.settings.connection = { ...this.settings.connection, ...savedIdentity };
@@ -3614,15 +3631,16 @@ export class AgentController {
     this.settings.closeBehavior = normalized;
   }
 
-  private resolveConnection(): ResolvedConnection {
+  private resolveConnection(): ResolvedConnection & { localTarget?: LocalGatewayTarget } {
     if (this.settings.connection.mode === "remote") {
       if (this.settings.connection.transport !== "gateway") throw new Error("기존 원격 주소의 연결 방식을 확인해야 해. 연결 설정에서 Gateway 주소를 입력하고 저장해줘. 기존 API key는 사용하지 않아.");
       return { baseUrl: gatewayBaseUrl(this.settings.connection.baseUrl),
         profileId: this.settings.connection.profileId, source: "remote" };
     }
-    const profile = this.profileResolver.resolveLocalProfile(this.settings.connection);
-    return { baseUrl: this.resolvedConnection?.profileId === profile.name
-      ? this.resolvedConnection.baseUrl : "", profileId: profile.name, source: profile.source };
+    const localTarget = resolveLocalGatewayTarget(this.settings.connection, this.profileResolver);
+    return { baseUrl: this.resolvedConnection?.localTargetId === localTarget.targetId
+      ? this.resolvedConnection.baseUrl : "", profileId: localTarget.profileId, source: localTarget.source,
+      localTargetId: localTarget.targetId, localTarget };
   }
 
   private tryResolveConnection(): ResolvedConnection | undefined {
@@ -3650,6 +3668,9 @@ export class AgentController {
   }
 
   private isSameConnection(resolved: ResolvedConnection): boolean {
+    if (resolved.localTargetId || this.resolvedConnection?.localTargetId) {
+      return Boolean(resolved.localTargetId && resolved.localTargetId === this.resolvedConnection?.localTargetId);
+    }
     return this.resolvedConnection?.baseUrl === resolved.baseUrl &&
       this.resolvedConnection?.profileId === resolved.profileId;
   }
@@ -3858,7 +3879,7 @@ export class AgentController {
       }
       const resolved = this.resolvedConnection;
       this.resumeSnapshot = resolved
-        ? { scope: JSON.stringify([resolved.baseUrl, resolved.profileId]), sessions }
+        ? { scope: connectionScope(resolved), sessions }
         : undefined;
       this.conversations.clear();
       this.ownedConversations.clear();
@@ -3936,6 +3957,10 @@ function readMcpToolFilter(value: unknown): McpToolFilter | undefined {
   const shown = include ?? exclude!;
   return { ...(include ? { include: include.names } : {}), ...(exclude ? { exclude: exclude.names } : {}),
     ...(shown.coerced ? { coerced: true as const } : {}) };
+}
+
+function connectionScope(target: ResolvedConnection): string {
+  return target.localTargetId ?? JSON.stringify([target.baseUrl, target.profileId]);
 }
 
 function toUserError(error: unknown): string {

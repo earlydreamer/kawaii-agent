@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
@@ -20,6 +21,31 @@ export interface ProfileResolverOptions {
 export interface ActiveProfile {
   name: string;
   source: Extract<ProfileResolutionSource, "desktop-preference" | "active-profile" | "fallback">;
+}
+
+export interface LocalGatewayTarget {
+  runtimeRoot: string;
+  sourceRoot: string;
+  profileHome: string;
+  profileId: string;
+  source: Exclude<ProfileResolutionSource, "remote">;
+  targetId: string;
+}
+
+/** Stored sessions belong to the installation/profile, not its temporary port. */
+export function resolveLocalGatewayTarget(
+  connection: Pick<ConnectionProfile, "routing" | "profileId">,
+  resolver: Pick<HermesProfileResolver, "findRuntimeRoot" | "resolveLocalProfile"> = new HermesProfileResolver(),
+  env: NodeJS.ProcessEnv = process.env,
+  sourceOverride?: string,
+): LocalGatewayTarget {
+  const profile = resolver.resolveLocalProfile(connection);
+  const runtimeRoot = resolveHermesPath(resolver.findRuntimeRoot());
+  const sourceRoot = resolveHermesPath(sourceOverride ?? (env.HERMES_DESKTOP_HERMES_ROOT?.trim() || join(runtimeRoot, "hermes-agent")));
+  const profileHome = profile.name === "default" ? runtimeRoot : join(runtimeRoot, "profiles", profile.name);
+  const paths = [runtimeRoot, sourceRoot, profileHome].map((path) => process.platform === "win32" ? path.toLowerCase() : path);
+  const targetId = createHash("sha256").update(JSON.stringify([...paths, profile.name])).digest("hex");
+  return { runtimeRoot, sourceRoot, profileHome, profileId: profile.name, source: profile.source, targetId };
 }
 
 /**

@@ -93,14 +93,14 @@ describe("AgentController quit lifecycle", () => {
       capabilities?: { features: { skills_api: boolean } };
       summary: { state: "connected" };
       resolvedConnection?: typeof oldConnection;
-      profileResolver: { resolveLocalProfile: typeof resolveLocalProfile };
+      profileResolver: { resolveLocalProfile: typeof resolveLocalProfile; findRuntimeRoot: () => string };
     };
     internals.gateway = oldClient;
     internals.selected = {};
     internals.capabilities = { features: { skills_api: true } };
     internals.summary = { state: "connected" };
     internals.resolvedConnection = oldConnection;
-    internals.profileResolver = { resolveLocalProfile };
+    internals.profileResolver = { resolveLocalProfile, findRuntimeRoot: () => process.cwd() };
     vi.spyOn(controller, "connect").mockImplementation(async () => {
       internals.gateway = newClient;
       internals.resolvedConnection = newConnection;

@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { HermesProfileResolver, resolveHermesPath } from "../profile-resolver";
+import { HermesProfileResolver, resolveLocalGatewayTarget, type LocalGatewayTarget } from "../profile-resolver";
 import { gatewayEnvironment } from "./gateway-environment";
 import type { ConnectionProfile } from "../../shared/protocol";
 
@@ -11,6 +11,7 @@ export interface LocalGateway {
   baseUrl: string;
   token: string;
   profileId: string;
+  localTargetId: string;
   source: "pinned" | "desktop-preference" | "active-profile" | "fallback";
 }
 
@@ -20,6 +21,12 @@ export class GatewayProcess {
   private startup?: Promise<LocalGateway>;
   private stopping?: Promise<void>;
   private cancelStart?: () => void;
+  private ready?: LocalGateway;
+
+  get current(): LocalGateway | undefined {
+    return this.child && this.child.exitCode === null && this.child.signalCode === null && !this.stopping
+      ? this.ready : undefined;
+  }
 
   constructor(private readonly options: {
     resolver?: Pick<HermesProfileResolver, "findRuntimeRoot" | "resolveLocalProfile">;
@@ -30,11 +37,11 @@ export class GatewayProcess {
     onExit?: () => void;
   } = {}) {}
 
-  start(connection: Pick<ConnectionProfile, "routing" | "profileId">): Promise<LocalGateway> {
+  start(connection: Pick<ConnectionProfile, "routing" | "profileId">, target?: LocalGatewayTarget): Promise<LocalGateway> {
     if (this.startup || this.child || this.stopping) {
       return Promise.reject(new Error("기존 앱 전용 Gateway 종료 후 다시 연결해."));
     }
-    const startup = this.launch(connection);
+    const startup = this.launch(connection, target);
     this.startup = startup;
     void startup.catch(() => {
       if (this.startup === startup) this.startup = undefined;
@@ -42,12 +49,11 @@ export class GatewayProcess {
     return startup;
   }
 
-  private async launch(connection: Pick<ConnectionProfile, "routing" | "profileId">): Promise<LocalGateway> {
+  private async launch(connection: Pick<ConnectionProfile, "routing" | "profileId">, target?: LocalGatewayTarget): Promise<LocalGateway> {
     const inherited = this.options.env ?? process.env;
     const resolver = this.options.resolver ?? new HermesProfileResolver({ env: inherited });
-    const profile = resolver.resolveLocalProfile(connection);
-    const runtimeRoot = resolver.findRuntimeRoot();
-    const sourceRoot = resolveHermesPath(this.options.sourceRoot ?? (inherited.HERMES_DESKTOP_HERMES_ROOT?.trim() || join(runtimeRoot, "hermes-agent")));
+    const resolved = target ?? resolveLocalGatewayTarget(connection, resolver, inherited, this.options.sourceRoot);
+    const { runtimeRoot, sourceRoot, profileHome } = resolved;
     if (!isFile(join(sourceRoot, "hermes_cli", "main.py"))) {
       throw new Error(`Hermes 소스 설치를 찾지 못했어: ${sourceRoot}`);
     }
@@ -58,11 +64,10 @@ export class GatewayProcess {
     if (!python) {
       throw new Error(`Hermes Python 가상환경(.venv 또는 venv)을 찾지 못했어: ${sourceRoot}`);
     }
-    const profileHome = profile.name === "default" ? runtimeRoot : join(runtimeRoot, "profiles", profile.name);
-    if (!existsSync(profileHome)) throw new Error("선택한 로컬 Hermes 프로필이 없어.");
+    if (!existsSync(profileHome)) throw new Error(`선택한 로컬 Hermes 프로필이 없어: ${profileHome} (${resolved.source}).`);
     const token = randomBytes(32).toString("base64url");
     const env = gatewayEnvironment(python, inherited);
-    const child = spawn(python, ["-u", "-m", "hermes_cli.main", "--profile", profile.name,
+    const child = spawn(python, ["-u", "-m", "hermes_cli.main", "--profile", resolved.profileId,
       "serve", "--isolated", "--host", "127.0.0.1", "--port", "0"], {
       cwd: this.options.cwd ?? homedir(),
       env: { ...env, HERMES_HOME: runtimeRoot, PYTHONPATH: sourceRoot, PYTHONUTF8: "1",
@@ -110,7 +115,9 @@ export class GatewayProcess {
         child.on("error", onExit);
       });
       child.stdout?.resume();
-      return { baseUrl: `http://127.0.0.1:${port}`, token, profileId: profile.name, source: profile.source };
+      this.ready = { baseUrl: `http://127.0.0.1:${port}`, token, profileId: resolved.profileId,
+        source: resolved.source, localTargetId: resolved.targetId };
+      return this.ready;
     } catch (error) {
       await this.stop();
       throw error;
@@ -141,7 +148,7 @@ export class GatewayProcess {
           child.once("exit", () => { clearTimeout(timer); resolve(); });
         });
       }
-    })().then(() => { this.child = undefined; this.startup = undefined; }).finally(() => { this.stopping = undefined; });
+    })().then(() => { this.child = undefined; this.startup = undefined; this.ready = undefined; }).finally(() => { this.stopping = undefined; });
     return this.stopping;
   }
 }

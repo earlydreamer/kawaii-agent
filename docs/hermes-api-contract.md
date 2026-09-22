@@ -80,7 +80,11 @@
 
 `gateway-auth.ts`는 endpoint/profile별 비영속 Electron session과 safeStorage 암호문을 사용한다. 공식 `/login`은 명시적 로그인 호출에서만 열고, OAuth 연결마다 `/api/auth/ws-ticket`으로 새 ticket을 받는다. legacy Gateway token은 명시적으로 제공한 값만 사용하며 기존 API key 파일을 읽지 않는다. 원격 서비스 시작/정지는 이 모듈의 기능이 아니다.
 
-`gateway-connection.ts`가 위 모듈의 수명을 결합하고, 앱 controller가 시작·명시적 연결·종료에 소비한다. 로컬 실제 Gateway와 NAS 공식 인증·재접속 검증은 [연결 검증 기록](validation/2026-09-06-gateway-connection.md)에 구분한다.
+`gateway-connection.ts`는 소켓 세대와 앱 소유 child 수명을 분리한다. 같은 로컬 대상의 소켓 단절·연결 실패에서는 살아 있는 child와 ready endpoint를 유지한다. child가 종료된 경우에만 새 child를 시작하고 새 ready endpoint/token을 사용한다. 수동 연결 해제·대상 변경·앱 종료는 소켓과 소유 child를 함께 정리한다. 이전 소켓의 늦은 이벤트·close와 이전 child의 exit는 현재 연결에 적용하지 않는다. controller의 기존 재연결 간격·중단 조건은 유지하며 재개 후 메타데이터 조회 중 다시 끊겨도 다음 재시도 예약을 지우지 않는다. 로컬 실제 Gateway와 NAS 공식 인증·재접속 검증은 [연결 검증 기록](validation/2026-09-06-gateway-connection.md)에 구분한다.
+
+#257 로컬 저장 세션의 대상은 정규화한 runtime root·source root·profile home·profile ID의 SHA-256 식별자다. 임시 포트는 포함하지 않으며, 같은 대상으로 새 포트를 받으면 마지막 선택 세션과 메모리에 추적한 백그라운드 세션을 모두 재개한다. 홈·설치·프로필이 달라지면 이전 세션을 자동으로 붙이지 않는다. 원격 세션은 정규화한 URL/profile을 기준으로 유지한다. 소켓 세대는 요청·응답의 유효성만 판단하며, 인증 token·cookie·ticket과 미확인 이미지 live ID는 실제 endpoint/profile 범위를 계속 사용한다. 안정적인 대상 식별자를 인증 범위로 사용하지 않는다.
+
+설정의 `connection.sessionTargetId`는 로컬 선택 세션의 대상 식별자만 저장한다. 기존 키·선택 설정·Hermes 기록을 변환하거나 삭제하지 않는다. 이 marker가 없는 이전 로컬 설정은 어떤 설치에서 저장했는지 증명할 수 없어 마지막 세션을 자동 재개하지 않으며, 현재 서버의 기록 목록에서 한 번 선택하면 대상 marker를 함께 저장한다. 접수 여부가 불명확한 메시지·실행 요청은 재전송하지 않는다.
 
 원격 설정의 `connection.transport: gateway`는 설정창에서 주소를 명시적으로 저장했음을 기록한다. marker가 없는 기존 원격 설정은 자동/수동 연결을 보류하고 설정창에 이전 주소와 빈 입력칸을 보여준다. 실제 Gateway를 사용하던 이전 버전 설정도 marker가 없다면 주소를 한 번 확인해야 한다. 기존 API key 파일을 읽거나 Gateway 인증으로 옮기지 않는다. 주소 확인 시 기존 실행 세션 포인터를 해제하고 공식 Gateway 로그인/기존 scoped 인증을 사용한다. 로컬은 marker 없이도 기존 profile 우선순위의 앱 소유 Gateway로 연결한다.
 

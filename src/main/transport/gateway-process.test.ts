@@ -121,6 +121,7 @@ it("launches only the selected profile with an ephemeral endpoint, accepts split
   spawned.stdout.write("HERMES_BACKEND_RE");
   spawned.stdout.write("ADY port=30123\n");
   const target = await starting;
+  expect(owned.current).toBe(target);
   expect(target.baseUrl).toBe("http://127.0.0.1:30123");
   expect(target.profileId).toBe("charlotte");
   const [, args, options] = mocks.spawn.mock.calls[0];
@@ -133,6 +134,7 @@ it("launches only the selected profile with an ephemeral endpoint, accepts split
   await expect(owned.start({ routing: "follow-active" })).rejects.toThrow("종료 후");
   if (process.platform === "win32") {
     await owned.stop();
+    expect(owned.current).toBeUndefined();
     expect(mocks.execFile.mock.calls[0][1]).toEqual(["/PID", "987654", "/T", "/F"]);
     await owned.stop();
     expect(mocks.execFile).toHaveBeenCalledTimes(1);
