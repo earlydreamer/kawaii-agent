@@ -1,13 +1,14 @@
-import type { ConnectionProfile } from "../../shared/protocol";
+import type { ConnectionProfile, ResolvedConnection } from "../../shared/protocol";
+import { resolveLocalGatewayTarget, type LocalGatewayTarget } from "../profile-resolver";
 import { GatewayAuth, GatewayAuthError, gatewaySocketUrl } from "./gateway-auth";
-import { GatewayProcess, type LocalGateway } from "./gateway-process";
+import { GatewayProcess } from "./gateway-process";
 import { GatewayRpc, type GatewayEvent } from "./gateway-rpc";
 
 // cron trigger는 잡이 끝날 때까지 응답을 보류하는 동기 엔드포인트다 —
 // 공식 Desktop의 CRON_TRIGGER_REQUEST_TIMEOUT_MS와 같은 24h를 이 호출에만 둔다.
 const CRON_TRIGGER_REQUEST_TIMEOUT_MS = 24 * 60 * 60 * 1000;
 
-/** Connection lifetime for one active conversation; no transcript or retry engine. */
+/** Owns a local child independently of each socket generation. */
 export class GatewayConnection {
   private owned?: GatewayProcess;
   private rpc?: GatewayRpc;
@@ -18,22 +19,38 @@ export class GatewayConnection {
   constructor(private readonly onEvent: (event: GatewayEvent) => void,
     private readonly onClose: () => void) {}
 
-  async connect(connection: ConnectionProfile, interactive = false): Promise<{
-    baseUrl: string; profileId?: string; source: LocalGateway["source"] | "remote";
-  }> {
-    if (this.connecting || this.rpc || this.owned) throw new Error("기존 Gateway 연결을 먼저 종료해.");
+  async connect(connection: ConnectionProfile, interactive = false, localTarget?: LocalGatewayTarget): Promise<ResolvedConnection> {
+    if (this.connecting || this.rpc) throw new Error("기존 Gateway 연결을 먼저 종료해.");
     this.connecting = true;
     const generation = ++this.generation;
     try {
       let url: string;
-      let target: { baseUrl: string; profileId?: string; source: LocalGateway["source"] | "remote" };
+      let target: ResolvedConnection;
       if (connection.mode === "local-attach") {
-        this.owned = new GatewayProcess({ onExit: () => this.rpc?.close() });
-        const local = await this.owned.start(connection);
-        target = { baseUrl: local.baseUrl, profileId: local.profileId, source: local.source };
+        const resolved = localTarget ?? resolveLocalGatewayTarget(connection);
+        if (this.owned && this.owned.current?.localTargetId !== resolved.targetId) {
+          await this.owned.stop();
+          if (generation !== this.generation) throw new Error("Gateway 연결이 취소됐어.");
+          this.owned = undefined;
+        }
+        if (!this.owned) {
+          const owned = new GatewayProcess({ onExit: () => {
+            if (this.owned === owned) this.rpc?.close();
+          } });
+          this.owned = owned;
+        }
+        const local = this.owned.current ?? await this.owned.start(connection, resolved);
+        if (generation !== this.generation) throw new Error("Gateway 연결이 취소됐어.");
+        target = { baseUrl: local.baseUrl, profileId: local.profileId, source: resolved.source,
+          localTargetId: local.localTargetId };
         this.auth = new GatewayAuth(local.baseUrl, local.profileId, local.token);
         url = gatewaySocketUrl(local.baseUrl, "token", local.token);
       } else {
+        if (this.owned) {
+          await this.owned.stop();
+          if (generation !== this.generation) throw new Error("Gateway 연결이 취소됐어.");
+          this.owned = undefined;
+        }
         this.auth = new GatewayAuth(connection.baseUrl, connection.profileId);
         target = { baseUrl: this.auth.baseUrl, profileId: connection.profileId, source: "remote" };
         try {
@@ -47,13 +64,21 @@ export class GatewayConnection {
         }
       }
       if (generation !== this.generation) throw new Error("Gateway 연결이 취소됐어.");
-      this.rpc = new GatewayRpc({ onClose: this.onClose });
-      this.rpc.onEvent(this.onEvent);
-      await this.rpc.connect(url);
+      const rpc = new GatewayRpc({ onClose: () => {
+        if (this.rpc !== rpc || generation !== this.generation) return;
+        this.rpc = undefined;
+        this.onClose();
+      } });
+      this.rpc = rpc;
+      rpc.onEvent((event) => {
+        if (this.rpc === rpc && generation === this.generation) this.onEvent(event);
+      });
+      await rpc.connect(url);
       if (generation !== this.generation) throw new Error("Gateway 연결이 취소됐어.");
+      if (this.rpc !== rpc) throw new Error("Gateway 연결이 종료됐어.");
       return target;
     } catch (error) {
-      await this.disconnect();
+      if (generation === this.generation) this.closeSocket();
       throw error;
     } finally { this.connecting = false; }
   }
@@ -520,13 +545,19 @@ export class GatewayConnection {
     return this.auth.requestFile(`/api/files/download?path=${encodeURIComponent(path)}`);
   }
 
-  async disconnect(): Promise<void> {
+  closeSocket(): void {
     ++this.generation;
     this.auth?.cancelLogin();
-    this.rpc?.close();
+    const rpc = this.rpc;
     this.rpc = undefined;
-    await this.owned?.stop();
-    this.owned = undefined;
+    rpc?.close();
     this.auth = undefined;
+  }
+
+  async disconnect(): Promise<void> {
+    this.closeSocket();
+    const owned = this.owned;
+    await owned?.stop();
+    if (this.owned === owned) this.owned = undefined;
   }
 }

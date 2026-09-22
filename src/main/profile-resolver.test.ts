@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { HermesProfileResolver } from "./profile-resolver";
+import { HermesProfileResolver, resolveLocalGatewayTarget } from "./profile-resolver";
 
 const temporaryRoots: string[] = [];
 
@@ -19,6 +19,19 @@ function writePreference(directory: string, profile: string | null): void {
 }
 
 describe("installation discovery", () => {
+  it("keeps local session identity stable across routing sources but separates home, code installation and profile", () => {
+    const runtimeRoot = createRuntime();
+    const connection = { routing: "pinned" as const, profileId: "default" };
+    const resolver = new HermesProfileResolver({ runtimeRoot, env: {} });
+    const original = resolveLocalGatewayTarget(connection, resolver, {});
+    expect(resolveLocalGatewayTarget({ routing: "follow-active" }, resolver, {}).targetId).toBe(original.targetId);
+    expect(resolveLocalGatewayTarget(connection, resolver, { API_SERVER_PORT: "9122" }).targetId).toBe(original.targetId);
+    expect(resolveLocalGatewayTarget(connection, resolver, {}, join(runtimeRoot, "other-source")).targetId).not.toBe(original.targetId);
+    expect(resolveLocalGatewayTarget({ ...connection, profileId: "charlotte" }, resolver, {}).targetId).not.toBe(original.targetId);
+    expect(resolveLocalGatewayTarget(connection, new HermesProfileResolver({ runtimeRoot: createRuntime(), env: {} }), {}).targetId).not.toBe(original.targetId);
+    expect(original.profileHome).toBe(runtimeRoot);
+  });
+
   it("finds the Windows installer home without shell-only environment variables", () => {
     const homeDir = createRuntime();
     const localAppData = join(homeDir, "Local AppData 한글");

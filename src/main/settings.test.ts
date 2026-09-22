@@ -31,6 +31,14 @@ beforeEach(() => {
 });
 
 describe("close behavior settings", () => {
+  it("retains a valid local session target marker without changing old settings or credentials", () => {
+    const old = { ...structuredClone(defaultSettings), connection: { ...connection, sessionId: "stored", sessionProfileId: "default" } };
+    expect(normalizeSettings(old).settings).toEqual(old);
+    const current = { ...old, connection: { ...old.connection, sessionTargetId: "a".repeat(64) } };
+    expect(normalizeSettings(current).settings).toEqual(current);
+    expect(normalizeSettings({ ...current, connection: { ...current.connection, sessionTargetId: "invalid" } }).settings).toEqual(old);
+  });
+
   it("preserves an old remote address without labelling it Gateway and retains an explicit Gateway marker", () => {
     const old = { ...structuredClone(defaultSettings), connection: { ...connection, mode: "remote" as const, routing: "pinned" as const,
       baseUrl: "https://old-api.example", sessionId: "old-session" } };

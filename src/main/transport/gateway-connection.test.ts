@@ -1,20 +1,45 @@
 import { beforeEach, expect, it, vi } from "vitest";
+import type { LocalGateway } from "./gateway-process";
+import type { LocalGatewayTarget } from "../profile-resolver";
 const mocks = vi.hoisted(() => ({ start: vi.fn(), stop: vi.fn(), socketUrl: vi.fn(),
-  close: vi.fn(), connect: vi.fn(), event: vi.fn(), request: vi.fn(), cancel: vi.fn(), login: vi.fn(), requestJson: vi.fn() }));
-vi.mock("./gateway-process", () => ({ GatewayProcess: class { start=mocks.start; stop=mocks.stop; } }));
+  close: vi.fn(), connect: vi.fn(), event: vi.fn(), request: vi.fn(), cancel: vi.fn(), login: vi.fn(), requestJson: vi.fn(),
+  owners: [] as Array<{ current?: LocalGateway; exit: () => void }>,
+  rpcCloses: [] as Array<() => void>, auths: [] as Array<[string, string | undefined, string | undefined]>,
+}));
+vi.mock("./gateway-process", () => ({ GatewayProcess: class {
+  current?: LocalGateway;
+  exit: () => void;
+  constructor(options: { onExit: () => void }) { this.exit = options.onExit; mocks.owners.push(this); }
+  start = async (...args: unknown[]) => { this.current = await mocks.start(...args); return this.current; };
+  stop = async () => { await mocks.stop(); this.current = undefined; };
+} }));
 vi.mock("./gateway-auth", () => ({
   gatewaySocketUrl: (base: string) => `${base}/api/ws?token=fixture`,
   GatewayAuthError: class extends Error { constructor(public status: number) { super("auth"); } },
-  GatewayAuth: class { baseUrl="https://nas.example"; socketUrl=mocks.socketUrl; cancelLogin=mocks.cancel; login=mocks.login; requestJson=mocks.requestJson; },
+  GatewayAuth: class {
+    constructor(readonly baseUrl: string, profileId?: string, token?: string) { mocks.auths.push([baseUrl, profileId, token]); }
+    socketUrl=mocks.socketUrl; cancelLogin=mocks.cancel; login=mocks.login; requestJson=mocks.requestJson;
+  },
 }));
-vi.mock("./gateway-rpc", () => ({ GatewayRpc: class { close=mocks.close; connect=mocks.connect; onEvent=mocks.event; request=mocks.request; } }));
+vi.mock("./gateway-rpc", () => ({ GatewayRpc: class {
+  constructor(private options: { onClose: () => void }) { mocks.rpcCloses.push(options.onClose); }
+  close = () => { mocks.close(); this.options.onClose(); };
+  connect=mocks.connect; onEvent=mocks.event; request=mocks.request;
+} }));
 import { GatewayConnection } from "./gateway-connection";
 import { GatewayAuthError } from "./gateway-auth";
+
+const localProfile = { mode: "local-attach" as const, routing: "pinned" as const, profileId: "charlotte", baseUrl: "http://old-api:8642" };
+const localTarget: LocalGatewayTarget = { runtimeRoot: "fixture", sourceRoot: "fixture/source", profileHome: "fixture/profiles/charlotte",
+  profileId: "charlotte", source: "pinned", targetId: "target-1" };
+const localReady: LocalGateway = { baseUrl: "http://127.0.0.1:31234", profileId: "charlotte", source: "pinned", token: "fixture-1", localTargetId: "target-1" };
 
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.stop.mockResolvedValue(undefined);
   mocks.connect.mockResolvedValue(undefined);
+  mocks.start.mockResolvedValue(localReady);
+  mocks.owners.length = 0; mocks.rpcCloses.length = 0; mocks.auths.length = 0;
 });
 
 it("opens login only for an explicit connect action and obtains a fresh socket ticket", async () => {
@@ -37,13 +62,80 @@ it("cancels an in-flight local startup and never opens its superseded socket", a
   let ready!: (value: unknown) => void;
   mocks.start.mockReturnValue(new Promise((resolve) => { ready=resolve; }));
   const connection = new GatewayConnection(vi.fn(), vi.fn());
-  const pending=connection.connect({ mode: "local-attach", routing: "follow-active", baseUrl: "http://old-api:8642" });
+  const pending=connection.connect(localProfile, false, localTarget);
   const rejected=expect(pending).rejects.toThrow("취소");
   await connection.disconnect();
   ready({ baseUrl: "http://localhost:31234", profileId: "charlotte", source: "active-profile", token: "fixture" });
   await rejected;
   expect(mocks.connect).not.toHaveBeenCalled();
   expect(mocks.stop).toHaveBeenCalledTimes(1);
+});
+
+it("keeps a living local child through socket loss and failed retries, ignoring stale socket events", async () => {
+  const closed = vi.fn(), event = vi.fn(), connection = new GatewayConnection(event, closed);
+  await connection.connect(localProfile, false, localTarget);
+  const oldClose = mocks.rpcCloses[0], oldEvent = mocks.event.mock.calls[0][0];
+  oldClose();
+  expect(closed).toHaveBeenCalledOnce();
+  mocks.connect.mockRejectedValueOnce(new Error("offline"));
+  await expect(connection.connect(localProfile, false, localTarget)).rejects.toThrow("offline");
+  await connection.connect(localProfile, false, localTarget);
+  oldClose(); oldEvent({ type: "message.delta" });
+  expect(closed).toHaveBeenCalledOnce();
+  expect(event).not.toHaveBeenCalled();
+  expect(mocks.start).toHaveBeenCalledOnce();
+  expect(mocks.stop).not.toHaveBeenCalled();
+  expect(mocks.auths).toEqual([localReady, localReady, localReady].map((ready) => [ready.baseUrl, ready.profileId, ready.token]));
+  await connection.disconnect();
+  expect(mocks.stop).toHaveBeenCalledOnce();
+});
+
+it("restarts only a dead child and binds authentication to its new endpoint and token", async () => {
+  const closed = vi.fn(), connection = new GatewayConnection(vi.fn(), closed);
+  await connection.connect(localProfile, false, localTarget);
+  const oldOwner = mocks.owners[0];
+  oldOwner.current = undefined; oldOwner.exit();
+  const next = { ...localReady, baseUrl: "http://127.0.0.1:45678", token: "fixture-2" };
+  mocks.start.mockResolvedValueOnce(next);
+  expect(await connection.connect(localProfile, false, localTarget)).toMatchObject({ baseUrl: next.baseUrl, localTargetId: localTarget.targetId });
+  expect(mocks.start).toHaveBeenCalledTimes(2);
+  expect(mocks.auths.at(-1)).toEqual([next.baseUrl, next.profileId, next.token]);
+  oldOwner.exit();
+  expect(closed).toHaveBeenCalledOnce();
+  await connection.disconnect();
+});
+
+it("stops the previous owned child when the local installation changes with the same profile name", async () => {
+  const connection = new GatewayConnection(vi.fn(), vi.fn());
+  await connection.connect(localProfile, false, localTarget);
+  connection.closeSocket();
+  mocks.start.mockResolvedValueOnce({ ...localReady, localTargetId: "target-2" });
+  await connection.connect(localProfile, false, { ...localTarget, targetId: "target-2", runtimeRoot: "other-home" });
+  expect(mocks.stop).toHaveBeenCalledOnce();
+  expect(mocks.start).toHaveBeenCalledTimes(2);
+  await connection.disconnect();
+});
+
+it("retains ownership when stopping fails so a later quit can retry it", async () => {
+  const connection = new GatewayConnection(vi.fn(), vi.fn());
+  await connection.connect(localProfile, false, localTarget);
+  mocks.stop.mockRejectedValueOnce(new Error("still alive"));
+  await expect(connection.disconnect()).rejects.toThrow("still alive");
+  await connection.disconnect();
+  expect(mocks.stop).toHaveBeenCalledTimes(2);
+  expect(mocks.start).toHaveBeenCalledOnce();
+});
+
+it("remote reconnect requests a fresh ticket without any local child", async () => {
+  const profile = { mode: "remote" as const, routing: "pinned" as const, baseUrl: "https://nas.example" };
+  const connection = new GatewayConnection(vi.fn(), vi.fn());
+  mocks.socketUrl.mockResolvedValueOnce("wss://nas.example/api/ws?ticket=one").mockResolvedValueOnce("wss://nas.example/api/ws?ticket=two");
+  await connection.connect(profile);
+  mocks.rpcCloses[0]();
+  await connection.connect(profile);
+  expect(mocks.connect).toHaveBeenLastCalledWith("wss://nas.example/api/ws?ticket=two");
+  await connection.disconnect();
+  expect(mocks.start).not.toHaveBeenCalled(); expect(mocks.stop).not.toHaveBeenCalled();
 });
 
 it("remote disconnect closes only the socket, never starts or stops a NAS process", async () => {

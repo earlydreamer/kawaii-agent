@@ -40,6 +40,7 @@ export interface ConnectionProfile {
   sessionId?: string;
   sessionProfileId?: string;
   sessionBaseUrl?: string;
+  sessionTargetId?: string;
 }
 
 export interface ConnectionDraft {
@@ -54,6 +55,7 @@ export interface ResolvedConnection {
   baseUrl: string;
   profileId?: string;
   source: ProfileResolutionSource;
+  localTargetId?: string;
 }
 
 export interface HermesCapabilities {

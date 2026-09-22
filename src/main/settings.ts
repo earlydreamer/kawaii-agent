@@ -151,6 +151,9 @@ export function normalizeSettings(value: PartialStoredSettings): {
           ...(typeof rawConnection.sessionBaseUrl === "string" && rawConnection.sessionBaseUrl
             ? { sessionBaseUrl: rawConnection.sessionBaseUrl }
             : {}),
+          ...(typeof rawConnection.sessionTargetId === "string" && /^[a-f0-9]{64}$/.test(rawConnection.sessionTargetId)
+            ? { sessionTargetId: rawConnection.sessionTargetId }
+            : {}),
         }),
   };
 
