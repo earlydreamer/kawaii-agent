@@ -586,6 +586,77 @@ it.each(["approval", "clarify"] as const)("reconciles earlier %s requests agains
   expect(request.mock.calls.filter(([method]) => method === `${kind}.respond`)).toHaveLength(2);
 });
 
+it.each(["approval", "clarify"] as const)("reconciles a buffered oldest %s before applying the resume snapshot", async (kind) => {
+  const { conversation, request, events } = setup(); await conversation.open();
+  const otherKind = kind === "approval" ? "clarify" : "approval";
+  const payload = (id: string) => ({ request_id: id, choices: ["deny"], question: id });
+  conversation.event({ type: `${kind}.request`, session_id: "live-1", payload: payload("old") });
+  conversation.event({ type: `${otherKind}.request`, session_id: "live-1", payload: payload("other-kind") });
+  let resume!: (value: Record<string, unknown>) => void;
+  request.mockImplementationOnce(() => new Promise((resolve) => { resume = resolve; }));
+  const opening = conversation.open("stored-1");
+  const beforeResume = events.length;
+  for (const id of ["old", "z-buffered-old", "a-oldest", "m-later"]) {
+    conversation.event({ type: `${kind}.request`, session_id: "live-1", payload: payload(id) });
+  }
+  conversation.event({ type: `${kind}.request`, session_id: "other-live", payload: payload("foreign") });
+  const snapshot = { session_id: "live-1", stored_session_id: "stored-1", messages: [], info: {}, running: true,
+    [`pending_${kind}`]: payload("a-oldest") };
+  resume(snapshot); await opening;
+  const pending = conversation.getPendingActions();
+  expect(pending.map((action) => [action.kind, action.actionId])).toEqual([
+    [otherKind, "other-kind"], [kind, "a-oldest"], [kind, "m-later"],
+  ]);
+  expect(pending[1].order).toBeLessThan(pending[2].order);
+  expect(events.slice(beforeResume).filter((event) => event.type === "action.required" || event.type === "clarify.required")
+    .map((event) => event.actionId)).toEqual(["a-oldest", "m-later"]);
+  request.mockResolvedValueOnce(snapshot); await conversation.open("stored-1");
+  for (const id of ["old", "z-buffered-old"]) conversation.event({ type: `${kind}.request`, session_id: "live-1", payload: payload(id) });
+  expect(conversation.getPendingActions().map((action) => action.actionId)).toEqual(["other-kind", "a-oldest", "m-later"]);
+  expect(request.mock.calls.some(([method]) => method.endsWith(".respond"))).toBe(false);
+  request.mockResolvedValueOnce(kind === "approval" ? { resolved: true } : { status: "ok" });
+  if (kind === "approval") await conversation.respondApproval("a-oldest", "deny");
+  else await conversation.respondClarify("a-oldest", { single: "answer" });
+  expect(request).toHaveBeenLastCalledWith(`${kind}.respond`, expect.objectContaining({ session_id: "live-1", request_id: "a-oldest" }));
+  expect(conversation.getPendingActions().map((action) => action.actionId)).toEqual(["other-kind", "m-later"]);
+});
+
+it.each(["approval", "clarify"] as const)("does not infer %s order from another session or events after the snapshot boundary", async (kind) => {
+  const { conversation, request, identity } = setup(); await conversation.open();
+  const payload = (id: string) => ({ request_id: id, choices: ["deny"], question: id });
+  conversation.event({ type: `${kind}.request`, session_id: "live-1", payload: payload("old") });
+  let persist!: () => void;
+  identity.mockImplementationOnce(() => new Promise<undefined>((resolve) => { persist = () => resolve(undefined); }));
+  let resume!: (value: Record<string, unknown>) => void;
+  request.mockImplementationOnce(() => new Promise((resolve) => { resume = resolve; }));
+  const opening = conversation.open("stored-1");
+  conversation.event({ type: `${kind}.request`, session_id: "other-live", payload: payload("oldest") });
+  resume({ session_id: "live-1", stored_session_id: "stored-1", messages: [], info: {}, running: true,
+    [`pending_${kind}`]: payload("oldest") });
+  await vi.waitFor(() => expect(persist).toBeTypeOf("function"));
+  conversation.event({ type: `${kind}.request`, session_id: "live-1", payload: payload("oldest") });
+  persist(); await opening;
+  expect(conversation.getPendingActions().map((action) => action.actionId)).toEqual(["old", "oldest"]);
+});
+
+it.each(["approval", "clarify"] as const)("an idle snapshot expires buffered %s requests but preserves later arrivals", async (kind) => {
+  const { conversation, request, identity } = setup(); await conversation.open();
+  const payload = (id: string) => ({ request_id: id, choices: ["deny"], question: id });
+  let persist!: () => void;
+  identity.mockImplementationOnce(() => new Promise<undefined>((resolve) => { persist = () => resolve(undefined); }));
+  let resume!: (value: Record<string, unknown>) => void;
+  request.mockImplementationOnce(() => new Promise((resolve) => { resume = resolve; }));
+  const opening = conversation.open("stored-1");
+  conversation.event({ type: `${kind}.request`, session_id: "live-1", payload: payload("before-snapshot") });
+  resume({ session_id: "live-1", stored_session_id: "stored-1", messages: [], info: {}, running: false,
+    pending_approval: null, pending_clarify: null });
+  await vi.waitFor(() => expect(persist).toBeTypeOf("function"));
+  conversation.event({ type: `${kind}.request`, session_id: "live-1", payload: payload("after-snapshot") });
+  persist(); await opening;
+  conversation.event({ type: `${kind}.request`, session_id: "live-1", payload: payload("before-snapshot") });
+  expect(conversation.getPendingActions().map((action) => action.actionId)).toEqual(["after-snapshot"]);
+});
+
 it.each(["approval", "clarify"] as const)("preserves observed %s requests when the snapshot oldest has not been observed", async (kind) => {
   const { conversation, request } = setup(); await conversation.open();
   const payload = (id: string) => ({ request_id: id, choices: ["deny"], question: id });

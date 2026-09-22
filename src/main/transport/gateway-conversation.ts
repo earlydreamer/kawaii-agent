@@ -160,11 +160,24 @@ export class GatewayConversation {
       // Omitted fields do not prove that the observed requests have all ended.
       const confirmedIdle = result.running === false && info.running !== true && inflight.streaming !== true
         && result.pending_approval === null && result.pending_clarify === null;
-      if (!sameLive || confirmedIdle) {
-        if (sameLive) for (const key of this.actions.keys()) this.resolvedActions.add(key);
+      if (!sameLive) this.actions.clear();
+      const staged: string[] = [];
+      // Requests received before this reply are observations, even while opening.
+      // Stage them in arrival order before the snapshot closes earlier requests.
+      // Events received during identity persistence belong after this boundary.
+      for (const event of this.buffered.slice(0, snapshotBoundary)) {
+        if (event.session_id !== liveId || (event.type !== "approval.request" && event.type !== "clarify.request")) continue;
+        const kind = event.type === "approval.request" ? "approval" : "clarify";
+        const payload = record(event.payload), id = string(payload.request_id), key = actionId(kind, id);
+        if (!id || this.actions.has(key) || this.resolvedActions.has(key)) continue;
+        ++this.revision;
+        this.actions.set(key, { kind, payload, order: this.nextActionOrder(), fromEvent: true, answered: new Set() });
+        staged.push(key);
+      }
+      if (confirmedIdle) {
+        for (const key of this.actions.keys()) this.resolvedActions.add(key);
         this.actions.clear();
       }
-      const staged: string[] = [];
       // Each snapshot reports the oldest unresolved request of its kind. Only
       // an event-observed request has an order that can close earlier requests;
       // a request first learned from a snapshot has no proven relative order.
