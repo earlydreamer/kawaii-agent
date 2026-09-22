@@ -48,8 +48,8 @@ function AgentApp({ role }: { role: WindowRole }) {
       <ActionSurface
         action={state.pendingAction}
         connection={state.connection}
-        onResolve={(choice, requestId) => window.agentClient.resolveApproval(choice, requestId, state.pendingAction?.sessionId)}
-        onClarify={(requestId, answers) => window.agentClient.resolveClarify(requestId, answers, state.pendingAction?.sessionId)}
+        onResolve={(choice, action) => window.agentClient.resolveApproval(choice, action)}
+        onClarify={(action, answers) => window.agentClient.resolveClarify(action, answers)}
       />
     );
   }

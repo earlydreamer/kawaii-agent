@@ -1,4 +1,4 @@
-import type { HarnessEvent } from "./events";
+import type { ActionReference, SurfaceEvent, SurfaceSnapshot } from "./surface-state";
 import type { SessionFilePreview, SessionFileSaveResult } from "./session-file-links";
 import type {
   ApprovalChoice,
@@ -68,7 +68,8 @@ export interface AgentClientApi {
   getAvatarManifest(name: string): Promise<import("./avatar-pack").AvatarPackManifest | undefined>;
   /** 아바타 팩을 선택·해제(undefined면 내장 PNG)하고 설정에 저장한다 */
   selectAvatarPack(name?: string): Promise<StoredSettings>;
-  getRecentEvents(): Promise<HarnessEvent[]>;
+  getRecentEvents(): Promise<SurfaceEvent[]>;
+  getSurfaceSnapshot(): Promise<SurfaceSnapshot>;
   getActivityLog(sessionId?: string): Promise<Array<{
     id: string;
     kind: "started" | "completed";
@@ -177,8 +178,8 @@ export interface AgentClientApi {
   loadOlderMessages(): Promise<void>;
   stopActiveRun(sessionId?: string): Promise<void>;
   steerActiveRun(input: string, sessionId?: string): Promise<void>;
-  resolveApproval(choice: ApprovalChoice, requestId: string, sessionId?: string): Promise<void>;
-  resolveClarify(requestId: string, answers: Record<string, string>, sessionId?: string): Promise<void>;
+  resolveApproval(choice: ApprovalChoice, action: ActionReference): Promise<void>;
+  resolveClarify(action: ActionReference, answers: Record<string, string>): Promise<void>;
   openExternal(url: string): Promise<void>;
   getActivityWindowState(): Promise<ActivityWindowState>;
   toggleActivityWindow(): Promise<void>;
@@ -188,7 +189,7 @@ export interface AgentClientApi {
   closeCurrentWindow(): Promise<void>;
   setClickThrough(enabled: boolean): Promise<void>;
   setAlwaysOnTop(enabled: boolean): Promise<void>;
-  onHarnessEvent(listener: (event: HarnessEvent) => void): () => void;
+  onHarnessEvent(listener: (event: SurfaceEvent) => void): () => void;
 }
 
 declare global {

@@ -89,6 +89,7 @@ export type HarnessEvent =
       runId: string;
       sessionId?: string;
       choice?: ApprovalChoice;
+      kind?: "approval" | "clarify";
       actionId?: string;
     }
   | {

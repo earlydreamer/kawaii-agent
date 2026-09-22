@@ -248,3 +248,26 @@ describe("cron job preload IPC", () => {
     expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("cron-jobs:delivery-targets", target);
   });
 });
+
+
+describe("surface snapshot and scoped action IPC", () => {
+  it("gets the synchronous main snapshot and passes the displayed action reference unchanged", async () => {
+    const action = { generation: 4, sessionId: "stored", runId: "run", actionId: "same", kind: "approval" as const };
+    await electronMock.exposed.api!.getSurfaceSnapshot();
+    await electronMock.exposed.api!.resolveApproval("deny", action);
+    await electronMock.exposed.api!.resolveClarify({ ...action, kind: "clarify" }, { q: "answer" });
+    expect(electronMock.ipcRenderer.invoke.mock.calls).toEqual([
+      ["surface:snapshot"], ["run:approval", { choice: "deny", action }],
+      ["run:clarify", { action: { ...action, kind: "clarify" }, answers: { q: "answer" } }],
+    ]);
+  });
+
+  it("forwards revision/generation envelopes and removes the exact listener", () => {
+    const listener = vi.fn(), unsubscribe = electronMock.exposed.api!.onHarnessEvent(listener);
+    const handler = electronMock.ipcRenderer.on.mock.calls[0][1];
+    const envelope = { revision: 201, generation: 3, connection: { state: "connected" }, activeRuns: [], pendingActions: [], event: { type: "settings.changed" } };
+    handler({}, envelope); unsubscribe();
+    expect(listener).toHaveBeenCalledWith(envelope);
+    expect(electronMock.ipcRenderer.removeListener).toHaveBeenCalledWith("harness:event", handler);
+  });
+});

@@ -1,3 +1,5 @@
+import type { ConversationDisplay, PendingAction } from "../../shared/surface-state";
+import { applyDisplayEvent } from "../../shared/display-messages";
 import { randomUUID } from "node:crypto";
 import type { DeliveryStatus, HarnessEvent } from "../../shared/events";
 import type { ApprovalChoice, HermesMessage, MessageImage } from "../../shared/protocol";
@@ -26,8 +28,12 @@ export class GatewayConversation {
   private epoch = 0;
   private revision = 0;
   private buffered: GatewayEvent[] = [];
-  private readonly actions = new Map<string, { kind: "approval" | "clarify"; payload: Row }>();
-  private readonly responding = new Set<string>();
+  private readonly actions = new Map<string, {
+    kind: "approval" | "clarify"; payload: Row; order: number; fromEvent: boolean;
+    submission?: "sending" | "uncertain"; answered: Set<string>;
+  }>();
+  private readonly resolvedActions = new Set<string>();
+  private display?: ConversationDisplay;
   private preparingRunId?: string;
   private uploading = false;
   private currentImage?: MessageImage;
@@ -36,11 +42,35 @@ export class GatewayConversation {
   private readonly filePaths = new Set<string>();
 
   constructor(private readonly request: GatewayRequest,
-    private readonly emit: (event: HarnessEvent) => void,
+    private readonly publish: (event: HarnessEvent) => void,
     private readonly onIdentity: (identity: ConversationIdentity) => Promise<void>,
     private readonly profile?: string,
     private readonly pendingImages = new Map<string, string | undefined>(),
-    private readonly isLiveIdClaimed?: (liveId: string) => boolean) {}
+    private readonly isLiveIdClaimed?: (liveId: string) => boolean,
+    private readonly nextActionOrder: () => number = () => this.revision) {}
+
+  getDisplay(): ConversationDisplay | undefined { return this.display; }
+
+  getPendingActions(): Array<Omit<PendingAction, "generation"> & { order: number }> {
+    if (this.disposed || !this.identity || !this.runId) return [];
+    return [...this.actions.values()].map((action) => ({
+      sessionId: this.identity!.storedId, runId: this.runId!,
+      actionId: string(action.payload.request_id), kind: action.kind, order: action.order,
+      submission: action.submission,
+      ...(action.kind === "approval" ? { command: string(action.payload.command), choices: approvalChoices(action.payload.choices) }
+        : { questions: clarifyQuestions(action.payload), choices: [] }),
+    }));
+  }
+
+  private emit(event: HarnessEvent): void {
+    if (this.identity) {
+      const display = this.display?.sessionId === this.identity.storedId ? this.display : { sessionId: this.identity.storedId, messages: [] };
+      this.display = { ...display, messages: applyDisplayEvent(display.messages, event),
+        error: event.type === "run.failed" || event.type === "run.connection-gap" ? event.message
+          : ["session.ready", "run.started", "run.completed", "run.cancelled"].includes(event.type) ? undefined : display.error };
+    }
+    this.publish(event);
+  }
 
   get busy(): boolean { return this.opening || Boolean(this.runId); }
   get isOpening(): boolean { return this.opening; }
@@ -85,6 +115,14 @@ export class GatewayConversation {
     const epoch = ++this.epoch;
     this.opening = true;
     this.buffered = [];
+    // A response already in flight belongs to the previous epoch. Its late
+    // result cannot unlock this request; only a fresh pending snapshot can.
+    for (const [key, action] of this.actions) {
+      if (action.submission === "sending") {
+        action.submission = "uncertain";
+        this.emitAction(key);
+      }
+    }
     try {
       // A resume may reuse the live record, including its unconsumed image queue.
       // Upload queues owned by another live conversation are left untouched.
@@ -109,35 +147,73 @@ export class GatewayConversation {
         if (method === "session.branch") throw new Error("서버가 포크의 대화 정보를 보내지 않았어. 목록에서 생성 여부를 확인해줘.");
         throw new Error("Hermes 세션의 식별자와 기록을 확인하지 못했어. 다시 연결해.");
       }
-      // status is the official human-readable status RPC; structured busy state
-      // comes from resume/info, never from parsing translated status text.
-      await this.request("session.status", { session_id: liveId });
-      this.assertCurrent(epoch);
       const identity = { liveId, storedId: canonicalId, info, retain };
       await this.onIdentity(identity);
       this.assertCurrent(epoch);
+      const sameLive = this.identity?.liveId === identity.liveId;
+      if (!sameLive) this.resolvedActions.clear();
       this.identity = identity;
       this.currentImage = undefined;
       this.imagePaths.clear();
-      this.runId = undefined;
       this.uncertain = false;
-      this.actions.clear();
+      const inflight = record(result.inflight);
+      // Omitted fields do not prove that the observed requests have all ended.
+      const confirmedIdle = result.running === false && info.running !== true && inflight.streaming !== true
+        && result.pending_approval === null && result.pending_clarify === null;
+      if (!sameLive) this.actions.clear();
+      const staged: string[] = [];
+      // Requests received before this reply are observations, even while opening.
+      // Stage them in arrival order before the snapshot closes earlier requests.
+      // Events received during identity persistence belong after this boundary.
+      for (const event of this.buffered.slice(0, snapshotBoundary)) {
+        if (event.session_id !== liveId || (event.type !== "approval.request" && event.type !== "clarify.request")) continue;
+        const kind = event.type === "approval.request" ? "approval" : "clarify";
+        const payload = record(event.payload), id = string(payload.request_id), key = actionId(kind, id);
+        if (!id || this.actions.has(key) || this.resolvedActions.has(key)) continue;
+        ++this.revision;
+        this.actions.set(key, { kind, payload, order: this.nextActionOrder(), fromEvent: true, answered: new Set() });
+        staged.push(key);
+      }
+      if (confirmedIdle) {
+        for (const key of this.actions.keys()) this.resolvedActions.add(key);
+        this.actions.clear();
+      }
+      // Each snapshot reports the oldest unresolved request of its kind. Only
+      // an event-observed request has an order that can close earlier requests;
+      // a request first learned from a snapshot has no proven relative order.
+      for (const [kind, payload] of [["approval", result.pending_approval], ["clarify", result.pending_clarify]] as const) {
+        const value = record(payload), id = string(value.request_id), key = actionId(kind, id);
+        if (!id || this.resolvedActions.has(key)) continue;
+        const existing = this.actions.get(key);
+        if (existing) {
+          for (const [previousKey, previous] of this.actions) {
+            if (existing.fromEvent && previous.kind === kind && previous.order < existing.order) {
+              this.actions.delete(previousKey);
+              this.resolvedActions.add(previousKey);
+            }
+          }
+          existing.submission = undefined;
+        }
+        else {
+          this.actions.set(key, { kind, payload: value, order: this.nextActionOrder(), fromEvent: false, answered: new Set() });
+          staged.push(key);
+        }
+      }
+      const running = result.running === true || info.running === true || inflight.streaming === true || this.actions.size > 0;
+      this.runId = running || string(inflight.error) ? randomUUID() : undefined;
+      ++this.revision;
       this.emit({ type: "session.ready", sessionId: canonicalId });
       this.emitHistory(result.messages);
-      const inflight = record(result.inflight);
-      if (result.running === true || info.running === true || inflight.streaming === true) {
-        this.beginTurn();
-        const user = string(inflight.user);
-        const rows = messages(result.messages);
-        const lastUser = [...rows].reverse().find((row) => row.role === "user");
-        if (user && lastUser?.content !== user) this.emit({ type: "conversation.user", runId: this.runId!, text: user });
-        if (string(inflight.assistant)) this.emit({ type: "conversation.delta", runId: this.runId!, text: string(inflight.assistant) });
-      } else if (string(inflight.error)) {
-        this.beginTurn();
-        this.finish("error", { error: inflight.error });
-      }
-      for (const [type, payload] of [["approval.request", result.pending_approval], ["clarify.request", result.pending_clarify]] as const) {
-        if (payload) this.handle({ type, session_id: liveId, payload });
+      if (this.runId) {
+        this.emit({ type: "run.started", runId: this.runId, sessionId: canonicalId });
+        if (running) {
+          const user = string(inflight.user);
+          const rows = messages(result.messages);
+          const lastUser = [...rows].reverse().find((row) => row.role === "user");
+          if (user && lastUser?.content !== user) this.emit({ type: "conversation.user", runId: this.runId, text: user });
+          if (string(inflight.assistant)) this.emit({ type: "conversation.delta", runId: this.runId, text: string(inflight.assistant) });
+          for (const key of staged) this.emitAction(key);
+        } else this.finish("error", { error: inflight.error });
       }
       this.opening = false;
       const buffered = this.buffered;
@@ -338,12 +414,13 @@ export class GatewayConversation {
   async respondApproval(requestId: string, choice: ApprovalChoice): Promise<void> {
     const action = this.requireAction(requestId, "approval");
     if (!approvalChoices(action.payload.choices).includes(choice)) throw new Error("허용되지 않은 승인 선택이야.");
-    await this.respond(requestId, async () => {
+    await this.respond(requestId, "approval", async (liveId, current) => {
       const result = await this.request<Row>("approval.respond", {
-        session_id: this.identity!.liveId, request_id: requestId, choice, all: false,
+        session_id: liveId, request_id: requestId, choice, all: false,
       });
+      current();
       if (result.resolved !== true && !(typeof result.resolved === "number" && result.resolved > 0)) {
-        throw new Error("승인 요청을 처리하지 못했어. 이미 만료되었는지 다시 연결해 확인해.");
+        throw new GatewayRpcError(4001, "승인 요청을 처리하지 못했어. 이미 만료되었는지 다시 연결해 확인해.");
       }
     });
   }
@@ -354,27 +431,46 @@ export class GatewayConversation {
     if (questions.some((q) => typeof answers[q.id] !== "string" || !answers[q.id].trim())) {
       throw new Error("각 질문의 답을 입력해줘.");
     }
-    await this.respond(requestId, async () => {
+    await this.respond(requestId, "clarify", async (liveId, current) => {
       for (const question of questions) {
+        current();
+        if (action.answered.has(question.id)) continue;
         const result = await this.request<Row>("clarify.respond", {
-          session_id: this.identity!.liveId, request_id: requestId,
+          session_id: liveId, request_id: requestId,
           ...(question.id !== "single" ? { question_id: question.id } : {}),
           answer: question.multiSelect ? JSON.stringify(answers[question.id].split("\n").filter(Boolean)) : answers[question.id],
         });
-        if (result.status !== "ok") throw new Error("질문이 만료되어 답을 전달하지 못했어.");
+        current();
+        if (result.status !== "ok") throw new GatewayRpcError(4001, "질문이 만료되어 답을 전달하지 못했어.");
+        action.answered.add(question.id);
       }
     });
   }
 
-  private async respond(requestId: string, send: () => Promise<void>): Promise<void> {
-    if (this.responding.has(requestId)) throw new Error("응답을 전송 중이야.");
-    this.responding.add(requestId);
+  private async respond(requestId: string, kind: "approval" | "clarify", send: (liveId: string, current: () => void) => Promise<void>): Promise<void> {
+    const action = this.requireAction(requestId, kind);
+    if (action.submission) throw new Error(action.submission === "sending" ? "응답을 전송 중이야." : "응답 접수 여부가 불확실해. 다시 연결해서 확인해줘.");
+    const key = actionId(kind, requestId), epoch = this.epoch, runId = this.runId!, liveId = this.identity!.liveId;
+    const current = () => {
+      if (this.disposed || this.opening || epoch !== this.epoch || this.identity?.liveId !== liveId
+        || this.runId !== runId || this.actions.get(key) !== action) throw new Error("대기 요청이 바뀌었어. 현재 상태를 확인해줘.");
+    };
+    action.submission = "sending";
+    this.emitAction(key);
     try {
-      await send();
-      this.actions.delete(requestId);
-      if (this.runId) this.emit({ type: "action.resolved", runId: this.runId, actionId: requestId });
-      this.showNextAction();
-    } finally { this.responding.delete(requestId); }
+      await send(liveId, current);
+      current();
+      this.actions.delete(key);
+      this.resolvedActions.add(key);
+      this.emit({ type: "action.resolved", runId, actionId: requestId, kind });
+    } catch (error) {
+      if (!this.disposed && epoch === this.epoch && this.identity?.liveId === liveId
+        && this.runId === runId && this.actions.get(key) === action) {
+        action.submission = error instanceof GatewayRpcError ? undefined : "uncertain";
+        this.emitAction(key);
+      }
+      throw error;
+    }
   }
 
   event(event: GatewayEvent): void {
@@ -395,6 +491,7 @@ export class GatewayConversation {
     if (event.type === "session.info") {
       const storedId = string(payload.stored_session_id) || this.identity.storedId;
       this.identity = { ...this.identity, storedId, info: { ...this.identity.info, ...payload } };
+      if (this.display) this.display = { ...this.display, sessionId: storedId };
       void this.onIdentity(this.identity).catch(() => this.emit({ type: "diagnostic", message: "세션 식별자 저장에 실패했어. 앱을 종료하기 전에 설정 저장 상태를 확인해." }));
       return;
     }
@@ -402,16 +499,22 @@ export class GatewayConversation {
     if (event.type === "approval.request" || event.type === "clarify.request") {
       const id = string(payload.request_id);
       if (!id) return;
+      const kind = event.type === "approval.request" ? "approval" : "clarify";
+      const key = actionId(kind, id);
+      if (this.resolvedActions.has(key) || this.actions.has(key)) return;
       if (!this.runId) this.beginTurn();
-      this.actions.set(id, { kind: event.type === "approval.request" ? "approval" : "clarify", payload });
-      this.showNextAction();
+      this.actions.set(key, { kind, payload, order: this.nextActionOrder(), fromEvent: true, answered: new Set() });
+      this.emitAction(key);
       return;
     }
     if (event.type === "clarify.expire" || event.type === "approval.expire") {
       const id = string(payload.request_id);
-      if (this.actions.delete(id) && this.runId) {
-        this.emit({ type: "action.resolved", runId: this.runId, actionId: id });
-        this.showNextAction();
+      if (!id) return;
+      const kind = event.type === "approval.expire" ? "approval" : "clarify";
+      const key = actionId(kind, id);
+      this.resolvedActions.add(key);
+      if (this.actions.delete(key) && this.runId) {
+        this.emit({ type: "action.resolved", runId: this.runId, actionId: id, kind });
       }
       return;
     }
@@ -453,9 +556,12 @@ export class GatewayConversation {
     }
     this.disposed = true;
     ++this.epoch;
-    if (this.runId) this.emit({ type: "run.connection-gap", runId: this.runId,
-      message: "연결이 끊겨 실행 결과를 확인할 수 없어. 다시 연결하면 서버 상태를 조회해." });
+    const runId = this.runId;
+    this.runId = undefined;
     this.actions.clear();
+    this.buffered = [];
+    if (runId) this.emit({ type: "run.connection-gap", runId,
+      message: "연결이 끊겨 실행 결과를 확인할 수 없어. 다시 연결하면 서버 상태를 조회해." });
   }
 
   private beginTurn(): void {
@@ -476,13 +582,14 @@ export class GatewayConversation {
     if (!this.runId) return;
     const runId = this.runId;
     if (status === "complete") this.rememberFiles(string(payload.text));
-    if (status === "complete") this.emit({ type: "run.completed", runId, output: string(payload.text) });
-    else if (status === "interrupted") this.emit({ type: "run.cancelled", runId });
-    else this.emit({ type: "run.failed", runId, message: string(payload.error) || "Hermes 실행 결과를 확인하지 못했어." });
     this.runId = undefined;
     this.uncertain = false;
     this.preparingRunId = undefined;
+    for (const key of this.actions.keys()) this.resolvedActions.add(key);
     this.actions.clear();
+    if (status === "complete") this.emit({ type: "run.completed", runId, output: string(payload.text) });
+    else if (status === "interrupted") this.emit({ type: "run.cancelled", runId });
+    else this.emit({ type: "run.failed", runId, message: string(payload.error) || "Hermes 실행 결과를 확인하지 못했어." });
   }
 
   private emitHistory(value: unknown): void {
@@ -506,22 +613,22 @@ export class GatewayConversation {
     for (const link of sessionFileLinks(text)) this.filePaths.add(link.path);
   }
 
-  private showNextAction(): void {
-    const entry = this.actions.entries().next().value;
-    if (!entry || !this.runId) return;
-    const [actionId, action] = entry;
+  private emitAction(key: string): void {
+    const action = this.actions.get(key);
+    if (!action || !this.runId) return;
+    const actionId = string(action.payload.request_id);
     if (action.kind === "approval") this.emit({ type: "action.required", runId: this.runId, actionId,
       kind: "approval", command: string(action.payload.command), choices: approvalChoices(action.payload.choices) });
     else this.emit({ type: "clarify.required", runId: this.runId, actionId, questions: clarifyQuestions(action.payload) });
   }
 
   private requireRunning(): ConversationIdentity {
-    if (!this.identity || !this.runId || this.disposed || this.uncertain) throw new Error("현재 실행 상태를 다시 연결해서 확인해줘.");
+    if (!this.identity || !this.runId || this.disposed || this.opening || this.uncertain) throw new Error("현재 실행 상태를 다시 연결해서 확인해줘.");
     return this.identity;
   }
   private requireAction(id: string, kind: "approval" | "clarify") {
     this.requireRunning();
-    const action = this.actions.get(id);
+    const action = this.actions.get(actionId(kind, id));
     if (!action || action.kind !== kind) throw new Error("현재 세션의 대기 요청이 아니야.");
     return action;
   }
@@ -529,6 +636,8 @@ export class GatewayConversation {
     if (this.disposed || epoch !== this.epoch) throw new Error("세션 연결이 변경됐어.");
   }
 }
+
+function actionId(kind: "approval" | "clarify", id: string): string { return JSON.stringify([kind, id]); }
 
 function record(value: unknown): Row { return value && typeof value === "object" ? value as Row : {}; }
 function string(value: unknown): string { return typeof value === "string" ? value : ""; }

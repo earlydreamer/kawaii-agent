@@ -1,18 +1,44 @@
 /** @vitest-environment jsdom */
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import type { PendingAction, SurfaceEvent, SurfaceRuntime, SurfaceSnapshot } from "../../shared/surface-state";
 import type { HarnessEvent } from "../../shared/events";
 import type { ConnectionSummary } from "../../shared/protocol";
 import { useAgentEvents } from "./useAgentEvents";
 
 afterEach(cleanup);
 
+function client(connection: ConnectionSummary = { state: "connected", sessionId: "one" }, snapshot?: Promise<SurfaceSnapshot>) {
+  let runtime: SurfaceRuntime = { generation: 1, connection, activeRuns: [], pendingActions: [] };
+  let revision = 0;
+  let receive!: (envelope: SurfaceEvent) => void;
+  const api = {
+    getSettings: vi.fn(async () => ({})),
+    getSurfaceSnapshot: vi.fn(() => snapshot ?? Promise.resolve(structuredClone({ revision, ...runtime }))),
+    getActivityLog: async () => [], getRecentEvents: async () => [],
+    onHarnessEvent: (handler: typeof receive) => { receive = handler; return () => undefined; },
+  };
+  Object.defineProperty(window, "agentClient", { configurable: true, value: api });
+  return { api,
+    send(envelope: SurfaceEvent) { receive(envelope); },
+    emit(event: HarnessEvent, changes: Partial<SurfaceRuntime> = {}) {
+      if (event.type === "connection.changed") {
+        const { type: _type, ...connection } = event;
+        runtime = { ...runtime, connection };
+      }
+      runtime = { ...runtime, ...changes };
+      const envelope = structuredClone({ revision: ++revision, ...runtime, event });
+      receive(envelope);
+      return envelope;
+    },
+  };
+}
+
+const pending: PendingAction = { generation: 1, sessionId: "stored-1",
+  runId: "display-2", actionId: "current", kind: "approval", choices: ["deny"] };
+
 it("updates one pending bubble, replaces it with canonical history, and ignores late delivery from the old session", async () => {
-  let emit!: (event: HarnessEvent) => void;
-  Object.defineProperty(window, "agentClient", { configurable: true, value: {
-    getSettings: async () => ({}), getConnectionSummary: async () => ({ state: "connected", sessionId: "one" }),
-    onHarnessEvent: (handler: typeof emit) => { emit = handler; return () => undefined; },
-  } });
+  const { emit } = client();
   const { result } = renderHook(() => useAgentEvents("character")); await act(async () => undefined);
   act(() => {
     const user = { type: "conversation.user" as const, runId: "pending", text: "hello", delivery: "sending" as const };
@@ -37,11 +63,7 @@ it("updates one pending bubble, replaces it with canonical history, and ignores 
 });
 
 it("keeps interim text, correlates action resolution, and clears live state on session selection", async () => {
-  let emit!: (event: HarnessEvent) => void;
-  Object.defineProperty(window, "agentClient", { configurable: true, value: {
-    getSettings: async () => ({}), getConnectionSummary: async () => ({ state: "connected" }),
-    onHarnessEvent: (handler: typeof emit) => { emit = handler; return () => undefined; },
-  } });
+  const { emit } = client({ state: "connected" });
   const { result } = renderHook(() => useAgentEvents("character"));
   await act(async () => undefined);
   act(() => emit({ type: "connection.changed", state: "connected", sessionId: "stored-1" }));
@@ -51,7 +73,7 @@ it("keeps interim text, correlates action resolution, and clears live state on s
     emit({ type: "conversation.interim", runId: "display-1", text: "도구를 확인할게." });
     emit({ type: "conversation.delta", runId: "display-1", text: "결과" });
     emit({ type: "run.completed", runId: "display-1", output: "최종 결과" });
-    emit({ type: "action.required", runId: "display-2", actionId: "current", kind: "approval", choices: ["deny"] });
+    emit({ type: "action.required", runId: "display-2", actionId: "current", kind: "approval", choices: ["deny"] }, { pendingActions: [pending] });
     emit({ type: "action.resolved", runId: "display-1", actionId: "old" });
   });
   expect(result.current.messages.map((row) => row.text)).toEqual(["도구를 확인할게.", "최종 결과"]);
@@ -70,7 +92,6 @@ it("keeps interim text, correlates action resolution, and clears live state on s
 
 it.each(["character", "activity", "action", "history", "management"] as const)(
   "A08: replaces the complete local/remote summary and clears previous target values in the %s window", async (role) => {
-  let emit!: (event: HarnessEvent) => void;
   const local: ConnectionSummary = {
     state: "connected", mode: "local-attach", baseUrl: "http://127.0.0.1:32123", routing: "follow-active",
     profileId: "local", profileSource: "active-profile", serverProfile: "local", executionHost: "local-host",
@@ -78,11 +99,7 @@ it.each(["character", "activity", "action", "history", "management"] as const)(
     capabilities: { features: { run_submission: true } }, sessionListError: "previous list error",
     sessionListIncludesHidden: false, sessionListLoading: true, runningCount: 2, activeSessionsUnsupported: true,
   };
-  Object.defineProperty(window, "agentClient", { configurable: true, value: {
-    getSettings: async () => ({}), getConnectionSummary: async () => local,
-    getActivityLog: async () => [], getRecentEvents: async () => [],
-    onHarnessEvent: (handler: typeof emit) => { emit = handler; return () => undefined; },
-  } });
+  const { emit } = client(local);
   const { result } = renderHook(() => useAgentEvents(role));
   await act(async () => undefined);
   expect(result.current.connection).toEqual(local);
@@ -105,11 +122,7 @@ it.each(["character", "activity", "action", "history", "management"] as const)(
 });
 
 it("replaces the pending bubble text with the submitted prompt once file.attach returns its ref", async () => {
-  let emit!: (event: HarnessEvent) => void;
-  Object.defineProperty(window, "agentClient", { configurable: true, value: {
-    getSettings: async () => ({}), getConnectionSummary: async () => ({ state: "connected", sessionId: "one" }),
-    onHarnessEvent: (handler: typeof emit) => { emit = handler; return () => undefined; },
-  } });
+  const { emit } = client();
   const { result } = renderHook(() => useAgentEvents("character")); await act(async () => undefined);
   act(() => {
     emit({ type: "conversation.user", runId: "pending", text: "읽어줘", delivery: "sending" });
@@ -121,17 +134,106 @@ it("replaces the pending bubble text with the submitted prompt once file.attach 
 });
 
 it("refreshes settings when a settings.changed event arrives without a session", async () => {
-  let emit!: (event: HarnessEvent) => void;
-  const getSettings = vi.fn()
-    .mockResolvedValueOnce({})
-    .mockResolvedValue({ avatarPack: "my-pack" });
-  Object.defineProperty(window, "agentClient", { configurable: true, value: {
-    getSettings, getConnectionSummary: async () => ({ state: "connected", sessionId: "one" }),
-    onHarnessEvent: (handler: typeof emit) => { emit = handler; return () => undefined; },
-  } });
+  const { emit, api } = client();
+  const getSettings = api.getSettings.mockResolvedValueOnce({}).mockResolvedValue({ avatarPack: "my-pack" });
   const { result } = renderHook(() => useAgentEvents("character")); await act(async () => undefined);
   expect(result.current.settings?.avatarPack).toBeUndefined();
   await act(async () => emit({ type: "settings.changed" }));
   expect(getSettings).toHaveBeenCalledTimes(2);
   expect(result.current.settings?.avatarPack).toBe("my-pack");
+});
+
+
+it("A06: buffers before a delayed snapshot, applies only newer revisions once and drops old generations", async () => {
+  let finish!: (snapshot: SurfaceSnapshot) => void;
+  const initial: SurfaceSnapshot = { revision: 3, generation: 1,
+    connection: { state: "connected", mode: "remote", sessionId: "one" },
+    activeRuns: [{ runId: "r", sessionId: "one" }], pendingActions: [],
+    display: { sessionId: "one", messages: [{ id: "assistant-r", role: "assistant", runId: "r", text: "in snapshot" }] } };
+  const { send } = client(undefined, new Promise((resolve) => { finish = resolve; }));
+  const { result } = renderHook(() => useAgentEvents("character"));
+  const delta: SurfaceEvent = { ...initial, revision: 4, event: { type: "conversation.delta", sessionId: "one", runId: "r", text: "+live" } };
+  act(() => {
+    send({ ...delta, revision: 3, event: { ...delta.event, text: "in snapshot" } as HarnessEvent });
+    send(delta); send(delta);
+  });
+  await act(async () => finish(initial));
+  expect(result.current.messages.map((message) => message.text)).toEqual(["in snapshot+live"]);
+  act(() => {
+    send({ revision: 5, generation: 2, connection: { state: "connected", mode: "local-attach", sessionId: "next" },
+      activeRuns: [], pendingActions: [], event: { type: "connection.changed", state: "connected", mode: "local-attach", sessionId: "next" } });
+    send({ ...delta, revision: 6 });
+  });
+  expect(result.current.connection).toMatchObject({ mode: "local-attach", sessionId: "next" });
+  expect(result.current.messages).toEqual([]);
+});
+
+it("keeps a newer connected event after an older disconnected snapshot and ignores an unmounted bootstrap", async () => {
+  let finish!: (snapshot: SurfaceSnapshot) => void;
+  const { send } = client(undefined, new Promise((resolve) => { finish = resolve; }));
+  const hook = renderHook(() => useAgentEvents("character"));
+  const snapshot: SurfaceSnapshot = { revision: 0, generation: 0, connection: { state: "disconnected" }, activeRuns: [], pendingActions: [] };
+  act(() => send({ revision: 1, generation: 1, connection: { state: "connected", mode: "remote", serverProfile: "actual" },
+    activeRuns: [], pendingActions: [], event: { type: "connection.changed", state: "connected", mode: "remote", serverProfile: "actual" } }));
+  await act(async () => finish(snapshot));
+  expect(hook.result.current.connection).toMatchObject({ state: "connected", mode: "remote", serverProfile: "actual" });
+  hook.unmount();
+  let oldFinish!: (snapshot: SurfaceSnapshot) => void;
+  client(undefined, new Promise((resolve) => { oldFinish = resolve; }));
+  const old = renderHook(() => useAgentEvents("action")); old.unmount();
+  client({ state: "connected", sessionId: "new" });
+  const next = renderHook(() => useAgentEvents("action"));
+  await act(async () => oldFinish(snapshot));
+  expect(next.result.current.connection.sessionId).toBe("new");
+});
+
+it("A05: derives the visible request from all sessions and keeps A after background B resolves or fails", async () => {
+  const a = { ...pending, sessionId: "one" };
+  const b: PendingAction = { ...pending, sessionId: "two", kind: "clarify", questions: [] };
+  const { emit } = client();
+  const { result } = renderHook(() => useAgentEvents("action")); await act(async () => undefined);
+  act(() => {
+    emit({ type: "action.required", ...a, kind: "approval" }, { pendingActions: [a, b] });
+    emit({ type: "action.resolved", sessionId: "two", runId: b.runId, actionId: b.actionId, kind: "clarify" }, { pendingActions: [a] });
+    emit({ type: "run.failed", sessionId: "two", runId: b.runId, message: "background failure" });
+  });
+  expect(result.current.pendingActions).toEqual([a]);
+  expect(result.current.pendingAction).toEqual(a);
+  act(() => emit({ type: "action.resolved", sessionId: "one", runId: a.runId, actionId: a.actionId }, { pendingActions: [b] }));
+  expect(result.current.pendingAction).toEqual(b);
+});
+
+it("restores pending detail, running turn and uncertain delivery on a fresh mount beyond the event ring", async () => {
+  const snapshot: SurfaceSnapshot = { revision: 240, generation: 1,
+    connection: { state: "connected", sessionId: "stored-1" }, activeRuns: [{ runId: "r", sessionId: "stored-1" }],
+    pendingActions: [pending], display: { sessionId: "stored-1", messages: [
+      { id: "user-r", role: "user", runId: "r", text: "do not resend", delivery: "uncertain" },
+      { id: "assistant-r", role: "assistant", runId: "r", text: "in progress" },
+    ] } };
+  const { api } = client(undefined, Promise.resolve(snapshot));
+  const first = renderHook(() => useAgentEvents("action")); await act(async () => undefined);
+  first.unmount();
+  const next = renderHook(() => useAgentEvents("character")); await act(async () => undefined);
+  expect(next.result.current.pendingAction).toEqual(pending);
+  expect(next.result.current.activeRunId).toBe("r");
+  expect(next.result.current.messages[0].delivery).toBe("uncertain");
+  expect(api.getSurfaceSnapshot).toHaveBeenCalledTimes(2);
+});
+
+
+it.each(["sending", "uncertain"] as const)("keeps another session actionable while the displayed request is %s, then restores its blocked notice", async (submission) => {
+  const a = { ...pending, sessionId: "one" };
+  const b: PendingAction = { ...pending, sessionId: "two", runId: "run-b" };
+  const { emit } = client();
+  const { result } = renderHook(() => useAgentEvents("action")); await act(async () => undefined);
+  act(() => emit({ type: "action.required", ...a, kind: "approval" }, { pendingActions: [a, b] }));
+  expect(result.current.pendingAction).toEqual(a);
+  const blocked = { ...a, submission };
+  act(() => emit({ type: "action.required", ...a, kind: "approval" }, { pendingActions: [blocked, b] }));
+  expect(result.current.pendingAction).toEqual(b);
+  // A later confirmation of A must not displace the actionable B already shown.
+  act(() => emit({ type: "diagnostic", message: "A refreshed" }, { pendingActions: [a, b] }));
+  expect(result.current.pendingAction).toEqual(b);
+  act(() => emit({ type: "action.resolved", sessionId: b.sessionId, runId: b.runId, actionId: b.actionId }, { pendingActions: [{ ...a, submission: "uncertain" }] }));
+  expect(result.current.pendingAction).toEqual({ ...a, submission: "uncertain" });
 });
