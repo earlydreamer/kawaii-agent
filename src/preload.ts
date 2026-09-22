@@ -79,6 +79,7 @@ const api: AgentClientApi = {
   testMcpServer: (name, target) => ipcRenderer.invoke("mcp-servers:test", name, target),
   refreshAccountUsage: () => ipcRenderer.invoke("usage:refresh"),
   selectModel: (value, target) => ipcRenderer.invoke("model:select", value, target),
+  refreshModels: (target) => ipcRenderer.invoke("model:refresh", target),
   connect: () => ipcRenderer.invoke("connection:connect"),
   disconnect: () => ipcRenderer.invoke("connection:disconnect"),
   sendMessage: (text, image, sessionId, file) => ipcRenderer.invoke("run:send", text, image, sessionId, file),

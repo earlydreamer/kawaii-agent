@@ -312,8 +312,8 @@ export function ScheduledJobsPanel({ target, disabled }: {
       if (result.ok) {
         const status = result.job?.lastStatus ? (STATUS_LABEL[result.job.lastStatus] ?? result.job.lastStatus) : undefined;
         setNotice(status ? `'${job.name}' 실행이 끝났어 — ${status}.` : `'${job.name}' 실행이 끝났어.`);
-      } else if (result.alreadyRunning) {
-        setRowError((prev) => ({ ...prev, [job.id]: result.error ?? "이미 실행 중이거나 다른 스케줄러가 실행을 잡았어." }));
+      } else if (result.conflict) {
+        setRowError((prev) => ({ ...prev, [job.id]: result.error ?? "실행 요청이 충돌했어. 목록과 이력을 다시 확인해줘." }));
       } else if (result.outcomeUnknown) {
         setRowError((prev) => ({ ...prev, [job.id]: result.error ?? "실행 결과를 확인하지 못했어." }));
       } else {

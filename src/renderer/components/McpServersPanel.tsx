@@ -471,7 +471,7 @@ export function McpServersPanel({ target, disabled }: {
       주소·실행 명령·환경변수 같은 연결 설정값은 표시하지 않아요.
       도구 이름 필터는 서버가 노출하는 도구에만 적용되고, 리소스·프롬프트 유틸리티 도구는 별도 설정을 따라요.</p>
     <div className="button-row">
-      <button className="quiet-button" type="button" disabled={controlsDisabled} onClick={() => void load()}>
+      <button className="quiet-button" type="button" disabled={loading || togglingName !== undefined || testingName !== undefined || mutating !== undefined || authing !== undefined || catalogLoading || installing !== undefined} onClick={() => void load()}>
         {loading ? "MCP 서버 불러오는 중…" : "MCP 서버 불러오기"}
       </button>
       <button className="quiet-button" type="button" disabled={controlsDisabled}

@@ -280,7 +280,7 @@ describe("SettingsModal", () => {
     expect(screen.getByLabelText("실행 모델")).toHaveProperty("value", "openai::gpt-4.1");
   });
 
-  it("hides the catalog when the capability is missing", () => {
+  it("keeps unknown model support visible and retryable", () => {
     render(
       <SettingsModal
         settings={settings}
@@ -290,7 +290,8 @@ describe("SettingsModal", () => {
       />,
     );
 
-    expect(screen.queryByRole("region", { name: "모델 목록" })).toBeNull();
+    expect(screen.getByRole("region", { name: "모델 목록" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "모델 목록 새로고침" })).toHaveProperty("disabled", false);
     expect(screen.queryByText("gpt-4.1")).toBeNull();
   });
 

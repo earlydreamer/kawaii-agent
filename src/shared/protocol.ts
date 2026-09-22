@@ -758,8 +758,8 @@ export interface CronJobMutationResult {
   job?: CronJobSummary;
   jobSaved?: boolean;
   jobId?: string;
-  /** 409 — 진행 중인 실행이나 다른 스케줄러가 claim을 잡고 있어 실행되지 않았다(C04). */
-  alreadyRunning?: boolean;
+  /** 409 — claim 또는 실행 조건 충돌. 실행 중이라는 증거는 아니다. */
+  conflict?: boolean;
   /** 응답을 받지 못함 — 서버 측 실행은 계속됐을 수 있으니 재조회로 회수해야 한다(C01 §7·C04). */
   outcomeUnknown?: boolean;
   error?: string;
@@ -811,6 +811,8 @@ export function isSupportedImageType(value: string): value is SupportedImageType
 /** Getter와 connection.changed가 전달하는 전체 스냅샷. 생략한 값은 이전 값을 지운다. */
 export interface ConnectionSummary {
   state: "disconnected" | "connecting" | "connected" | "reconnecting" | "error";
+  /** 같은 URL로 재연결해도 이전 관리 요청 결과를 다시 표시하지 않는다. */
+  generation?: number;
   baseUrl?: string;
   mode?: ConnectionMode;
   routing?: ProfileRouting;
@@ -823,6 +825,9 @@ export interface ConnectionSummary {
   message?: string;
   capabilities?: HermesCapabilities;
   modelOptions?: HermesModelCatalog;
+  modelOptionsError?: string;
+  /** main이 관리 설정 변경에 적용하는 실행 상태 가드. 조회에는 적용하지 않는다. */
+  managementBlockReason?: string;
   usage?: SessionUsage;
   accountUsage?: import("./session-usage").AccountUsage;
   sessions?: SessionListItem[];
@@ -853,6 +858,16 @@ export interface StoredSettings {
 }
 
 export const UNSUPPORTED_HERMES_FEATURE_HINT = "이 Hermes 버전 미지원";
+export const UNKNOWN_HERMES_FEATURE_HINT = "기능 지원 여부를 아직 확인하지 못했어요.";
+export type HermesFeatureSupport = "unknown" | "supported" | "unsupported";
+
+export function getHermesFeatureSupport(
+  capabilities: HermesCapabilities | undefined,
+  feature: string,
+): HermesFeatureSupport {
+  const value = capabilities?.features?.[feature];
+  return value === true ? "supported" : value === false ? "unsupported" : "unknown";
+}
 
 export function isHermesFeatureEnabled(
   capabilities: HermesCapabilities | undefined,
@@ -871,6 +886,8 @@ export function withConnectionCapabilities(
   const next = { ...summary };
   delete next.capabilities;
   delete next.modelOptions;
+  delete next.modelOptionsError;
+  delete next.managementBlockReason;
   delete next.usage;
   delete next.accountUsage;
   delete next.sessions;

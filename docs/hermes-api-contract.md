@@ -541,3 +541,14 @@ MCP `enabled` 문자열 형태, 스킬 `skills.disabled` 문자열 형태와 토
 등 Gateway REST가 보고하는 값과 에이전트 런타임이 실제 적용하는 상태가 갈리는 지점은
 [gateway-rest-runtime-divergence](gateway-rest-runtime-divergence.md)(#174)에 기록한다.
 UI는 이 값들을 "서버 설정 상태"로 단정하지 않고 Gateway REST의 보고값으로 취급한다.
+
+
+## R4 관리 요청의 상태 경계
+
+관리 응답은 Gateway 객체·주소·프로필뿐 아니라 연결 세대를 확인한다. 같은 객체와 URL로 재연결한 뒤 도착한 이전 응답은 현재 화면에 적용하지 않는다. renderer 관리 패널도 세대가 바뀌면 폐기한다. 관리 대상 profileId와 서버가 세션 정보로 보고한 serverProfile을 구분하고 두 프로필 모두 이름 변경·삭제에서 보호한다.
+
+main이 전달하는 managementBlockReason은 백그라운드 실행, 재개 실패·불확실 상태와 진행 중인 설정 변경을 포함한다. 기본 목록 조회는 실행 중에도 가능하며, 프로필 공유 효과가 불명확한 설정 변경은 보수적으로 제한한다. 세션 stop·승인·clarify와 로그인 취소에는 이 관리 잠금을 적용하지 않는다. 예약 작업은 확인된 관리 profileId를 필수로 전달하고 세션 실행과 별도로 처리한다.
+
+model.options의 성공은 supported, -32601은 unsupported, 확인되지 않은 상태는 unknown이다. 시간 초과·인증·일시 서버 오류는 호출 오류로 남기고 지원 상태를 false로 바꾸지 않는다. model:refresh IPC로 현재 세션의 목록을 명시적으로 다시 조회할 수 있다. 이 경로는 모델 변경이나 실패한 mutation 재전송이 아니다.
+
+예약 실행의 HTTP 409는 claim 충돌뿐 아니라 일부 provider의 paused 작업 강제 실행 미지원일 수도 있다. conflict로 전달하며 실행 중·완료로 단정하지 않는다. 연결 세대가 바뀐 뒤 도착한 409와 응답 미수신은 outcomeUnknown으로 처리하고 자동 재실행하지 않는다. 목록 조회 404도 API 미지원 확정이 아니다. 일정 등록·수동 실행 결과·scheduler 가동 여부의 구분과 기존 장기 trigger timeout을 유지한다.

@@ -31,7 +31,6 @@ function AgentApp({ role }: { role: WindowRole }) {
       <ManagementSurface
         connection={state.connection}
         settings={state.settings}
-        busy={Boolean(state.activeRunId)}
       />
     );
   }

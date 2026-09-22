@@ -23,8 +23,9 @@ export function ManagementSurface({
   const [applying, setApplying] = useState(false);
   const [applyError, setApplyError] = useState<string>();
   const connected = connection.state === "connected";
+  busy = Boolean(connection.managementBlockReason) || busy;
   const companionName = profileDisplayName(connection.profileId, connection.model);
-  const targetKey = JSON.stringify([connection.baseUrl, connection.profileId]);
+  const targetKey = JSON.stringify([connection.baseUrl, connection.profileId, connection.generation]);
 
   useEffect(() => {
     setPendingProfile(undefined);
@@ -71,12 +72,13 @@ export function ManagementSurface({
         {connection.state} · {companionName + serverProfileSuffix(connection.profileId, connection.serverProfile)} · {connection.baseUrl ?? "주소 확인 중"}
         {busy ? " · 실행 중" : ""}
       </p>
+      {connection.managementBlockReason ? <p className="muted" role="status">{connection.managementBlockReason} 목록 조회는 계속할 수 있어.</p> : null}
       <div className="management-body">
         <div className="management-card">
           <h3>프로필</h3>
           {connected ? (
             <ProfilePicker
-              key={JSON.stringify(["profiles", connection.baseUrl, connection.profileId])}
+              key={JSON.stringify(["profiles", connection.baseUrl, connection.profileId, connection.generation])}
               target={connection}
               value={pendingProfile ?? connection.profileId ?? ""}
               disabled={busy || applying}
@@ -112,7 +114,7 @@ export function ManagementSurface({
         <div className="management-card">
           {connected ? (
             <CredentialsPanel
-              key={JSON.stringify(["credentials", connection.baseUrl, connection.profileId])}
+              key={JSON.stringify(["credentials", connection.baseUrl, connection.profileId, connection.generation])}
               target={connection}
               disabled={busy}
             />
@@ -123,7 +125,7 @@ export function ManagementSurface({
         <div className="management-card">
           {connected ? (
             <AccountsPanel
-              key={JSON.stringify(["accounts", connection.baseUrl, connection.profileId])}
+              key={JSON.stringify(["accounts", connection.baseUrl, connection.profileId, connection.generation])}
               target={connection}
               disabled={busy}
             />
@@ -134,9 +136,9 @@ export function ManagementSurface({
         <div className="management-card">
           {connected ? (
             <ScheduledJobsPanel
-              key={JSON.stringify(["cron-jobs", connection.baseUrl, connection.profileId])}
+              key={JSON.stringify(["cron-jobs", connection.baseUrl, connection.profileId, connection.generation])}
               target={connection}
-              disabled={busy}
+              disabled={!connection.profileId}
             />
           ) : (
             <p className="muted">예약 작업은 서버에 연결한 뒤 조회할 수 있어.</p>
@@ -145,7 +147,7 @@ export function ManagementSurface({
         <div className="management-card">
           {connected ? (
             <ToolsetsPanel
-              key={JSON.stringify(["toolsets", connection.baseUrl, connection.profileId])}
+              key={JSON.stringify(["toolsets", connection.baseUrl, connection.profileId, connection.generation])}
               target={connection}
               disabled={busy}
             />
@@ -156,7 +158,7 @@ export function ManagementSurface({
         <div className="management-card">
           {connected ? (
             <ProfileSkillsPanel
-              key={JSON.stringify(["profile-skills", connection.baseUrl, connection.profileId])}
+              key={JSON.stringify(["profile-skills", connection.baseUrl, connection.profileId, connection.generation])}
               target={connection}
               disabled={busy}
             />
@@ -167,7 +169,7 @@ export function ManagementSurface({
         <div className="management-card">
           {connected ? (
             <SkillsHubPanel
-              key={JSON.stringify(["skills-hub", connection.baseUrl, connection.profileId])}
+              key={JSON.stringify(["skills-hub", connection.baseUrl, connection.profileId, connection.generation])}
               target={connection}
               disabled={busy}
             />
@@ -178,7 +180,7 @@ export function ManagementSurface({
         <div className="management-card">
           {connected ? (
             <McpServersPanel
-              key={JSON.stringify(["mcp-servers", connection.baseUrl, connection.profileId])}
+              key={JSON.stringify(["mcp-servers", connection.baseUrl, connection.profileId, connection.generation])}
               target={connection}
               disabled={busy}
             />

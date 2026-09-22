@@ -3,7 +3,6 @@ import type { ConnectionDraft, ConnectionSummary, StoredSettings } from "../../s
 import { toErrorMessage } from "../lib/format";
 import { ModelSelector } from "./ModelSelector";
 import { getTheme, storeTheme, type Theme } from "../theme";
-import { CapabilityGate } from "./CapabilityGate";
 import type { AvatarPackInfo } from "../../shared/avatar-pack";
 
 /** 아바타 팩 선택 — 선택 즉시 저장되며 목록은 `<userData>/avatars`를 열거한 결과다(A02). */
@@ -247,12 +246,12 @@ export function SettingsModal({
             ? "확인 없이 창만 숨겨요. 실행 중인 작업은 트레이에서 계속 확인할 수 있어요."
             : "앱과 모든 창을 완전히 종료해요. 실행 중인 작업이 있으면 종료 전에 확인해요."}
         </p>
-        <CapabilityGate enabled={connection?.capabilities?.features?.model_options === true}>
+        {connection?.state === "connected" ? (
           <section className="model-options" role="region" aria-label="모델 목록">
             <ModelSelector connection={connection!} busy={busy} />
             <p className="muted">모델 선택은 현재 세션에 바로 적용돼요. 새 세션은 서버 기본값을 사용해요.</p>
           </section>
-        </CapabilityGate>
+        ) : null}
         {saveError !== null ? (
           <p className="error-banner" role="alert">
             설정 저장을 완료하지 못했어요. {saveError}

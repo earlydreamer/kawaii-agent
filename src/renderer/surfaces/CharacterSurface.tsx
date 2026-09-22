@@ -129,7 +129,7 @@ export function CharacterSurface({
   const connected = connection.state === "connected";
   const conversationUnavailable = connected && connection.capabilities?.features?.run_submission === false;
   const activityWindowVisible = activityWindowState === "visible";
-  const { isEnabled } = useCapabilities(connection);
+  const { isEnabled, support } = useCapabilities(connection);
   const connecting = connection.state === "connecting" || connection.state === "reconnecting";
   const companionName = profileDisplayName(connection.profileId, connection.model);
   const skillsEnabled = connected && isEnabled("skills_api");
@@ -727,7 +727,7 @@ export function CharacterSurface({
           </div>
           {activeRunId ? (
             <>
-              <CapabilityGate enabled={isEnabled("run_steer")} mode="disable">
+              <CapabilityGate support={support("run_steer")} mode="disable">
                 <button className="steer-button" type="submit" title="Ctrl+Enter로 추가 지시">전달</button>
               </CapabilityGate>
               <button className="stop-button" type="button" onClick={onStop}>중단</button>

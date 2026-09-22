@@ -40,3 +40,11 @@ describe("CapabilityGate", () => {
     expect(button.parentElement?.getAttribute("title")).toBe(UNSUPPORTED_HERMES_FEATURE_HINT);
   });
 });
+
+it("keeps an unknown feature visible with a distinct disabled reason", () => {
+  render(<CapabilityGate support="unknown"><button>조회</button></CapabilityGate>);
+  const button = screen.getByRole("button", { name: "조회" });
+  expect(button).toHaveProperty("disabled", true);
+  expect(button.getAttribute("title")).toContain("아직 확인하지 못했어요");
+  expect(button.getAttribute("title")).not.toBe(UNSUPPORTED_HERMES_FEATURE_HINT);
+});

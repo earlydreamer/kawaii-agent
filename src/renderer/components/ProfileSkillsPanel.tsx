@@ -116,7 +116,7 @@ export function ProfileSkillsPanel({ target, disabled }: {
    */
   async function viewContent(skill: ProfileSkillSummary) {
     if (viewing?.name === skill.name && viewing.content) { setViewing(undefined); return; }
-    if (disabled || activeContentId.current !== undefined) return;
+    if (activeContentId.current !== undefined) return;
     const id = ++requestId.current;
     const requestEpoch = epoch.current;
     activeContentId.current = id;
@@ -161,7 +161,7 @@ export function ProfileSkillsPanel({ target, disabled }: {
 
   /** 편집 내용을 서버에 저장한다. 실패하면 draft를 그대로 유지해 사용자 입력을 잃지 않는다. */
   async function saveEdit() {
-    if (!editing || editing.saving || activeWriteId.current !== undefined) return;
+    if (disabled || !editing || editing.saving || activeWriteId.current !== undefined) return;
     const id = ++requestId.current;
     const requestEpoch = epoch.current;
     const { name, draft } = editing;
@@ -193,7 +193,7 @@ export function ProfileSkillsPanel({ target, disabled }: {
 
   /** 새 스킬 생성. 이름·frontmatter·스캔 검증은 서버 권한이다. 실패 시 입력을 보존한다. */
   async function saveCreate() {
-    if (!creating || creating.saving || activeWriteId.current !== undefined) return;
+    if (disabled || !creating || creating.saving || activeWriteId.current !== undefined) return;
     const id = ++requestId.current;
     const requestEpoch = epoch.current;
     const { name, category, draft } = creating;
@@ -264,7 +264,7 @@ export function ProfileSkillsPanel({ target, disabled }: {
     <p className="muted">{target.profileId ? `${target.profileId} 프로필` : "서버 기본 프로필"}의 스킬 사용 설정을 조회해요.
       켜짐·꺼짐은 Gateway가 보고한 값이며, 에이전트가 실제로 사용하는 상태와 다를 수 있어요.
       현재 대화에 제공된 스킬 목록이나 실행 성공을 확인한 것은 아니에요.</p>
-    <button className="quiet-button" type="button" disabled={disabled || loading || togglingName !== undefined} onClick={() => void load()}>
+    <button className="quiet-button" type="button" disabled={loading || togglingName !== undefined} onClick={() => void load()}>
       {loading ? "스킬 설정 불러오는 중…" : "스킬 설정 불러오기"}
     </button>
     <button className="quiet-button" type="button"
@@ -295,7 +295,7 @@ export function ProfileSkillsPanel({ target, disabled }: {
       </label>
       <p className="muted">frontmatter의 name·description과 본문은 서버가 검증하고 보안 스캔을 거쳐요. 실패하면 입력한 내용은 그대로 남아요.</p>
       <div className="button-row">
-        <button className="quiet-button" type="button" disabled={creating.saving || !creating.name.trim() || !creating.draft.trim()}
+        <button className="quiet-button" type="button" disabled={disabled || creating.saving || !creating.name.trim() || !creating.draft.trim()}
           onClick={() => void saveCreate()}>
           {creating.saving ? "만드는 중…" : "스킬 만들기"}
         </button>
@@ -328,7 +328,7 @@ export function ProfileSkillsPanel({ target, disabled }: {
           <p>{skill.description || "설명이 없어."}</p>
           <div className="button-row">
             <button className="quiet-button" type="button"
-              disabled={disabled || (viewing?.loading === true && viewing.name !== skill.name)}
+              disabled={viewing?.loading === true && viewing.name !== skill.name}
               onClick={() => void viewContent(skill)}>
               {viewing?.name === skill.name && viewing.loading
                 ? "본문 불러오는 중…"
@@ -359,7 +359,7 @@ export function ProfileSkillsPanel({ target, disabled }: {
               aria-label={`${skill.name} SKILL.md 편집 본문`}
               onChange={(event) => setEditing({ ...editing, draft: event.target.value })} />
             <div className="button-row">
-              <button className="quiet-button" type="button" disabled={editing.saving || !editing.draft.trim()}
+              <button className="quiet-button" type="button" disabled={disabled || editing.saving || !editing.draft.trim()}
                 onClick={() => void saveEdit()}>
                 {editing.saving ? "저장 중…" : "저장"}
               </button>

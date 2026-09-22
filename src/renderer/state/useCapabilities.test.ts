@@ -13,3 +13,10 @@ describe("useCapabilities", () => {
     expect(unsupportedHint).toBe(UNSUPPORTED_HERMES_FEATURE_HINT);
   });
 });
+
+it("distinguishes unknown from explicit unsupported", () => {
+  const { support } = useCapabilities({ state: "connected", capabilities: { features: { absent: false, present: true } } });
+  expect(support("unknown")).toBe("unknown");
+  expect(support("absent")).toBe("unsupported");
+  expect(support("present")).toBe("supported");
+});

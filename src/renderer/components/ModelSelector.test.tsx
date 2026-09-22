@@ -22,3 +22,14 @@ it("keeps server selection on failure and follows confirmed session updates", as
   rerender(<ModelSelector connection={connection} busy />);
   expect(screen.getByLabelText("실행 모델")).toHaveProperty("disabled", true);
 });
+
+it("lets unknown model support be retried without a mutation or a false unsupported label", async () => {
+  const refreshModels = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(window, "agentClient", { configurable: true, value: { refreshModels } });
+  const target: ConnectionSummary = { state: "connected", sessionId: "stored", modelOptionsError: "조회 실패" };
+  render(<ModelSelector connection={target} busy />);
+  expect(screen.getByLabelText("실행 모델")).toHaveProperty("disabled", true);
+  expect(screen.queryByText("이 Hermes 버전 미지원")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "모델 목록 새로고침" }));
+  await waitFor(() => expect(refreshModels).toHaveBeenCalledWith(target));
+});

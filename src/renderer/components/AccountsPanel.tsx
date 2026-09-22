@@ -188,7 +188,7 @@ export function AccountsPanel({ target, disabled }: {
       {target.profileId ? `${target.profileId} 프로필` : "서버 기본 프로필"}의 OAuth 로그인이에요.
       인증은 서버의 공식 절차로 진행하고, 완료된 자격은 서버가 저장해요.
     </p>
-    <button className="quiet-button" type="button" disabled={busy} onClick={() => void load()}>
+    <button className="quiet-button" type="button" disabled={loading} onClick={() => void load()}>
       {loading ? "불러오는 중…" : "계정 목록 불러오기"}
     </button>
     {error ? <p className="error-banner" role="alert">{error}</p> : null}
@@ -233,7 +233,7 @@ export function AccountsPanel({ target, disabled }: {
                 onClick={() => void window.agentClient.openExternal(pending.authUrl!)}>로그인 페이지 다시 열기</button> : null}
             </> : null}
           </>}
-          {!pending.finished ? <button className="quiet-button" type="button" disabled={disabled}
+          {!pending.finished ? <button className="quiet-button" type="button"
             onClick={() => void cancel()}>
             로그인 취소
           </button> : <button className="quiet-button" type="button"
