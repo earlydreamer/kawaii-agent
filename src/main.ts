@@ -197,40 +197,40 @@ function registerIpcHandlers(): void {
     controller.credentials.cancelOAuthSession(sessionId, target));
   ipcMain.handle("oauth-providers:disconnect", (_event, providerId: string, target) =>
     controller.credentials.disconnectOAuthProvider(providerId, target));
-  ipcMain.handle("cron-jobs:list", (_event, target) => controller.listCronJobs(target));
-  ipcMain.handle("cron-jobs:runs", (_event, jobId: string, target) => controller.getCronJobRuns(jobId, target));
-  ipcMain.handle("cron-jobs:create", (_event, input: CronJobInput, target) => controller.createCronJob(input, target));
+  ipcMain.handle("cron-jobs:list", (_event, target) => controller.cron.listCronJobs(target));
+  ipcMain.handle("cron-jobs:runs", (_event, jobId: string, target) => controller.cron.getCronJobRuns(jobId, target));
+  ipcMain.handle("cron-jobs:create", (_event, input: CronJobInput, target) => controller.cron.createCronJob(input, target));
   ipcMain.handle("cron-jobs:update", (_event, jobId: string, input: CronJobInput, target) =>
-    controller.updateCronJob(jobId, input, target));
+    controller.cron.updateCronJob(jobId, input, target));
   ipcMain.handle("cron-jobs:set-paused", (_event, jobId: string, paused: boolean, target) =>
-    controller.setCronJobPaused(jobId, paused, target));
-  ipcMain.handle("cron-jobs:trigger", (_event, jobId: string, target) => controller.triggerCronJob(jobId, target));
-  ipcMain.handle("cron-jobs:delete", (_event, jobId: string, target) => controller.deleteCronJob(jobId, target));
-  ipcMain.handle("cron-jobs:delivery-targets", (_event, target) => controller.getCronDeliveryTargets(target));
-  ipcMain.handle("profile-skills:list", (_event, target) => controller.listProfileSkills(target));
+    controller.cron.setCronJobPaused(jobId, paused, target));
+  ipcMain.handle("cron-jobs:trigger", (_event, jobId: string, target) => controller.cron.triggerCronJob(jobId, target));
+  ipcMain.handle("cron-jobs:delete", (_event, jobId: string, target) => controller.cron.deleteCronJob(jobId, target));
+  ipcMain.handle("cron-jobs:delivery-targets", (_event, target) => controller.cron.getCronDeliveryTargets(target));
+  ipcMain.handle("profile-skills:list", (_event, target) => controller.skills.listProfileSkills(target));
   ipcMain.handle("profile-skills:set-enabled", (_event, name: string, enabled: boolean, target) =>
-    controller.setProfileSkillEnabled(name, enabled, target));
+    controller.skills.setProfileSkillEnabled(name, enabled, target));
   ipcMain.handle("profile-skills:content", (_event, name: string, target) =>
-    controller.getSkillContent(name, target));
+    controller.skills.getSkillContent(name, target));
   ipcMain.handle("profile-skills:create", (_event, name: string, content: string, category: string | undefined, target) =>
-    controller.createProfileSkill(name, content, category, target));
+    controller.skills.createProfileSkill(name, content, category, target));
   ipcMain.handle("profile-skills:update-content", (_event, name: string, content: string, target) =>
-    controller.updateProfileSkillContent(name, content, target));
+    controller.skills.updateProfileSkillContent(name, content, target));
   ipcMain.handle("profile-skills:delete", (_event, name: string, target) =>
-    controller.deleteProfileSkill(name, target));
-  ipcMain.handle("skills-hub:sources", (_event, target) => controller.listSkillHubSources(target));
-  ipcMain.handle("skills-hub:search", (_event, q: string, target) => controller.searchSkillHub(q, target));
+    controller.skills.deleteProfileSkill(name, target));
+  ipcMain.handle("skills-hub:sources", (_event, target) => controller.skills.listSkillHubSources(target));
+  ipcMain.handle("skills-hub:search", (_event, q: string, target) => controller.skills.searchSkillHub(q, target));
   ipcMain.handle("skills-hub:preview", (_event, identifier: string, target) =>
-    controller.previewSkillHub(identifier, target));
+    controller.skills.previewSkillHub(identifier, target));
   ipcMain.handle("skills-hub:scan", (_event, identifier: string, target) =>
-    controller.scanSkillHub(identifier, target));
+    controller.skills.scanSkillHub(identifier, target));
   ipcMain.handle("skills-hub:install", (_event, identifier: string, target) =>
-    controller.installSkillHub(identifier, target));
+    controller.skills.installSkillHub(identifier, target));
   ipcMain.handle("skills-hub:uninstall", (_event, name: string, target) =>
-    controller.uninstallSkillHub(name, target));
-  ipcMain.handle("skills-hub:update", (_event, target) => controller.updateSkillsHub(target));
+    controller.skills.uninstallSkillHub(name, target));
+  ipcMain.handle("skills-hub:update", (_event, target) => controller.skills.updateSkillsHub(target));
   ipcMain.handle("skills-hub:action-status", (_event, action: string, target) =>
-    controller.getSkillHubActionStatus(action, target));
+    controller.skills.getSkillHubActionStatus(action, target));
   ipcMain.handle("mcp-servers:list", (_event, target) => controller.listMcpServers(target));
   ipcMain.handle("mcp-servers:set-enabled", (_event, name: string, enabled: boolean, target) =>
     controller.setMcpServerEnabled(name, enabled, target));
