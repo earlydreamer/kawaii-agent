@@ -49,7 +49,7 @@ void app.whenReady().then(async () => {
     (role, bounds) => void controller.persistWindowState(role, bounds).catch(() => undefined),
     // 관리 창이 닫히면(숨겨지면) 진행 중인 MCP OAuth 흐름을 서버 측에서 정리한다.
     // renderer는 숨긴 동안 타이머가 스로틀돼 폴링이 늦어지므로 main이 직접 취소한다.
-    () => void controller?.cancelPendingMcpOauthFlows(),
+    () => void controller?.mcp.cancelPendingMcpOauthFlows(),
   );
   activityLog = new ActivityLogStore(join(app.getPath("userData"), "activity.jsonl"));
   controller = new AgentController(broadcastEvent, async (suggestedName) => {
@@ -231,19 +231,19 @@ function registerIpcHandlers(): void {
   ipcMain.handle("skills-hub:update", (_event, target) => controller.skills.updateSkillsHub(target));
   ipcMain.handle("skills-hub:action-status", (_event, action: string, target) =>
     controller.skills.getSkillHubActionStatus(action, target));
-  ipcMain.handle("mcp-servers:list", (_event, target) => controller.listMcpServers(target));
+  ipcMain.handle("mcp-servers:list", (_event, target) => controller.mcp.listMcpServers(target));
   ipcMain.handle("mcp-servers:set-enabled", (_event, name: string, enabled: boolean, target) =>
-    controller.setMcpServerEnabled(name, enabled, target));
-  ipcMain.handle("mcp-servers:add", (_event, input, target) => controller.addMcpServer(input, target));
-  ipcMain.handle("mcp-servers:remove", (_event, name: string, target) => controller.removeMcpServer(name, target));
-  ipcMain.handle("mcp-servers:oauth-start", (_event, name: string, target) => controller.startMcpOauth(name, target));
-  ipcMain.handle("mcp-servers:oauth-status", (_event, flowId: string, target) => controller.getMcpOauthFlow(flowId, target));
-  ipcMain.handle("mcp-servers:oauth-cancel", (_event, flowId: string, target) => controller.cancelMcpOauthFlow(flowId, target));
-  ipcMain.handle("mcp-catalog:list", (_event, target) => controller.listMcpCatalog(target));
-  ipcMain.handle("mcp-catalog:install", (_event, input, target) => controller.installMcpCatalogEntry(input, target));
+    controller.mcp.setMcpServerEnabled(name, enabled, target));
+  ipcMain.handle("mcp-servers:add", (_event, input, target) => controller.mcp.addMcpServer(input, target));
+  ipcMain.handle("mcp-servers:remove", (_event, name: string, target) => controller.mcp.removeMcpServer(name, target));
+  ipcMain.handle("mcp-servers:oauth-start", (_event, name: string, target) => controller.mcp.startMcpOauth(name, target));
+  ipcMain.handle("mcp-servers:oauth-status", (_event, flowId: string, target) => controller.mcp.getMcpOauthFlow(flowId, target));
+  ipcMain.handle("mcp-servers:oauth-cancel", (_event, flowId: string, target) => controller.mcp.cancelMcpOauthFlow(flowId, target));
+  ipcMain.handle("mcp-catalog:list", (_event, target) => controller.mcp.listMcpCatalog(target));
+  ipcMain.handle("mcp-catalog:install", (_event, input, target) => controller.mcp.installMcpCatalogEntry(input, target));
   ipcMain.handle("mcp-catalog:install-status", (_event, action: string, target) =>
-    controller.getMcpActionStatus(action, target));
-  ipcMain.handle("mcp-servers:test", (_event, name: string, target) => controller.testMcpServer(name, target));
+    controller.mcp.getMcpActionStatus(action, target));
+  ipcMain.handle("mcp-servers:test", (_event, name: string, target) => controller.mcp.testMcpServer(name, target));
   ipcMain.handle("usage:refresh", () => controller.refreshAccountUsage());
   ipcMain.handle("model:select", (_event, value: string, target) => controller.selectModel(value, target));
   ipcMain.handle("model:refresh", (_event, target) => controller.refreshModels(target));
