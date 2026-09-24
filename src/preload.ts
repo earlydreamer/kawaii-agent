@@ -97,7 +97,6 @@ const api: AgentClientApi = {
   deleteSession: (target) => ipcRenderer.invoke("session:delete", target),
   setSessionHidden: (hidden, target) => ipcRenderer.invoke("session:hidden", hidden, target),
   renameSession: (title, target) => ipcRenderer.invoke("session:rename", title, target),
-  loadOlderMessages: () => ipcRenderer.invoke("session:load-older"),
   stopActiveRun: (sessionId) => ipcRenderer.invoke("run:stop", sessionId),
   steerActiveRun: (input, sessionId) => ipcRenderer.invoke("run:steer", input, sessionId),
   resolveApproval: (choice, action) => ipcRenderer.invoke("run:approval", { choice, action }),

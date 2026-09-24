@@ -19,8 +19,6 @@ export interface AgentSurfaceState {
   characterState: string;
   settings?: StoredSettings;
   error?: string;
-  historyHasMore?: boolean;
-  historyLoading?: boolean;
 }
 
 export function useAgentEvents(role: WindowRole) {
@@ -47,8 +45,7 @@ export function useAgentEvents(role: WindowRole) {
       generation = snapshot.generation;
       setState((current) => {
         const next = applyRuntime(current, snapshot, false);
-        return { ...next, connectionEpoch: current.connectionEpoch, messages: snapshot.display?.messages ?? [], error: snapshot.display?.error,
-          historyHasMore: false, historyLoading: false };
+        return { ...next, connectionEpoch: current.connectionEpoch, messages: snapshot.display?.messages ?? [], error: snapshot.display?.error };
       });
       ready = true;
       for (const envelope of buffered.sort((a, b) => a.revision - b.revision)) receive(envelope);
@@ -109,10 +106,7 @@ export function useAgentEvents(role: WindowRole) {
           switch (event.type) {
             case "session.ready":
               if (reactionTimer) clearTimeout(reactionTimer);
-              next = { ...next, error: undefined, characterState: "idle", historyHasMore: false };
-              break;
-            case "session.history":
-              next = { ...next, historyHasMore: event.hasMore ?? next.historyHasMore, historyLoading: Boolean(event.loading) };
+              next = { ...next, error: undefined, characterState: "idle" };
               break;
             case "run.started":
               if (reactionTimer) clearTimeout(reactionTimer);

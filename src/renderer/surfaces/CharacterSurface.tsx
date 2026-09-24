@@ -33,8 +33,6 @@ export function CharacterSurface({
   characterState,
   settings,
   error,
-  historyHasMore,
-  historyLoading,
   onSend,
   onStop,
   onSteer,
@@ -47,8 +45,6 @@ export function CharacterSurface({
   characterState: string;
   settings?: StoredSettings;
   error?: string;
-  historyHasMore?: boolean;
-  historyLoading?: boolean;
   onSend: (text: string, image?: ImageAttachment, file?: FileAttachment) => Promise<{ runId: string } | void>;
   onStop: () => void;
   onSteer: (text: string) => Promise<void>;
@@ -91,7 +87,6 @@ export function CharacterSurface({
     connectionEpoch: number;
   } | undefined>(undefined);
   const conversationRef = useRef<HTMLElement>(null);
-  const restoreFromBottomRef = useRef<number | undefined>(undefined);
 
   useEffect(() => {
     let mounted = true;
@@ -116,11 +111,6 @@ export function CharacterSurface({
   useEffect(() => {
     const panel = conversationRef.current;
     if (!panel) {
-      return;
-    }
-    if (restoreFromBottomRef.current !== undefined) {
-      panel.scrollTop = panel.scrollHeight - restoreFromBottomRef.current;
-      restoreFromBottomRef.current = undefined;
       return;
     }
     panel.scrollTop = panel.scrollHeight;
@@ -508,17 +498,8 @@ export function CharacterSurface({
         role="log"
         aria-live="polite"
         aria-label="대화"
-        onScroll={(event) => {
-          const panel = event.currentTarget;
-          if (panel.scrollTop > 24 || !historyHasMore || historyLoading) {
-            return;
-          }
-          restoreFromBottomRef.current = panel.scrollHeight;
-          void window.agentClient.loadOlderMessages();
-        }}
       >
-        {historyLoading ? <p className="history-status">이전 대화를 불러오는 중</p> : null}
-        {!historyLoading && historyHasMore === false && messages.length > 0 ? (
+        {messages.length > 0 ? (
           <p className="history-status">이전 대화 끝</p>
         ) : null}
         {messages.length === 0 ? (

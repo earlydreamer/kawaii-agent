@@ -254,7 +254,6 @@ function registerIpcHandlers(): void {
   ipcMain.handle("session:delete", (_event, target) => controller.deleteSession(target));
   ipcMain.handle("session:hidden", (_event, hidden, target) => controller.setSessionHidden(hidden, target));
   ipcMain.handle("session:rename", (_event, title, target) => controller.renameSession(title, target));
-  ipcMain.handle("session:load-older", () => controller.loadOlderMessages());
   ipcMain.handle("run:stop", (_event, sessionId?: string) => controller.stopActiveRun(sessionId));
   ipcMain.handle("run:steer", (_event, input: string, sessionId?: string) => controller.steerActiveRun(input, sessionId));
   ipcMain.handle("run:approval", (_event, payload: {
