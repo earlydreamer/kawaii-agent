@@ -104,7 +104,7 @@ export function SessionPill({ connection, busy = false }: { connection: Connecti
           <button type="button" disabled={switching || connection.sessionListLoading}
             onClick={() => void act(() => window.agentClient.loadMoreSessions(connection))}>더 불러오기</button>
         </> : connection.sessionListMayHaveMore
-          ? <p>{`최근 활동순 ${connection.sessionListLimit}개까지만 보여줘. 더 오래된 세션은 이 목록에서 열 수 없어.`}</p>
+          ? <p>{`최근 활동순으로 최대 ${connection.sessionListLimit}개까지만 보여줘. 그보다 오래된 세션이 있어도 이 목록에서는 열 수 없어.`}</p>
           : (connection.sessionListLimit ?? 0) > SESSION_LIST_STEP
             ? <p>{`서버가 돌려준 세션 ${sessions.length}개를 모두 보여주고 있어.`}</p> : null}
         {connection.activeSessionsUnsupported

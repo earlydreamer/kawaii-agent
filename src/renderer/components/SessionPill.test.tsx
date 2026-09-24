@@ -221,7 +221,7 @@ it("shows the recent-list boundary, loads more within the app cap, and states th
   expect(screen.getByText("서버가 돌려준 세션 250개를 모두 보여주고 있어.")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "더 불러오기" })).toBeNull();
   rerender(<SessionPill connection={{ ...connection, sessionListLimit: 1000, sessionListMayHaveMore: true }} />);
-  expect(screen.getByText("최근 활동순 1000개까지만 보여줘. 더 오래된 세션은 이 목록에서 열 수 없어.")).toBeTruthy();
+  expect(screen.getByText("최근 활동순으로 최대 1000개까지만 보여줘. 그보다 오래된 세션이 있어도 이 목록에서는 열 수 없어.")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "더 불러오기" })).toBeNull();
   rerender(<SessionPill connection={{ ...connection, sessionListMayHaveMore: false }} />);
   expect(screen.queryByText(/최근 활동순|서버가 돌려준/)).toBeNull();
