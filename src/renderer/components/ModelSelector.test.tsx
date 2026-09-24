@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ModelSelector } from "./ModelSelector";
 import type { ConnectionSummary } from "../../shared/protocol";
 
@@ -32,4 +32,23 @@ it("lets unknown model support be retried without a mutation or a false unsuppor
   expect(screen.queryByText("이 Hermes 버전 미지원")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "모델 목록 새로고침" }));
   await waitFor(() => expect(refreshModels).toHaveBeenCalledWith(target));
+});
+
+it("resets a pending refresh on session change without letting the stale request end a newer one", async () => {
+  const settle: Array<() => void> = [];
+  const refreshModels = vi.fn(() => new Promise<void>((resolve) => { settle.push(resolve); }));
+  Object.defineProperty(window, "agentClient", { configurable: true, value: { refreshModels } });
+  const { rerender } = render(<ModelSelector connection={connection} />);
+  fireEvent.click(screen.getByRole("button", { name: "모델 목록 새로고침" }));
+  expect(screen.getByRole("button", { name: "모델 목록 불러오는 중…" })).toHaveProperty("disabled", true);
+  const next: ConnectionSummary = { ...connection, sessionId: "other", model: "c",
+    modelOptions: { model: "c", provider: "p", models: [{ id: "c", provider: "p" }] } };
+  rerender(<ModelSelector connection={next} />);
+  expect(screen.getByLabelText("실행 모델")).toHaveProperty("value", "p::c");
+  fireEvent.click(screen.getByRole("button", { name: "모델 목록 새로고침" }));
+  expect(refreshModels).toHaveBeenLastCalledWith(next);
+  await act(async () => settle[0]());
+  expect(screen.getByRole("button", { name: "모델 목록 불러오는 중…" })).toHaveProperty("disabled", true);
+  await act(async () => settle[1]());
+  expect(screen.getByRole("button", { name: "모델 목록 새로고침" })).toHaveProperty("disabled", false);
 });
