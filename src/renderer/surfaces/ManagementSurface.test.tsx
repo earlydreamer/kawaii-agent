@@ -1377,3 +1377,18 @@ describe("ManagementSurface MCP connection test", () => {
     expect(screen.queryByText(/테스트에서 이름을 확인한 도구 항목/)).toBeNull();
   });
 });
+
+it("uses the main-process background-run restriction but permits list reads", async () => {
+  const getProfiles = vi.fn().mockResolvedValue(["current", "other"]);
+  Object.defineProperty(window, "agentClient", { configurable: true, value: { getProfiles } });
+  const managementBlockReason = "실행 상태를 확인한 뒤 관리 설정을 바꿔줘.";
+  render(<ManagementSurface connection={{ ...connection, runningCount: 1, managementBlockReason }} settings={settings} />);
+  expect(screen.getByText(new RegExp(managementBlockReason))).toBeTruthy();
+  const load = screen.getByRole("button", { name: "서버 프로필 목록 불러오기" });
+  expect(load).toHaveProperty("disabled", false);
+  fireEvent.click(load);
+  await screen.findByLabelText("서버 프로필 선택");
+  expect(getProfiles).toHaveBeenCalledOnce();
+  expect(screen.getByRole("button", { name: "새 프로필 만들기" })).toHaveProperty("disabled", true);
+  expect(screen.getByRole("button", { name: "도구 구성 불러오기" })).toHaveProperty("disabled", false);
+});

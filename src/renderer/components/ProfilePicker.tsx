@@ -3,7 +3,7 @@ import type { ConnectionSummary } from "../../shared/protocol";
 import { toErrorMessage } from "../lib/format";
 
 export function ProfilePicker({ target, value, disabled, onSelect, selectionNote }: {
-  target: Pick<ConnectionSummary, "baseUrl" | "profileId">;
+  target: Pick<ConnectionSummary, "baseUrl" | "profileId" | "serverProfile">;
   value: string;
   disabled: boolean;
   onSelect: (name: string | undefined) => void;
@@ -48,7 +48,7 @@ export function ProfilePicker({ target, value, disabled, onSelect, selectionNote
   }
 
   async function create() {
-    if (creatingRef.current) return;
+    if (disabled || creatingRef.current) return;
     const name = newName.trim();
     if (!name) { setCreateError("프로필 이름을 입력해줘."); return; }
     creatingRef.current = true;
@@ -78,7 +78,7 @@ export function ProfilePicker({ target, value, disabled, onSelect, selectionNote
   }
 
   async function rename() {
-    if (!renaming || mutatingRef.current) return;
+    if (disabled || !renaming || mutatingRef.current) return;
     const draft = renaming.draft.trim();
     if (!draft) { setMutateError("새 이름을 입력해줘."); return; }
     mutatingRef.current = true;
@@ -103,7 +103,7 @@ export function ProfilePicker({ target, value, disabled, onSelect, selectionNote
   }
 
   async function remove(name: string) {
-    if (mutatingRef.current) return;
+    if (disabled || mutatingRef.current) return;
     mutatingRef.current = true;
     setMutating(true);
     setMutateError(undefined);
@@ -127,7 +127,7 @@ export function ProfilePicker({ target, value, disabled, onSelect, selectionNote
   const busy = disabled || loading || creating || mutating;
 
   return <section aria-label="서버 프로필 목록">
-    <button className="quiet-button" type="button" disabled={busy} onClick={() => void load()}>
+    <button className="quiet-button" type="button" disabled={loading || creating || mutating} onClick={() => void load()}>
       {loading ? "프로필 불러오는 중…" : "서버 프로필 목록 불러오기"}
     </button>
     {profiles && profiles.length > 0 ? <label>
@@ -141,7 +141,7 @@ export function ProfilePicker({ target, value, disabled, onSelect, selectionNote
     {profiles?.length === 0 ? <p className="muted" role="status">서버가 반환한 프로필이 없어. profile ID를 직접 입력할 수 있어.</p> : null}
     {profiles && profiles.length > 0 ? <ul className="profile-rows">
       {profiles.map((name) => {
-        const guarded = name === "default" || name === target.profileId;
+        const guarded = !target.profileId || name === "default" || name === target.profileId || name === target.serverProfile;
         return <li key={name} className="profile-row">
           <span className="profile-row-name">{name}{guarded ? <span className="muted">
             {name === "default" ? " · 기본" : " · 연결 중"}
@@ -150,12 +150,12 @@ export function ProfilePicker({ target, value, disabled, onSelect, selectionNote
             {renaming?.name === name ? <>
               <input aria-label={`${name} 새 이름`} value={renaming.draft} disabled={mutating}
                 onChange={(event) => setRenaming({ name, draft: event.target.value })} />
-              <button className="quiet-button" type="button" disabled={mutating || !renaming.draft.trim()}
+              <button className="quiet-button" type="button" disabled={disabled || mutating || !renaming.draft.trim()}
                 onClick={() => void rename()}>변경 확인</button>
               <button className="quiet-button" type="button" disabled={mutating}
                 onClick={() => { setRenaming(undefined); setMutateError(undefined); }}>취소</button>
             </> : deleting === name ? <>
-              <button className="quiet-button danger" type="button" disabled={mutating}
+              <button className="quiet-button danger" type="button" disabled={disabled || mutating}
                 onClick={() => void remove(name)}>삭제 확인</button>
               <button className="quiet-button" type="button" disabled={mutating}
                 onClick={() => { setDeleting(undefined); setMutateError(undefined); }}>취소</button>

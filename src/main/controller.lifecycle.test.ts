@@ -56,7 +56,7 @@ describe("AgentController quit lifecycle", () => {
       ...defaultSettings.connection,
       baseUrl: "http://127.0.0.1:9999",
       closeBehavior: "quit",
-    })).rejects.toThrow("실행 중에는 연결 프로필이나 모델을 바꿀 수 없어.");
+    })).rejects.toThrow("실행 상태를 확인한 뒤 관리 설정을 바꿔줘.");
 
     expect(controller.getSettings().closeBehavior).toBe("tray");
     expect(save).not.toHaveBeenCalled();

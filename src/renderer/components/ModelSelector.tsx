@@ -1,19 +1,22 @@
 import { useEffect, useRef, useState } from "react";
 import type { ConnectionSummary } from "../../shared/protocol";
+import { getHermesFeatureSupport, UNKNOWN_HERMES_FEATURE_HINT, UNSUPPORTED_HERMES_FEATURE_HINT } from "../../shared/protocol";
 import { encodeModelChoice } from "../../shared/model-options";
 import { toErrorMessage } from "../lib/format";
 
 export function ModelSelector({ connection, busy = false }: { connection: ConnectionSummary; busy?: boolean }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
+  const [refreshing, setRefreshing] = useState(false);
   const pending = useRef(false);
   const epoch = useRef(0);
-  useEffect(() => { ++epoch.current; setError(undefined); }, [connection.baseUrl, connection.profileId, connection.sessionId]);
+  useEffect(() => { ++epoch.current; setError(undefined); }, [connection.baseUrl, connection.profileId, connection.sessionId, connection.generation]);
   const catalog = connection.modelOptions;
   const model = connection.model ?? catalog?.model;
   const current = model && catalog?.provider ? encodeModelChoice({ id: model, provider: catalog.provider }) : "";
   const rows = catalog?.models ?? [];
   const available = connection.state === "connected" && connection.capabilities?.features?.model_options === true;
+  const support = getHermesFeatureSupport(connection.capabilities, "model_options");
   return <div className="model-selector">
     <label>실행 모델
       <select aria-label="실행 모델" value={current} disabled={!available || busy || saving || rows.length === 0}
@@ -34,7 +37,17 @@ export function ModelSelector({ connection, busy = false }: { connection: Connec
         {rows.map((row) => <option key={encodeModelChoice(row)} value={encodeModelChoice(row)}>{row.id} ({row.provider})</option>)}
       </select>
     </label>
+    {connection.state === "connected" && support !== "unsupported" ? <button type="button" className="quiet-button"
+      disabled={refreshing || saving} onClick={async () => {
+        const requestEpoch = epoch.current;
+        setRefreshing(true); setError(undefined);
+        try { await window.agentClient.refreshModels(connection); }
+        catch (reason) { if (requestEpoch === epoch.current) setError(toErrorMessage(reason)); }
+        finally { setRefreshing(false); }
+      }}>{refreshing ? "모델 목록 불러오는 중…" : "모델 목록 새로고침"}</button> : null}
+    {support !== "supported" ? <span role="status">{support === "unsupported" ? UNSUPPORTED_HERMES_FEATURE_HINT : UNKNOWN_HERMES_FEATURE_HINT}</span> : null}
     {saving ? <span role="status">모델 변경 중…</span> : null}
+    {connection.modelOptionsError ? <p role="alert" className="error-banner">{connection.modelOptionsError}</p> : null}
     {error ? <p role="alert" className="error-banner">{error}</p> : null}
   </div>;
 }

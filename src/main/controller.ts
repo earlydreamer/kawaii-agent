@@ -135,9 +135,11 @@ export class AgentController {
   private settings: StoredSettings = structuredClone(defaultSettings);
   private persistedSessionIdentity?: string;
   private modelChanging = false;
+  private managementRequestPending = false;
   private settingsSaving = false;
   private settingsSaveTask?: Promise<void>;
   private sessionListRequest = 0;
+  private modelOptionsRequest = 0;
   private titleChanging = false;
   private visibilityChanging = false;
   private toolsetChanging = false;
@@ -234,7 +236,8 @@ export class AgentController {
 
   getConnectionSummary(): ConnectionSummary {
     return { ...this.summary, sessions: this.summary.sessions ? this.withRuntimeFlags(this.summary.sessions) : undefined,
-      runningCount: this.activeRuns().length };
+      runningCount: this.activeRuns().length, generation: this.connectionGeneration,
+      managementBlockReason: this.managementBlockReason() };
   }
 
   getPendingActions(): PendingAction[] {
@@ -277,17 +280,17 @@ export class AgentController {
       routing,
       nextProfileId,
     );
-    if (this.hasActiveRun()) {
+    if (this.anyBusyOrUncertain()) {
       if (connectionChanged) {
-        throw new Error("실행 중에는 연결 프로필이나 모델을 바꿀 수 없어.");
+        this.requireManagementIdle();
       }
       if (draft.closeBehavior !== undefined) {
-        this.settingsSaving = true;
+        this.settingsSaving = true; this.publishManagementState();
         try {
           this.settingsSaveTask = this.saveSettingsWithCloseBehavior(draft.closeBehavior);
           await this.settingsSaveTask;
           this.setSummary({ ...this.summary });
-        } finally { this.settingsSaving = false; this.settingsSaveTask = undefined; }
+        } finally { this.settingsSaving = false; this.publishManagementState(); this.settingsSaveTask = undefined; }
       }
       return;
     }
@@ -306,7 +309,7 @@ export class AgentController {
       delete next.connection.sessionBaseUrl;
       delete next.connection.sessionTargetId;
     }
-    this.settingsSaving = true;
+    this.settingsSaving = true; this.publishManagementState();
     try {
       this.settingsSaveTask = (async () => {
         await this.settingsStore.save(next);
@@ -319,7 +322,7 @@ export class AgentController {
         }
       })();
       await this.settingsSaveTask;
-    } finally { this.settingsSaving = false; this.settingsSaveTask = undefined; }
+    } finally { this.settingsSaving = false; this.publishManagementState(); this.settingsSaveTask = undefined; }
   }
 
   connect(interactive = false): Promise<void> {
@@ -660,9 +663,10 @@ export class AgentController {
       || target.profileId !== this.summary.profileId || !this.summary.sessions?.some((session) => session.id === identity.storedId)) {
       throw new Error("현재 연결의 저장된 세션을 선택해줘.");
     }
-    this.visibilityChanging = true;
+    this.visibilityChanging = true; this.publishManagementState();
     const { liveId, storedId } = identity;
-    const current = () => gateway === this.gateway && conversation === this.selected
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway === this.gateway && conversation === this.selected
       && conversation.identity?.liveId === liveId && conversation.identity?.storedId === storedId && this.summary.state === "connected";
     try {
       const result = await gateway.request<{ hidden?: boolean; session_key?: string }>("session.set_hidden", { session_id: liveId, hidden });
@@ -687,7 +691,7 @@ export class AgentController {
     } catch (error) {
       if (error instanceof GatewayRpcError && error.code === -32601) throw new Error("이 서버는 세션 숨김·복원을 지원하지 않아.");
       throw error;
-    } finally { this.visibilityChanging = false; }
+    } finally { this.visibilityChanging = false; this.publishManagementState(); }
   }
 
   async deleteSession(target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<void> {
@@ -703,9 +707,10 @@ export class AgentController {
       || target.profileId !== this.summary.profileId || !this.summary.sessions?.some((session) => session.id === identity.storedId)) {
       throw new Error("현재 연결의 저장된 세션을 확인한 뒤 삭제해줘.");
     }
-    this.sessionDeleting = true;
+    this.sessionDeleting = true; this.publishManagementState();
     const storedId = identity.storedId;
-    const current = () => gateway === this.gateway && conversation === this.selected && this.summary.state === "connected";
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway === this.gateway && conversation === this.selected && this.summary.state === "connected";
     let closing = false;
     let deleted = false;
     try {
@@ -752,7 +757,7 @@ export class AgentController {
       if (error instanceof GatewayRpcError && error.code === -32601) throw new Error("이 서버는 세션 영구 삭제에 필요한 기능을 지원하지 않아.");
       if (error instanceof GatewayRpcError && error.code === 4023) throw new Error("서버에서 사용 중인 세션이라 삭제하지 않았어.");
       throw error;
-    } finally { this.sessionDeleting = false; this.deletingLiveId = undefined; }
+    } finally { this.sessionDeleting = false; this.publishManagementState(); this.deletingLiveId = undefined; }
   }
 
   async switchSession(sessionId: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<void> {
@@ -798,7 +803,8 @@ export class AgentController {
     const generation = this.connectionGeneration;
     if (!gateway || this.summary.state !== "connected") return;
     const request = ++this.sessionListRequest;
-    const current = () => gateway === this.gateway && generation === this.connectionGeneration
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway === this.gateway && generation === this.connectionGeneration
       && request === this.sessionListRequest && this.summary.state === "connected";
     this.setSummary({ ...this.summary, sessionListLoading: true, sessionListError: undefined });
     try {
@@ -848,7 +854,8 @@ export class AgentController {
 
   async readSessionImage(path: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<string> {
     const gateway = this.gateway, conversation = this.selected;
-    const current = () => gateway && gateway === this.gateway && conversation && conversation === this.selected
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && conversation && conversation === this.selected
       && this.summary.state === "connected" && target?.sessionId === this.summary.sessionId
       && target.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId
       && typeof path === "string" && conversation.hasImage(path);
@@ -874,7 +881,8 @@ export class AgentController {
 
   async readSessionFile(path: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<SessionFilePreview> {
     const gateway = this.gateway, conversation = this.selected;
-    const current = () => gateway && gateway === this.gateway && conversation && conversation === this.selected
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && conversation && conversation === this.selected
       && this.summary.state === "connected" && target?.sessionId === this.summary.sessionId
       && target.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId
       && typeof path === "string" && conversation.hasFile(path);
@@ -960,7 +968,8 @@ export class AgentController {
 
   async listProfiles(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<string[]> {
     const gateway = this.gateway;
-    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
       && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
     if (!current()) throw new Error("연결된 서버를 확인하고 프로필 목록을 다시 불러와줘.");
     let value: unknown;
@@ -990,14 +999,13 @@ export class AgentController {
   ): Promise<ProfileCreateResult> {
     this.requireModelChangeComplete();
     if (typeof name !== "string" || !name.trim()) throw new Error("프로필 이름을 확인해줘.");
-    if (this.anyBusyOrUncertain()) {
-      throw new Error("실행 상태를 확인한 뒤 프로필을 만들어줘.");
-    }
+    this.requireManagementIdle();
     const gateway = this.gateway;
-    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
       && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
     if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 프로필 목록을 다시 불러와줘.");
-    this.profileCreating = true;
+    this.profileCreating = true; this.publishManagementState();
     try {
       let value: unknown;
       try {
@@ -1038,7 +1046,7 @@ export class AgentController {
         skillsDisabled: typeof item.skills_disabled === "number" ? item.skills_disabled : 0,
         hubInstalls,
       };
-    } finally { this.profileCreating = false; }
+    } finally { this.profileCreating = false; this.publishManagementState(); }
   }
 
   /**
@@ -1056,17 +1064,17 @@ export class AgentController {
     }
     const trimmed = name.trim();
     if (trimmed === "default") throw new Error("default 프로필은 이름을 바꿀 수 없어.");
-    if (trimmed === this.summary.profileId) {
+    if (!this.summary.profileId || trimmed === this.summary.profileId || trimmed === this.summary.serverProfile
+      || [...this.ownedConversations].some((conversation) => conversation.identity?.info.profile_name === trimmed)) {
       throw new Error("지금 연결에 쓰는 프로필은 바꿀 수 없어. 다른 프로필로 전환한 뒤 이름을 바꿔줘.");
     }
-    if (this.anyBusyOrUncertain()) {
-      throw new Error("실행 상태를 확인한 뒤 프로필 이름을 바꿔줘.");
-    }
+    this.requireManagementIdle();
     const gateway = this.gateway;
-    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
       && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
     if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 프로필 목록을 다시 불러와줘.");
-    this.profileMutating = true;
+    this.profileMutating = true; this.publishManagementState();
     try {
       let value: unknown;
       try {
@@ -1092,7 +1100,7 @@ export class AgentController {
           ? { displayName: item.display_name } : {}),
         ...(typeof item.path === "string" && item.path.trim() ? { path: item.path } : {}),
       };
-    } finally { this.profileMutating = false; }
+    } finally { this.profileMutating = false; this.publishManagementState(); }
   }
 
   /**
@@ -1107,17 +1115,17 @@ export class AgentController {
     if (typeof name !== "string" || !name.trim()) throw new Error("프로필 이름을 확인해줘.");
     const trimmed = name.trim();
     if (trimmed === "default") throw new Error("default 프로필은 삭제할 수 없어.");
-    if (trimmed === this.summary.profileId) {
+    if (!this.summary.profileId || trimmed === this.summary.profileId || trimmed === this.summary.serverProfile
+      || [...this.ownedConversations].some((conversation) => conversation.identity?.info.profile_name === trimmed)) {
       throw new Error("지금 연결에 쓰는 프로필은 삭제할 수 없어. 다른 프로필로 전환한 뒤 삭제해줘.");
     }
-    if (this.anyBusyOrUncertain()) {
-      throw new Error("실행 상태를 확인한 뒤 프로필을 삭제해줘.");
-    }
+    this.requireManagementIdle();
     const gateway = this.gateway;
-    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
       && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
     if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 프로필 목록을 다시 불러와줘.");
-    this.profileMutating = true;
+    this.profileMutating = true; this.publishManagementState();
     try {
       let value: unknown;
       try {
@@ -1138,12 +1146,13 @@ export class AgentController {
         ok: true,
         ...(typeof item.path === "string" && item.path.trim() ? { path: item.path } : {}),
       };
-    } finally { this.profileMutating = false; }
+    } finally { this.profileMutating = false; this.publishManagementState(); }
   }
 
   async listToolsets(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<ToolsetSummary[]> {
     const gateway = this.gateway;
-    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
       && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
     if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 도구 구성을 다시 불러와줘.");
     let value: unknown;
@@ -1179,13 +1188,12 @@ export class AgentController {
     this.requireModelChangeComplete();
     if (typeof name !== "string" || !name.trim()) throw new Error("도구 이름을 확인해줘.");
     if (typeof enabled !== "boolean") throw new Error("도구 활성화 상태를 확인해줘.");
-    if (this.anyBusyOrUncertain()) {
-      throw new Error("실행 상태를 확인한 뒤 도구 구성을 바꿔줘.");
-    }
-    this.toolsetChanging = true;
+    this.requireManagementIdle();
+    this.toolsetChanging = true; this.publishManagementState();
     try {
       const gateway = this.gateway;
-      const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      const requestGeneration = this.connectionGeneration;
+      const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
         && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
       if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 도구 구성을 다시 불러와줘.");
       let value: unknown;
@@ -1213,7 +1221,7 @@ export class AgentController {
         ...(typeof item.platform === "string" ? { platform: item.platform } : {}),
         ...(typeof postSetupStarted === "string" ? { postSetupStarted } : {}),
       };
-    } finally { this.toolsetChanging = false; }
+    } finally { this.toolsetChanging = false; this.publishManagementState(); }
   }
 
   /** 도구 묶음의 provider 행렬·readiness·env is_set 상태. env 값(비밀)은 오지 않는다. */
@@ -1223,7 +1231,8 @@ export class AgentController {
   ): Promise<ToolsetConfig> {
     if (typeof name !== "string" || !name.trim()) throw new Error("도구 이름을 확인해줘.");
     const gateway = this.gateway;
-    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
       && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
     if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 도구 구성을 다시 불러와줘.");
     let value: unknown;
@@ -1296,7 +1305,8 @@ export class AgentController {
   ): Promise<ToolsetModelCatalog> {
     if (typeof name !== "string" || !name.trim()) throw new Error("도구 이름을 확인해줘.");
     const gateway = this.gateway;
-    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
       && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
     if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 모델 목록을 다시 불러와줘.");
     let value: unknown;
@@ -1351,13 +1361,12 @@ export class AgentController {
     if (capability !== undefined && capability !== "search" && capability !== "extract") {
       throw new Error("capability는 search 또는 extract만 가능해.");
     }
-    if (this.anyBusyOrUncertain()) {
-      throw new Error("실행 상태를 확인한 뒤 provider를 바꿔줘.");
-    }
-    this.toolsetChanging = true;
+    this.requireManagementIdle();
+    this.toolsetChanging = true; this.publishManagementState();
     try {
       const gateway = this.gateway;
-      const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      const requestGeneration = this.connectionGeneration;
+      const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
         && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
       if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 도구 구성을 다시 불러와줘.");
       let value: unknown;
@@ -1385,7 +1394,7 @@ export class AgentController {
         needsNousAuth: item.needs_nous_auth === true,
         feature: optStr(item.feature),
       };
-    } finally { this.toolsetChanging = false; }
+    } finally { this.toolsetChanging = false; this.publishManagementState(); }
   }
 
   /** 백엔드 모델 선택 기록. 카탈로그 밖 id는 서버가 400으로 거부한다. */
@@ -1399,13 +1408,12 @@ export class AgentController {
     if (typeof name !== "string" || !name.trim() || typeof model !== "string" || !model.trim()) {
       throw new Error("도구와 모델을 확인해줘.");
     }
-    if (this.anyBusyOrUncertain()) {
-      throw new Error("실행 상태를 확인한 뒤 모델을 바꿔줘.");
-    }
-    this.toolsetChanging = true;
+    this.requireManagementIdle();
+    this.toolsetChanging = true; this.publishManagementState();
     try {
       const gateway = this.gateway;
-      const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      const requestGeneration = this.connectionGeneration;
+      const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
         && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
       if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 모델 목록을 다시 불러와줘.");
       let value: unknown;
@@ -1430,7 +1438,7 @@ export class AgentController {
         model: item.model,
         ...(typeof item.plugin === "string" && item.plugin.trim() ? { plugin: item.plugin } : {}),
       };
-    } finally { this.toolsetChanging = false; }
+    } finally { this.toolsetChanging = false; this.publishManagementState(); }
   }
 
   /**
@@ -1447,11 +1455,10 @@ export class AgentController {
     if (typeof name !== "string" || !name.trim() || typeof key !== "string" || !key.trim()) {
       throw new Error("도구와 post-setup 키를 확인해줘.");
     }
-    if (this.anyBusyOrUncertain()) {
-      throw new Error("실행 상태를 확인한 뒤 설치 후처리를 시작해줘.");
-    }
+    this.requireManagementIdle();
     const gateway = this.gateway;
-    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
       && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
     if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 도구 구성을 다시 불러와줘.");
     let value: unknown;
@@ -1482,7 +1489,8 @@ export class AgentController {
   ): Promise<McpActionStatus> {
     const action = "tools-post-setup";
     const gateway = this.gateway;
-    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
       && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
     if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 설치 상태를 다시 조회해줘.");
     let value: unknown;
@@ -1510,6 +1518,7 @@ export class AgentController {
     env: Record<string, string>,
     target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
   ): Promise<ToolsetEnvSaveResult> {
+    this.requireManagementIdle();
     this.requireModelChangeComplete();
     if (typeof name !== "string" || !name.trim() || !env || typeof env !== "object" || Array.isArray(env)) {
       throw new Error("도구와 저장할 키를 확인해줘.");
@@ -1520,8 +1529,18 @@ export class AgentController {
       || Object.values(env).some((v) => typeof v !== "string")) {
       throw new Error("저장할 환경 키와 값을 확인해줘.");
     }
+    this.requireManagementIdle();
+    return this.trackManagementRequest(() => this.setToolsetEnvRequest(name, env, target));
+  }
+
+  private async setToolsetEnvRequest(
+    name: string,
+    env: Record<string, string>,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<ToolsetEnvSaveResult> {
     const gateway = this.gateway;
-    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
       && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
     if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 도구 구성을 다시 불러와줘.");
     let value: unknown;
@@ -1562,7 +1581,8 @@ export class AgentController {
     target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
   ): Promise<EnvVarRow[]> {
     const gateway = this.gateway;
-    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
       && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
     if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 환경 설정을 다시 불러와줘.");
     let value: unknown;
@@ -1617,11 +1637,19 @@ export class AgentController {
       || typeof value !== "string" || !value.trim()) {
       throw new Error("저장할 키와 값을 확인해줘.");
     }
-    if (this.anyBusyOrUncertain()) {
-      throw new Error("실행 상태를 확인한 뒤 키를 저장해줘.");
-    }
+    this.requireManagementIdle();
+    this.requireManagementIdle();
+    return this.trackManagementRequest(() => this.setEnvVarRequest(key, value, target));
+  }
+
+  private async setEnvVarRequest(
+    key: string,
+    value: string,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<EnvVarSaveResult> {
     const gateway = this.gateway;
-    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
       && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
     if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 환경 설정을 다시 불러와줘.");
     let result: unknown;
@@ -1657,11 +1685,18 @@ export class AgentController {
     if (typeof key !== "string" || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key.trim())) {
       throw new Error("삭제할 키를 확인해줘.");
     }
-    if (this.anyBusyOrUncertain()) {
-      throw new Error("실행 상태를 확인한 뒤 키를 삭제해줘.");
-    }
+    this.requireManagementIdle();
+    this.requireManagementIdle();
+    return this.trackManagementRequest(() => this.deleteEnvVarRequest(key, target));
+  }
+
+  private async deleteEnvVarRequest(
+    key: string,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<EnvVarDeleteResult> {
     const gateway = this.gateway;
-    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
       && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
     if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 환경 설정을 다시 불러와줘.");
     let result: unknown;
@@ -1704,7 +1739,8 @@ export class AgentController {
       throw new Error("조회할 키를 확인해줘.");
     }
     const gateway = this.gateway;
-    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
       && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
     if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 환경 설정을 다시 불러와줘.");
     let result: unknown;
@@ -1739,8 +1775,19 @@ export class AgentController {
       || typeof value !== "string" || !value.trim()) {
       throw new Error("검증할 키와 값을 확인해줘.");
     }
+    this.requireManagementIdle();
+    return this.trackManagementRequest(() => this.validateProviderCredentialRequest(key, value, apiKey, target));
+  }
+
+  private async validateProviderCredentialRequest(
+    key: string,
+    value: string,
+    apiKey: string | undefined,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<CredentialValidation> {
     const gateway = this.gateway;
-    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
       && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
     if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 환경 설정을 다시 불러와줘.");
     let result: unknown;
@@ -1772,7 +1819,8 @@ export class AgentController {
     target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
   ): Promise<OAuthProvider[]> {
     const gateway = this.gateway;
-    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
       && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
     if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 계정 목록을 다시 불러와줘.");
     let value: unknown;
@@ -1822,9 +1870,19 @@ export class AgentController {
     providerId: string,
     target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
   ): Promise<OAuthStartResult> {
+    this.requireManagementIdle();
     if (typeof providerId !== "string" || !providerId.trim()) throw new Error("provider를 확인해줘.");
+    this.requireManagementIdle();
+    return this.trackManagementRequest(() => this.startOAuthLoginRequest(providerId, target));
+  }
+
+  private async startOAuthLoginRequest(
+    providerId: string,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<OAuthStartResult> {
     const gateway = this.gateway;
-    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
       && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
     if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 계정 목록을 다시 불러와줘.");
     let result: unknown;
@@ -1864,12 +1922,24 @@ export class AgentController {
     code: string,
     target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
   ): Promise<OAuthSubmitResult> {
+    this.requireManagementIdle();
     if (typeof providerId !== "string" || !providerId.trim() || typeof sessionId !== "string"
       || !sessionId.trim() || typeof code !== "string" || !code.trim()) {
       throw new Error("provider·세션·코드를 확인해줘.");
     }
+    this.requireManagementIdle();
+    return this.trackManagementRequest(() => this.submitOAuthCodeRequest(providerId, sessionId, code, target));
+  }
+
+  private async submitOAuthCodeRequest(
+    providerId: string,
+    sessionId: string,
+    code: string,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<OAuthSubmitResult> {
     const gateway = this.gateway;
-    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
       && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
     if (!current()) throw new Error("연결이 바뀌었어. 로그인을 처음부터 다시 시작해줘.");
     let result: unknown;
@@ -1902,7 +1972,8 @@ export class AgentController {
       throw new Error("provider와 세션을 확인해줘.");
     }
     const gateway = this.gateway;
-    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
       && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
     if (!current()) throw new Error("연결이 바뀌었어. 진행 중인 로그인 상태는 다시 확인할 수 없어.");
     let result: unknown;
@@ -1936,7 +2007,8 @@ export class AgentController {
   ): Promise<OAuthCancelResult> {
     if (typeof sessionId !== "string" || !sessionId.trim()) throw new Error("취소할 세션을 확인해줘.");
     const gateway = this.gateway;
-    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
       && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
     if (!current()) throw new Error("연결이 바뀌었어. 취소 여부는 서버 세션 상태로 확인해줘.");
     let result: unknown;
@@ -1959,9 +2031,19 @@ export class AgentController {
     providerId: string,
     target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
   ): Promise<OAuthDisconnectResult> {
+    this.requireManagementIdle();
     if (typeof providerId !== "string" || !providerId.trim()) throw new Error("해제할 provider를 확인해줘.");
+    this.requireManagementIdle();
+    return this.trackManagementRequest(() => this.disconnectOAuthProviderRequest(providerId, target));
+  }
+
+  private async disconnectOAuthProviderRequest(
+    providerId: string,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<OAuthDisconnectResult> {
     const gateway = this.gateway;
-    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
       && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
     if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 계정 목록을 다시 불러와줘.");
     let result: unknown;
@@ -1992,14 +2074,17 @@ export class AgentController {
   async listCronJobs(
     target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
   ): Promise<CronJobSummary[]> {
+    const profileId = this.requireCronProfile();
     const gateway = this.gateway;
-    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
       && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
     if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 예약 작업을 다시 불러와줘.");
     let value: unknown;
-    try { value = await gateway!.listCronJobs(this.summary.profileId); } catch (error) {
+    try { value = await gateway!.listCronJobs(profileId); } catch (error) {
       if (error instanceof GatewayAuthError) {
-        if (error.status === 404 || error.status === 405) throw new Error("이 서버는 예약 작업 조회를 지원하지 않아.");
+        if (error.status === 405) throw new Error("이 서버는 예약 작업 조회를 지원하지 않아.");
+        if (error.status === 404) throw new Error("예약 작업이나 API 경로를 찾지 못했어. 현재 연결과 프로필을 확인해줘.");
         if (error.status === 401 || error.status === 403) throw new Error("예약 작업을 읽을 권한이 없어. Gateway 로그인을 확인해줘.");
       }
       throw new Error("서버에서 예약 작업을 불러오지 못했어. 다시 시도해줘.");
@@ -2066,13 +2151,15 @@ export class AgentController {
     jobId: string,
     target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
   ): Promise<CronJobRunList> {
+    const profileId = this.requireCronProfile();
     if (typeof jobId !== "string" || !jobId.trim()) throw new Error("작업을 확인해줘.");
     const gateway = this.gateway;
-    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
       && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
     if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 실행 이력을 다시 불러와줘.");
     let value: unknown;
-    try { value = await gateway!.getCronJobRuns(jobId.trim(), this.summary.profileId); } catch (error) {
+    try { value = await gateway!.getCronJobRuns(jobId.trim(), profileId); } catch (error) {
       if (error instanceof GatewayAuthError) {
         if (error.status === 405) throw new Error("이 서버는 실행 이력 조회를 지원하지 않아.");
         if (error.status === 401 || error.status === 403) throw new Error("실행 이력을 읽을 권한이 없어. Gateway 로그인을 확인해줘.");
@@ -2142,13 +2229,15 @@ export class AgentController {
     input: CronJobInput,
     target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
   ): Promise<CronJobMutationResult> {
+    const profileId = this.requireCronProfile();
     const body = this.cronJobPayload(input, false);
     const gateway = this.gateway;
-    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
       && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
     if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 예약 작업을 다시 만들어줘.");
     let value: unknown;
-    try { value = await gateway!.createCronJob(body, this.summary.profileId); } catch (error) {
+    try { value = await gateway!.createCronJob(body, profileId); } catch (error) {
       if (error instanceof GatewayAuthError) {
         if (error.status === 424) {
           // 실제 응답은 {detail:{error,job_id,job_saved,...}} — detail 객체 안에
@@ -2183,15 +2272,17 @@ export class AgentController {
     input: CronJobInput,
     target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
   ): Promise<CronJobMutationResult> {
+    const profileId = this.requireCronProfile();
     if (typeof jobId !== "string" || !jobId.trim()) throw new Error("작업을 확인해줘.");
     const updates = this.cronJobPayload(input, true);
     if (Object.keys(updates).length === 0) throw new Error("바꿀 항목을 입력해줘.");
     const gateway = this.gateway;
-    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
       && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
     if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 예약 작업을 다시 수정해줘.");
     let value: unknown;
-    try { value = await gateway!.updateCronJob(jobId.trim(), updates, this.summary.profileId); } catch (error) {
+    try { value = await gateway!.updateCronJob(jobId.trim(), updates, profileId); } catch (error) {
       if (error instanceof GatewayAuthError) {
         if (error.status === 400) throw new Error(error.detail ?? "예약 작업 수정 내용을 확인해줘.");
         if (error.status === 404) throw new Error("작업을 찾지 못했어. 목록을 다시 불러와줘.");
@@ -2216,16 +2307,18 @@ export class AgentController {
     paused: boolean,
     target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
   ): Promise<CronJobMutationResult> {
+    const profileId = this.requireCronProfile();
     if (typeof jobId !== "string" || !jobId.trim()) throw new Error("작업을 확인해줘.");
     const gateway = this.gateway;
-    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
       && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
     if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 예약 작업 상태를 다시 바꿔줘.");
     let value: unknown;
     try {
       value = paused
-        ? await gateway!.pauseCronJob(jobId.trim(), this.summary.profileId)
-        : await gateway!.resumeCronJob(jobId.trim(), this.summary.profileId);
+        ? await gateway!.pauseCronJob(jobId.trim(), profileId)
+        : await gateway!.resumeCronJob(jobId.trim(), profileId);
     } catch (error) {
       if (error instanceof GatewayAuthError) {
         if (error.status === 400) throw new Error(error.detail ?? "이 상태에서는 바꿀 수 없어.");
@@ -2242,8 +2335,8 @@ export class AgentController {
   /**
    * `POST .../{id}/trigger?profile=` — 수동 실행. 동기 호출이라 반환된 잡에는
    * 실행 결과(last_run_at/last_status)가 이미 반영돼 있다. paused 잡은 서버가
-   * force=True로 원자적 resume+실행한다. 409는 실행 중/다른 스케줄러 claim을
-   * 뜻해 `alreadyRunning`으로, 응답 미수신(타임아웃·끊김·대상 변경)은 실패가
+   * force=True로 원자적 resume+실행한다. 409는 서버 버전에 따라 claim 또는 실행 조건 충돌을
+   * 뜻하므로 `conflict`로, 응답 미수신(타임아웃·끊김·대상 변경)은 실패가
    * 아니라 `outcomeUnknown`으로 돌려준다 — 서버 측 실행은 계속됐을 수 있으니
    * 호출자는 목록을 다시 불러 회수해야 한다(C01 §7).
    */
@@ -2251,19 +2344,23 @@ export class AgentController {
     jobId: string,
     target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
   ): Promise<CronJobMutationResult> {
+    const profileId = this.requireCronProfile();
     if (typeof jobId !== "string" || !jobId.trim()) throw new Error("작업을 확인해줘.");
     const gateway = this.gateway;
-    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
       && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
     if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 예약 작업을 다시 실행해줘.");
     let value: unknown;
-    try { value = await gateway!.triggerCronJob(jobId.trim(), this.summary.profileId); } catch (error) {
+    try { value = await gateway!.triggerCronJob(jobId.trim(), profileId); } catch (error) {
+      if (!current()) return { ok: false, outcomeUnknown: true,
+        error: "실행 응답 전에 연결이 바뀌었어. 서버 상태를 다시 조회해줘." };
       if (error instanceof GatewayAuthError) {
         if (error.status === 409) {
           return {
             ok: false,
-            alreadyRunning: true,
-            error: error.detail ?? "이미 실행 중이거나 다른 스케줄러가 실행을 잡았어.",
+            conflict: true,
+            error: "서버가 실행 요청의 충돌을 보고했어. 실행 여부는 목록과 이력을 다시 조회해 확인해줘.",
           };
         }
         if (error.status === 400) throw new Error(error.detail ?? "이 상태에서는 실행할 수 없어.");
@@ -2292,13 +2389,15 @@ export class AgentController {
     jobId: string,
     target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
   ): Promise<CronJobMutationResult> {
+    const profileId = this.requireCronProfile();
     if (typeof jobId !== "string" || !jobId.trim()) throw new Error("작업을 확인해줘.");
     const gateway = this.gateway;
-    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
       && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
     if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 예약 작업을 다시 삭제해줘.");
     let value: unknown;
-    try { value = await gateway!.deleteCronJob(jobId.trim(), this.summary.profileId); } catch (error) {
+    try { value = await gateway!.deleteCronJob(jobId.trim(), profileId); } catch (error) {
       if (error instanceof GatewayAuthError) {
         if (error.status === 404) throw new Error("작업을 찾지 못했어. 목록을 다시 불러와줘.");
         if (error.status === 405) throw new Error("이 서버는 예약 작업 삭제를 지원하지 않아.");
@@ -2319,8 +2418,10 @@ export class AgentController {
   async getCronDeliveryTargets(
     target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
   ): Promise<CronDeliveryTarget[]> {
+    const profileId = this.requireCronProfile();
     const gateway = this.gateway;
-    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
       && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
     if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 전달 대상을 다시 불러와줘.");
     let value: unknown;
@@ -2347,7 +2448,8 @@ export class AgentController {
 
   async listProfileSkills(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<ProfileSkillList> {
     const gateway = this.gateway;
-    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
       && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
     if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 스킬 설정을 다시 불러와줘.");
     let value: unknown;
@@ -2388,13 +2490,12 @@ export class AgentController {
     this.requireModelChangeComplete();
     if (typeof name !== "string" || !name.trim()) throw new Error("스킬 이름을 확인해줘.");
     if (typeof enabled !== "boolean") throw new Error("스킬 활성화 상태를 확인해줘.");
-    if (this.anyBusyOrUncertain()) {
-      throw new Error("실행 상태를 확인한 뒤 스킬 설정을 바꿔줘.");
-    }
-    this.profileSkillChanging = true;
+    this.requireManagementIdle();
+    this.profileSkillChanging = true; this.publishManagementState();
     try {
       const gateway = this.gateway;
-      const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      const requestGeneration = this.connectionGeneration;
+      const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
         && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
       if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 스킬 설정을 다시 불러와줘.");
       let value: unknown;
@@ -2412,7 +2513,7 @@ export class AgentController {
         throw new Error("스킬 설정 변경 응답 형식을 확인하지 못했어.");
       }
       return { ok: true, name, enabled };
-    } finally { this.profileSkillChanging = false; }
+    } finally { this.profileSkillChanging = false; this.publishManagementState(); }
   }
 
   /**
@@ -2425,7 +2526,8 @@ export class AgentController {
   ): Promise<SkillContent> {
     if (typeof name !== "string" || !name.trim()) throw new Error("스킬 이름을 확인해줘.");
     const gateway = this.gateway;
-    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
       && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
     if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 스킬 본문을 다시 불러와줘.");
     let value: unknown;
@@ -2453,14 +2555,13 @@ export class AgentController {
   /** 스킬 쓰기(생성·교체·삭제)의 공통 가드. 실행 중이면 상태와 어긋날 수 있어 거부한다. */
   private beginSkillWrite(target: Pick<ConnectionSummary, "baseUrl" | "profileId">) {
     this.requireModelChangeComplete();
-    if (this.anyBusyOrUncertain()) {
-      throw new Error("실행 상태를 확인한 뒤 스킬을 바꿔줘.");
-    }
+    this.requireManagementIdle();
     const gateway = this.gateway;
-    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
       && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
     if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 스킬을 다시 불러와줘.");
-    this.profileSkillChanging = true;
+    this.profileSkillChanging = true; this.publishManagementState();
     return { gateway: gateway!, current };
   }
 
@@ -2505,7 +2606,7 @@ export class AgentController {
       }
       if (!current()) throw new Error("스킬 생성 중 연결이 바뀌었어. 서버 상태를 다시 조회해줘.");
       return this.mapSkillWriteResult(value, name);
-    } finally { this.profileSkillChanging = false; }
+    } finally { this.profileSkillChanging = false; this.publishManagementState(); }
   }
 
   /**
@@ -2534,7 +2635,7 @@ export class AgentController {
       if (!current()) throw new Error("스킬 편집 중 연결이 바뀌었어. 서버 상태를 다시 조회해줘.");
       const result = this.mapSkillWriteResult(value, name);
       return result;
-    } finally { this.profileSkillChanging = false; }
+    } finally { this.profileSkillChanging = false; this.publishManagementState(); }
   }
 
   /**
@@ -2565,7 +2666,7 @@ export class AgentController {
         throw new Error("스킬 삭제 응답 형식을 확인하지 못했어.");
       }
       return { ok: true, name, message: item.message };
-    } finally { this.profileSkillChanging = false; }
+    } finally { this.profileSkillChanging = false; this.publishManagementState(); }
   }
 
   /** hub 검색·featured 항목의 공통 매핑. identifier가 없으면 호출 대상이 아니다. */
@@ -2606,7 +2707,8 @@ export class AgentController {
    */
   async listSkillHubSources(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<SkillHubSources> {
     const gateway = this.gateway;
-    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
       && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
     if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 Skills Hub를 다시 불러와줘.");
     let value: unknown;
@@ -2657,7 +2759,8 @@ export class AgentController {
   ): Promise<SkillHubSearchResult> {
     if (typeof q !== "string" || !q.trim()) throw new Error("검색어를 입력해줘.");
     const gateway = this.gateway;
-    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
       && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
     if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 검색을 다시 해줘.");
     let value: unknown;
@@ -2699,7 +2802,8 @@ export class AgentController {
   ): Promise<SkillHubPreview> {
     if (typeof identifier !== "string" || !identifier.trim()) throw new Error("스킬 식별자를 확인해줘.");
     const gateway = this.gateway;
-    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
       && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
     if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 미리보기를 다시 불러와줘.");
     let value: unknown;
@@ -2741,7 +2845,8 @@ export class AgentController {
   ): Promise<SkillHubScan> {
     if (typeof identifier !== "string" || !identifier.trim()) throw new Error("스킬 식별자를 확인해줘.");
     const gateway = this.gateway;
-    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
       && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
     if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 검사를 다시 해줘.");
     let value: unknown;
@@ -2812,9 +2917,19 @@ export class AgentController {
     identifier: string,
     target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
   ): Promise<SkillHubAction> {
+    this.requireManagementIdle();
     if (typeof identifier !== "string" || !identifier.trim()) throw new Error("스킬 식별자를 확인해줘.");
+    this.requireManagementIdle();
+    return this.trackManagementRequest(() => this.installSkillHubRequest(identifier, target));
+  }
+
+  private async installSkillHubRequest(
+    identifier: string,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<SkillHubAction> {
     const gateway = this.gateway;
-    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
       && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
     if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 설치를 다시 요청해줘.");
     let value: unknown;
@@ -2835,9 +2950,19 @@ export class AgentController {
     name: string,
     target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
   ): Promise<SkillHubAction> {
+    this.requireManagementIdle();
     if (typeof name !== "string" || !name.trim()) throw new Error("제거할 스킬 이름을 확인해줘.");
+    this.requireManagementIdle();
+    return this.trackManagementRequest(() => this.uninstallSkillHubRequest(name, target));
+  }
+
+  private async uninstallSkillHubRequest(
+    name: string,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<SkillHubAction> {
     const gateway = this.gateway;
-    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
       && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
     if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 제거를 다시 요청해줘.");
     let value: unknown;
@@ -2857,8 +2982,17 @@ export class AgentController {
   async updateSkillsHub(
     target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
   ): Promise<SkillHubAction> {
+    this.requireManagementIdle();
+    this.requireManagementIdle();
+    return this.trackManagementRequest(() => this.updateSkillsHubRequest(target));
+  }
+
+  private async updateSkillsHubRequest(
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+  ): Promise<SkillHubAction> {
     const gateway = this.gateway;
-    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
       && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
     if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 업데이트를 다시 요청해줘.");
     let value: unknown;
@@ -2882,7 +3016,8 @@ export class AgentController {
       throw new Error("Hub 작업 이름을 확인하지 못했어.");
     }
     const gateway = this.gateway;
-    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
       && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
     if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 작업 상태를 다시 조회해줘.");
     let value: unknown;
@@ -2907,7 +3042,8 @@ export class AgentController {
   async listMcpServers(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<McpServerList> {
     if (this.mcpServerTesting) throw new Error("MCP 서버 연결 테스트가 끝난 뒤 다시 시도해줘.");
     const gateway = this.gateway;
-    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
       && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
     if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 MCP 서버 목록을 다시 불러와줘.");
     let value: unknown;
@@ -2953,13 +3089,12 @@ export class AgentController {
     if (this.mcpServerTesting) throw new Error("MCP 서버 연결 테스트가 끝난 뒤 다시 시도해줘.");
     if (typeof name !== "string" || !name.trim()) throw new Error("MCP 서버 이름을 확인해줘.");
     if (typeof enabled !== "boolean") throw new Error("MCP 서버 활성화 상태를 확인해줘.");
-    if (this.anyBusyOrUncertain()) {
-      throw new Error("실행 상태를 확인한 뒤 MCP 서버를 바꿔줘.");
-    }
-    this.mcpServerChanging = true;
+    this.requireManagementIdle();
+    this.mcpServerChanging = true; this.publishManagementState();
     try {
       const gateway = this.gateway;
-      const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      const requestGeneration = this.connectionGeneration;
+      const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
         && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
       if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 MCP 서버 목록을 다시 불러와줘.");
       let value: unknown;
@@ -2978,7 +3113,7 @@ export class AgentController {
         throw new Error("MCP 서버 변경 응답 형식을 확인하지 못했어.");
       }
       return { ok: true, name, enabled };
-    } finally { this.mcpServerChanging = false; }
+    } finally { this.mcpServerChanging = false; this.publishManagementState(); }
   }
 
   /**
@@ -3041,11 +3176,10 @@ export class AgentController {
   private requireMcpMutationTarget(target: Pick<ConnectionSummary, "baseUrl" | "profileId">) {
     this.requireModelChangeComplete();
     if (this.mcpServerTesting) throw new Error("MCP 서버 연결 테스트가 끝난 뒤 다시 시도해줘.");
-    if (this.anyBusyOrUncertain()) {
-      throw new Error("실행 상태를 확인한 뒤 MCP 서버를 바꿔줘.");
-    }
+    this.requireManagementIdle();
     const gateway = this.gateway;
-    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
       && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
     if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 MCP 서버 목록을 다시 불러와줘.");
     return { gateway: gateway!, current };
@@ -3057,7 +3191,7 @@ export class AgentController {
   ): Promise<McpServerMutationResult> {
     const { name, body } = AgentController.normalizeMcpCreate(input);
     const { gateway, current } = this.requireMcpMutationTarget(target);
-    this.mcpServerChanging = true;
+    this.mcpServerChanging = true; this.publishManagementState();
     try {
       let value: unknown;
       try { value = await gateway.addMcpServer(body, target.profileId); } catch (error) {
@@ -3073,7 +3207,7 @@ export class AgentController {
       const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
       if (item.name !== name) throw new Error("MCP 서버 추가 응답 형식을 확인하지 못했어.");
       return { ok: true, name };
-    } finally { this.mcpServerChanging = false; }
+    } finally { this.mcpServerChanging = false; this.publishManagementState(); }
   }
 
   async removeMcpServer(
@@ -3082,7 +3216,7 @@ export class AgentController {
   ): Promise<McpServerMutationResult> {
     if (typeof name !== "string" || !name.trim()) throw new Error("MCP 서버 이름을 확인해줘.");
     const { gateway, current } = this.requireMcpMutationTarget(target);
-    this.mcpServerChanging = true;
+    this.mcpServerChanging = true; this.publishManagementState();
     try {
       let value: unknown;
       try { value = await gateway.removeMcpServer(name, target.profileId); } catch (error) {
@@ -3098,7 +3232,7 @@ export class AgentController {
       const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
       if (item.ok !== true) throw new Error("MCP 서버 삭제 응답 형식을 확인하지 못했어.");
       return { ok: true, name };
-    } finally { this.mcpServerChanging = false; }
+    } finally { this.mcpServerChanging = false; this.publishManagementState(); }
   }
 
   async testMcpServer(
@@ -3108,13 +3242,12 @@ export class AgentController {
     this.requireModelChangeComplete();
     if (this.mcpServerTesting) throw new Error("MCP 서버 연결 테스트가 끝난 뒤 다시 시도해줘.");
     if (typeof name !== "string" || !name.trim()) throw new Error("MCP 서버 이름을 확인해줘.");
-    if (this.anyBusyOrUncertain()) {
-      throw new Error("실행 상태를 확인한 뒤 연결 테스트를 해줘.");
-    }
-    this.mcpServerTesting = true;
+    this.requireManagementIdle();
+    this.mcpServerTesting = true; this.publishManagementState();
     try {
       const gateway = this.gateway;
-      const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+      const requestGeneration = this.connectionGeneration;
+      const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
         && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
       if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 MCP 서버 목록을 다시 불러와줘.");
       let value: unknown;
@@ -3143,7 +3276,7 @@ export class AgentController {
       const count = (raw: unknown) =>
         typeof raw === "number" && Number.isSafeInteger(raw) && raw >= 0 ? raw : 0;
       return { ok: true, tools, prompts: count(item.prompts), resources: count(item.resources) };
-    } finally { this.mcpServerTesting = false; }
+    } finally { this.mcpServerTesting = false; this.publishManagementState(); }
   }
 
   /**
@@ -3193,7 +3326,8 @@ export class AgentController {
 
   private requireOauthFlowTarget(target: Pick<ConnectionSummary, "baseUrl" | "profileId">) {
     const gateway = this.gateway;
-    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
       && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
     if (!current()) throw new Error("인증을 시작한 서버·프로필과 연결이 달라졌어. MCP 서버 목록을 다시 불러와줘.");
     return { gateway: gateway!, current };
@@ -3279,7 +3413,8 @@ export class AgentController {
   async listMcpCatalog(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<McpCatalogList> {
     if (this.mcpServerTesting) throw new Error("MCP 서버 연결 테스트가 끝난 뒤 다시 시도해줘.");
     const gateway = this.gateway;
-    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
       && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
     if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 카탈로그를 다시 불러와줘.");
     let value: unknown;
@@ -3358,7 +3493,7 @@ export class AgentController {
       if (Object.keys(env).length > 0) body.env = env;
     }
     const { gateway, current } = this.requireMcpMutationTarget(target);
-    this.mcpServerChanging = true;
+    this.mcpServerChanging = true; this.publishManagementState();
     try {
       let value: unknown;
       try { value = await gateway.installMcpCatalogEntry(body, target.profileId); } catch (error) {
@@ -3378,7 +3513,7 @@ export class AgentController {
       const action = typeof item.action === "string" && item.action ? item.action : undefined;
       if (item.background && !action) throw new Error("백그라운드 설치의 추적 이름을 확인하지 못했어.");
       return { ok: true, name, background: item.background, ...(action ? { action } : {}) };
-    } finally { this.mcpServerChanging = false; }
+    } finally { this.mcpServerChanging = false; this.publishManagementState(); }
   }
 
   /**
@@ -3393,7 +3528,8 @@ export class AgentController {
       throw new Error("설치 작업 이름을 확인하지 못했어.");
     }
     const gateway = this.gateway;
-    const current = () => gateway && gateway === this.gateway && this.summary.state === "connected"
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
       && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
     if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 설치 상태를 다시 조회해줘.");
     let value: unknown;
@@ -3504,15 +3640,22 @@ export class AgentController {
   }
 
   private requireModelChangeComplete(): void {
-    if (this.settingsSaving) throw new Error("설정 저장이 끝난 뒤 다시 시도해줘.");
-    if (this.sessionDeleting) throw new Error("세션 삭제가 끝난 뒤 다시 시도해줘.");
-    if (this.visibilityChanging) throw new Error("숨김 상태 변경이 끝난 뒤 다시 시도해줘.");
-    if (this.modelChanging) throw new Error("모델 변경이 끝난 뒤 다시 시도해줘.");
-    if (this.toolsetChanging) throw new Error("도구 구성 변경이 끝난 뒤 다시 시도해줘.");
-    if (this.profileSkillChanging) throw new Error("스킬 설정 변경이 끝난 뒤 다시 시도해줘.");
-    if (this.profileCreating) throw new Error("프로필 생성이 끝난 뒤 다시 시도해줘.");
-    if (this.profileMutating) throw new Error("프로필 변경이 끝난 뒤 다시 시도해줘.");
-    if (this.mcpServerChanging) throw new Error("MCP 서버 변경이 끝난 뒤 다시 시도해줘.");
+    const reason = this.managementOperationBlockReason();
+    if (reason) throw new Error(reason);
+  }
+
+  private managementOperationBlockReason(): string | undefined {
+    if (this.settingsSaving) return "설정 저장이 끝난 뒤 다시 시도해줘.";
+    if (this.sessionDeleting) return "세션 삭제가 끝난 뒤 다시 시도해줘.";
+    if (this.visibilityChanging) return "숨김 상태 변경이 끝난 뒤 다시 시도해줘.";
+    if (this.modelChanging) return "모델 변경이 끝난 뒤 다시 시도해줘.";
+    if (this.toolsetChanging) return "도구 구성 변경이 끝난 뒤 다시 시도해줘.";
+    if (this.profileSkillChanging) return "스킬 설정 변경이 끝난 뒤 다시 시도해줘.";
+    if (this.profileCreating) return "프로필 생성이 끝난 뒤 다시 시도해줘.";
+    if (this.profileMutating) return "프로필 변경이 끝난 뒤 다시 시도해줘.";
+    if (this.mcpServerChanging) return "MCP 서버 변경이 끝난 뒤 다시 시도해줘.";
+    if (this.managementRequestPending) return "관리 설정 요청이 끝난 뒤 다시 시도해줘.";
+    return undefined;
   }
 
   async refreshAccountUsage(): Promise<void> {
@@ -3528,14 +3671,24 @@ export class AgentController {
     this.setSummary({ ...this.summary, accountUsage });
   }
 
+  async refreshModels(target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<void> {
+    if (this.summary.state !== "connected" || target?.sessionId !== this.summary.sessionId
+      || target.baseUrl !== this.summary.baseUrl || target.profileId !== this.summary.profileId) {
+      throw new Error("현재 연결과 세션을 확인한 뒤 모델 목록을 다시 불러와줘.");
+    }
+    await this.refreshGatewayModels();
+  }
+
   private async refreshGatewayModels(): Promise<void> {
     const gateway = this.gateway;
+    const generation = this.connectionGeneration;
     const identity = this.selected?.identity;
     if (!gateway || !identity) return;
+    const request = ++this.modelOptionsRequest;
     try {
       const payload = await gateway.request("model.options", { session_id: identity.liveId, explicit_only: true });
-      if (this.gateway !== gateway || this.selected?.identity?.liveId !== identity.liveId
-        || this.summary.state !== "connected") return;
+      if (request !== this.modelOptionsRequest || generation !== this.connectionGeneration || this.gateway !== gateway
+        || this.selected?.identity?.liveId !== identity.liveId || this.summary.state !== "connected") return;
       const catalog = parseHermesModelOptions(payload);
       // A newly created session can own an override before its agent is built.
       // The catalog's profile default must not overwrite that live selection.
@@ -3543,18 +3696,24 @@ export class AgentController {
       if (typeof info.model === "string" && info.model) catalog.model = info.model;
       if (typeof info.provider === "string" && info.provider) catalog.provider = info.provider;
       this.capabilities = { ...this.capabilities, features: { ...this.capabilities?.features, model_options: true } };
-      this.setSummary({ ...this.summary, model: catalog.model, modelOptions: catalog, capabilities: this.capabilities });
+      this.setSummary({ ...this.summary, model: catalog.model, modelOptions: catalog, modelOptionsError: undefined, capabilities: this.capabilities });
     } catch (error) {
-      if (this.gateway !== gateway || this.selected?.identity?.liveId !== identity.liveId) return;
-      this.capabilities = { ...this.capabilities, features: { ...this.capabilities?.features, model_options: false } };
-      this.setSummary({ ...this.summary, modelOptions: undefined, capabilities: this.capabilities });
-      this.broadcast({ type: "diagnostic", message: `모델 목록을 불러오지 못했어. ${toUserError(error)}` });
+      if (request !== this.modelOptionsRequest || generation !== this.connectionGeneration || this.gateway !== gateway
+        || this.selected?.identity?.liveId !== identity.liveId || this.summary.state !== "connected") return;
+      const unsupported = error instanceof GatewayRpcError && error.code === -32601;
+      if (unsupported) {
+        this.capabilities = { ...this.capabilities, features: { ...this.capabilities?.features, model_options: false } };
+      }
+      const message = unsupported ? "이 Hermes 버전은 모델 목록 조회를 지원하지 않아."
+        : "모델 목록을 불러오지 못했어. 연결 상태를 확인하고 다시 시도해줘.";
+      this.setSummary({ ...this.summary, modelOptions: undefined, modelOptionsError: message, capabilities: this.capabilities });
+      this.broadcast({ type: "diagnostic", message });
     }
   }
 
   async selectModel(value: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<void> {
     this.requireModelChangeComplete();
-    this.modelChanging = true;
+    this.modelChanging = true; this.publishManagementState();
     try {
       await this.ensureConnectionCurrent();
       const gateway = this.gateway;
@@ -3579,7 +3738,7 @@ export class AgentController {
       conversation.identity.info = { ...conversation.identity.info, model: result.value, provider: choice.provider };
       await this.updateGatewayIdentity(conversation, conversation.identity, this.connectionGeneration);
       await this.refreshGatewayModels();
-    } finally { this.modelChanging = false; }
+    } finally { this.modelChanging = false; this.publishManagementState(); }
   }
 
   persistWindowState(role: PersistedWindowRole, bounds: WindowBounds): Promise<void> {
@@ -3857,10 +4016,38 @@ export class AgentController {
   }
 
   private anyBusyOrUncertain(): boolean {
+    if (this.hasActiveRun() || this.resumeFailures.size || this.externalActiveStoredIds.size || this.anyOpening()) return true;
     for (const conversation of this.ownedConversations) {
       if (conversation.busy || conversation.uncertain) return true;
     }
     return false;
+  }
+
+  private managementBlockReason(): string | undefined {
+    return this.managementOperationBlockReason()
+      ?? (this.mcpServerTesting ? "MCP 서버 연결 테스트가 끝난 뒤 다시 시도해줘." : undefined)
+      ?? (this.anyBusyOrUncertain() ? "실행 상태를 확인한 뒤 관리 설정을 바꿔줘." : undefined);
+  }
+
+  private publishManagementState(): void {
+    this.broadcast({ type: "connection.changed", ...this.getConnectionSummary() });
+  }
+
+  private requireCronProfile(): string {
+    const profile = this.summary.profileId;
+    if (!profile) throw new Error("관리 대상 프로필을 확인한 뒤 예약 작업을 다시 불러와줘.");
+    return profile;
+  }
+
+  /** 관리 설정 요청 동안 진행 상태를 발행하고 끝나면 해제한다. */
+  private async trackManagementRequest<T>(run: () => Promise<T>): Promise<T> {
+    this.managementRequestPending = true; this.publishManagementState();
+    try { return await run(); } finally { this.managementRequestPending = false; this.publishManagementState(); }
+  }
+
+  private requireManagementIdle(): void {
+    const reason = this.managementBlockReason();
+    if (reason) throw new Error(reason);
   }
 
   /**

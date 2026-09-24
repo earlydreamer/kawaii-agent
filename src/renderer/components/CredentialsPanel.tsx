@@ -214,7 +214,7 @@ export function CredentialsPanel({ target, disabled }: {
       원문 조회는 명시할 때만 잠깐 표시해요.
     </p>
     <div className="button-row">
-      <button className="quiet-button" type="button" disabled={busy} onClick={() => void load()}>
+      <button className="quiet-button" type="button" disabled={loading} onClick={() => void load()}>
         {loading ? "불러오는 중…" : "키 목록 불러오기"}
       </button>
       {rows ? <button className="quiet-button" type="button" disabled={busy}

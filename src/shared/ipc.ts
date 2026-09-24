@@ -159,6 +159,7 @@ export interface AgentClientApi {
   testMcpServer(name: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<McpProbeResult>;
   refreshAccountUsage(): Promise<void>;
   selectModel(value: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<void>;
+  refreshModels(target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<void>;
   connect(): Promise<void>;
   disconnect(): Promise<void>;
   sendMessage(text: string, image?: ImageAttachment, sessionId?: string, file?: FileAttachment): Promise<{ runId: string } | void>;

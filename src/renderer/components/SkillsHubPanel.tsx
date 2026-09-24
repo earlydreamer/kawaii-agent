@@ -75,7 +75,7 @@ export function SkillsHubPanel({ target, disabled }: {
     || activeMutateId.current !== undefined;
 
   async function loadSources() {
-    if (disabled || busy()) return;
+    if (busy()) return;
     const id = ++requestId.current;
     const requestEpoch = epoch.current;
     activeSourcesId.current = id;
@@ -95,7 +95,7 @@ export function SkillsHubPanel({ target, disabled }: {
 
   async function runSearch() {
     const q = query.trim();
-    if (!q || disabled || busy()) return;
+    if (!q || busy()) return;
     const id = ++requestId.current;
     const requestEpoch = epoch.current;
     activeSearchId.current = id;
@@ -122,7 +122,7 @@ export function SkillsHubPanel({ target, disabled }: {
   /** 미리보기는 설치 없이 SKILL.md와 파일 목록만 읽는다. */
   async function showPreview(item: SkillHubItem) {
     if (preview?.id === item.identifier && preview.data) { setPreview(undefined); return; }
-    if (disabled || busy()) return;
+    if (busy()) return;
     const id = ++requestId.current;
     const requestEpoch = epoch.current;
     activePreviewId.current = id;
@@ -142,10 +142,10 @@ export function SkillsHubPanel({ target, disabled }: {
     }
   }
 
-  /** 검사는 설치용 스캔 파이프라인을 실행하지만 설치하지 않는다. */
+  /** 검사는 설치용 스캔 파이프라인을 실행하지만 설치하지 않으므로 관리 잠금 중에도 허용한다. */
   async function runScan(item: SkillHubItem) {
     if (scan?.id === item.identifier && scan.data) { setScan(undefined); return; }
-    if (disabled || busy()) return;
+    if (busy()) return;
     const id = ++requestId.current;
     const requestEpoch = epoch.current;
     activeScanId.current = id;
@@ -241,8 +241,9 @@ export function SkillsHubPanel({ target, disabled }: {
   const updateAll = () =>
     runMutation("설치된 Hub 스킬", "업데이트", () => window.agentClient.updateSkillsHub(target));
 
-  const controlsDisabled = disabled || loading || searching || mutating !== undefined
+  const readsDisabled = loading || searching || mutating !== undefined
     || preview?.loading === true || scan?.loading === true;
+  const controlsDisabled = disabled || readsDisabled;
   const installed = new Map<string, string | undefined>();
   for (const ref of [...(sources?.installed ?? []), ...(search?.installed ?? [])]) {
     installed.set(ref.identifier, ref.name);
@@ -263,13 +264,13 @@ export function SkillsHubPanel({ target, disabled }: {
         {item.tags.length > 0 ? ` · ${item.tags.join(", ")}` : ""}
       </p>
       <div className="button-row">
-        <button className="quiet-button" type="button" disabled={controlsDisabled}
+        <button className="quiet-button" type="button" disabled={readsDisabled}
           onClick={() => void showPreview(item)}>
           {preview?.id === item.identifier && preview.loading
             ? "미리보기 불러오는 중…"
             : preview?.id === item.identifier && preview.data ? "미리보기 닫기" : "미리보기"}
         </button>
-        <button className="quiet-button" type="button" disabled={controlsDisabled}
+        <button className="quiet-button" type="button" disabled={readsDisabled}
           onClick={() => void runScan(item)}>
           {scan?.id === item.identifier && scan.loading
             ? "검사 중…"
@@ -336,7 +337,7 @@ export function SkillsHubPanel({ target, disabled }: {
       작업을 접수하고, 종료 후 목록을 다시 조회해요. 종료 코드 0도 실제 적용 성공을
       보장하지 않아요.</p>
     <div className="button-row">
-      <button className="quiet-button" type="button" disabled={controlsDisabled}
+      <button className="quiet-button" type="button" disabled={readsDisabled}
         onClick={() => void loadSources()}>
         {loading ? "Hub 불러오는 중…" : "Hub 출처 불러오기"}
       </button>
@@ -353,11 +354,11 @@ export function SkillsHubPanel({ target, disabled }: {
         {sources.indexAvailable ? " · 중앙 인덱스 사용 가능" : ""}
       </p>
       <div className="button-row">
-        <input type="text" value={query} disabled={controlsDisabled}
+        <input type="text" value={query} disabled={readsDisabled}
           placeholder="스킬 검색어" aria-label="Skills Hub 검색어"
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => { if (event.key === "Enter") void runSearch(); }} />
-        <button className="quiet-button" type="button" disabled={controlsDisabled || !query.trim()}
+        <button className="quiet-button" type="button" disabled={readsDisabled || !query.trim()}
           onClick={() => void runSearch()}>
           {searching ? "검색 중…" : "검색"}
         </button>

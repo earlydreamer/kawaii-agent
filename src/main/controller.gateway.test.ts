@@ -2445,7 +2445,7 @@ it("lists cron jobs on the locked target and projects effective state with lates
   }
   for (const status of [404, 405, 401]) {
     mocks.listCronJobs.mockRejectedValueOnce(new GatewayAuthError(status));
-    await expect(controller.listCronJobs(target)).rejects.toThrow(status === 401 ? "권한" : "지원하지 않아");
+    await expect(controller.listCronJobs(target)).rejects.toThrow(status === 401 ? "권한" : status === 404 ? "찾지 못했어" : "지원하지 않아");
   }
   let finish!: (value: unknown) => void;
   mocks.listCronJobs.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
@@ -2608,7 +2608,7 @@ it("triggers cron jobs and separates conflict, missed response, and mid-flight t
 
   mocks.triggerCronJob.mockRejectedValueOnce(new GatewayAuthError(409, "Job is already running"));
   await expect(controller.triggerCronJob("j1", target))
-    .resolves.toEqual({ ok: false, alreadyRunning: true, error: "Job is already running" });
+    .resolves.toMatchObject({ ok: false, conflict: true });
   mocks.triggerCronJob.mockRejectedValueOnce(new GatewayAuthError(404));
   await expect(controller.triggerCronJob("j1", target)).rejects.toThrow("찾지 못했어");
   mocks.triggerCronJob.mockRejectedValueOnce(new GatewayAuthError(405));
@@ -3316,4 +3316,162 @@ it.each([false, true])("retains a failed deletion reopen only until teardown (de
   expect(internals.ownedConversations.size).toBe(0);
   expect(internals.conversations.size).toBe(0);
   expect(mocks.request.mock.calls.some(([method]) => method === "prompt.submit")).toBe(false);
+});
+
+
+it.each([new Error("timeout"), new GatewayAuthError(401), new GatewayRpcError(5033)])(
+  "R4: keeps model support unknown on a transient failure and permits an explicit retry (%s)", async (failure) => {
+    modelGateway();
+    const base = mocks.request.getMockImplementation()!;
+    let fail = true;
+    mocks.request.mockImplementation((method, params) => {
+      if (method === "model.options" && fail) throw failure;
+      return base(method, params);
+    });
+    const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+    expect(controller.getConnectionSummary().capabilities?.features?.model_options).toBeUndefined();
+    expect(controller.getConnectionSummary().modelOptionsError).toContain("다시 시도");
+    fail = false;
+    await controller.refreshModels(controller.getConnectionSummary());
+    expect(controller.getConnectionSummary().capabilities?.features?.model_options).toBe(true);
+    expect(controller.getConnectionSummary().modelOptionsError).toBeUndefined();
+    fail = true;
+    await controller.refreshModels(controller.getConnectionSummary());
+    expect(controller.getConnectionSummary().capabilities?.features?.model_options).toBe(true);
+    expect(controller.getConnectionSummary().modelOptions).toBeUndefined();
+    await controller.disconnect();
+  },
+);
+
+it("R4: ignores an older model refresh that settles after a newer one", async () => {
+  modelGateway();
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  const base = mocks.request.getMockImplementation()!;
+  let failOld!: (reason: unknown) => void;
+  mocks.request.mockImplementationOnce(() => new Promise((_resolve, reject) => { failOld = reject; }));
+  const older = controller.refreshModels(target);
+  mocks.request.mockImplementationOnce(base);
+  await controller.refreshModels(target);
+  expect(controller.getConnectionSummary().modelOptions).toBeDefined();
+  failOld(new Error("timeout")); await older;
+  expect(controller.getConnectionSummary().modelOptions).toBeDefined();
+  expect(controller.getConnectionSummary().modelOptionsError).toBeUndefined();
+  await controller.disconnect();
+});
+
+it("R4: marks only method-not-found as unsupported and validates the retry target", async () => {
+  modelGateway();
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  await expect(controller.refreshModels({ ...target, profileId: "stale" })).rejects.toThrow("현재 연결과 세션");
+  mocks.request.mockRejectedValueOnce(new GatewayRpcError(-32601));
+  await controller.refreshModels(target);
+  expect(controller.getConnectionSummary().capabilities?.features?.model_options).toBe(false);
+  await controller.disconnect();
+});
+
+it("R4: rejects late management reads and mutations after reconnecting the same gateway target", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  let finishRead!: (value: unknown) => void;
+  let finishMutation!: (value: unknown) => void;
+  mocks.listProfiles.mockImplementationOnce(() => new Promise((resolve) => { finishRead = resolve; }));
+  mocks.setToolsetEnabled.mockImplementationOnce(() => new Promise((resolve) => { finishMutation = resolve; }));
+  const reading = controller.listProfiles(target);
+  const mutating = controller.setToolsetEnabled("web", false, target);
+  const rejectedRead = expect(reading).rejects.toThrow("연결이 바뀌었어");
+  const rejectedMutation = expect(mutating).rejects.toThrow("연결이 바뀌었어");
+  mocks.close();
+  mocks.request.mockImplementation(async (method) => method === "session.resume"
+    ? { session_id: "live-new", stored_session_id: "stored-new", messages: [], info: {} } : {});
+  await controller.connect();
+  expect(controller.getConnectionSummary()).toMatchObject({ state: "connected", baseUrl: target.baseUrl, profileId: target.profileId });
+  expect(controller.getConnectionSummary().generation).not.toBe(target.generation);
+  finishRead({ profiles: [{ name: "stale" }] });
+  finishMutation({ ok: true, name: "web", enabled: false });
+  await rejectedRead; await rejectedMutation;
+  expect(mocks.setToolsetEnabled).toHaveBeenCalledTimes(1);
+  await controller.disconnect();
+});
+
+it("R4: exposes the same mutation block for a background run while reads and selected-session controls stay available", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  mocks.request.mockResolvedValueOnce({ status: "streaming" });
+  await controller.sendMessage("background");
+  await vi.waitFor(() => expect(controller.getActiveRuns()).toHaveLength(1));
+  mocks.request.mockImplementation(async (method) => {
+    if (method === "session.list") return { sessions: [{ id: "stored-new" }, { id: "stored-two" }] };
+    if (method === "session.resume") return { session_id: "live-two", stored_session_id: "stored-two", messages: [], info: {} };
+    return {};
+  });
+  await controller.refreshSessions();
+  await controller.switchSession("stored-two", controller.getConnectionSummary());
+  const target = controller.getConnectionSummary();
+  expect(target.sessionId).toBe("stored-two");
+  expect(target.runningCount).toBe(1);
+  expect(target.managementBlockReason).toBeTruthy();
+  await expect(controller.setToolsetEnabled("web", false, target)).rejects.toThrow(target.managementBlockReason);
+  mocks.listProfiles.mockResolvedValueOnce({ profiles: [{ name: "charlotte" }] });
+  await expect(controller.listProfiles(target)).resolves.toEqual(["charlotte"]);
+  mocks.scanSkillHub.mockResolvedValueOnce({ identifier: "official:pdf", verdict: "clean", policy: "allow" });
+  await expect(controller.scanSkillHub("official:pdf", target)).resolves.toMatchObject({ verdict: "clean" });
+  expect(controller.getConnectionSummary().managementBlockReason).toBe(target.managementBlockReason);
+  expect(mocks.setToolsetEnabled).not.toHaveBeenCalled();
+  await controller.disconnect();
+});
+
+it("R4: protects the server-reported profile independently of the configured label", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  mocks.event({ type: "session.info", session_id: "live-new", payload: { profile_name: "actual" } });
+  await vi.waitFor(() => expect(controller.getConnectionSummary().serverProfile).toBe("actual"));
+  const target = controller.getConnectionSummary();
+  await expect(controller.renameProfile("actual", "changed", target)).rejects.toThrow("지금 연결에 쓰는");
+  await expect(controller.deleteProfile("actual", target)).rejects.toThrow("지금 연결에 쓰는");
+  expect(mocks.renameProfile).not.toHaveBeenCalled(); expect(mocks.deleteProfile).not.toHaveBeenCalled();
+  await controller.disconnect();
+});
+
+
+it("R4: publishes pending mutation reasons and clears them when the request settles", async () => {
+  const emit = vi.fn(), controller = new AgentController(emit); await controller.initialize(); await controller.connect();
+  let finish!: (value: unknown) => void;
+  mocks.setToolsetEnabled.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const target = controller.getConnectionSummary();
+  const changing = controller.setToolsetEnabled("web", false, target);
+  const reason = controller.getConnectionSummary().managementBlockReason;
+  expect(reason).toContain("도구 구성 변경");
+  expect(emit).toHaveBeenCalledWith(expect.objectContaining({ type: "connection.changed", managementBlockReason: reason }));
+  await expect(controller.createProfile("new", {}, target)).rejects.toThrow(reason);
+  mocks.listProfiles.mockResolvedValueOnce({ profiles: [] });
+  await expect(controller.listProfiles(target)).resolves.toEqual([]);
+  finish({ ok: true, name: "web", enabled: false }); await changing;
+  expect(controller.getConnectionSummary().managementBlockReason).toBeUndefined();
+  expect(emit).toHaveBeenLastCalledWith(expect.objectContaining({ type: "connection.changed", managementBlockReason: undefined }));
+  await controller.disconnect();
+});
+
+it("R4: treats a late cron conflict as an unknown result and never retries the mutation", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  let fail!: (error: Error) => void;
+  mocks.triggerCronJob.mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }));
+  const triggering = controller.triggerCronJob("job", controller.getConnectionSummary());
+  await controller.disconnect();
+  fail(new GatewayAuthError(409, "provider does not support forced firing"));
+  await expect(triggering).resolves.toMatchObject({ ok: false, outcomeUnknown: true });
+  expect(mocks.triggerCronJob).toHaveBeenCalledTimes(1);
+});
+
+it("R4: refuses cron access when the management profile is unknown", async () => {
+  mocks.load.mockResolvedValue({ ...structuredClone(defaultSettings), connection: {
+    mode: "remote", routing: "pinned", transport: "gateway", baseUrl: "https://remote.example",
+  } });
+  mocks.connect.mockResolvedValueOnce({ baseUrl: "https://remote.example", source: "remote" });
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  expect(target.profileId).toBeUndefined();
+  await expect(controller.listCronJobs(target)).rejects.toThrow("관리 대상 프로필");
+  await expect(controller.triggerCronJob("job", target)).rejects.toThrow("관리 대상 프로필");
+  expect(mocks.listCronJobs).not.toHaveBeenCalled(); expect(mocks.triggerCronJob).not.toHaveBeenCalled();
+  await controller.disconnect();
 });

@@ -246,6 +246,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle("mcp-servers:test", (_event, name: string, target) => controller.testMcpServer(name, target));
   ipcMain.handle("usage:refresh", () => controller.refreshAccountUsage());
   ipcMain.handle("model:select", (_event, value: string, target) => controller.selectModel(value, target));
+  ipcMain.handle("model:refresh", (_event, target) => controller.refreshModels(target));
   ipcMain.handle("session:create", () => controller.createSession());
   ipcMain.handle("session:switch", (_event, sessionId: string, target) => controller.switchSession(sessionId, target));
   ipcMain.handle("session:refresh", (_event, includeHidden) => controller.refreshSessions(includeHidden));
