@@ -202,3 +202,27 @@ it("requires titled irreversible confirmation, supports cancel/Escape, and guard
   fail(new Error("삭제 완료, 다음 대화 실패"));
   await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("삭제 완료, 다음 대화 실패"));
 });
+
+it("shows the recent-list boundary, loads more within the app cap, and states the server count after expanding", async () => {
+  const loadMoreSessions = vi.fn(async () => undefined);
+  window.agentClient = { loadMoreSessions } as unknown as typeof window.agentClient;
+  const sessions = Array.from({ length: 200 }, (_, index) => ({ id: `s${index}`, title: `세션 ${index}` }));
+  const connection = { state: "connected" as const, baseUrl: "http://127.0.0.1:1", profileId: "p", sessionId: "s0", sessions,
+    sessionListLimit: 200, sessionListMayHaveMore: true };
+  const { rerender } = render(<SessionPill connection={connection} />);
+  fireEvent.click(screen.getByRole("button", { name: "세션 0" }));
+  expect(screen.getByText("최근 활동순 200개만 보여주고 있어.")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "더 불러오기" }));
+  await waitFor(() => expect(loadMoreSessions).toHaveBeenCalledWith(connection));
+  rerender(<SessionPill connection={{ ...connection, sessionListLoading: true }} />);
+  expect((screen.getByRole("button", { name: "더 불러오기" }) as HTMLButtonElement).disabled).toBe(true);
+  const expanded = [...sessions, ...Array.from({ length: 50 }, (_, index) => ({ id: `s${200 + index}` }))];
+  rerender(<SessionPill connection={{ ...connection, sessions: expanded, sessionListLimit: 400, sessionListMayHaveMore: false }} />);
+  expect(screen.getByText("서버가 돌려준 세션 250개를 모두 보여주고 있어.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "더 불러오기" })).toBeNull();
+  rerender(<SessionPill connection={{ ...connection, sessionListLimit: 1000, sessionListMayHaveMore: true }} />);
+  expect(screen.getByText("최근 활동순 1000개까지만 보여줘. 더 오래된 세션은 이 목록에서 열 수 없어.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "더 불러오기" })).toBeNull();
+  rerender(<SessionPill connection={{ ...connection, sessionListMayHaveMore: false }} />);
+  expect(screen.queryByText(/최근 활동순|서버가 돌려준/)).toBeNull();
+});

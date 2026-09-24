@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ConnectionSummary } from "../../shared/protocol";
 import { isHermesFeatureEnabled } from "../../shared/protocol";
+import { SESSION_LIST_MAX, SESSION_LIST_STEP } from "../../shared/session-list";
 import { CapabilityGate } from "./CapabilityGate";
 
 export function SessionPill({ connection, busy = false }: { connection: ConnectionSummary; busy?: boolean }) {
@@ -97,6 +98,15 @@ export function SessionPill({ connection, busy = false }: { connection: Connecti
             </button>
           </li>)}
         </ul>
+        {/* session.list는 최근 활동순 limit만 받는다. 목록이 찼는지와 앱 상한만 사실대로 알린다. */}
+        {connection.sessionListMayHaveMore && (connection.sessionListLimit ?? 0) < SESSION_LIST_MAX ? <>
+          <p>{`최근 활동순 ${connection.sessionListLimit}개만 보여주고 있어.`}</p>
+          <button type="button" disabled={switching || connection.sessionListLoading}
+            onClick={() => void act(() => window.agentClient.loadMoreSessions(connection))}>더 불러오기</button>
+        </> : connection.sessionListMayHaveMore
+          ? <p>{`최근 활동순 ${connection.sessionListLimit}개까지만 보여줘. 더 오래된 세션은 이 목록에서 열 수 없어.`}</p>
+          : (connection.sessionListLimit ?? 0) > SESSION_LIST_STEP
+            ? <p>{`서버가 돌려준 세션 ${sessions.length}개를 모두 보여주고 있어.`}</p> : null}
         {connection.activeSessionsUnsupported
           ? <p>이 서버에서는 다른 활성 세션을 확인할 수 없어.</p> : null}
         <CapabilityGate enabled={canFork}>

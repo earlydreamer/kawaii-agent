@@ -1888,6 +1888,102 @@ it("replaces the scoped server list, preserves rows on errors, and drops obsolet
   expect(mocks.connect).toHaveBeenCalledOnce();
 });
 
+/**
+ * `session.list`는 합성 행 `total`개 중 요청한 limit만큼 돌려주고, 재연결의 `session.resume`은
+ * 요청한 저장 ID를 그대로 연다. 나머지는 기본 mock을 따른다.
+ */
+function syntheticSessionList(total: number) {
+  const baseRequest = mocks.request.getMockImplementation()!;
+  mocks.request.mockImplementation(async (method, params) => method === "session.list"
+    ? { sessions: Array.from({ length: Math.min(total, params.limit) }, (_, index) => ({ id: `s${index}`, title: `세션 ${index}` })) }
+    : method === "session.resume" ? { session_id: `live-${params.session_id}`, stored_session_id: params.session_id, messages: [], info: {} }
+      : baseRequest(method, params));
+}
+
+it("marks a full recent window, expands the limit in steps, and resets it for a new connection", async () => {
+  syntheticSessionList(250);
+  const controller = new AgentController(vi.fn());
+  await controller.initialize(); await controller.connect();
+  expect(controller.getConnectionSummary()).toMatchObject({ sessionListLimit: 200, sessionListMayHaveMore: true });
+  expect(controller.getConnectionSummary().sessions).toHaveLength(200);
+  const target = controller.getConnectionSummary();
+  await expect(controller.loadMoreSessions({ ...target, profileId: "other" })).rejects.toThrow("다시 불러와");
+  await controller.loadMoreSessions(target);
+  expect(mocks.request).toHaveBeenLastCalledWith("session.list", { profile: "charlotte", limit: 400, include_hidden: false });
+  expect(controller.getConnectionSummary()).toMatchObject({ sessionListLimit: 400, sessionListMayHaveMore: false });
+  expect(controller.getConnectionSummary().sessions).toHaveLength(250);
+  // 서버가 요청보다 적게 돌려준 목록은 더 늘리지 않는다.
+  mocks.request.mockClear();
+  await controller.loadMoreSessions(controller.getConnectionSummary());
+  expect(mocks.request).not.toHaveBeenCalled();
+  // 같은 연결 안의 새로고침·숨김 포함 전환은 확대한 limit을 유지한다.
+  await controller.refreshSessions(true);
+  expect(mocks.request).toHaveBeenLastCalledWith("session.list", { profile: "charlotte", limit: 400, include_hidden: true });
+  await controller.disconnect(); await controller.connect();
+  expect(mocks.request).toHaveBeenLastCalledWith("session.list", { profile: "charlotte", limit: 200, include_hidden: false });
+  expect(controller.getConnectionSummary()).toMatchObject({ sessionListLimit: 200, sessionListMayHaveMore: true });
+});
+
+it("stops expanding at the app cap and keeps the boundary visible", async () => {
+  syntheticSessionList(5000);
+  const controller = new AgentController(vi.fn());
+  await controller.initialize(); await controller.connect();
+  for (const limit of [400, 600, 800, 1000]) {
+    await controller.loadMoreSessions(controller.getConnectionSummary());
+    expect(mocks.request).toHaveBeenLastCalledWith("session.list", expect.objectContaining({ limit }));
+  }
+  expect(controller.getConnectionSummary()).toMatchObject({ sessionListLimit: 1000, sessionListMayHaveMore: true });
+  expect(controller.getConnectionSummary().sessions).toHaveLength(1000);
+  mocks.request.mockClear();
+  await controller.loadMoreSessions(controller.getConnectionSummary());
+  expect(mocks.request).not.toHaveBeenCalled();
+});
+
+it("drops an in-flight expansion when a newer list request or a new connection replaces it", async () => {
+  syntheticSessionList(1000);
+  const controller = new AgentController(vi.fn());
+  await controller.initialize(); await controller.connect();
+  let finish!: (value: object) => void;
+  const hold = () => mocks.request.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  hold();
+  const expanding = controller.loadMoreSessions(controller.getConnectionSummary());
+  await vi.waitFor(() => expect(controller.getConnectionSummary().sessionListLoading).toBe(true));
+  // 더 새로운 요청은 확대한 limit을 이어받고, 늦게 끝난 이전 응답은 버린다.
+  await controller.refreshSessions();
+  expect(mocks.request).toHaveBeenLastCalledWith("session.list", expect.objectContaining({ limit: 400 }));
+  finish({ sessions: [{ id: "stale" }] }); await expanding;
+  expect(controller.getConnectionSummary()).toMatchObject({ sessionListLimit: 400, sessionListLoading: false });
+  expect(controller.getConnectionSummary().sessions).toHaveLength(400);
+  hold();
+  const replaced = controller.loadMoreSessions(controller.getConnectionSummary());
+  await vi.waitFor(() => expect(controller.getConnectionSummary().sessionListLoading).toBe(true));
+  await controller.disconnect(); await controller.connect();
+  finish({ sessions: [{ id: "previous-connection" }] }); await replaced;
+  expect(controller.getConnectionSummary()).toMatchObject({ sessionListLimit: 200, sessionListMayHaveMore: true });
+  expect(controller.getConnectionSummary().sessions?.some((session) => session.id === "previous-connection")).toBe(false);
+});
+
+it("resumes a session only visible in the expanded list and reports its resume failure", async () => {
+  syntheticSessionList(250);
+  const controller = new AgentController(vi.fn());
+  await controller.initialize(); await controller.connect();
+  await expect(controller.switchSession("s230", controller.getConnectionSummary())).rejects.toThrow("다시 선택");
+  await controller.loadMoreSessions(controller.getConnectionSummary());
+  const baseRequest = mocks.request.getMockImplementation()!;
+  mocks.request.mockImplementation(async (method, params) => method === "session.resume"
+    ? { session_id: "live-230", stored_session_id: "s230", messages: [], info: {} }
+    : baseRequest(method, params));
+  await controller.switchSession("s230", controller.getConnectionSummary());
+  expect(mocks.request).toHaveBeenCalledWith("session.resume", { session_id: "s230", profile: "charlotte" });
+  expect(controller.getConnectionSummary()).toMatchObject({ sessionId: "s230", sessionListLimit: 400 });
+  mocks.request.mockImplementation(async (method, params) => method === "session.resume"
+    ? Promise.reject(new GatewayRpcError(4007, "session not found"))
+    : baseRequest(method, params));
+  await expect(controller.switchSession("s240", controller.getConnectionSummary())).rejects.toThrow();
+  expect(controller.getConnectionSummary().sessionId).toBe("s230");
+  expect(mocks.request.mock.calls.filter(([method]) => method === "session.create")).toHaveLength(1);
+});
+
 it("resumes a listed session by stored ID, follows its successor, and refreshes after creating a transient draft", async () => {
   const emit = vi.fn();
   const controller = new AgentController(emit);
