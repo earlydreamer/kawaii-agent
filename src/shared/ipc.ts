@@ -70,18 +70,8 @@ export interface AgentClientApi {
   selectAvatarPack(name?: string): Promise<StoredSettings>;
   getRecentEvents(): Promise<SurfaceEvent[]>;
   getSurfaceSnapshot(): Promise<SurfaceSnapshot>;
-  getActivityLog(sessionId?: string): Promise<Array<{
-    id: string;
-    kind: "started" | "completed";
-    tool: string;
-    detail?: string;
-    error?: boolean;
-    duration?: number;
-    args?: unknown;
-    result?: unknown;
-    sessionId?: string;
-    recordedAt?: number;
-  }>>;
+  /** 앱이 수집한 최근 활동 기록. 파일 끝의 제한된 범위만 읽고, 권한·IO 실패는 reject한다(빈 기록과 구분). */
+  getActivityLog(sessionId?: string): Promise<import("./activity-log").ActivityLogSnapshot>;
   saveConnection(connection: ConnectionDraft, apiKey?: string): Promise<void>;
   getConnectionSummary(): Promise<ConnectionSummary>;
   getSkills(): Promise<HermesSkill[]>;

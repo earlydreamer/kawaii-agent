@@ -3,12 +3,14 @@ import type { HarnessEvent } from "../../shared/events";
 import type { ConnectionSummary, StoredSettings } from "../../shared/protocol";
 import { actionKey, type SurfaceEvent, type SurfaceRuntime } from "../../shared/surface-state";
 import { applyDisplayEvent } from "../../shared/display-messages";
-import type { ActivityItem, ChatMessage, PendingAction, WindowRole } from "../types";
+import type { ActivityItem, ActivityLogStatus, ChatMessage, PendingAction, WindowRole } from "../types";
 import { sanitizePreview } from "../lib/format";
 
 export interface AgentSurfaceState {
   messages: ChatMessage[];
   activities: ActivityItem[];
+  /** 활동 창의 저장 기록 읽기 상태. 읽기 전이면 undefined다. */
+  activityLog?: ActivityLogStatus;
   pendingActions: PendingAction[];
   pendingAction?: PendingAction;
   connection: ConnectionSummary;
@@ -57,14 +59,18 @@ export function useAgentEvents(role: WindowRole) {
     });
 
     if (role === "activity") {
-      void window.agentClient.getActivityLog().then((activities) => {
-        if (mounted) setState((current) => ({ ...current,
-          activities: uniqueActivities([...activities.map((activity) => ({
-            id: activity.id, kind: activity.kind, tool: activity.tool, detail: activity.detail,
-            error: activity.error, duration: activity.duration, args: activity.args,
-            result: activity.result, sessionId: activity.sessionId,
-          })), ...current.activities]),
+      void window.agentClient.getActivityLog().then(({ activities, ...activityLog }) => {
+        const stored: ActivityItem[] = activities.map((activity) => ({
+          id: activity.id, kind: activity.kind, tool: activity.tool, detail: activity.detail,
+          error: activity.error, duration: activity.duration, args: activity.args,
+          result: activity.result, sessionId: activity.sessionId, stored: true,
+          connectionScope: activity.connectionScope, connectionLabel: activity.connectionLabel,
         }));
+        if (mounted) setState((current) => ({ ...current, activityLog,
+          activities: uniqueActivities([...stored, ...current.activities]) }));
+      }).catch(() => {
+        // 읽기 실패를 빈 기록처럼 보이지 않게 남긴다. 라이브 활동은 계속 받는다.
+        if (mounted) setState((current) => ({ ...current, activityLog: { failed: true } }));
       });
       // The ring is only an activity-log supplement, never a source of session/run/actions.
       void window.agentClient.getRecentEvents().then((events) => {

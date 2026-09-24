@@ -16,7 +16,7 @@ import type { HarnessEvent } from "./shared/events";
 import type { ActivityWindowState } from "./shared/ipc";
 import type { ApprovalChoice, ConnectionDraft, CronJobInput } from "./shared/protocol";
 import { AgentController } from "./main/controller";
-import { ActivityLogStore, filterActivitiesBySession } from "./main/activity-log";
+import { ActivityLogStore, buildActivityRecord } from "./main/activity-log";
 import { isAllowedExternalUrl } from "./main/external-url";
 import { installStdioGuard } from "./main/stdio-guard";
 import { WindowManager } from "./main/windows";
@@ -136,10 +136,9 @@ function registerIpcHandlers(): void {
   ipcMain.handle("avatar:select", (_event, name: string | undefined) => controller.selectAvatarPack(name));
   ipcMain.handle("events:recent", () => [...recentEvents]);
   ipcMain.handle("surface:snapshot", () => surfaceEvents.snapshot());
-  ipcMain.handle("activity:list", async (_event, sessionId?: string) => {
-    const activities = await activityLog.readAll();
-    return filterActivitiesBySession(activities, sessionId);
-  });
+  // 파일 끝의 제한된 범위만 읽는다. 권한·IO 실패는 고정 문구로 reject해 빈 기록과 구분한다.
+  ipcMain.handle("activity:list", (_event, sessionId?: unknown) =>
+    activityLog.readRecent(typeof sessionId === "string" ? sessionId : undefined));
   ipcMain.handle("connection:summary", () => controller.getConnectionSummary());
   ipcMain.handle("connection:save", async (_event, payload: {
     connection: ConnectionDraft;
@@ -348,18 +347,9 @@ function broadcastEvent(event: HarnessEvent): void {
     recentEvents.splice(0, recentEvents.length - 200);
   }
   if (event.type === "activity.started" || event.type === "activity.completed") {
-    void activityLog.append({
-      id: event.id,
-      kind: event.type === "activity.started" ? "started" : "completed",
-      tool: event.tool ?? "작업",
-      detail: event.type === "activity.started" ? event.preview : undefined,
-      error: event.type === "activity.completed" ? event.error : false,
-      duration: event.type === "activity.completed" ? event.duration : undefined,
-      args: event.type === "activity.started" ? event.args : undefined,
-      result: event.type === "activity.completed" ? event.result : undefined,
-      sessionId: event.sessionId ?? controller?.getConnectionSummary().sessionId,
-      recordedAt: Date.now(),
-    }).catch(() => undefined);
+    // 세션은 이벤트 값만 저장한다. 저장 실패 시각은 ActivityLogStore가 기억해 활동 목록에 알린다.
+    void activityLog.append(buildActivityRecord(event, controller?.getActivityConnection(), Date.now()))
+      .catch(() => undefined);
   }
   if (envelope.pendingActions.length && (event.type === "action.required" || event.type === "clarify.required")) {
     windows.showActionWindow();

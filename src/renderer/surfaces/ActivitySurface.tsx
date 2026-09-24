@@ -1,14 +1,16 @@
 import { useMemo, useState } from "react";
 import type { ConnectionSummary } from "../../shared/protocol";
 import { serverProfileSuffix } from "../lib/format";
-import type { ActivityItem } from "../types";
+import type { ActivityItem, ActivityLogStatus } from "../types";
 
 export function ActivitySurface({
   activities,
   connection,
+  activityLog,
 }: {
   activities: ActivityItem[];
   connection: ConnectionSummary;
+  activityLog?: ActivityLogStatus;
 }) {
   const [selectedId, setSelectedId] = useState<string>();
   const [sessionFilter, setSessionFilter] = useState(connection.sessionId ?? "");
@@ -67,10 +69,13 @@ export function ActivitySurface({
       <button className="quiet-button history-link" onClick={() => void window.agentClient.showHistoryWindow()}>
         세션 히스토리 열기
       </button>
+      {activityLog?.failed ? <p className="history-note" role="alert">저장된 활동 기록을 읽지 못했어. 지금 받은 활동만 보여 줄게.</p> : null}
+      {activityLogNotices(activityLog).map((notice) => <p className="history-note" key={notice}>{notice}</p>)}
       <section className="activity-list" aria-label="활동 목록">
-        {visible.length === 0 ? <p className="empty-state">아직 받은 작업 활동이 없어.</p> : null}
+        {visible.length === 0 && !activityLog?.failed ? <p className="empty-state">아직 받은 작업 활동이 없어.</p> : null}
         {visible.map((activity) => {
           const selectedRow = activity.id === selectedId;
+          const recordedConnection = activity.stored ? storedConnectionText(activity) : undefined;
           return (
             <button
               type="button"
@@ -84,7 +89,10 @@ export function ActivitySurface({
               </span>
               <div>
                 <strong>{activity.tool}</strong>
-                <p>{activity.kind === "started" ? activity.detail ?? "실행 중" : activity.error ? "실패" : "완료"}</p>
+                <p>
+                  {activity.kind === "started" ? activity.detail ?? "실행 중" : activity.error ? "실패" : "완료"}
+                  {recordedConnection ? ` · ${recordedConnection}` : ""}
+                </p>
               </div>
               {activity.duration !== undefined ? (
                 <time>{activity.duration.toFixed(1)}s</time>
@@ -126,6 +134,22 @@ export function ActivitySurface({
       ) : null}
     </main>
   );
+}
+
+/** 저장 기록의 연결 표시. 범위가 없는 이전 기록은 현재 연결로 추정하지 않는다. */
+export function storedConnectionText(record: { connectionScope?: string; connectionLabel?: string }): string {
+  return record.connectionScope ? record.connectionLabel || "연결 이름 미확인" : "이전 기록(연결 미분류)";
+}
+
+/** 저장 기록의 읽기 범위·손상 줄·저장 실패를 사용자 안내 문장으로 바꾼다. */
+export function activityLogNotices(status?: ActivityLogStatus): string[] {
+  const notices: string[] = [];
+  if (status?.truncated) notices.push("최근 기록만 불러왔어. 더 오래된 기록은 파일에 그대로 남아 있어.");
+  if (status?.skippedLines) notices.push(`손상된 기록 ${status.skippedLines}줄은 건너뛰었어.`);
+  if (status?.lastWriteFailureAt !== undefined) {
+    notices.push(`활동 기록 저장에 실패한 적이 있어(마지막 ${new Date(status.lastWriteFailureAt).toLocaleString("ko-KR")}). 일부 기록이 빠졌을 수 있어.`);
+  }
+  return notices;
 }
 
 export function formatActivityValue(value: unknown): string {

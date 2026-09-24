@@ -15,4 +15,18 @@ export interface ActivityItem {
   args?: unknown;
   result?: unknown;
   sessionId?: string;
+  /** 저장 기록에서 읽은 항목. 라이브·ring 항목에는 없다. */
+  stored?: boolean;
+  /** 저장 기록의 연결 범위(R3). 저장 기록인데 없으면 연결 미분류 이전 기록이다. */
+  connectionScope?: string;
+  /** 기록 당시 연결의 표시 이름 */
+  connectionLabel?: string;
+}
+
+/** 활동 창이 읽은 저장 기록의 상태. `failed`는 읽기 실패이며 빈 기록과 다르다. */
+export interface ActivityLogStatus {
+  failed?: boolean;
+  skippedLines?: number;
+  truncated?: boolean;
+  lastWriteFailureAt?: number;
 }

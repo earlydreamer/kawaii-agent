@@ -39,6 +39,7 @@ function AgentApp({ role }: { role: WindowRole }) {
       <ActivitySurface
         activities={state.activities}
         connection={state.connection}
+        activityLog={state.activityLog}
       />
     );
   }

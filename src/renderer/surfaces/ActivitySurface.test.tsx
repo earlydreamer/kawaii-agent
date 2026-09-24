@@ -156,4 +156,52 @@ describe("ActivitySurface", () => {
     );
     expect(screen.queryByText(/→/)).toBeNull();
   });
+
+  it("labels stored rows by their recorded connection and never by the current one", () => {
+    render(
+      <ActivitySurface
+        connection={{ state: "connected", profileId: "bob", baseUrl: "http://127.0.0.1:1234" }}
+        activities={[
+          { id: "scoped", kind: "completed", tool: "scoped-tool", stored: true,
+            connectionScope: "[\"https://nas.example\",\"alice\"]", connectionLabel: "nas.example · alice" },
+          { id: "legacy", kind: "completed", tool: "legacy-tool", stored: true, sessionId: "old" },
+          { id: "live", kind: "completed", tool: "live-tool" },
+        ]}
+      />,
+    );
+    expect(screen.getByRole("button", { name: /scoped-tool/ }).textContent).toContain("nas.example · alice");
+    const legacy = screen.getByRole("button", { name: /legacy-tool/ }).textContent;
+    expect(legacy).toContain("이전 기록(연결 미분류)");
+    expect(legacy).not.toContain("bob");
+    const live = screen.getByRole("button", { name: /live-tool/ }).textContent;
+    expect(live).not.toContain("이전 기록");
+    expect(live).not.toContain("nas.example");
+  });
+
+  it("explains skipped lines, the bounded window and a recent write failure", () => {
+    const failedAt = new Date(2026, 8, 24, 9, 30).getTime();
+    render(
+      <ActivitySurface
+        connection={{ state: "connected" }}
+        activities={[]}
+        activityLog={{ skippedLines: 3, truncated: true, lastWriteFailureAt: failedAt }}
+      />,
+    );
+    expect(screen.getByText("손상된 기록 3줄은 건너뛰었어.")).toBeTruthy();
+    expect(screen.getByText("최근 기록만 불러왔어. 더 오래된 기록은 파일에 그대로 남아 있어.")).toBeTruthy();
+    expect(screen.getByText(`활동 기록 저장에 실패한 적이 있어(마지막 ${new Date(failedAt).toLocaleString("ko-KR")}). 일부 기록이 빠졌을 수 있어.`)).toBeTruthy();
+  });
+
+  it("shows a stored-log read failure as an error, not as an empty history", () => {
+    const { rerender } = render(
+      <ActivitySurface connection={{ state: "connected" }} activities={[]} activityLog={{ failed: true }} />,
+    );
+    expect(screen.getByRole("alert").textContent).toBe("저장된 활동 기록을 읽지 못했어. 지금 받은 활동만 보여 줄게.");
+    expect(screen.queryByText("아직 받은 작업 활동이 없어.")).toBeNull();
+    rerender(
+      <ActivitySurface connection={{ state: "connected" }} activities={[]} activityLog={{ skippedLines: 0, truncated: false }} />,
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("아직 받은 작업 활동이 없어.")).toBeTruthy();
+  });
 });
