@@ -139,6 +139,7 @@ export class AgentController {
   private settingsSaving = false;
   private settingsSaveTask?: Promise<void>;
   private sessionListRequest = 0;
+  private modelOptionsRequest = 0;
   private titleChanging = false;
   private visibilityChanging = false;
   private toolsetChanging = false;
@@ -3638,10 +3639,11 @@ export class AgentController {
     const generation = this.connectionGeneration;
     const identity = this.selected?.identity;
     if (!gateway || !identity) return;
+    const request = ++this.modelOptionsRequest;
     try {
       const payload = await gateway.request("model.options", { session_id: identity.liveId, explicit_only: true });
-      if (generation !== this.connectionGeneration || this.gateway !== gateway || this.selected?.identity?.liveId !== identity.liveId
-        || this.summary.state !== "connected") return;
+      if (request !== this.modelOptionsRequest || generation !== this.connectionGeneration || this.gateway !== gateway
+        || this.selected?.identity?.liveId !== identity.liveId || this.summary.state !== "connected") return;
       const catalog = parseHermesModelOptions(payload);
       // A newly created session can own an override before its agent is built.
       // The catalog's profile default must not overwrite that live selection.
@@ -3651,8 +3653,8 @@ export class AgentController {
       this.capabilities = { ...this.capabilities, features: { ...this.capabilities?.features, model_options: true } };
       this.setSummary({ ...this.summary, model: catalog.model, modelOptions: catalog, modelOptionsError: undefined, capabilities: this.capabilities });
     } catch (error) {
-      if (generation !== this.connectionGeneration || this.gateway !== gateway || this.selected?.identity?.liveId !== identity.liveId
-        || this.summary.state !== "connected") return;
+      if (request !== this.modelOptionsRequest || generation !== this.connectionGeneration || this.gateway !== gateway
+        || this.selected?.identity?.liveId !== identity.liveId || this.summary.state !== "connected") return;
       const unsupported = error instanceof GatewayRpcError && error.code === -32601;
       if (unsupported) {
         this.capabilities = { ...this.capabilities, features: { ...this.capabilities?.features, model_options: false } };

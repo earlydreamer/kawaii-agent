@@ -3343,6 +3343,23 @@ it.each([new Error("timeout"), new GatewayAuthError(401), new GatewayRpcError(50
   },
 );
 
+it("R4: ignores an older model refresh that settles after a newer one", async () => {
+  modelGateway();
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  const base = mocks.request.getMockImplementation()!;
+  let failOld!: (reason: unknown) => void;
+  mocks.request.mockImplementationOnce(() => new Promise((_resolve, reject) => { failOld = reject; }));
+  const older = controller.refreshModels(target);
+  mocks.request.mockImplementationOnce(base);
+  await controller.refreshModels(target);
+  expect(controller.getConnectionSummary().modelOptions).toBeDefined();
+  failOld(new Error("timeout")); await older;
+  expect(controller.getConnectionSummary().modelOptions).toBeDefined();
+  expect(controller.getConnectionSummary().modelOptionsError).toBeUndefined();
+  await controller.disconnect();
+});
+
 it("R4: marks only method-not-found as unsupported and validates the retry target", async () => {
   modelGateway();
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
