@@ -329,71 +329,71 @@ it("spawns toolset post-setup as a background action and polls its status", asyn
 it("reads profile skills, projects only listed fields and rejects a changed connection", async () => {
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary();
-  await expect(controller.listProfileSkills({ ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
+  await expect(controller.skills.listProfileSkills({ ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
   expect(mocks.listProfileSkills).not.toHaveBeenCalled();
   const row = { name: "web-search", description: "검색", enabled: true, category: "research", provenance: "hub" };
   mocks.listProfileSkills.mockResolvedValueOnce([{ ...row, usage: 7, path: "C:/private/SKILL.md" },
     { name: "local", description: "", enabled: false, category: null, provenance: null }]);
-  await expect(controller.listProfileSkills(target)).resolves.toEqual({
+  await expect(controller.skills.listProfileSkills(target)).resolves.toEqual({
     skills: [row, { name: "local", description: "", enabled: false }], skipped: 0,
   });
   expect(mocks.listProfileSkills).toHaveBeenCalledWith(target.profileId);
   mocks.listProfileSkills.mockResolvedValueOnce([]);
-  await expect(controller.listProfileSkills(target)).resolves.toEqual({ skills: [], skipped: 0 });
+  await expect(controller.skills.listProfileSkills(target)).resolves.toEqual({ skills: [], skipped: 0 });
 
   // 사용자·Hub가 쓴 frontmatter에서 나오는 값이라 어긋난 항목만 건너뛰고 나머지는 유지한다.
   mocks.listProfileSkills.mockResolvedValueOnce([{ ...row, name: "" }, { ...row, name: "dup" },
     { ...row, name: "dup" }, { ...row, name: "no-flag", enabled: undefined }, "broken"]);
-  await expect(controller.listProfileSkills(target)).resolves.toEqual({
+  await expect(controller.skills.listProfileSkills(target)).resolves.toEqual({
     skills: [{ ...row, name: "dup" }], skipped: 4,
   });
 
   // 이름과 상태를 읽을 수 있으면 행을 남긴다. 설명·분류만 어긋난 항목은 건너뛴 수에 넣지 않는다.
   mocks.listProfileSkills.mockResolvedValueOnce([{ ...row, description: ["첫 줄", "둘째 줄"] },
     { ...row, name: "odd-category", category: 3, provenance: "" }]);
-  await expect(controller.listProfileSkills(target)).resolves.toEqual({
+  await expect(controller.skills.listProfileSkills(target)).resolves.toEqual({
     skills: [{ ...row, description: "" },
       { name: "odd-category", description: row.description, enabled: row.enabled }], skipped: 0,
   });
   mocks.listProfileSkills.mockResolvedValueOnce({ skills: [] });
-  await expect(controller.listProfileSkills(target)).rejects.toThrow("응답 형식");
+  await expect(controller.skills.listProfileSkills(target)).rejects.toThrow("응답 형식");
   for (const status of [404, 405, 401, 403]) {
     mocks.listProfileSkills.mockRejectedValueOnce(new GatewayAuthError(status));
-    await expect(controller.listProfileSkills(target)).rejects.toThrow(status === 404 || status === 405 ? "지원하지 않아" : "권한");
+    await expect(controller.skills.listProfileSkills(target)).rejects.toThrow(status === 404 || status === 405 ? "지원하지 않아" : "권한");
   }
   let finish!: (value: unknown) => void;
   mocks.listProfileSkills.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
-  const pending = controller.listProfileSkills(target), rejected = expect(pending).rejects.toThrow("연결이 바뀌었어");
+  const pending = controller.skills.listProfileSkills(target), rejected = expect(pending).rejects.toThrow("연결이 바뀌었어");
   await controller.disconnect(); finish([row]); await rejected;
 });
 
 it("changes only the current profile skill and guards stale or duplicate replies", async () => {
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary();
-  await expect(controller.setProfileSkillEnabled("web-search", false, { ...target, profileId: "other" }))
+  await expect(controller.skills.setProfileSkillEnabled("web-search", false, { ...target, profileId: "other" }))
     .rejects.toThrow("서버와 프로필");
   expect(mocks.setProfileSkillEnabled).not.toHaveBeenCalled();
 
   mocks.setProfileSkillEnabled.mockResolvedValueOnce({ ok: true, name: "web-search", enabled: false });
-  await expect(controller.setProfileSkillEnabled("web-search", false, target))
+  await expect(controller.skills.setProfileSkillEnabled("web-search", false, target))
     .resolves.toEqual({ ok: true, name: "web-search", enabled: false });
   expect(mocks.setProfileSkillEnabled).toHaveBeenCalledWith("web-search", false, target.profileId);
 
   for (const invalid of [{ ok: true, name: "other", enabled: false }, { ok: true, name: "web-search", enabled: "false" },
     { ok: false, name: "web-search", enabled: false }]) {
     mocks.setProfileSkillEnabled.mockResolvedValueOnce(invalid);
-    await expect(controller.setProfileSkillEnabled("web-search", false, target)).rejects.toThrow("응답 형식");
+    await expect(controller.skills.setProfileSkillEnabled("web-search", false, target)).rejects.toThrow("응답 형식");
   }
   for (const [status, message] of [[405, "지원하지 않아"], [401, "변경할 권한"], [422, "거부했어"]] as const) {
     mocks.setProfileSkillEnabled.mockRejectedValueOnce(new GatewayAuthError(status));
-    await expect(controller.setProfileSkillEnabled("web-search", false, target)).rejects.toThrow(message);
+    await expect(controller.skills.setProfileSkillEnabled("web-search", false, target)).rejects.toThrow(message);
   }
 
   let finish!: (value: unknown) => void;
   mocks.setProfileSkillEnabled.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
-  const changing = controller.setProfileSkillEnabled("web-search", true, target);
+  const changing = controller.skills.setProfileSkillEnabled("web-search", true, target);
   await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
-  await expect(controller.setProfileSkillEnabled("web-search", false, target)).rejects.toThrow("스킬 설정 변경");
+  await expect(controller.skills.setProfileSkillEnabled("web-search", false, target)).rejects.toThrow("스킬 설정 변경");
   await controller.disconnect();
   finish({ ok: true, name: "web-search", enabled: true });
   await expect(changing).rejects.toThrow("연결이 바뀌었어");
@@ -402,32 +402,32 @@ it("changes only the current profile skill and guards stale or duplicate replies
 it("returns skill body only when the echoed name matches the requested one", async () => {
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary();
-  await expect(controller.getSkillContent("", target)).rejects.toThrow("스킬 이름");
-  await expect(controller.getSkillContent("web-search", { ...target, profileId: "other" }))
+  await expect(controller.skills.getSkillContent("", target)).rejects.toThrow("스킬 이름");
+  await expect(controller.skills.getSkillContent("web-search", { ...target, profileId: "other" }))
     .rejects.toThrow("서버와 프로필");
   expect(mocks.getSkillContent).not.toHaveBeenCalled();
 
   mocks.getSkillContent.mockResolvedValueOnce({ name: "web-search", content: "# hi", path: "/srv/skills/web-search/SKILL.md" });
-  await expect(controller.getSkillContent("web-search", target))
+  await expect(controller.skills.getSkillContent("web-search", target))
     .resolves.toEqual({ name: "web-search", content: "# hi", path: "/srv/skills/web-search/SKILL.md" });
   expect(mocks.getSkillContent).toHaveBeenCalledWith("web-search", target.profileId);
 
   // 다른 이름·비문자열 본문은 요청한 대상이 아니므로 버린다.
   for (const invalid of [{ name: "other", content: "# hi" }, { name: "web-search" }, { name: "web-search", content: 42 }]) {
     mocks.getSkillContent.mockResolvedValueOnce(invalid);
-    await expect(controller.getSkillContent("web-search", target)).rejects.toThrow("응답 형식");
+    await expect(controller.skills.getSkillContent("web-search", target)).rejects.toThrow("응답 형식");
   }
   mocks.getSkillContent.mockResolvedValueOnce({ name: "web-search", content: "" });
-  await expect(controller.getSkillContent("web-search", target)).resolves.toEqual({ name: "web-search", content: "" });
+  await expect(controller.skills.getSkillContent("web-search", target)).resolves.toEqual({ name: "web-search", content: "" });
 
   for (const [status, message] of [[404, "찾지 못했어"], [405, "지원하지 않아"], [401, "권한"], [422, "거부했어"]] as const) {
     mocks.getSkillContent.mockRejectedValueOnce(new GatewayAuthError(status));
-    await expect(controller.getSkillContent("web-search", target)).rejects.toThrow(message);
+    await expect(controller.skills.getSkillContent("web-search", target)).rejects.toThrow(message);
   }
 
   let finish!: (value: unknown) => void;
   mocks.getSkillContent.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
-  const pending = controller.getSkillContent("web-search", target);
+  const pending = controller.skills.getSkillContent("web-search", target);
   await controller.disconnect();
   finish({ name: "web-search", content: "# hi" });
   await expect(pending).rejects.toThrow("연결이 바뀌었어");
@@ -436,9 +436,9 @@ it("returns skill body only when the echoed name matches the requested one", asy
 it("creates a skill through the server write path and reports lint advisories", async () => {
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary();
-  await expect(controller.createProfileSkill("", "body", undefined, target)).rejects.toThrow("스킬 이름");
-  await expect(controller.createProfileSkill("s", "", undefined, target)).rejects.toThrow("본문");
-  await expect(controller.createProfileSkill("s", "body", undefined, { ...target, profileId: "other" }))
+  await expect(controller.skills.createProfileSkill("", "body", undefined, target)).rejects.toThrow("스킬 이름");
+  await expect(controller.skills.createProfileSkill("s", "", undefined, target)).rejects.toThrow("본문");
+  await expect(controller.skills.createProfileSkill("s", "body", undefined, { ...target, profileId: "other" }))
     .rejects.toThrow("서버와 프로필");
   expect(mocks.createSkill).not.toHaveBeenCalled();
 
@@ -446,22 +446,22 @@ it("creates a skill through the server write path and reports lint advisories", 
     success: true, message: "Skill 's' created.", path: "custom/s",
     lint_warnings: [{ severity: "warn", rule: "desc", message: "description too long" }],
   });
-  await expect(controller.createProfileSkill("s", "body", "cat", target))
+  await expect(controller.skills.createProfileSkill("s", "body", "cat", target))
     .resolves.toEqual({ ok: true, name: "s", message: "Skill 's' created.", path: "custom/s", lintWarnings: ["description too long"] });
   expect(mocks.createSkill).toHaveBeenCalledWith("s", "body", "cat", target.profileId);
 
   for (const invalid of [{ success: false }, { success: true }, { success: true, message: 1 }]) {
     mocks.createSkill.mockResolvedValueOnce(invalid);
-    await expect(controller.createProfileSkill("s", "body", undefined, target)).rejects.toThrow("응답 형식");
+    await expect(controller.skills.createProfileSkill("s", "body", undefined, target)).rejects.toThrow("응답 형식");
   }
   for (const [status, message] of [[405, "지원하지 않아"], [403, "권한"], [400, "거부했어"]] as const) {
     mocks.createSkill.mockRejectedValueOnce(new GatewayAuthError(status));
-    await expect(controller.createProfileSkill("s", "body", undefined, target)).rejects.toThrow(message);
+    await expect(controller.skills.createProfileSkill("s", "body", undefined, target)).rejects.toThrow(message);
   }
 
   let finish!: (value: unknown) => void;
   mocks.createSkill.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
-  const pending = controller.createProfileSkill("s", "body", undefined, target);
+  const pending = controller.skills.createProfileSkill("s", "body", undefined, target);
   await controller.disconnect();
   finish({ success: true, message: "ok" });
   await expect(pending).rejects.toThrow("연결이 바뀌었어");
@@ -470,51 +470,51 @@ it("creates a skill through the server write path and reports lint advisories", 
 it("rewrites skill content and maps server validation/not-found errors", async () => {
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary();
-  await expect(controller.updateProfileSkillContent("", "body", target)).rejects.toThrow("스킬 이름");
-  await expect(controller.updateProfileSkillContent("s", "", target)).rejects.toThrow("본문");
-  await expect(controller.updateProfileSkillContent("s", "body", { ...target, profileId: "other" }))
+  await expect(controller.skills.updateProfileSkillContent("", "body", target)).rejects.toThrow("스킬 이름");
+  await expect(controller.skills.updateProfileSkillContent("s", "", target)).rejects.toThrow("본문");
+  await expect(controller.skills.updateProfileSkillContent("s", "body", { ...target, profileId: "other" }))
     .rejects.toThrow("서버와 프로필");
   expect(mocks.updateSkillContent).not.toHaveBeenCalled();
 
   mocks.updateSkillContent.mockResolvedValueOnce({ success: true, message: "Skill 's' updated (full rewrite).", path: "/srv/skills/s" });
-  await expect(controller.updateProfileSkillContent("s", "body", target))
+  await expect(controller.skills.updateProfileSkillContent("s", "body", target))
     .resolves.toEqual({ ok: true, name: "s", message: "Skill 's' updated (full rewrite).", path: "/srv/skills/s" });
   expect(mocks.updateSkillContent).toHaveBeenCalledWith("s", "body", target.profileId);
 
   for (const [status, message] of [[404, "찾지 못했어"], [405, "지원하지 않아"], [401, "권한"], [422, "거부했어"]] as const) {
     mocks.updateSkillContent.mockRejectedValueOnce(new GatewayAuthError(status));
-    await expect(controller.updateProfileSkillContent("s", "body", target)).rejects.toThrow(message);
+    await expect(controller.skills.updateProfileSkillContent("s", "body", target)).rejects.toThrow(message);
   }
 });
 
 it("deletes a skill via the archive path and surfaces refusals", async () => {
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary();
-  await expect(controller.deleteProfileSkill("", target)).rejects.toThrow("스킬 이름");
-  await expect(controller.deleteProfileSkill("s", { ...target, profileId: "other" }))
+  await expect(controller.skills.deleteProfileSkill("", target)).rejects.toThrow("스킬 이름");
+  await expect(controller.skills.deleteProfileSkill("s", { ...target, profileId: "other" }))
     .rejects.toThrow("서버와 프로필");
   expect(mocks.deleteSkillNode).not.toHaveBeenCalled();
 
   mocks.deleteSkillNode.mockResolvedValueOnce({ ok: true, message: "archived 's' — restore with: hermes curator restore s" });
-  await expect(controller.deleteProfileSkill("s", target))
+  await expect(controller.skills.deleteProfileSkill("s", target))
     .resolves.toEqual({ ok: true, name: "s", message: "archived 's' — restore with: hermes curator restore s" });
   expect(mocks.deleteSkillNode).toHaveBeenCalledWith("s", target.profileId);
 
   for (const invalid of [{ ok: false }, { ok: true }, { ok: true, message: 7 }]) {
     mocks.deleteSkillNode.mockResolvedValueOnce(invalid);
-    await expect(controller.deleteProfileSkill("s", target)).rejects.toThrow("응답 형식");
+    await expect(controller.skills.deleteProfileSkill("s", target)).rejects.toThrow("응답 형식");
   }
   // pinned·bundled·hub-installed·외부 경로 거부는 서버가 400으로 보낸다.
   for (const [status, message] of [[404, "찾지 못했어"], [405, "지원하지 않아"], [403, "권한"], [400, "거부했어"]] as const) {
     mocks.deleteSkillNode.mockRejectedValueOnce(new GatewayAuthError(status));
-    await expect(controller.deleteProfileSkill("s", target)).rejects.toThrow(message);
+    await expect(controller.skills.deleteProfileSkill("s", target)).rejects.toThrow(message);
   }
 });
 
 it("lists hub sources with featured items and installed markers, and drops stale reads", async () => {
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary();
-  await expect(controller.listSkillHubSources({ ...target, profileId: "other" }))
+  await expect(controller.skills.listSkillHubSources({ ...target, profileId: "other" }))
     .rejects.toThrow("서버와 프로필");
   expect(mocks.listSkillHubSources).not.toHaveBeenCalled();
 
@@ -531,7 +531,7 @@ it("lists hub sources with featured items and installed markers, and drops stale
     ],
     installed: { "official:pdf": { name: "pdf", scan_verdict: "safe" }, "hub:no-name": {} },
   });
-  await expect(controller.listSkillHubSources(target)).resolves.toEqual({
+  await expect(controller.skills.listSkillHubSources(target)).resolves.toEqual({
     sources: [
       { id: "hermes-index", label: "Hermes Index", searchable: false, available: true },
       { id: "github", label: "GitHub", searchable: true, rateLimited: true },
@@ -544,14 +544,14 @@ it("lists hub sources with featured items and installed markers, and drops stale
 
   for (const [status, message] of [[404, "지원하지 않아"], [403, "권한"]] as const) {
     mocks.listSkillHubSources.mockRejectedValueOnce(new GatewayAuthError(status));
-    await expect(controller.listSkillHubSources(target)).rejects.toThrow(message);
+    await expect(controller.skills.listSkillHubSources(target)).rejects.toThrow(message);
   }
   mocks.listSkillHubSources.mockRejectedValueOnce(new Error("boom"));
-  await expect(controller.listSkillHubSources(target)).rejects.toThrow("불러오지 못했어");
+  await expect(controller.skills.listSkillHubSources(target)).rejects.toThrow("불러오지 못했어");
 
   let finish!: (value: unknown) => void;
   mocks.listSkillHubSources.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
-  const pending = controller.listSkillHubSources(target);
+  const pending = controller.skills.listSkillHubSources(target);
   await controller.disconnect();
   finish({ sources: [] });
   await expect(pending).rejects.toThrow("연결이 바뀌었어");
@@ -560,8 +560,8 @@ it("lists hub sources with featured items and installed markers, and drops stale
 it("searches the hub without installing and maps counts, timeouts and installed markers", async () => {
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary();
-  await expect(controller.searchSkillHub("  ", target)).rejects.toThrow("검색어");
-  await expect(controller.searchSkillHub("q", { ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
+  await expect(controller.skills.searchSkillHub("  ", target)).rejects.toThrow("검색어");
+  await expect(controller.skills.searchSkillHub("q", { ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
   expect(mocks.searchSkillHub).not.toHaveBeenCalled();
 
   mocks.searchSkillHub.mockResolvedValueOnce({
@@ -573,7 +573,7 @@ it("searches the hub without installing and maps counts, timeouts and installed 
     timed_out: ["github"],
     installed: { "official:pdf": {} },
   });
-  await expect(controller.searchSkillHub(" pdf ", target)).resolves.toEqual({
+  await expect(controller.skills.searchSkillHub(" pdf ", target)).resolves.toEqual({
     results: [{ name: "pdf", description: "PDF", source: "official", identifier: "official:pdf", trustLevel: "builtin", tags: [] }],
     sourceCounts: { github: 3, "skills-sh": 1 },
     timedOut: ["github"],
@@ -583,24 +583,24 @@ it("searches the hub without installing and maps counts, timeouts and installed 
 
   for (const [status, message] of [[405, "지원하지 않아"], [401, "권한"]] as const) {
     mocks.searchSkillHub.mockRejectedValueOnce(new GatewayAuthError(status));
-    await expect(controller.searchSkillHub("pdf", target)).rejects.toThrow(message);
+    await expect(controller.skills.searchSkillHub("pdf", target)).rejects.toThrow(message);
   }
   mocks.searchSkillHub.mockRejectedValueOnce(new Error("timeout"));
-  await expect(controller.searchSkillHub("pdf", target)).rejects.toThrow("완료하지 못했어");
+  await expect(controller.skills.searchSkillHub("pdf", target)).rejects.toThrow("완료하지 못했어");
 });
 
 it("previews a hub skill read-only and requires the echoed identifier to match", async () => {
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary();
-  await expect(controller.previewSkillHub(" ", target)).rejects.toThrow("식별자");
-  await expect(controller.previewSkillHub("x", { ...target, baseUrl: "http://other" })).rejects.toThrow("서버와 프로필");
+  await expect(controller.skills.previewSkillHub(" ", target)).rejects.toThrow("식별자");
+  await expect(controller.skills.previewSkillHub("x", { ...target, baseUrl: "http://other" })).rejects.toThrow("서버와 프로필");
   expect(mocks.previewSkillHub).not.toHaveBeenCalled();
 
   mocks.previewSkillHub.mockResolvedValueOnce({
     name: "pdf", description: "PDF", source: "official", identifier: "official:pdf",
     trust_level: "builtin", repo: "o/r", tags: ["doc"], skill_md: "# md", files: ["SKILL.md", "ref.py"],
   });
-  await expect(controller.previewSkillHub("official:pdf", target)).resolves.toEqual({
+  await expect(controller.skills.previewSkillHub("official:pdf", target)).resolves.toEqual({
     name: "pdf", description: "PDF", source: "official", identifier: "official:pdf",
     trustLevel: "builtin", repo: "o/r", tags: ["doc"], skillMd: "# md", files: ["SKILL.md", "ref.py"],
   });
@@ -608,20 +608,20 @@ it("previews a hub skill read-only and requires the echoed identifier to match",
 
   // 다른 식별자가 돌아오면 요청한 대상이 아니므로 버린다.
   mocks.previewSkillHub.mockResolvedValueOnce({ identifier: "other:one", skill_md: "# x" });
-  await expect(controller.previewSkillHub("official:pdf", target)).rejects.toThrow("응답 형식");
+  await expect(controller.skills.previewSkillHub("official:pdf", target)).rejects.toThrow("응답 형식");
   mocks.previewSkillHub.mockResolvedValueOnce({ identifier: "official:pdf" });
-  await expect(controller.previewSkillHub("official:pdf", target)).rejects.toThrow("응답 형식");
+  await expect(controller.skills.previewSkillHub("official:pdf", target)).rejects.toThrow("응답 형식");
 
   for (const [status, message] of [[404, "찾지 못했어"], [405, "지원하지 않아"], [403, "권한"], [400, "거부했어"]] as const) {
     mocks.previewSkillHub.mockRejectedValueOnce(new GatewayAuthError(status));
-    await expect(controller.previewSkillHub("official:pdf", target)).rejects.toThrow(message);
+    await expect(controller.skills.previewSkillHub("official:pdf", target)).rejects.toThrow(message);
   }
 });
 
 it("scans a hub skill without installing and maps verdict, policy and findings", async () => {
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary();
-  await expect(controller.scanSkillHub("", target)).rejects.toThrow("식별자");
+  await expect(controller.skills.scanSkillHub("", target)).rejects.toThrow("식별자");
   expect(mocks.scanSkillHub).not.toHaveBeenCalled();
 
   mocks.scanSkillHub.mockResolvedValueOnce({
@@ -634,7 +634,7 @@ it("scans a hub skill without installing and maps verdict, policy and findings",
     severity_counts: { low: 1, critical: 0, bad: "x" },
     tier1: null,
   });
-  await expect(controller.scanSkillHub("official:pdf", target)).resolves.toEqual({
+  await expect(controller.skills.scanSkillHub("official:pdf", target)).resolves.toEqual({
     name: "pdf", identifier: "official:pdf", source: "official", trustLevel: "builtin",
     verdict: "clean", summary: "no findings", policy: "allow", policyReason: "no findings",
     findings: [{ severity: "low", category: "style", file: "SKILL.md", line: 3, description: "note" }],
@@ -643,15 +643,15 @@ it("scans a hub skill without installing and maps verdict, policy and findings",
   expect(mocks.scanSkillHub).toHaveBeenCalledWith("official:pdf", target.profileId);
 
   mocks.scanSkillHub.mockResolvedValueOnce({ identifier: "other", verdict: "clean", policy: "allow" });
-  await expect(controller.scanSkillHub("official:pdf", target)).rejects.toThrow("응답 형식");
+  await expect(controller.skills.scanSkillHub("official:pdf", target)).rejects.toThrow("응답 형식");
   for (const [status, message] of [[404, "찾지 못했어"], [405, "지원하지 않아"], [401, "권한"]] as const) {
     mocks.scanSkillHub.mockRejectedValueOnce(new GatewayAuthError(status));
-    await expect(controller.scanSkillHub("official:pdf", target)).rejects.toThrow(message);
+    await expect(controller.skills.scanSkillHub("official:pdf", target)).rejects.toThrow(message);
   }
 
   let finish!: (value: unknown) => void;
   mocks.scanSkillHub.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
-  const pending = controller.scanSkillHub("official:pdf", target);
+  const pending = controller.skills.scanSkillHub("official:pdf", target);
   await controller.disconnect();
   finish({ identifier: "official:pdf", verdict: "clean", policy: "allow" });
   await expect(pending).rejects.toThrow("연결이 바뀌었어");
@@ -660,40 +660,40 @@ it("scans a hub skill without installing and maps verdict, policy and findings",
 it("accepts hub install/uninstall/update as background actions and keeps the target pinned", async () => {
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary();
-  await expect(controller.installSkillHub(" ", target)).rejects.toThrow("식별자");
-  await expect(controller.uninstallSkillHub(" ", target)).rejects.toThrow("이름");
-  await expect(controller.installSkillHub("x", { ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
-  await expect(controller.uninstallSkillHub("x", { ...target, baseUrl: "http://other" })).rejects.toThrow("서버와 프로필");
-  await expect(controller.updateSkillsHub({ ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
+  await expect(controller.skills.installSkillHub(" ", target)).rejects.toThrow("식별자");
+  await expect(controller.skills.uninstallSkillHub(" ", target)).rejects.toThrow("이름");
+  await expect(controller.skills.installSkillHub("x", { ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
+  await expect(controller.skills.uninstallSkillHub("x", { ...target, baseUrl: "http://other" })).rejects.toThrow("서버와 프로필");
+  await expect(controller.skills.updateSkillsHub({ ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
   expect(mocks.installSkillHub).not.toHaveBeenCalled();
 
   mocks.installSkillHub.mockResolvedValueOnce({ ok: true, pid: 123, name: "skills-install-pdf-abcd1234" });
-  await expect(controller.installSkillHub("official:pdf", target))
+  await expect(controller.skills.installSkillHub("official:pdf", target))
     .resolves.toEqual({ action: "skills-install-pdf-abcd1234" });
   expect(mocks.installSkillHub).toHaveBeenCalledWith("official:pdf", target.profileId);
 
   mocks.uninstallSkillHub.mockResolvedValueOnce({ ok: true, pid: 9, name: "skills-uninstall-pdf-abcd1234" });
-  await expect(controller.uninstallSkillHub("pdf", target))
+  await expect(controller.skills.uninstallSkillHub("pdf", target))
     .resolves.toEqual({ action: "skills-uninstall-pdf-abcd1234" });
   expect(mocks.uninstallSkillHub).toHaveBeenCalledWith("pdf", target.profileId);
 
   mocks.updateSkillsHub.mockResolvedValueOnce({ ok: true, pid: 7, name: "skills-update" });
-  await expect(controller.updateSkillsHub(target)).resolves.toEqual({ action: "skills-update" });
+  await expect(controller.skills.updateSkillsHub(target)).resolves.toEqual({ action: "skills-update" });
   expect(mocks.updateSkillsHub).toHaveBeenCalledWith(target.profileId);
 
   // 접수 응답의 이름이 기대한 작업 접두사가 아니면 폴링 대상으로 채택하지 않는다.
   for (const bad of [{ ok: true, name: "mcp-install-x" }, { ok: false, name: "skills-install-x" }, { name: "skills-install-x" }]) {
     mocks.installSkillHub.mockResolvedValueOnce(bad);
-    await expect(controller.installSkillHub("official:pdf", target)).rejects.toThrow("응답 형식");
+    await expect(controller.skills.installSkillHub("official:pdf", target)).rejects.toThrow("응답 형식");
   }
   for (const [status, message] of [[404, "지원하지 않아"], [403, "권한"], [400, "거부했어"]] as const) {
     mocks.installSkillHub.mockRejectedValueOnce(new GatewayAuthError(status));
-    await expect(controller.installSkillHub("official:pdf", target)).rejects.toThrow(message);
+    await expect(controller.skills.installSkillHub("official:pdf", target)).rejects.toThrow(message);
   }
 
   let finish!: (value: unknown) => void;
   mocks.installSkillHub.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
-  const pending = controller.installSkillHub("official:pdf", target);
+  const pending = controller.skills.installSkillHub("official:pdf", target);
   await controller.disconnect();
   finish({ ok: true, pid: 1, name: "skills-install-x-y" });
   await expect(pending).rejects.toThrow("연결이 바뀌었어");
@@ -702,28 +702,28 @@ it("accepts hub install/uninstall/update as background actions and keeps the tar
 it("reads skill hub action status only for skills-* names and maps exit codes", async () => {
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary();
-  await expect(controller.getSkillHubActionStatus("mcp-install-x", target)).rejects.toThrow("작업 이름");
-  await expect(controller.getSkillHubActionStatus("skills-install-x", { ...target, profileId: "other" }))
+  await expect(controller.skills.getSkillHubActionStatus("mcp-install-x", target)).rejects.toThrow("작업 이름");
+  await expect(controller.skills.getSkillHubActionStatus("skills-install-x", { ...target, profileId: "other" }))
     .rejects.toThrow("서버와 프로필");
   expect(mocks.getActionStatus).not.toHaveBeenCalled();
 
   mocks.getActionStatus.mockResolvedValueOnce({ name: "skills-install-pdf-1", running: true, exit_code: null });
-  await expect(controller.getSkillHubActionStatus("skills-install-pdf-1", target))
+  await expect(controller.skills.getSkillHubActionStatus("skills-install-pdf-1", target))
     .resolves.toEqual({ name: "skills-install-pdf-1", running: true, exitCode: null });
   mocks.getActionStatus.mockResolvedValueOnce({ name: "skills-update", running: false, exit_code: 0 });
-  await expect(controller.getSkillHubActionStatus("skills-update", target))
+  await expect(controller.skills.getSkillHubActionStatus("skills-update", target))
     .resolves.toEqual({ name: "skills-update", running: false, exitCode: 0 });
   mocks.getActionStatus.mockResolvedValueOnce({ name: "skills-uninstall-pdf-1", running: false, exit_code: 1 });
-  await expect(controller.getSkillHubActionStatus("skills-uninstall-pdf-1", target))
+  await expect(controller.skills.getSkillHubActionStatus("skills-uninstall-pdf-1", target))
     .resolves.toEqual({ name: "skills-uninstall-pdf-1", running: false, exitCode: 1 });
 
   // 알 수 없는 action(404)은 오류가 아니라 종료·코드 없음으로 돌린다.
   mocks.getActionStatus.mockRejectedValueOnce(new GatewayAuthError(404));
-  await expect(controller.getSkillHubActionStatus("skills-install-gone-1", target))
+  await expect(controller.skills.getSkillHubActionStatus("skills-install-gone-1", target))
     .resolves.toEqual({ name: "skills-install-gone-1", running: false, exitCode: null });
 
   mocks.getActionStatus.mockResolvedValueOnce({ name: "other", running: false });
-  await expect(controller.getSkillHubActionStatus("skills-install-pdf-1", target)).rejects.toThrow("응답 형식");
+  await expect(controller.skills.getSkillHubActionStatus("skills-install-pdf-1", target)).rejects.toThrow("응답 형식");
 });
 
 it("reads MCP servers, drops connection settings and rejects a changed connection", async () => {
@@ -2390,11 +2390,11 @@ it("lists OAuth providers and runs start/poll/submit/cancel/disconnect on the lo
 it("lists cron jobs on the locked target and projects effective state with latest execution", async () => {
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary();
-  await expect(controller.listCronJobs({ ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
-  await expect(controller.getCronJobRuns("j1", { ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
+  await expect(controller.cron.listCronJobs({ ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
+  await expect(controller.cron.getCronJobRuns("j1", { ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
   expect(mocks.listCronJobs).not.toHaveBeenCalled();
   expect(mocks.getCronJobRuns).not.toHaveBeenCalled();
-  await expect(controller.getCronJobRuns("  ", target)).rejects.toThrow("작업");
+  await expect(controller.cron.getCronJobRuns("  ", target)).rejects.toThrow("작업");
 
   const row = {
     id: "abc123", name: "아침 브리핑", prompt: "hello", enabled: true, state: "scheduled",
@@ -2413,7 +2413,7 @@ it("lists cron jobs on the locked target and projects effective state with lates
     latest_execution: { id: "e2", source: "builtin", status: "unknown",
       claimed_at: "t", started_at: "t", finished_at: "t", error: "owner died" } };
   mocks.listCronJobs.mockResolvedValueOnce([row, paused]);
-  await expect(controller.listCronJobs(target)).resolves.toEqual([
+  await expect(controller.cron.listCronJobs(target)).resolves.toEqual([
     {
       id: "abc123", name: "아침 브리핑", prompt: "hello", scheduleDisplay: "every 1h",
       scheduleKind: "interval", enabled: true, state: "scheduled", pausedAt: undefined,
@@ -2438,18 +2438,18 @@ it("lists cron jobs on the locked target and projects effective state with lates
   expect(mocks.listCronJobs).toHaveBeenCalledWith(target.profileId);
 
   mocks.listCronJobs.mockResolvedValueOnce([]);
-  await expect(controller.listCronJobs(target)).resolves.toEqual([]);
+  await expect(controller.cron.listCronJobs(target)).resolves.toEqual([]);
   for (const invalid of [{ jobs: [] }, [{ ...row, id: "" }], [{ ...row, enabled: "yes" }], [row, row]]) {
     mocks.listCronJobs.mockResolvedValueOnce(invalid);
-    await expect(controller.listCronJobs(target)).rejects.toThrow("응답 형식");
+    await expect(controller.cron.listCronJobs(target)).rejects.toThrow("응답 형식");
   }
   for (const status of [404, 405, 401]) {
     mocks.listCronJobs.mockRejectedValueOnce(new GatewayAuthError(status));
-    await expect(controller.listCronJobs(target)).rejects.toThrow(status === 401 ? "권한" : status === 404 ? "찾지 못했어" : "지원하지 않아");
+    await expect(controller.cron.listCronJobs(target)).rejects.toThrow(status === 401 ? "권한" : status === 404 ? "찾지 못했어" : "지원하지 않아");
   }
   let finish!: (value: unknown) => void;
   mocks.listCronJobs.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
-  const pending = controller.listCronJobs(target), rejected = expect(pending).rejects.toThrow("연결이 바뀌었어");
+  const pending = controller.cron.listCronJobs(target), rejected = expect(pending).rejects.toThrow("연결이 바뀌었어");
   await controller.disconnect(); finish([row]); await rejected;
 });
 
@@ -2464,7 +2464,7 @@ it("lists cron job runs as session rows and keeps no-agent emptiness honest", as
     ],
     limit: 50,
   });
-  await expect(controller.getCronJobRuns("abc", target)).resolves.toEqual({
+  await expect(controller.cron.getCronJobRuns("abc", target)).resolves.toEqual({
     runs: [
       { id: "cron_abc_1", title: "run", preview: "p", model: "m", startedAt: 100, endedAt: 200,
         isActive: false, archived: false, messageCount: 4, profile: target.profileId },
@@ -2477,57 +2477,57 @@ it("lists cron job runs as session rows and keeps no-agent emptiness honest", as
 
   // no_agent 잡은 실행해도 session이 없다 — 빈 목록은 그대로 통과시킨다.
   mocks.getCronJobRuns.mockResolvedValueOnce({ runs: [], limit: 50 });
-  await expect(controller.getCronJobRuns("abc", target)).resolves.toEqual({ runs: [], limit: 50 });
+  await expect(controller.cron.getCronJobRuns("abc", target)).resolves.toEqual({ runs: [], limit: 50 });
   for (const invalid of [[], { runs: {} }, { runs: [{ id: 1, started_at: 0 }] }, { runs: [{ id: "x" }] }]) {
     mocks.getCronJobRuns.mockResolvedValueOnce(invalid);
-    await expect(controller.getCronJobRuns("abc", target)).rejects.toThrow("응답 형식");
+    await expect(controller.cron.getCronJobRuns("abc", target)).rejects.toThrow("응답 형식");
   }
   mocks.getCronJobRuns.mockRejectedValueOnce(new GatewayAuthError(405));
-  await expect(controller.getCronJobRuns("abc", target)).rejects.toThrow("지원하지 않아");
+  await expect(controller.cron.getCronJobRuns("abc", target)).rejects.toThrow("지원하지 않아");
 });
 
 it("creates cron jobs with server-side field names, scoped profile, and 424 saved semantics", async () => {
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary();
-  await expect(controller.createCronJob({ prompt: "p", schedule: "every 1h" }, { ...target, profileId: "other" }))
+  await expect(controller.cron.createCronJob({ prompt: "p", schedule: "every 1h" }, { ...target, profileId: "other" }))
     .rejects.toThrow("서버와 프로필");
   expect(mocks.createCronJob).not.toHaveBeenCalled();
-  await expect(controller.createCronJob({ prompt: "p" }, target)).rejects.toThrow("일정");
-  await expect(controller.createCronJob({ schedule: "every 1h", noAgent: true }, target)).rejects.toThrow("스크립트");
-  await expect(controller.createCronJob({ schedule: "every 1h" }, target)).rejects.toThrow("프롬프트나 스크립트");
+  await expect(controller.cron.createCronJob({ prompt: "p" }, target)).rejects.toThrow("일정");
+  await expect(controller.cron.createCronJob({ schedule: "every 1h", noAgent: true }, target)).rejects.toThrow("스크립트");
+  await expect(controller.cron.createCronJob({ schedule: "every 1h" }, target)).rejects.toThrow("프롬프트나 스크립트");
   expect(mocks.createCronJob).not.toHaveBeenCalled();
 
   const job = { id: "j1", name: "", prompt: "hello", enabled: true, state: "scheduled",
     schedule: { kind: "interval" }, schedule_display: "every 1h", deliver: "local", no_agent: false };
   mocks.createCronJob.mockResolvedValueOnce(job);
-  await expect(controller.createCronJob(
+  await expect(controller.cron.createCronJob(
     { name: "  ", prompt: "hello", schedule: "every 1h", deliver: "local", noAgent: false }, target,
   )).resolves.toEqual({ ok: true, job: expect.objectContaining({ id: "j1", state: "scheduled" }) });
   expect(mocks.createCronJob).toHaveBeenCalledWith(
     { name: "  ", prompt: "hello", schedule: "every 1h", deliver: "local", no_agent: false }, target.profileId);
 
   mocks.createCronJob.mockRejectedValueOnce(new GatewayAuthError(400, "invalid schedule string"));
-  await expect(controller.createCronJob({ prompt: "p", schedule: "??" }, target)).rejects.toThrow("invalid schedule string");
+  await expect(controller.cron.createCronJob({ prompt: "p", schedule: "??" }, target)).rejects.toThrow("invalid schedule string");
   // 실제 서버는 구조화 필드를 detail 객체 안에 담아 보낸다 — {detail:{error,job_id,job_saved}}.
   mocks.createCronJob.mockRejectedValueOnce(new GatewayAuthError(424, "scheduler unavailable",
     { detail: { error: "scheduler unavailable", job_id: "j-saved", job_saved: true, scheduler_registered: false } }));
-  await expect(controller.createCronJob({ prompt: "p", schedule: "every 1h" }, target)).resolves.toEqual({
+  await expect(controller.cron.createCronJob({ prompt: "p", schedule: "every 1h" }, target)).resolves.toEqual({
     ok: false, jobSaved: true, jobId: "j-saved", error: "scheduler unavailable" });
   // 구형 top-level 형태도 받는다.
   mocks.createCronJob.mockRejectedValueOnce(new GatewayAuthError(424, "scheduler unavailable",
     { error: "scheduler unavailable", job_id: "j-saved2", job_saved: true }));
-  await expect(controller.createCronJob({ prompt: "p", schedule: "every 1h" }, target)).resolves.toEqual({
+  await expect(controller.cron.createCronJob({ prompt: "p", schedule: "every 1h" }, target)).resolves.toEqual({
     ok: false, jobSaved: true, jobId: "j-saved2", error: "scheduler unavailable" });
   for (const status of [404, 405, 401]) {
     mocks.createCronJob.mockRejectedValueOnce(new GatewayAuthError(status));
-    await expect(controller.createCronJob({ prompt: "p", schedule: "every 1h" }, target))
+    await expect(controller.cron.createCronJob({ prompt: "p", schedule: "every 1h" }, target))
       .rejects.toThrow(status === 401 ? "권한" : "지원하지 않아");
   }
   mocks.createCronJob.mockResolvedValueOnce({ nope: true });
-  await expect(controller.createCronJob({ prompt: "p", schedule: "every 1h" }, target)).rejects.toThrow("응답 형식");
+  await expect(controller.cron.createCronJob({ prompt: "p", schedule: "every 1h" }, target)).rejects.toThrow("응답 형식");
   let finish!: (value: unknown) => void;
   mocks.createCronJob.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
-  const pending = controller.createCronJob({ prompt: "p", schedule: "every 1h" }, target);
+  const pending = controller.cron.createCronJob({ prompt: "p", schedule: "every 1h" }, target);
   const rejected = expect(pending).rejects.toThrow("연결이 바뀌었어");
   await controller.disconnect(); finish(job); await rejected;
 });
@@ -2535,27 +2535,27 @@ it("creates cron jobs with server-side field names, scoped profile, and 424 save
 it("updates cron jobs inside an updates envelope and surfaces server validation", async () => {
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary();
-  await expect(controller.updateCronJob("j1", { prompt: "p" }, { ...target, profileId: "other" }))
+  await expect(controller.cron.updateCronJob("j1", { prompt: "p" }, { ...target, profileId: "other" }))
     .rejects.toThrow("서버와 프로필");
-  await expect(controller.updateCronJob("j1", {}, target)).rejects.toThrow("바꿀 항목");
+  await expect(controller.cron.updateCronJob("j1", {}, target)).rejects.toThrow("바꿀 항목");
   expect(mocks.updateCronJob).not.toHaveBeenCalled();
 
   const job = { id: "j1", name: "n", prompt: "p2", enabled: true, state: "scheduled",
     schedule: { kind: "cron" }, deliver: "local", no_agent: false };
   mocks.updateCronJob.mockResolvedValueOnce(job);
-  await expect(controller.updateCronJob("j1", { prompt: "p2", schedule: "30 9 * * *" }, target))
+  await expect(controller.cron.updateCronJob("j1", { prompt: "p2", schedule: "30 9 * * *" }, target))
     .resolves.toEqual({ ok: true, job: expect.objectContaining({ id: "j1", prompt: "p2" }) });
   expect(mocks.updateCronJob).toHaveBeenCalledWith("j1",
     { prompt: "p2", schedule: "30 9 * * *" }, target.profileId);
 
   mocks.updateCronJob.mockRejectedValueOnce(new GatewayAuthError(400, "cannot enable completed job"));
-  await expect(controller.updateCronJob("j1", { prompt: "x" }, target)).rejects.toThrow("cannot enable completed job");
+  await expect(controller.cron.updateCronJob("j1", { prompt: "x" }, target)).rejects.toThrow("cannot enable completed job");
   mocks.updateCronJob.mockRejectedValueOnce(new GatewayAuthError(404));
-  await expect(controller.updateCronJob("j1", { prompt: "x" }, target)).rejects.toThrow("찾지 못했어");
+  await expect(controller.cron.updateCronJob("j1", { prompt: "x" }, target)).rejects.toThrow("찾지 못했어");
   mocks.updateCronJob.mockRejectedValueOnce(new GatewayAuthError(405));
-  await expect(controller.updateCronJob("j1", { prompt: "x" }, target)).rejects.toThrow("지원하지 않아");
+  await expect(controller.cron.updateCronJob("j1", { prompt: "x" }, target)).rejects.toThrow("지원하지 않아");
   mocks.updateCronJob.mockResolvedValueOnce({ ...job, id: "other" });
-  await expect(controller.updateCronJob("j1", { prompt: "x" }, target)).rejects.toThrow("응답 형식");
+  await expect(controller.cron.updateCronJob("j1", { prompt: "x" }, target)).rejects.toThrow("응답 형식");
 });
 
 it("pauses and resumes cron jobs and rejects terminal targets honestly", async () => {
@@ -2564,21 +2564,21 @@ it("pauses and resumes cron jobs and rejects terminal targets honestly", async (
   const job = { id: "j1", name: "", prompt: "p", enabled: false, state: "paused",
     schedule: { kind: "interval" }, paused_at: "t0" };
   mocks.pauseCronJob.mockResolvedValueOnce(job);
-  await expect(controller.setCronJobPaused("j1", true, target))
+  await expect(controller.cron.setCronJobPaused("j1", true, target))
     .resolves.toEqual({ ok: true, job: expect.objectContaining({ state: "paused", pausedAt: "t0" }) });
   expect(mocks.pauseCronJob).toHaveBeenCalledWith("j1", target.profileId);
   mocks.resumeCronJob.mockResolvedValueOnce({ ...job, enabled: true, state: "scheduled", next_run_at: "t1" });
-  await expect(controller.setCronJobPaused("j1", false, target))
+  await expect(controller.cron.setCronJobPaused("j1", false, target))
     .resolves.toEqual({ ok: true, job: expect.objectContaining({ state: "scheduled", nextRunAt: "t1" }) });
   expect(mocks.resumeCronJob).toHaveBeenCalledWith("j1", target.profileId);
 
   mocks.pauseCronJob.mockRejectedValueOnce(new GatewayAuthError(404));
-  await expect(controller.setCronJobPaused("j1", true, target)).rejects.toThrow("끝난 상태");
+  await expect(controller.cron.setCronJobPaused("j1", true, target)).rejects.toThrow("끝난 상태");
   mocks.resumeCronJob.mockRejectedValueOnce(new GatewayAuthError(400, "terminal job"));
-  await expect(controller.setCronJobPaused("j1", false, target)).rejects.toThrow("terminal job");
+  await expect(controller.cron.setCronJobPaused("j1", false, target)).rejects.toThrow("terminal job");
   mocks.pauseCronJob.mockRejectedValueOnce(new GatewayAuthError(405));
-  await expect(controller.setCronJobPaused("j1", true, target)).rejects.toThrow("지원하지 않아");
-  await expect(controller.setCronJobPaused("j1", true, { ...target, profileId: "other" }))
+  await expect(controller.cron.setCronJobPaused("j1", true, target)).rejects.toThrow("지원하지 않아");
+  await expect(controller.cron.setCronJobPaused("j1", true, { ...target, profileId: "other" }))
     .rejects.toThrow("서버와 프로필");
 });
 
@@ -2586,14 +2586,14 @@ it("deletes cron jobs and requires the ok envelope", async () => {
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary();
   mocks.deleteCronJob.mockResolvedValueOnce({ ok: true });
-  await expect(controller.deleteCronJob("j1", target)).resolves.toEqual({ ok: true });
+  await expect(controller.cron.deleteCronJob("j1", target)).resolves.toEqual({ ok: true });
   expect(mocks.deleteCronJob).toHaveBeenCalledWith("j1", target.profileId);
   mocks.deleteCronJob.mockResolvedValueOnce({ ok: false });
-  await expect(controller.deleteCronJob("j1", target)).rejects.toThrow("응답 형식");
+  await expect(controller.cron.deleteCronJob("j1", target)).rejects.toThrow("응답 형식");
   mocks.deleteCronJob.mockRejectedValueOnce(new GatewayAuthError(404));
-  await expect(controller.deleteCronJob("j1", target)).rejects.toThrow("찾지 못했어");
+  await expect(controller.cron.deleteCronJob("j1", target)).rejects.toThrow("찾지 못했어");
   mocks.deleteCronJob.mockRejectedValueOnce(new GatewayAuthError(403));
-  await expect(controller.deleteCronJob("j1", target)).rejects.toThrow("권한");
+  await expect(controller.cron.deleteCronJob("j1", target)).rejects.toThrow("권한");
 });
 
 it("triggers cron jobs and separates conflict, missed response, and mid-flight target change", async () => {
@@ -2602,27 +2602,27 @@ it("triggers cron jobs and separates conflict, missed response, and mid-flight t
   const done = { id: "j1", name: "job", prompt: "p", enabled: true, state: "scheduled",
     schedule: { kind: "interval" }, last_run_at: "t9", last_status: "ok" };
   mocks.triggerCronJob.mockResolvedValueOnce(done);
-  await expect(controller.triggerCronJob("j1", target))
+  await expect(controller.cron.triggerCronJob("j1", target))
     .resolves.toEqual({ ok: true, job: expect.objectContaining({ lastStatus: "ok", lastRunAt: "t9" }) });
   expect(mocks.triggerCronJob).toHaveBeenCalledWith("j1", target.profileId);
 
   mocks.triggerCronJob.mockRejectedValueOnce(new GatewayAuthError(409, "Job is already running"));
-  await expect(controller.triggerCronJob("j1", target))
+  await expect(controller.cron.triggerCronJob("j1", target))
     .resolves.toMatchObject({ ok: false, conflict: true });
   mocks.triggerCronJob.mockRejectedValueOnce(new GatewayAuthError(404));
-  await expect(controller.triggerCronJob("j1", target)).rejects.toThrow("찾지 못했어");
+  await expect(controller.cron.triggerCronJob("j1", target)).rejects.toThrow("찾지 못했어");
   mocks.triggerCronJob.mockRejectedValueOnce(new GatewayAuthError(405));
-  await expect(controller.triggerCronJob("j1", target)).rejects.toThrow("지원하지 않아");
+  await expect(controller.cron.triggerCronJob("j1", target)).rejects.toThrow("지원하지 않아");
   mocks.triggerCronJob.mockRejectedValueOnce(new GatewayAuthError(403));
-  await expect(controller.triggerCronJob("j1", target)).rejects.toThrow("권한");
+  await expect(controller.cron.triggerCronJob("j1", target)).rejects.toThrow("권한");
 
   // 응답 미수신(타임아웃·끊김)은 실패가 아니라 outcomeUnknown — 서버 실행은 계속됐을 수 있다.
   mocks.triggerCronJob.mockRejectedValueOnce(new Error("fetch failed"));
-  await expect(controller.triggerCronJob("j1", target)).resolves.toMatchObject({ ok: false, outcomeUnknown: true });
+  await expect(controller.cron.triggerCronJob("j1", target)).resolves.toMatchObject({ ok: false, outcomeUnknown: true });
 
   // 응답은 왔지만 그 사이 연결 대상이 바뀐 경우도 결과를 단정하지 않는다.
   mocks.triggerCronJob.mockImplementationOnce(async () => { await controller.disconnect(); return done; });
-  await expect(controller.triggerCronJob("j1", target)).resolves.toMatchObject({ ok: false, outcomeUnknown: true });
+  await expect(controller.cron.triggerCronJob("j1", target)).resolves.toMatchObject({ ok: false, outcomeUnknown: true });
 });
 
 it("lists cron delivery targets with local-first normalization", async () => {
@@ -2633,16 +2633,16 @@ it("lists cron delivery targets with local-first normalization", async () => {
     { id: "bot-chat:charlotte", name: "Bot chat", home_target_set: true },
     { id: "telegram", home_target_set: false },
   ] });
-  await expect(controller.getCronDeliveryTargets(target)).resolves.toEqual([
+  await expect(controller.cron.getCronDeliveryTargets(target)).resolves.toEqual([
     { id: "local", name: "Local (save only)", homeTargetSet: true },
     { id: "bot-chat:charlotte", name: "Bot chat", homeTargetSet: true },
     { id: "telegram", name: undefined, homeTargetSet: false },
   ]);
   mocks.getCronDeliveryTargets.mockRejectedValueOnce(new GatewayAuthError(404));
-  await expect(controller.getCronDeliveryTargets(target)).rejects.toThrow("지원하지 않아");
+  await expect(controller.cron.getCronDeliveryTargets(target)).rejects.toThrow("지원하지 않아");
   mocks.getCronDeliveryTargets.mockResolvedValueOnce({ targets: [{ name: "no id" }] });
-  await expect(controller.getCronDeliveryTargets(target)).rejects.toThrow("응답 형식");
-  await expect(controller.getCronDeliveryTargets({ ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
+  await expect(controller.cron.getCronDeliveryTargets(target)).rejects.toThrow("응답 형식");
+  await expect(controller.cron.getCronDeliveryTargets({ ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
 });
 
 // --- B02: 세션 레지스트리 · 백그라운드 실행 · 세션별 이벤트 라우팅 ---
@@ -3415,7 +3415,7 @@ it("R4: exposes the same mutation block for a background run while reads and sel
   mocks.listProfiles.mockResolvedValueOnce({ profiles: [{ name: "charlotte" }] });
   await expect(controller.profiles.listProfiles(target)).resolves.toEqual(["charlotte"]);
   mocks.scanSkillHub.mockResolvedValueOnce({ identifier: "official:pdf", verdict: "clean", policy: "allow" });
-  await expect(controller.scanSkillHub("official:pdf", target)).resolves.toMatchObject({ verdict: "clean" });
+  await expect(controller.skills.scanSkillHub("official:pdf", target)).resolves.toMatchObject({ verdict: "clean" });
   expect(controller.getConnectionSummary().managementBlockReason).toBe(target.managementBlockReason);
   expect(mocks.setToolsetEnabled).not.toHaveBeenCalled();
   await controller.disconnect();
@@ -3455,7 +3455,7 @@ it("R4: treats a late cron conflict as an unknown result and never retries the m
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   let fail!: (error: Error) => void;
   mocks.triggerCronJob.mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }));
-  const triggering = controller.triggerCronJob("job", controller.getConnectionSummary());
+  const triggering = controller.cron.triggerCronJob("job", controller.getConnectionSummary());
   await controller.disconnect();
   fail(new GatewayAuthError(409, "provider does not support forced firing"));
   await expect(triggering).resolves.toMatchObject({ ok: false, outcomeUnknown: true });
@@ -3470,8 +3470,8 @@ it("R4: refuses cron access when the management profile is unknown", async () =>
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary();
   expect(target.profileId).toBeUndefined();
-  await expect(controller.listCronJobs(target)).rejects.toThrow("관리 대상 프로필");
-  await expect(controller.triggerCronJob("job", target)).rejects.toThrow("관리 대상 프로필");
+  await expect(controller.cron.listCronJobs(target)).rejects.toThrow("관리 대상 프로필");
+  await expect(controller.cron.triggerCronJob("job", target)).rejects.toThrow("관리 대상 프로필");
   expect(mocks.listCronJobs).not.toHaveBeenCalled(); expect(mocks.triggerCronJob).not.toHaveBeenCalled();
   await controller.disconnect();
 });
