@@ -155,48 +155,48 @@ function registerIpcHandlers(): void {
   ipcMain.handle("session:file", (_event, path: string, target) => controller.readSessionFile(path, target));
   ipcMain.handle("session:file-save", (_event, path: string, target) => controller.saveSessionFile(path, target));
   ipcMain.handle("skills:list", () => controller.listSkills());
-  ipcMain.handle("profiles:list", (_event, target) => controller.listProfiles(target));
+  ipcMain.handle("profiles:list", (_event, target) => controller.profiles.listProfiles(target));
   ipcMain.handle("profiles:create", (_event, name: string, opts: { cloneFrom?: string; description?: string }, target) =>
-    controller.createProfile(name, opts, target));
+    controller.profiles.createProfile(name, opts, target));
   ipcMain.handle("profiles:rename", (_event, name: string, newName: string, target) =>
-    controller.renameProfile(name, newName, target));
+    controller.profiles.renameProfile(name, newName, target));
   ipcMain.handle("profiles:delete", (_event, name: string, target) =>
-    controller.deleteProfile(name, target));
-  ipcMain.handle("toolsets:list", (_event, target) => controller.listToolsets(target));
+    controller.profiles.deleteProfile(name, target));
+  ipcMain.handle("toolsets:list", (_event, target) => controller.toolsets.listToolsets(target));
   ipcMain.handle("toolsets:set-enabled", (_event, name: string, enabled: boolean, target) =>
-    controller.setToolsetEnabled(name, enabled, target));
-  ipcMain.handle("toolsets:config", (_event, name: string, target) => controller.getToolsetConfig(name, target));
+    controller.toolsets.setToolsetEnabled(name, enabled, target));
+  ipcMain.handle("toolsets:config", (_event, name: string, target) => controller.toolsets.getToolsetConfig(name, target));
   ipcMain.handle("toolsets:models", (_event, name: string, provider: string | undefined, target) =>
-    controller.getToolsetModels(name, provider, target));
+    controller.toolsets.getToolsetModels(name, provider, target));
   ipcMain.handle("toolsets:select-provider", (_event, name: string, provider: string, capability: string | undefined, target) =>
-    controller.selectToolsetProvider(name, provider, capability, target));
+    controller.toolsets.selectToolsetProvider(name, provider, capability, target));
   ipcMain.handle("toolsets:select-model", (_event, name: string, model: string, provider: string | undefined, target) =>
-    controller.selectToolsetModel(name, model, provider, target));
+    controller.toolsets.selectToolsetModel(name, model, provider, target));
   ipcMain.handle("toolsets:post-setup", (_event, name: string, key: string, target) =>
-    controller.runToolsetPostSetup(name, key, target));
-  ipcMain.handle("toolsets:action-status", (_event, target) => controller.getToolsetActionStatus(target));
+    controller.toolsets.runToolsetPostSetup(name, key, target));
+  ipcMain.handle("toolsets:action-status", (_event, target) => controller.toolsets.getToolsetActionStatus(target));
   ipcMain.handle("toolsets:env", (_event, name: string, env: Record<string, string>, target) =>
-    controller.setToolsetEnv(name, env, target));
-  ipcMain.handle("env:list", (_event, target) => controller.getEnvVars(target));
+    controller.toolsets.setToolsetEnv(name, env, target));
+  ipcMain.handle("env:list", (_event, target) => controller.credentials.getEnvVars(target));
   ipcMain.handle("env:set", (_event, key: string, value: string, target) =>
-    controller.setEnvVar(key, value, target));
+    controller.credentials.setEnvVar(key, value, target));
   ipcMain.handle("env:delete", (_event, key: string, target) =>
-    controller.deleteEnvVar(key, target));
+    controller.credentials.deleteEnvVar(key, target));
   ipcMain.handle("env:reveal", (_event, key: string, target) =>
-    controller.revealEnvVar(key, target));
+    controller.credentials.revealEnvVar(key, target));
   ipcMain.handle("providers:validate", (_event, key: string, value: string, apiKey: string | undefined, target) =>
-    controller.validateProviderCredential(key, value, apiKey, target));
-  ipcMain.handle("oauth-providers:list", (_event, target) => controller.listOAuthProviders(target));
+    controller.credentials.validateProviderCredential(key, value, apiKey, target));
+  ipcMain.handle("oauth-providers:list", (_event, target) => controller.credentials.listOAuthProviders(target));
   ipcMain.handle("oauth-providers:start", (_event, providerId: string, target) =>
-    controller.startOAuthLogin(providerId, target));
+    controller.credentials.startOAuthLogin(providerId, target));
   ipcMain.handle("oauth-providers:submit", (_event, providerId: string, sessionId: string, code: string, target) =>
-    controller.submitOAuthCode(providerId, sessionId, code, target));
+    controller.credentials.submitOAuthCode(providerId, sessionId, code, target));
   ipcMain.handle("oauth-providers:poll", (_event, providerId: string, sessionId: string, target) =>
-    controller.pollOAuthSession(providerId, sessionId, target));
+    controller.credentials.pollOAuthSession(providerId, sessionId, target));
   ipcMain.handle("oauth-providers:cancel", (_event, sessionId: string, target) =>
-    controller.cancelOAuthSession(sessionId, target));
+    controller.credentials.cancelOAuthSession(sessionId, target));
   ipcMain.handle("oauth-providers:disconnect", (_event, providerId: string, target) =>
-    controller.disconnectOAuthProvider(providerId, target));
+    controller.credentials.disconnectOAuthProvider(providerId, target));
   ipcMain.handle("cron-jobs:list", (_event, target) => controller.listCronJobs(target));
   ipcMain.handle("cron-jobs:runs", (_event, jobId: string, target) => controller.getCronJobRuns(jobId, target));
   ipcMain.handle("cron-jobs:create", (_event, input: CronJobInput, target) => controller.createCronJob(input, target));

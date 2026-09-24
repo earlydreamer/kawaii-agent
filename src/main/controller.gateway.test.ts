@@ -127,56 +127,56 @@ function fixtureLocalTarget() {
 it("reads toolsets from the current profile and projects only public configuration fields", async () => {
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary();
-  await expect(controller.listToolsets({ ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
+  await expect(controller.toolsets.listToolsets({ ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
   expect(mocks.listToolsets).not.toHaveBeenCalled();
   const row = { name: "web", label: "Web", description: "Search", enabled: true, configured: false, tools: ["web_search", "web_search"], platform: "cli" };
   mocks.listToolsets.mockResolvedValueOnce([{ ...row, api_key: "private", config: { env: "private" }, available: true }]);
-  await expect(controller.listToolsets(target)).resolves.toEqual([{ ...row, tools: ["web_search"] }]);
+  await expect(controller.toolsets.listToolsets(target)).resolves.toEqual([{ ...row, tools: ["web_search"] }]);
   expect(mocks.listToolsets).toHaveBeenCalledWith(target.profileId);
   mocks.listToolsets.mockResolvedValueOnce([]);
-  await expect(controller.listToolsets(target)).resolves.toEqual([]);
+  await expect(controller.toolsets.listToolsets(target)).resolves.toEqual([]);
   for (const invalid of [{ toolsets: [] }, [{ ...row, configured: undefined }], [{ ...row, tools: [3] }], [row, row]]) {
     mocks.listToolsets.mockResolvedValueOnce(invalid);
-    await expect(controller.listToolsets(target)).rejects.toThrow("응답 형식");
+    await expect(controller.toolsets.listToolsets(target)).rejects.toThrow("응답 형식");
   }
   for (const status of [404, 405, 401, 403]) {
     mocks.listToolsets.mockRejectedValueOnce(new GatewayAuthError(status));
-    await expect(controller.listToolsets(target)).rejects.toThrow(status === 404 || status === 405 ? "지원하지 않아" : "권한");
+    await expect(controller.toolsets.listToolsets(target)).rejects.toThrow(status === 404 || status === 405 ? "지원하지 않아" : "권한");
   }
   let finish!: (value: unknown) => void;
   mocks.listToolsets.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
-  const pending = controller.listToolsets(target), rejected = expect(pending).rejects.toThrow("연결이 바뀌었어");
+  const pending = controller.toolsets.listToolsets(target), rejected = expect(pending).rejects.toThrow("연결이 바뀌었어");
   await controller.disconnect(); finish([row]); await rejected;
 });
 
 it("changes only the current profile toolset, reports post-setup, and guards stale or duplicate replies", async () => {
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary();
-  await expect(controller.setToolsetEnabled("web", false, { ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
+  await expect(controller.toolsets.setToolsetEnabled("web", false, { ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
   expect(mocks.setToolsetEnabled).not.toHaveBeenCalled();
 
   mocks.setToolsetEnabled.mockResolvedValueOnce({
     ok: true, name: "web", enabled: false, platform: "cli", post_setup_started: "cua_driver",
   });
-  await expect(controller.setToolsetEnabled("web", false, target)).resolves.toEqual({
+  await expect(controller.toolsets.setToolsetEnabled("web", false, target)).resolves.toEqual({
     ok: true, name: "web", enabled: false, platform: "cli", postSetupStarted: "cua_driver",
   });
   expect(mocks.setToolsetEnabled).toHaveBeenCalledWith("web", false, target.profileId);
 
   for (const invalid of [{ ok: true, name: "wrong", enabled: false }, { ok: true, name: "web", enabled: "false" }]) {
     mocks.setToolsetEnabled.mockResolvedValueOnce(invalid);
-    await expect(controller.setToolsetEnabled("web", false, target)).rejects.toThrow("응답 형식");
+    await expect(controller.toolsets.setToolsetEnabled("web", false, target)).rejects.toThrow("응답 형식");
   }
   for (const [status, message] of [[404, "지원하지 않아"], [403, "변경할 권한"]] as const) {
     mocks.setToolsetEnabled.mockRejectedValueOnce(new GatewayAuthError(status));
-    await expect(controller.setToolsetEnabled("web", false, target)).rejects.toThrow(message);
+    await expect(controller.toolsets.setToolsetEnabled("web", false, target)).rejects.toThrow(message);
   }
 
   let finish!: (value: unknown) => void;
   mocks.setToolsetEnabled.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
-  const changing = controller.setToolsetEnabled("web", true, target);
+  const changing = controller.toolsets.setToolsetEnabled("web", true, target);
   await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
-  await expect(controller.setToolsetEnabled("web", false, target)).rejects.toThrow("도구 구성 변경");
+  await expect(controller.toolsets.setToolsetEnabled("web", false, target)).rejects.toThrow("도구 구성 변경");
   await controller.disconnect();
   finish({ ok: true, name: "web", enabled: true });
   await expect(changing).rejects.toThrow("연결이 바뀌었어");
@@ -185,9 +185,9 @@ it("changes only the current profile toolset, reports post-setup, and guards sta
 it("reads a toolset config and projects only public provider fields, never env values", async () => {
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary();
-  await expect(controller.getToolsetConfig("web", { ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
+  await expect(controller.toolsets.getToolsetConfig("web", { ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
   expect(mocks.getToolsetConfig).not.toHaveBeenCalled();
-  await expect(controller.getToolsetConfig("  ", target)).rejects.toThrow("도구 이름");
+  await expect(controller.toolsets.getToolsetConfig("  ", target)).rejects.toThrow("도구 이름");
   const provider = {
     name: "duckduckgo", badge: "기본", tag: "무료", is_active: true, status: "ready",
     env_vars: [{ key: "DDG_KEY", prompt: "DDG 키", url: "https://x", default: "d", is_set: true, value: "PRIVATE" }],
@@ -198,7 +198,7 @@ it("reads a toolset config and projects only public provider fields, never env v
     name: "web", has_category: true, active_provider: "duckduckgo",
     active_search_backend: "ddg", active_extract_backend: null, providers: [provider], internal: "PRIVATE",
   });
-  await expect(controller.getToolsetConfig("web", target)).resolves.toEqual({
+  await expect(controller.toolsets.getToolsetConfig("web", target)).resolves.toEqual({
     name: "web", hasCategory: true, activeProvider: "duckduckgo", activeSearchBackend: "ddg",
     activeExtractBackend: undefined,
     providers: [{
@@ -209,7 +209,7 @@ it("reads a toolset config and projects only public provider fields, never env v
   });
   expect(mocks.getToolsetConfig).toHaveBeenCalledWith("web", target.profileId);
   mocks.getToolsetConfig.mockResolvedValueOnce({ name: "computer", has_category: false, providers: [] });
-  await expect(controller.getToolsetConfig("computer", target)).resolves.toEqual({
+  await expect(controller.toolsets.getToolsetConfig("computer", target)).resolves.toEqual({
     name: "computer", hasCategory: false, providers: [],
     activeProvider: undefined, activeSearchBackend: undefined, activeExtractBackend: undefined,
   });
@@ -217,23 +217,23 @@ it("reads a toolset config and projects only public provider fields, never env v
     { name: "other", has_category: true, providers: [] },
     { name: "web", has_category: true, providers: [provider, provider] }]) {
     mocks.getToolsetConfig.mockResolvedValueOnce(invalid);
-    await expect(controller.getToolsetConfig("web", target)).rejects.toThrow("응답 형식");
+    await expect(controller.toolsets.getToolsetConfig("web", target)).rejects.toThrow("응답 형식");
   }
   for (const status of [405, 401, 400]) {
     mocks.getToolsetConfig.mockRejectedValueOnce(new GatewayAuthError(status));
-    await expect(controller.getToolsetConfig("web", target)).rejects.toThrow(
+    await expect(controller.toolsets.getToolsetConfig("web", target)).rejects.toThrow(
       status === 405 ? "지원하지 않아" : status === 401 ? "권한" : "알지 못해");
   }
   let finish!: (value: unknown) => void;
   mocks.getToolsetConfig.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
-  const pending = controller.getToolsetConfig("web", target), rejected = expect(pending).rejects.toThrow("연결이 바뀌었어");
+  const pending = controller.toolsets.getToolsetConfig("web", target), rejected = expect(pending).rejects.toThrow("연결이 바뀌었어");
   await controller.disconnect(); finish({ name: "web", has_category: true, providers: [] }); await rejected;
 });
 
 it("reads a toolset model catalog and reports has_models false for catalog-less toolsets", async () => {
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary();
-  await expect(controller.getToolsetModels("image_gen", undefined, { ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
+  await expect(controller.toolsets.getToolsetModels("image_gen", undefined, { ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
   expect(mocks.getToolsetModels).not.toHaveBeenCalled();
   mocks.getToolsetModels.mockResolvedValueOnce({
     name: "image_gen", has_models: true, provider: "fal", plugin: "fal",
@@ -241,7 +241,7 @@ it("reads a toolset model catalog and reports has_models false for catalog-less 
       { id: "fal/b" }],
     current: "fal/a", default: "fal/b",
   });
-  await expect(controller.getToolsetModels("image_gen", undefined, target)).resolves.toEqual({
+  await expect(controller.toolsets.getToolsetModels("image_gen", undefined, target)).resolves.toEqual({
     name: "image_gen", hasModels: true, provider: "fal", plugin: "fal",
     models: [{ id: "fal/a", display: "Fast", speed: "fast", strengths: "cheap", price: "$" },
       { id: "fal/b", display: "fal/b", speed: "", strengths: "", price: "" }],
@@ -249,38 +249,38 @@ it("reads a toolset model catalog and reports has_models false for catalog-less 
   });
   expect(mocks.getToolsetModels).toHaveBeenCalledWith("image_gen", undefined, target.profileId);
   mocks.getToolsetModels.mockResolvedValueOnce({ name: "web", has_models: false, models: [], current: null, default: null });
-  await expect(controller.getToolsetModels("web", undefined, target)).resolves.toEqual({
+  await expect(controller.toolsets.getToolsetModels("web", undefined, target)).resolves.toEqual({
     name: "web", hasModels: false, models: [],
     provider: undefined, plugin: undefined, current: undefined, default: undefined,
   });
   mocks.getToolsetModels.mockResolvedValueOnce({ name: "image_gen", has_models: true, models: [{ id: 3 }] });
-  await expect(controller.getToolsetModels("image_gen", undefined, target)).rejects.toThrow("응답 형식");
+  await expect(controller.toolsets.getToolsetModels("image_gen", undefined, target)).rejects.toThrow("응답 형식");
 });
 
 it("selects a provider with capability scope, surfaces needs_nous_auth, and guards duplicates", async () => {
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary();
-  await expect(controller.selectToolsetProvider("web", "ddg", undefined, { ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
+  await expect(controller.toolsets.selectToolsetProvider("web", "ddg", undefined, { ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
   expect(mocks.selectToolsetProvider).not.toHaveBeenCalled();
-  await expect(controller.selectToolsetProvider("web", "ddg", "bogus", target)).rejects.toThrow("capability");
+  await expect(controller.toolsets.selectToolsetProvider("web", "ddg", "bogus", target)).rejects.toThrow("capability");
   mocks.selectToolsetProvider.mockResolvedValueOnce({
     ok: true, name: "web", provider: "ddg", capability: "search", needs_nous_auth: true, feature: "web_search",
   });
-  await expect(controller.selectToolsetProvider("web", "ddg", "search", target)).resolves.toEqual({
+  await expect(controller.toolsets.selectToolsetProvider("web", "ddg", "search", target)).resolves.toEqual({
     ok: true, name: "web", provider: "ddg", capability: "search", needsNousAuth: true, feature: "web_search",
   });
   expect(mocks.selectToolsetProvider).toHaveBeenCalledWith("web", "ddg", "search", target.profileId);
   mocks.selectToolsetProvider.mockResolvedValueOnce({ ok: true, name: "web", provider: "other" });
-  await expect(controller.selectToolsetProvider("web", "ddg", undefined, target)).rejects.toThrow("응답 형식");
+  await expect(controller.toolsets.selectToolsetProvider("web", "ddg", undefined, target)).rejects.toThrow("응답 형식");
   for (const [status, message] of [[405, "지원하지 않아"], [403, "권한"], [400, "거부"]] as const) {
     mocks.selectToolsetProvider.mockRejectedValueOnce(new GatewayAuthError(status));
-    await expect(controller.selectToolsetProvider("web", "ddg", undefined, target)).rejects.toThrow(message);
+    await expect(controller.toolsets.selectToolsetProvider("web", "ddg", undefined, target)).rejects.toThrow(message);
   }
   let finish!: (value: unknown) => void;
   mocks.selectToolsetProvider.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
-  const changing = controller.selectToolsetProvider("web", "ddg", undefined, target);
+  const changing = controller.toolsets.selectToolsetProvider("web", "ddg", undefined, target);
   await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
-  await expect(controller.selectToolsetProvider("web", "ddg", undefined, target)).rejects.toThrow("도구 구성 변경");
+  await expect(controller.toolsets.selectToolsetProvider("web", "ddg", undefined, target)).rejects.toThrow("도구 구성 변경");
   await controller.disconnect();
   finish({ ok: true, name: "web", provider: "ddg" });
   await expect(changing).rejects.toThrow("연결이 바뀌었어");
@@ -289,41 +289,41 @@ it("selects a provider with capability scope, surfaces needs_nous_auth, and guar
 it("selects a backend model, maps errors, and validates the echoed selection", async () => {
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary();
-  await expect(controller.selectToolsetModel("image_gen", "fal/a", undefined, { ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
+  await expect(controller.toolsets.selectToolsetModel("image_gen", "fal/a", undefined, { ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
   expect(mocks.selectToolsetModel).not.toHaveBeenCalled();
   mocks.selectToolsetModel.mockResolvedValueOnce({ ok: true, name: "image_gen", model: "fal/a", plugin: "fal" });
-  await expect(controller.selectToolsetModel("image_gen", "fal/a", "fal", target)).resolves.toEqual({
+  await expect(controller.toolsets.selectToolsetModel("image_gen", "fal/a", "fal", target)).resolves.toEqual({
     ok: true, name: "image_gen", model: "fal/a", plugin: "fal",
   });
   expect(mocks.selectToolsetModel).toHaveBeenCalledWith("image_gen", "fal/a", "fal", target.profileId);
   mocks.selectToolsetModel.mockResolvedValueOnce({ ok: true, name: "image_gen", model: "fal/other" });
-  await expect(controller.selectToolsetModel("image_gen", "fal/a", undefined, target)).rejects.toThrow("응답 형식");
+  await expect(controller.toolsets.selectToolsetModel("image_gen", "fal/a", undefined, target)).rejects.toThrow("응답 형식");
   mocks.selectToolsetModel.mockRejectedValueOnce(new GatewayAuthError(400));
-  await expect(controller.selectToolsetModel("image_gen", "fal/a", undefined, target)).rejects.toThrow("거부");
+  await expect(controller.toolsets.selectToolsetModel("image_gen", "fal/a", undefined, target)).rejects.toThrow("거부");
 });
 
 it("spawns toolset post-setup as a background action and polls its status", async () => {
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary();
-  await expect(controller.runToolsetPostSetup("browser", "camofox", { ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
+  await expect(controller.toolsets.runToolsetPostSetup("browser", "camofox", { ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
   expect(mocks.runToolsetPostSetup).not.toHaveBeenCalled();
   mocks.runToolsetPostSetup.mockResolvedValueOnce({ ok: true, pid: 1234, name: "tools-post-setup", key: "camofox" });
-  await expect(controller.runToolsetPostSetup("browser", "camofox", target)).resolves.toEqual({
+  await expect(controller.toolsets.runToolsetPostSetup("browser", "camofox", target)).resolves.toEqual({
     ok: true, pid: 1234, name: "tools-post-setup", key: "camofox",
   });
   expect(mocks.runToolsetPostSetup).toHaveBeenCalledWith("browser", "camofox", target.profileId);
   mocks.runToolsetPostSetup.mockResolvedValueOnce({ ok: true, name: "other-action", key: "camofox" });
-  await expect(controller.runToolsetPostSetup("browser", "camofox", target)).rejects.toThrow("응답 형식");
+  await expect(controller.toolsets.runToolsetPostSetup("browser", "camofox", target)).rejects.toThrow("응답 형식");
   mocks.runToolsetPostSetup.mockRejectedValueOnce(new GatewayAuthError(400));
-  await expect(controller.runToolsetPostSetup("browser", "bogus", target)).rejects.toThrow("거부");
+  await expect(controller.toolsets.runToolsetPostSetup("browser", "bogus", target)).rejects.toThrow("거부");
 
   mocks.getActionStatus.mockResolvedValueOnce({ name: "tools-post-setup", running: true, exit_code: null, pid: 1234 });
-  await expect(controller.getToolsetActionStatus(target)).resolves.toEqual({ name: "tools-post-setup", running: true, exitCode: null });
+  await expect(controller.toolsets.getToolsetActionStatus(target)).resolves.toEqual({ name: "tools-post-setup", running: true, exitCode: null });
   mocks.getActionStatus.mockResolvedValueOnce({ name: "tools-post-setup", running: false, exit_code: 0 });
-  await expect(controller.getToolsetActionStatus(target)).resolves.toEqual({ name: "tools-post-setup", running: false, exitCode: 0 });
+  await expect(controller.toolsets.getToolsetActionStatus(target)).resolves.toEqual({ name: "tools-post-setup", running: false, exitCode: 0 });
   mocks.getActionStatus.mockRejectedValueOnce(new GatewayAuthError(404));
-  await expect(controller.getToolsetActionStatus(target)).resolves.toEqual({ name: "tools-post-setup", running: false, exitCode: null });
-  await expect(controller.getToolsetActionStatus({ ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
+  await expect(controller.toolsets.getToolsetActionStatus(target)).resolves.toEqual({ name: "tools-post-setup", running: false, exitCode: null });
+  await expect(controller.toolsets.getToolsetActionStatus({ ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
 });
 
 it("reads profile skills, projects only listed fields and rejects a changed connection", async () => {
@@ -1098,21 +1098,21 @@ it("polls and cancels an MCP OAuth flow on the same target, maps 404 to expired,
 it("projects profile names only, validates the response and rejects a changed connection", async () => {
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary();
-  await expect(controller.listProfiles({ ...target, baseUrl: "https://other.example" })).rejects.toThrow("연결된 서버");
+  await expect(controller.profiles.listProfiles({ ...target, baseUrl: "https://other.example" })).rejects.toThrow("연결된 서버");
   expect(mocks.listProfiles).not.toHaveBeenCalled();
   mocks.listProfiles.mockResolvedValueOnce({ profiles: [{ name: "charlotte", path: "/private", has_env: true }, { name: "default" }, { name: "charlotte" }] });
-  await expect(controller.listProfiles(target)).resolves.toEqual(["charlotte", "default"]);
+  await expect(controller.profiles.listProfiles(target)).resolves.toEqual(["charlotte", "default"]);
   mocks.listProfiles.mockResolvedValueOnce({ profiles: [] });
-  await expect(controller.listProfiles(target)).resolves.toEqual([]);
+  await expect(controller.profiles.listProfiles(target)).resolves.toEqual([]);
   mocks.listProfiles.mockResolvedValueOnce({ profiles: [{ name: 3 }] });
-  await expect(controller.listProfiles(target)).rejects.toThrow("응답 형식");
+  await expect(controller.profiles.listProfiles(target)).rejects.toThrow("응답 형식");
   mocks.listProfiles.mockRejectedValueOnce(new GatewayAuthError(404));
-  await expect(controller.listProfiles(target)).rejects.toThrow("지원하지 않아");
+  await expect(controller.profiles.listProfiles(target)).rejects.toThrow("지원하지 않아");
   mocks.listProfiles.mockRejectedValueOnce(new GatewayAuthError(403));
-  await expect(controller.listProfiles(target)).rejects.toThrow("권한");
+  await expect(controller.profiles.listProfiles(target)).rejects.toThrow("권한");
   let finish!: (value: unknown) => void;
   mocks.listProfiles.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
-  const pending = controller.listProfiles(target);
+  const pending = controller.profiles.listProfiles(target);
   const rejected = expect(pending).rejects.toThrow("연결이 바뀌었어");
   await controller.disconnect();
   finish({ profiles: [{ name: "stale" }] }); await rejected;
@@ -1121,8 +1121,8 @@ it("projects profile names only, validates the response and rejects a changed co
 it("creates a profile without switching the active profile and keeps errors scoped", async () => {
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary();
-  await expect(controller.createProfile("  ", {}, target)).rejects.toThrow("이름");
-  await expect(controller.createProfile("new", {}, { ...target, profileId: "other" })).rejects.toThrow("연결된 서버");
+  await expect(controller.profiles.createProfile("  ", {}, target)).rejects.toThrow("이름");
+  await expect(controller.profiles.createProfile("new", {}, { ...target, profileId: "other" })).rejects.toThrow("연결된 서버");
   expect(mocks.createProfile).not.toHaveBeenCalled();
 
   mocks.createProfile.mockResolvedValueOnce({
@@ -1130,7 +1130,7 @@ it("creates a profile without switching the active profile and keeps errors scop
     model_set: true, mcp_written: 1, skills_disabled: 2,
     hub_installs: [{ identifier: "hub/x", pid: 9 }, { identifier: "hub/y" }, { nope: 1 }],
   });
-  const result = await controller.createProfile("new-prof", { cloneFrom: "src", description: "d" }, target);
+  const result = await controller.profiles.createProfile("new-prof", { cloneFrom: "src", description: "d" }, target);
   expect(result).toEqual({
     ok: true, name: "new-prof", path: "/srv/profiles/new-prof",
     modelSet: true, mcpWritten: 1, skillsDisabled: 2,
@@ -1141,22 +1141,22 @@ it("creates a profile without switching the active profile and keeps errors scop
 
   // 서버는 이름을 소문자 정규화한다 — 정규화된 이름으로 생성되면 정본 이름을 돌려준다.
   mocks.createProfile.mockResolvedValueOnce({ ok: true, name: "up-case" });
-  await expect(controller.createProfile("UP-Case", {}, target)).resolves.toMatchObject({ name: "up-case" });
+  await expect(controller.profiles.createProfile("UP-Case", {}, target)).resolves.toMatchObject({ name: "up-case" });
 
   mocks.createProfile.mockRejectedValueOnce(new GatewayAuthError(404));
-  await expect(controller.createProfile("x", {}, target)).rejects.toThrow("지원하지 않아");
+  await expect(controller.profiles.createProfile("x", {}, target)).rejects.toThrow("지원하지 않아");
   mocks.createProfile.mockRejectedValueOnce(new GatewayAuthError(403));
-  await expect(controller.createProfile("x", {}, target)).rejects.toThrow("권한");
+  await expect(controller.profiles.createProfile("x", {}, target)).rejects.toThrow("권한");
   mocks.createProfile.mockRejectedValueOnce(new GatewayAuthError(400));
-  await expect(controller.createProfile("x", {}, target)).rejects.toThrow("거부");
+  await expect(controller.profiles.createProfile("x", {}, target)).rejects.toThrow("거부");
   mocks.createProfile.mockRejectedValueOnce(new Error("boom"));
-  await expect(controller.createProfile("x", {}, target)).rejects.toThrow("확인하지 못했어");
+  await expect(controller.profiles.createProfile("x", {}, target)).rejects.toThrow("확인하지 못했어");
   mocks.createProfile.mockResolvedValueOnce({ ok: false, name: "x" });
-  await expect(controller.createProfile("x", {}, target)).rejects.toThrow("응답 형식");
+  await expect(controller.profiles.createProfile("x", {}, target)).rejects.toThrow("응답 형식");
 
   let finish!: (value: unknown) => void;
   mocks.createProfile.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
-  const pending = controller.createProfile("late", {}, target);
+  const pending = controller.profiles.createProfile("late", {}, target);
   const rejected = expect(pending).rejects.toThrow("연결이 바뀌었어");
   await controller.disconnect();
   finish({ ok: true, name: "late" }); await rejected;
@@ -1167,41 +1167,41 @@ it("renames and deletes profiles while protecting default and the active target"
   const target = controller.getConnectionSummary();
 
   // default·활성 프로필 보호 — 서버 호출 없이 거부
-  await expect(controller.renameProfile("default", "x", target)).rejects.toThrow("default");
-  await expect(controller.deleteProfile("default", target)).rejects.toThrow("default");
-  await expect(controller.renameProfile(target.profileId!, "x", target)).rejects.toThrow("연결에 쓰는 프로필");
-  await expect(controller.deleteProfile(target.profileId!, target)).rejects.toThrow("연결에 쓰는 프로필");
-  await expect(controller.renameProfile("  ", "x", target)).rejects.toThrow("이름");
-  await expect(controller.deleteProfile("other", { ...target, baseUrl: "https://other.example" })).rejects.toThrow("연결된 서버");
+  await expect(controller.profiles.renameProfile("default", "x", target)).rejects.toThrow("default");
+  await expect(controller.profiles.deleteProfile("default", target)).rejects.toThrow("default");
+  await expect(controller.profiles.renameProfile(target.profileId!, "x", target)).rejects.toThrow("연결에 쓰는 프로필");
+  await expect(controller.profiles.deleteProfile(target.profileId!, target)).rejects.toThrow("연결에 쓰는 프로필");
+  await expect(controller.profiles.renameProfile("  ", "x", target)).rejects.toThrow("이름");
+  await expect(controller.profiles.deleteProfile("other", { ...target, baseUrl: "https://other.example" })).rejects.toThrow("연결된 서버");
   expect(mocks.renameProfile).not.toHaveBeenCalled();
   expect(mocks.deleteProfile).not.toHaveBeenCalled();
 
   mocks.renameProfile.mockResolvedValueOnce({ ok: true, name: "new-name", path: "/srv/new-name" });
-  await expect(controller.renameProfile("old", "New-Name", target)).resolves.toEqual({
+  await expect(controller.profiles.renameProfile("old", "New-Name", target)).resolves.toEqual({
     ok: true, name: "new-name", path: "/srv/new-name",
   });
   expect(mocks.renameProfile).toHaveBeenCalledWith("old", "New-Name");
 
   mocks.deleteProfile.mockResolvedValueOnce({ ok: true, path: "/srv/old" });
-  await expect(controller.deleteProfile("old", target)).resolves.toEqual({ ok: true, path: "/srv/old" });
+  await expect(controller.profiles.deleteProfile("old", target)).resolves.toEqual({ ok: true, path: "/srv/old" });
   expect(mocks.deleteProfile).toHaveBeenCalledWith("old");
 
   mocks.renameProfile.mockRejectedValueOnce(new GatewayAuthError(404));
-  await expect(controller.renameProfile("gone", "x", target)).rejects.toThrow("찾지 못했어");
+  await expect(controller.profiles.renameProfile("gone", "x", target)).rejects.toThrow("찾지 못했어");
   mocks.renameProfile.mockRejectedValueOnce(new GatewayAuthError(400));
-  await expect(controller.renameProfile("dup", "x", target)).rejects.toThrow("거부");
+  await expect(controller.profiles.renameProfile("dup", "x", target)).rejects.toThrow("거부");
   mocks.renameProfile.mockRejectedValueOnce(new Error("boom"));
-  await expect(controller.renameProfile("x", "y", target)).rejects.toThrow("확인하지 못했어");
+  await expect(controller.profiles.renameProfile("x", "y", target)).rejects.toThrow("확인하지 못했어");
   mocks.renameProfile.mockResolvedValueOnce({ ok: true });
-  await expect(controller.renameProfile("x", "y", target)).rejects.toThrow("응답 형식");
+  await expect(controller.profiles.renameProfile("x", "y", target)).rejects.toThrow("응답 형식");
   mocks.deleteProfile.mockRejectedValueOnce(new GatewayAuthError(403));
-  await expect(controller.deleteProfile("x", target)).rejects.toThrow("권한");
+  await expect(controller.profiles.deleteProfile("x", target)).rejects.toThrow("권한");
   mocks.deleteProfile.mockResolvedValueOnce({ ok: false });
-  await expect(controller.deleteProfile("x", target)).rejects.toThrow("응답 형식");
+  await expect(controller.profiles.deleteProfile("x", target)).rejects.toThrow("응답 형식");
 
   let finish!: (value: unknown) => void;
   mocks.deleteProfile.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
-  const pending = controller.deleteProfile("late", target);
+  const pending = controller.profiles.deleteProfile("late", target);
   const rejected = expect(pending).rejects.toThrow("연결이 바뀌었어");
   await controller.disconnect();
   finish({ ok: true }); await rejected;
@@ -2201,7 +2201,7 @@ it("reports action status without log lines and maps unknown actions", async () 
 it("lists env vars from the current profile and projects only public metadata", async () => {
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary();
-  await expect(controller.getEnvVars({ ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
+  await expect(controller.credentials.getEnvVars({ ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
   expect(mocks.getEnvVars).not.toHaveBeenCalled();
   mocks.getEnvVars.mockResolvedValueOnce({
     OPENAI_API_KEY: {
@@ -2213,7 +2213,7 @@ it("lists env vars from the current profile and projects only public metadata", 
     TELEGRAM_BOT_TOKEN: { is_set: false, description: "", category: "", is_password: true, tools: [], advanced: false, channel_managed: true },
     MY_CUSTOM: { is_set: true, redacted_value: "…9", description: "", category: "custom", is_password: true, tools: [], advanced: false, channel_managed: false, custom: true },
   });
-  await expect(controller.getEnvVars(target)).resolves.toEqual([
+  await expect(controller.credentials.getEnvVars(target)).resolves.toEqual([
     { key: "MY_CUSTOM", isSet: true, redactedValue: "…9", description: "", category: "custom", isPassword: true, tools: [], advanced: false, channelManaged: false, custom: true },
     { key: "OPENAI_API_KEY", isSet: true, redactedValue: "sk-…xyz", description: "OpenAI", url: "https://x", category: "model", isPassword: true, tools: ["chat"], advanced: false, channelManaged: false, provider: "openai", providerLabel: "OpenAI", custom: false },
     { key: "TELEGRAM_BOT_TOKEN", isSet: false, description: "", category: "", isPassword: true, tools: [], advanced: false, channelManaged: true, custom: false },
@@ -2221,15 +2221,15 @@ it("lists env vars from the current profile and projects only public metadata", 
   expect(mocks.getEnvVars).toHaveBeenCalledWith(target.profileId);
   for (const invalid of [[], { K: { is_set: "yes" } }, { K: null }, { K: { is_set: true, tools: "x" } }]) {
     mocks.getEnvVars.mockResolvedValueOnce(invalid);
-    await expect(controller.getEnvVars(target)).rejects.toThrow("응답 형식");
+    await expect(controller.credentials.getEnvVars(target)).rejects.toThrow("응답 형식");
   }
   for (const status of [405, 401]) {
     mocks.getEnvVars.mockRejectedValueOnce(new GatewayAuthError(status));
-    await expect(controller.getEnvVars(target)).rejects.toThrow(status === 405 ? "지원하지 않아" : "권한");
+    await expect(controller.credentials.getEnvVars(target)).rejects.toThrow(status === 405 ? "지원하지 않아" : "권한");
   }
   let finish!: (value: unknown) => void;
   mocks.getEnvVars.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
-  const pending = controller.getEnvVars(target), rejected = expect(pending).rejects.toThrow("연결이 바뀌었어");
+  const pending = controller.credentials.getEnvVars(target), rejected = expect(pending).rejects.toThrow("연결이 바뀌었어");
   await controller.disconnect(); finish({}); await rejected;
 });
 
@@ -2237,85 +2237,85 @@ it("saves, deletes, and reveals env vars on the locked target only", async () =>
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary();
   const other = { ...target, profileId: "other" };
-  await expect(controller.setEnvVar("K", "v", other)).rejects.toThrow("서버와 프로필");
-  await expect(controller.deleteEnvVar("K", other)).rejects.toThrow("서버와 프로필");
-  await expect(controller.revealEnvVar("K", other)).rejects.toThrow("서버와 프로필");
+  await expect(controller.credentials.setEnvVar("K", "v", other)).rejects.toThrow("서버와 프로필");
+  await expect(controller.credentials.deleteEnvVar("K", other)).rejects.toThrow("서버와 프로필");
+  await expect(controller.credentials.revealEnvVar("K", other)).rejects.toThrow("서버와 프로필");
   expect(mocks.setEnvVar).not.toHaveBeenCalled();
   expect(mocks.deleteEnvVar).not.toHaveBeenCalled();
   expect(mocks.revealEnvVar).not.toHaveBeenCalled();
   for (const bad of ["", "9BAD", "has-dash"]) {
-    await expect(controller.setEnvVar(bad, "v", target)).rejects.toThrow("키");
-    await expect(controller.deleteEnvVar(bad, target)).rejects.toThrow("키");
-    await expect(controller.revealEnvVar(bad, target)).rejects.toThrow("키");
+    await expect(controller.credentials.setEnvVar(bad, "v", target)).rejects.toThrow("키");
+    await expect(controller.credentials.deleteEnvVar(bad, target)).rejects.toThrow("키");
+    await expect(controller.credentials.revealEnvVar(bad, target)).rejects.toThrow("키");
   }
-  await expect(controller.setEnvVar("K", "   ", target)).rejects.toThrow("키");
+  await expect(controller.credentials.setEnvVar("K", "   ", target)).rejects.toThrow("키");
 
   mocks.setEnvVar.mockResolvedValueOnce({ ok: true, key: "K", config_updates: ["model.api_key"], value: "PRIVATE" });
-  await expect(controller.setEnvVar("K", "new-value", target)).resolves.toEqual({
+  await expect(controller.credentials.setEnvVar("K", "new-value", target)).resolves.toEqual({
     ok: true, key: "K", configUpdates: ["model.api_key"],
   });
   expect(mocks.setEnvVar).toHaveBeenCalledWith("K", "new-value", target.profileId);
   mocks.setEnvVar.mockResolvedValueOnce({ ok: true, key: "OTHER" });
-  await expect(controller.setEnvVar("K", "v", target)).rejects.toThrow("응답 형식");
+  await expect(controller.credentials.setEnvVar("K", "v", target)).rejects.toThrow("응답 형식");
   mocks.setEnvVar.mockRejectedValueOnce(new GatewayAuthError(400, "denylisted"));
-  await expect(controller.setEnvVar("K", "v", target)).rejects.toThrow("denylisted");
+  await expect(controller.credentials.setEnvVar("K", "v", target)).rejects.toThrow("denylisted");
 
   mocks.deleteEnvVar.mockResolvedValueOnce({ ok: true, key: "K", removed: true, pool_pruned: ["openai"], providers: ["openai"], config_scrubbed: ["model.api_key"], found: true });
-  await expect(controller.deleteEnvVar("K", target)).resolves.toEqual({
+  await expect(controller.credentials.deleteEnvVar("K", target)).resolves.toEqual({
     ok: true, key: "K", removed: true, poolPruned: ["openai"], providers: ["openai"], configScrubbed: ["model.api_key"],
   });
   expect(mocks.deleteEnvVar).toHaveBeenCalledWith("K", target.profileId);
   mocks.deleteEnvVar.mockRejectedValueOnce(new GatewayAuthError(404));
-  await expect(controller.deleteEnvVar("K", target)).rejects.toThrow("어떤 저장소에도 없어");
+  await expect(controller.credentials.deleteEnvVar("K", target)).rejects.toThrow("어떤 저장소에도 없어");
 
   mocks.revealEnvVar.mockResolvedValueOnce({ key: "K", value: "plaintext" });
-  await expect(controller.revealEnvVar("K", target)).resolves.toEqual({ key: "K", value: "plaintext" });
+  await expect(controller.credentials.revealEnvVar("K", target)).resolves.toEqual({ key: "K", value: "plaintext" });
   expect(mocks.revealEnvVar).toHaveBeenCalledWith("K", target.profileId);
   mocks.revealEnvVar.mockRejectedValueOnce(new GatewayAuthError(429));
-  await expect(controller.revealEnvVar("K", target)).rejects.toThrow("잠시 제한");
+  await expect(controller.credentials.revealEnvVar("K", target)).rejects.toThrow("잠시 제한");
   mocks.revealEnvVar.mockResolvedValueOnce({ key: "OTHER", value: "x" });
-  await expect(controller.revealEnvVar("K", target)).rejects.toThrow("응답 형식");
+  await expect(controller.credentials.revealEnvVar("K", target)).rejects.toThrow("응답 형식");
 });
 
 it("validates credentials and distinguishes unreachable probes", async () => {
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary();
-  await expect(controller.validateProviderCredential("K", "v", undefined, { ...target, profileId: "other" }))
+  await expect(controller.credentials.validateProviderCredential("K", "v", undefined, { ...target, profileId: "other" }))
     .rejects.toThrow("서버와 프로필");
-  await expect(controller.validateProviderCredential("K", "", undefined, target)).rejects.toThrow("키");
+  await expect(controller.credentials.validateProviderCredential("K", "", undefined, target)).rejects.toThrow("키");
   mocks.validateProviderCredential.mockResolvedValueOnce({ ok: true, reachable: true, message: "", models: ["a", 1, "b"] });
-  await expect(controller.validateProviderCredential("OPENAI_BASE_URL", "http://x", "k", target))
+  await expect(controller.credentials.validateProviderCredential("OPENAI_BASE_URL", "http://x", "k", target))
     .resolves.toEqual({ ok: true, reachable: true, message: "", models: ["a", "b"] });
   expect(mocks.validateProviderCredential).toHaveBeenCalledWith("OPENAI_BASE_URL", "http://x", "k", target.profileId);
   mocks.validateProviderCredential.mockResolvedValueOnce({ ok: false, reachable: false, message: "down" });
-  await expect(controller.validateProviderCredential("K", "v", undefined, target))
+  await expect(controller.credentials.validateProviderCredential("K", "v", undefined, target))
     .resolves.toEqual({ ok: false, reachable: false, message: "down" });
   mocks.validateProviderCredential.mockResolvedValueOnce({ ok: "yes" });
-  await expect(controller.validateProviderCredential("K", "v", undefined, target)).rejects.toThrow("응답 형식");
+  await expect(controller.credentials.validateProviderCredential("K", "v", undefined, target)).rejects.toThrow("응답 형식");
 });
 
 it("saves toolset env vars only on the locked target", async () => {
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary();
-  await expect(controller.setToolsetEnv("web", { K: "v" }, { ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
-  await expect(controller.setToolsetEnv("web", {}, target)).rejects.toThrow("키");
-  await expect(controller.setToolsetEnv("web", { "bad-key": "v" }, target)).rejects.toThrow("키");
+  await expect(controller.toolsets.setToolsetEnv("web", { K: "v" }, { ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
+  await expect(controller.toolsets.setToolsetEnv("web", {}, target)).rejects.toThrow("키");
+  await expect(controller.toolsets.setToolsetEnv("web", { "bad-key": "v" }, target)).rejects.toThrow("키");
   mocks.setToolsetEnv.mockResolvedValueOnce({ ok: true, name: "web", saved: ["K"], skipped: [], is_set: { K: true }, value: "PRIVATE" });
-  await expect(controller.setToolsetEnv("web", { K: "v" }, target)).resolves.toEqual({
+  await expect(controller.toolsets.setToolsetEnv("web", { K: "v" }, target)).resolves.toEqual({
     ok: true, name: "web", saved: ["K"], skipped: [], isSet: { K: true },
   });
   expect(mocks.setToolsetEnv).toHaveBeenCalledWith("web", { K: "v" }, target.profileId);
   mocks.setToolsetEnv.mockRejectedValueOnce(new GatewayAuthError(400, "Unknown env var"));
-  await expect(controller.setToolsetEnv("web", { K: "v" }, target)).rejects.toThrow("Unknown env var");
+  await expect(controller.toolsets.setToolsetEnv("web", { K: "v" }, target)).rejects.toThrow("Unknown env var");
   mocks.setToolsetEnv.mockResolvedValueOnce({ ok: true, name: "other", saved: [], skipped: [], is_set: {} });
-  await expect(controller.setToolsetEnv("web", { K: "v" }, target)).rejects.toThrow("응답 형식");
+  await expect(controller.toolsets.setToolsetEnv("web", { K: "v" }, target)).rejects.toThrow("응답 형식");
 });
 
 it("lists OAuth providers and runs start/poll/submit/cancel/disconnect on the locked target", async () => {
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary();
   const other = { ...target, profileId: "other" };
-  await expect(controller.listOAuthProviders(other)).rejects.toThrow("서버와 프로필");
+  await expect(controller.credentials.listOAuthProviders(other)).rejects.toThrow("서버와 프로필");
   mocks.listOAuthProviders.mockResolvedValueOnce({
     providers: [
       { id: "nous", name: "Nous", flow: "device_code", cli_command: "hermes auth add nous", docs_url: "https://x",
@@ -2326,7 +2326,7 @@ it("lists OAuth providers and runs start/poll/submit/cancel/disconnect on the lo
       { id: "nous" },
     ],
   });
-  await expect(controller.listOAuthProviders(target)).rejects.toThrow("응답 형식");
+  await expect(controller.credentials.listOAuthProviders(target)).rejects.toThrow("응답 형식");
   mocks.listOAuthProviders.mockResolvedValueOnce({
     providers: [
       { id: "nous", name: "Nous", flow: "device_code", cli_command: "hermes auth add nous", docs_url: "https://x",
@@ -2336,7 +2336,7 @@ it("lists OAuth providers and runs start/poll/submit/cancel/disconnect on the lo
         disconnectable: false, disconnect_hint: "run claude /logout", status: { logged_in: false } },
     ],
   });
-  await expect(controller.listOAuthProviders(target)).resolves.toEqual([
+  await expect(controller.credentials.listOAuthProviders(target)).resolves.toEqual([
     { id: "nous", name: "Nous", flow: "device_code", cliCommand: "hermes auth add nous", docsUrl: "https://x",
       disconnectHint: undefined, disconnectCommand: undefined, disconnectable: true,
       status: { loggedIn: true, source: "hermes_device", sourceLabel: "device", tokenPreview: "…ab", expiresAt: "2027-01-01", hasRefreshToken: true } },
@@ -2346,45 +2346,45 @@ it("lists OAuth providers and runs start/poll/submit/cancel/disconnect on the lo
   ]);
   expect(mocks.listOAuthProviders).toHaveBeenCalledWith(target.profileId);
 
-  await expect(controller.startOAuthLogin("nous", other)).rejects.toThrow("서버와 프로필");
+  await expect(controller.credentials.startOAuthLogin("nous", other)).rejects.toThrow("서버와 프로필");
   mocks.startOAuthLogin.mockResolvedValueOnce({
     session_id: "s1", flow: "device_code", user_code: "ABCD", verification_url: "https://verify",
     expires_in: 600, poll_interval: 2,
   });
-  await expect(controller.startOAuthLogin("nous", target)).resolves.toEqual({
+  await expect(controller.credentials.startOAuthLogin("nous", target)).resolves.toEqual({
     sessionId: "s1", flow: "device_code", userCode: "ABCD", verificationUrl: "https://verify",
     expiresIn: 600, pollInterval: 2,
   });
   mocks.startOAuthLogin.mockRejectedValueOnce(new GatewayAuthError(400, "external cli: run x"));
-  await expect(controller.startOAuthLogin("qwen-oauth", target)).rejects.toThrow("run x");
+  await expect(controller.credentials.startOAuthLogin("qwen-oauth", target)).rejects.toThrow("run x");
   mocks.startOAuthLogin.mockResolvedValueOnce({ flow: "device_code" });
-  await expect(controller.startOAuthLogin("nous", target)).rejects.toThrow("응답 형식");
+  await expect(controller.credentials.startOAuthLogin("nous", target)).rejects.toThrow("응답 형식");
 
   mocks.pollOAuthSession.mockResolvedValueOnce({ session_id: "s1", status: "pending" });
-  await expect(controller.pollOAuthSession("nous", "s1", target)).resolves.toEqual({ sessionId: "s1", status: "pending", errorMessage: undefined, expiresAt: undefined });
+  await expect(controller.credentials.pollOAuthSession("nous", "s1", target)).resolves.toEqual({ sessionId: "s1", status: "pending", errorMessage: undefined, expiresAt: undefined });
   mocks.pollOAuthSession.mockRejectedValueOnce(new GatewayAuthError(404));
-  await expect(controller.pollOAuthSession("nous", "s1", target)).rejects.toThrow("만료");
+  await expect(controller.credentials.pollOAuthSession("nous", "s1", target)).rejects.toThrow("만료");
   mocks.pollOAuthSession.mockResolvedValueOnce({ session_id: "other", status: "pending" });
-  await expect(controller.pollOAuthSession("nous", "s1", target)).rejects.toThrow("응답 형식");
+  await expect(controller.credentials.pollOAuthSession("nous", "s1", target)).rejects.toThrow("응답 형식");
 
-  await expect(controller.submitOAuthCode("anthropic", "s1", "", target)).rejects.toThrow("코드");
+  await expect(controller.credentials.submitOAuthCode("anthropic", "s1", "", target)).rejects.toThrow("코드");
   mocks.submitOAuthCode.mockResolvedValueOnce({ ok: true, status: "approved" });
-  await expect(controller.submitOAuthCode("anthropic", "s1", "code#state", target))
+  await expect(controller.credentials.submitOAuthCode("anthropic", "s1", "code#state", target))
     .resolves.toEqual({ ok: true, status: "approved", message: undefined });
   expect(mocks.submitOAuthCode).toHaveBeenCalledWith("anthropic", "s1", "code#state", target.profileId);
   mocks.submitOAuthCode.mockResolvedValueOnce({ ok: false, status: "error", message: "bad code" });
-  await expect(controller.submitOAuthCode("anthropic", "s1", "bad", target))
+  await expect(controller.credentials.submitOAuthCode("anthropic", "s1", "bad", target))
     .resolves.toEqual({ ok: false, status: "error", message: "bad code" });
 
   mocks.cancelOAuthSession.mockResolvedValueOnce({ ok: true, session_id: "s1" });
-  await expect(controller.cancelOAuthSession("s1", target)).resolves.toEqual({ ok: true, sessionId: "s1", message: undefined });
+  await expect(controller.credentials.cancelOAuthSession("s1", target)).resolves.toEqual({ ok: true, sessionId: "s1", message: undefined });
   mocks.cancelOAuthSession.mockResolvedValueOnce({ ok: false, message: "session not found" });
-  await expect(controller.cancelOAuthSession("gone", target)).resolves.toEqual({ ok: false, sessionId: undefined, message: "session not found" });
+  await expect(controller.credentials.cancelOAuthSession("gone", target)).resolves.toEqual({ ok: false, sessionId: undefined, message: "session not found" });
 
   mocks.disconnectOAuthProvider.mockResolvedValueOnce({ ok: true, provider: "nous" });
-  await expect(controller.disconnectOAuthProvider("nous", target)).resolves.toEqual({ ok: true, provider: "nous" });
+  await expect(controller.credentials.disconnectOAuthProvider("nous", target)).resolves.toEqual({ ok: true, provider: "nous" });
   mocks.disconnectOAuthProvider.mockRejectedValueOnce(new GatewayAuthError(400, "cannot disconnect"));
-  await expect(controller.disconnectOAuthProvider("claude-code", target)).rejects.toThrow("cannot disconnect");
+  await expect(controller.credentials.disconnectOAuthProvider("claude-code", target)).rejects.toThrow("cannot disconnect");
 });
 
 it("lists cron jobs on the locked target and projects effective state with latest execution", async () => {
@@ -3268,7 +3268,7 @@ it.each(["existing", "new", "recovery"] as const)("owns the conversation through
     [storedId, "approval", "early-a"], [storedId, "clarify", "early-q"],
   ]);
   expect(internals.anyBusyOrUncertain()).toBe(true);
-  await expect(controller.createProfile("guard-test", {}, controller.getConnectionSummary())).rejects.toThrow("실행 상태를 확인");
+  await expect(controller.profiles.createProfile("guard-test", {}, controller.getConnectionSummary())).rejects.toThrow("실행 상태를 확인");
   expect(mocks.createProfile).not.toHaveBeenCalled();
   mocks.event({ type: "message.complete", session_id: liveId, payload: { status: "complete" } });
   expect(controller.getPendingActions()).toEqual([]);
@@ -3276,7 +3276,7 @@ it.each(["existing", "new", "recovery"] as const)("owns the conversation through
   await controller.sendMessage("uncertain submission");
   await vi.waitFor(() => expect(controller.getSurfaceState().display?.messages.some((message) => message.delivery === "uncertain")).toBe(true));
   expect(internals.anyBusyOrUncertain()).toBe(true);
-  await expect(controller.createProfile("guard-test", {}, controller.getConnectionSummary())).rejects.toThrow("실행 상태를 확인");
+  await expect(controller.profiles.createProfile("guard-test", {}, controller.getConnectionSummary())).rejects.toThrow("실행 상태를 확인");
   const oldEvent = mocks.event;
   await controller.disconnect();
   expect(internals.conversations.size).toBe(0);
@@ -3378,8 +3378,8 @@ it("R4: rejects late management reads and mutations after reconnecting the same 
   let finishMutation!: (value: unknown) => void;
   mocks.listProfiles.mockImplementationOnce(() => new Promise((resolve) => { finishRead = resolve; }));
   mocks.setToolsetEnabled.mockImplementationOnce(() => new Promise((resolve) => { finishMutation = resolve; }));
-  const reading = controller.listProfiles(target);
-  const mutating = controller.setToolsetEnabled("web", false, target);
+  const reading = controller.profiles.listProfiles(target);
+  const mutating = controller.toolsets.setToolsetEnabled("web", false, target);
   const rejectedRead = expect(reading).rejects.toThrow("연결이 바뀌었어");
   const rejectedMutation = expect(mutating).rejects.toThrow("연결이 바뀌었어");
   mocks.close();
@@ -3411,9 +3411,9 @@ it("R4: exposes the same mutation block for a background run while reads and sel
   expect(target.sessionId).toBe("stored-two");
   expect(target.runningCount).toBe(1);
   expect(target.managementBlockReason).toBeTruthy();
-  await expect(controller.setToolsetEnabled("web", false, target)).rejects.toThrow(target.managementBlockReason);
+  await expect(controller.toolsets.setToolsetEnabled("web", false, target)).rejects.toThrow(target.managementBlockReason);
   mocks.listProfiles.mockResolvedValueOnce({ profiles: [{ name: "charlotte" }] });
-  await expect(controller.listProfiles(target)).resolves.toEqual(["charlotte"]);
+  await expect(controller.profiles.listProfiles(target)).resolves.toEqual(["charlotte"]);
   mocks.scanSkillHub.mockResolvedValueOnce({ identifier: "official:pdf", verdict: "clean", policy: "allow" });
   await expect(controller.scanSkillHub("official:pdf", target)).resolves.toMatchObject({ verdict: "clean" });
   expect(controller.getConnectionSummary().managementBlockReason).toBe(target.managementBlockReason);
@@ -3426,8 +3426,8 @@ it("R4: protects the server-reported profile independently of the configured lab
   mocks.event({ type: "session.info", session_id: "live-new", payload: { profile_name: "actual" } });
   await vi.waitFor(() => expect(controller.getConnectionSummary().serverProfile).toBe("actual"));
   const target = controller.getConnectionSummary();
-  await expect(controller.renameProfile("actual", "changed", target)).rejects.toThrow("지금 연결에 쓰는");
-  await expect(controller.deleteProfile("actual", target)).rejects.toThrow("지금 연결에 쓰는");
+  await expect(controller.profiles.renameProfile("actual", "changed", target)).rejects.toThrow("지금 연결에 쓰는");
+  await expect(controller.profiles.deleteProfile("actual", target)).rejects.toThrow("지금 연결에 쓰는");
   expect(mocks.renameProfile).not.toHaveBeenCalled(); expect(mocks.deleteProfile).not.toHaveBeenCalled();
   await controller.disconnect();
 });
@@ -3438,13 +3438,13 @@ it("R4: publishes pending mutation reasons and clears them when the request sett
   let finish!: (value: unknown) => void;
   mocks.setToolsetEnabled.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
   const target = controller.getConnectionSummary();
-  const changing = controller.setToolsetEnabled("web", false, target);
+  const changing = controller.toolsets.setToolsetEnabled("web", false, target);
   const reason = controller.getConnectionSummary().managementBlockReason;
   expect(reason).toContain("도구 구성 변경");
   expect(emit).toHaveBeenCalledWith(expect.objectContaining({ type: "connection.changed", managementBlockReason: reason }));
-  await expect(controller.createProfile("new", {}, target)).rejects.toThrow(reason);
+  await expect(controller.profiles.createProfile("new", {}, target)).rejects.toThrow(reason);
   mocks.listProfiles.mockResolvedValueOnce({ profiles: [] });
-  await expect(controller.listProfiles(target)).resolves.toEqual([]);
+  await expect(controller.profiles.listProfiles(target)).resolves.toEqual([]);
   finish({ ok: true, name: "web", enabled: false }); await changing;
   expect(controller.getConnectionSummary().managementBlockReason).toBeUndefined();
   expect(emit).toHaveBeenLastCalledWith(expect.objectContaining({ type: "connection.changed", managementBlockReason: undefined }));
