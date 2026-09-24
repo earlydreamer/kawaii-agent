@@ -6,15 +6,13 @@ import type { HarnessEvent } from "../../shared/events";
 import type { AgentClientApi } from "../../shared/ipc";
 import { useAgentEvents } from "./useAgentEvents";
 
+type Snapshot = Awaited<ReturnType<AgentClientApi["getActivityLog"]>>;
+
 afterEach(() => { cleanup(); Reflect.deleteProperty(window, "agentClient"); });
 
-it.each(["log-first", "events-first"])("preserves stored order, ownership and live/recent events when %s", async (order) => {
+function mount(log: Promise<Snapshot>, recent: Promise<SurfaceEvent[]> = Promise.resolve([])) {
   let revision = 3;
   let receive!: (event: HarnessEvent) => void;
-  let finishLog!: (rows: Awaited<ReturnType<AgentClientApi["getActivityLog"]>>) => void;
-  let finishRecent!: (events: SurfaceEvent[]) => void;
-  const log = new Promise<Awaited<ReturnType<AgentClientApi["getActivityLog"]>>>((resolve) => { finishLog = resolve; });
-  const recent = new Promise<SurfaceEvent[]>((resolve) => { finishRecent = resolve; });
   Object.defineProperty(window, "agentClient", { configurable: true, value: {
     getSettings: vi.fn(async () => undefined),
     getSurfaceSnapshot: vi.fn(async () => ({ revision: 0, generation: 1, connection: { state: "connected", sessionId: "current-session" }, activeRuns: [], pendingActions: [] })),
@@ -27,14 +25,27 @@ it.each(["log-first", "events-first"])("preserves stored order, ownership and li
   } });
   function Probe() {
     const state = useAgentEvents("activity");
-    return <output data-testid="activities" data-session={state.connection.sessionId}>{JSON.stringify(state.activities)}</output>;
+    return <output data-testid="activities" data-session={state.connection.sessionId} data-log={JSON.stringify(state.activityLog ?? null)}>{JSON.stringify(state.activities)}</output>;
   }
   render(<Probe />);
+  return { receive: (event: HarnessEvent) => receive(event) };
+}
+
+function rows() {
+  return JSON.parse(screen.getByTestId("activities").textContent!);
+}
+
+it.each(["log-first", "events-first"])("preserves stored order, ownership and live/recent events when %s", async (order) => {
+  let finishLog!: (snapshot: Snapshot) => void;
+  let finishRecent!: (events: SurfaceEvent[]) => void;
+  const log = new Promise<Snapshot>((resolve) => { finishLog = resolve; });
+  const recent = new Promise<SurfaceEvent[]>((resolve) => { finishRecent = resolve; });
+  const { receive } = mount(log, recent);
   await waitFor(() => expect(screen.getByTestId("activities").getAttribute("data-session")).toBe("current-session"));
-  const completeLog = () => act(async () => { finishLog([
+  const completeLog = () => act(async () => { finishLog({ activities: [
     { id: "duplicate", kind: "started", tool: "stored-tool", detail: "stored detail", sessionId: "stored-session" },
     { id: "log-only", kind: "completed", tool: "old-tool", duration: 0.2 },
-  ]); await log; });
+  ], skippedLines: 0, truncated: false }); await log; });
   const receiveEvents = () => act(async () => {
     receive({ type: "activity.started", runId: "run", id: "duplicate", tool: "live-copy", preview: "live detail" });
     receive({ type: "activity.completed", runId: "run", id: "live-only", tool: "live-tool", duration: 0.6, error: false });
@@ -47,9 +58,32 @@ it.each(["log-first", "events-first"])("preserves stored order, ownership and li
   });
   if (order === "log-first") { await completeLog(); await receiveEvents(); }
   else { await receiveEvents(); await completeLog(); }
-  const rows = JSON.parse(screen.getByTestId("activities").textContent!);
-  expect(rows.map((row: { id: string }) => row.id)).toEqual(["duplicate", "log-only", "recent-only", "live-only"]);
-  expect(rows[0]).toMatchObject({ tool: "stored-tool", detail: "stored detail", sessionId: "stored-session" });
-  expect(rows[1].sessionId).toBeUndefined();
-  expect(rows[3]).toMatchObject({ tool: "live-tool", duration: 0.6, sessionId: "current-session" });
+  const items = rows();
+  expect(items.map((row: { id: string }) => row.id)).toEqual(["duplicate", "log-only", "recent-only", "live-only"]);
+  expect(items[0]).toMatchObject({ tool: "stored-tool", detail: "stored detail", sessionId: "stored-session", stored: true });
+  expect(items[1].sessionId).toBeUndefined();
+  expect(items[1].stored).toBe(true);
+  expect(items[3]).toMatchObject({ tool: "live-tool", duration: 0.6, sessionId: "current-session" });
+  expect(items[3].stored).toBeUndefined();
+});
+
+it("keeps the stored connection and log status alongside the stored records", async () => {
+  mount(Promise.resolve({ activities: [
+    { id: "legacy", kind: "completed", tool: "old", sessionId: "old-session" },
+    { id: "scoped", kind: "completed", tool: "new", sessionId: "s", connectionScope: "scope-1", connectionLabel: "로컬 · default" },
+  ], skippedLines: 2, truncated: true, lastWriteFailureAt: 1234 }));
+  await waitFor(() => expect(rows()).toHaveLength(2));
+  const [legacy, scoped] = rows();
+  expect(legacy).toMatchObject({ id: "legacy", stored: true });
+  expect(legacy.connectionScope).toBeUndefined();
+  expect(legacy.connectionLabel).toBeUndefined();
+  expect(scoped).toMatchObject({ stored: true, connectionScope: "scope-1", connectionLabel: "로컬 · default" });
+  expect(JSON.parse(screen.getByTestId("activities").getAttribute("data-log")!)).toEqual({ skippedLines: 2, truncated: true, lastWriteFailureAt: 1234 });
+});
+
+it("marks a stored-log read failure without dropping live activity", async () => {
+  const { receive } = mount(Promise.reject(new Error("Error invoking remote method 'activity:list'")));
+  await waitFor(() => expect(JSON.parse(screen.getByTestId("activities").getAttribute("data-log")!)).toEqual({ failed: true }));
+  await act(async () => receive({ type: "activity.completed", runId: "run", id: "live", tool: "live-tool", error: false }));
+  expect(rows().map((row: { id: string }) => row.id)).toEqual(["live"]);
 });

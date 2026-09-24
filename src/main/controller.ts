@@ -24,6 +24,7 @@ import { pipeline } from "node:stream/promises";
 import { app } from "electron";
 import { dirname, join } from "node:path";
 import { AvatarPackStore } from "./avatar-pack";
+import { activityConnectionLabel } from "./activity-log";
 import type { AvatarPackInfo, AvatarPackManifest } from "../shared/avatar-pack";
 import { GatewayConnection } from "./transport/gateway-connection";
 import { GatewayRpcError, type GatewayEvent } from "./transport/gateway-rpc";
@@ -190,6 +191,14 @@ export class AgentController {
     return { ...this.summary, sessions: this.summary.sessions ? this.withRuntimeFlags(this.summary.sessions) : undefined,
       runningCount: this.activeRuns().length, generation: this.connectionGeneration,
       managementBlockReason: this.managementBlockReason() };
+  }
+
+  /** 활동 기록에 남길 현재 연결 범위(R3)와 표시 이름. 연결된 상태가 아니면 undefined다. */
+  getActivityConnection(): { scope: string; label: string } | undefined {
+    const target = this.resolvedConnection;
+    return target && this.summary.state === "connected"
+      ? { scope: connectionScope(target), label: activityConnectionLabel(target) }
+      : undefined;
   }
 
   getPendingActions(): PendingAction[] {

@@ -1,22 +1,22 @@
 import { useEffect, useMemo, useState } from "react";
-import type { AgentClientApi } from "../../shared/ipc";
-import { formatActivityValue } from "./ActivitySurface";
-
-type Record = Awaited<ReturnType<AgentClientApi["getActivityLog"]>>[number];
+import type { ActivityLogSnapshot } from "../../shared/activity-log";
+import { activityLogNotices, formatActivityValue, storedConnectionText } from "./ActivitySurface";
 
 export function HistorySurface() {
-  const [records, setRecords] = useState<Record[]>([]);
+  // 한 번도 읽지 못했으면 undefined — 읽기 실패를 빈 기록처럼 보이지 않게 구분한다.
+  const [snapshot, setSnapshot] = useState<ActivityLogSnapshot>();
   const [revision, setRevision] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [sessionFilter, setSessionFilter] = useState("");
+  const records = useMemo(() => snapshot?.activities ?? [], [snapshot]);
 
   useEffect(() => {
     let mounted = true;
     setLoading(true);
     setError(false);
     void window.agentClient.getActivityLog().then((value) => {
-      if (mounted) setRecords(value);
+      if (mounted) setSnapshot(value);
     }).catch(() => {
       if (mounted) setError(true);
     }).finally(() => {
@@ -43,7 +43,7 @@ export function HistorySurface() {
         <button className="quiet-button no-drag" onClick={() => void window.agentClient.closeCurrentWindow()}>닫기</button>
       </header>
       <p className="connection-line">이 앱에 저장된 활동 기록 · 최신순</p>
-      <p className="history-note">앱이 수집한 여러 연결·세션의 도구 활동이야. 서버의 전체 대화 이력은 포함하지 않아.</p>
+      <p className="history-note">이 앱이 연결 중에 받은 도구 활동만 모은 기록이야. 서버의 대화 이력이나 전체 실행 기록이 아니야.</p>
       <div className="history-toolbar">
         <label className="activity-filter">
           세션
@@ -56,8 +56,9 @@ export function HistorySurface() {
           {loading ? "불러오는 중…" : "새로고침"}
         </button>
       </div>
-      {error ? <p role="alert">기록을 불러오지 못했어. 새로고침으로 다시 시도해 줘.</p> : null}
-      <p className="history-count" role="status">{loading ? "저장된 활동을 읽고 있어." : `${timeline.length}개 활동 기록`}</p>
+      {error ? <p role="alert">저장된 활동 기록을 읽지 못했어. 파일 권한이나 디스크 상태를 확인한 뒤 새로고침해 줘.</p> : null}
+      {activityLogNotices(snapshot).map((notice) => <p className="history-note" key={notice}>{notice}</p>)}
+      <p className="history-count" role="status">{loading ? "저장된 활동을 읽고 있어." : snapshot ? `${timeline.length}개 활동 기록` : ""}</p>
       <section className="activity-list history-timeline" aria-label="세션 활동 타임라인" aria-busy={loading}>
         {!loading && !error && timeline.length === 0 ? <p className="empty-state">{sessionFilter ? "이 세션에 저장된 활동이 없어." : "아직 저장된 활동이 없어."}</p> : null}
         {timeline.map(({ record, index, date }) => (
@@ -68,6 +69,7 @@ export function HistorySurface() {
                 <time dateTime={date?.toISOString()}>{date ? date.toLocaleString("ko-KR") : "기록 시각 미확인"}</time>
                 <strong>{record.tool}</strong>
                 <span className="history-session">{record.sessionId || "세션 미확인"}</span>
+                <span>{storedConnectionText(record)}</span>
                 <span>{record.kind === "started" ? "시작 기록" : record.error ? "실패 기록" : "완료 기록"}
                   {typeof record.duration === "number" && Number.isFinite(record.duration) ? ` · ${record.duration.toFixed(1)}s` : ""}
                 </span>
