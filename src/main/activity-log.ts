@@ -31,18 +31,37 @@ export function activityConnectionLabel(target: { baseUrl: string; profileId?: s
 }
 
 /**
- * 새 기록의 `args`·`result`를 상한 안으로 줄인다. 문자열은 그 자체, 그 밖의 값은 JSON 텍스트의
- * UTF-8 크기로 재고, 넘치면 앞부분과 생략 표시만 문자열로 남긴다.
+ * 새 기록의 `args`·`result`를 상한 안으로 줄인다. 기록 줄에 들어갈 JSON 텍스트의 UTF-8 크기로 재고,
+ * 넘치면 앞부분(문자열은 그 자체, 그 밖의 값은 JSON 텍스트)과 생략 표시를 담은 문자열을 남긴다.
+ * 남기는 문자열도 생략 표시와 JSON 이스케이프까지 포함해 상한을 넘지 않는다.
  */
 export function capActivityValue(value: unknown, maxBytes = ACTIVITY_FIELD_MAX_BYTES): unknown {
   if (value === undefined) return undefined;
   let text: string | undefined;
   try { text = typeof value === "string" ? value : JSON.stringify(value); } catch { return "[저장할 수 없는 값이라 생략]"; }
-  if (text === undefined || Buffer.byteLength(text, "utf8") <= maxBytes) return value;
-  let kept = Buffer.from(text, "utf8").subarray(0, maxBytes).toString("utf8");
-  // 잘린 멀티바이트 문자는 U+FFFD 하나로 디코딩되므로 원문 접두어가 되도록 떼어 낸다.
-  if (!text.startsWith(kept)) kept = kept.slice(0, -1);
-  return `${kept}…(이후 ${text.length - kept.length}자 생략)`;
+  if (text === undefined) return value;
+  // 문자열 원문이 이미 상한을 넘으면 JSON으로 인코딩해 볼 필요가 없다.
+  if (Buffer.byteLength(text, "utf8") <= maxBytes && (typeof value !== "string" || jsonBytes(value) <= maxBytes)) return value;
+  const source = text;
+  const preview = (length: number) => {
+    // 서로게이트 쌍의 앞쪽만 남기지 않도록 자르는 위치를 한 칸 당긴다.
+    const code = source.charCodeAt(length - 1);
+    const end = code >= 0xd800 && code <= 0xdbff ? length - 1 : length;
+    return `${source.slice(0, end)}…(이후 ${source.length - end}자 생략)`;
+  };
+  // 한 글자는 JSON에서 1바이트 이상이므로 남길 길이는 maxBytes를 넘지 않는다.
+  let low = 0;
+  let high = Math.min(source.length, maxBytes);
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (jsonBytes(preview(middle)) <= maxBytes) low = middle;
+    else high = middle - 1;
+  }
+  return preview(low);
+}
+
+function jsonBytes(value: unknown): number {
+  return Buffer.byteLength(JSON.stringify(value), "utf8");
 }
 
 /**
@@ -152,23 +171,25 @@ export class ActivityLogStore {
     }
     try {
       const { size } = await handle.stat();
-      // 범위 바로 앞 1바이트를 함께 읽어 첫 줄이 온전한지(앞 바이트가 줄바꿈인지) 판단한다.
-      const start = Math.max(0, size - ACTIVITY_TAIL_BYTES - 1);
-      const buffer = Buffer.alloc(size - start);
+      // 읽기 범위는 파일 끝 ACTIVITY_TAIL_BYTES다. 범위 바로 앞 1바이트를 함께 읽어
+      // 범위 첫 줄이 온전한지(앞 바이트가 줄바꿈인지) 판단한다.
+      const tailStart = Math.max(0, size - ACTIVITY_TAIL_BYTES);
+      const readStart = Math.max(0, tailStart - 1);
+      const buffer = Buffer.alloc(size - readStart);
       let filled = 0;
       while (filled < buffer.length) {
-        const { bytesRead } = await handle.read(buffer, filled, buffer.length - filled, start + filled);
+        const { bytesRead } = await handle.read(buffer, filled, buffer.length - filled, readStart + filled);
         if (!bytesRead) break;
         filled += bytesRead;
       }
       let tail = buffer.subarray(0, filled);
-      if (start > 0) {
-        // 범위 첫 줄은 앞부분이 잘렸을 수 있다. 손상 기록으로 세지 않고 버린다.
+      if (tailStart > 0) {
+        // 범위 첫 줄은 앞부분이 범위 밖에 있을 수 있다. 손상 기록으로 세지 않고 버린다.
         const newline = tail.indexOf(0x0a);
         tail = tail.subarray(newline < 0 ? tail.length : newline + 1);
       }
       return {
-        ...parseRecentActivities(tail.toString("utf8"), { hasOlder: start > 0, sessionId }),
+        ...parseRecentActivities(tail.toString("utf8"), { hasOlder: tailStart > 0, sessionId }),
         lastWriteFailureAt: this.lastWriteFailureAt,
       };
     } catch {

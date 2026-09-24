@@ -72,25 +72,44 @@ describe("capActivityValue", () => {
     expect(capActivityValue("짧은 결과")).toBe("짧은 결과");
   });
 
-  it("stores an oversized value as a bounded JSON preview with an omission marker", () => {
+  /** 저장 문자열이 기록 줄에서 차지하는 JSON 텍스트 크기 */
+  const storedBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+
+  it("stores an oversized value as a JSON preview whose stored text, marker included, fits the limit", () => {
     const value = { output: "a".repeat(ACTIVITY_FIELD_MAX_BYTES) };
     const text = JSON.stringify(value);
     const capped = capActivityValue(value) as string;
     expect(typeof capped).toBe("string");
     const [kept, marker] = capped.split("…");
-    expect(Buffer.byteLength(kept)).toBe(ACTIVITY_FIELD_MAX_BYTES);
+    expect(storedBytes(capped)).toBeLessThanOrEqual(ACTIVITY_FIELD_MAX_BYTES);
+    expect(storedBytes(capped)).toBeGreaterThan(ACTIVITY_FIELD_MAX_BYTES - 8);
     expect(text.startsWith(kept)).toBe(true);
     expect(marker).toBe(`(이후 ${text.length - kept.length}자 생략)`);
   });
 
   it("cuts oversized strings on a character boundary without broken characters", () => {
-    const value = "가".repeat(20_000);
-    const capped = capActivityValue(value) as string;
-    const kept = capped.slice(0, capped.indexOf("…"));
-    expect(Buffer.byteLength(kept)).toBeLessThanOrEqual(ACTIVITY_FIELD_MAX_BYTES);
-    expect(kept).not.toContain("�");
-    expect(value.startsWith(kept)).toBe(true);
-    expect(capped.endsWith(`…(이후 ${value.length - kept.length}자 생략)`)).toBe(true);
+    for (const value of ["가".repeat(20_000), "😀".repeat(20_000)]) {
+      const capped = capActivityValue(value) as string;
+      const kept = capped.slice(0, capped.lastIndexOf("…"));
+      expect(storedBytes(capped)).toBeLessThanOrEqual(ACTIVITY_FIELD_MAX_BYTES);
+      expect(storedBytes(capped)).toBeGreaterThan(ACTIVITY_FIELD_MAX_BYTES - 8);
+      expect(kept).not.toContain("�");
+      expect(kept).not.toMatch(/[\uD800-\uDBFF]$/);
+      expect(value.startsWith(kept)).toBe(true);
+      expect(capped.endsWith(`…(이후 ${value.length - kept.length}자 생략)`)).toBe(true);
+    }
+  });
+
+  it("counts JSON escaping toward the limit", () => {
+    for (const value of ["\"".repeat(20_000), "\u0001".repeat(10_000), "a".repeat(ACTIVITY_FIELD_MAX_BYTES - 1)]) {
+      expect(Buffer.byteLength(value)).toBeLessThan(ACTIVITY_FIELD_MAX_BYTES);
+      const capped = capActivityValue(value) as string;
+      expect(capped).not.toBe(value);
+      expect(capped).toMatch(/…\(이후 \d+자 생략\)$/);
+      expect(storedBytes(capped)).toBeLessThanOrEqual(ACTIVITY_FIELD_MAX_BYTES);
+    }
+    const fits = "a".repeat(ACTIVITY_FIELD_MAX_BYTES - 2);
+    expect(capActivityValue(fits)).toBe(fits);
   });
 });
 
@@ -124,7 +143,8 @@ describe("buildActivityRecord", () => {
     expect(args.content).toHaveLength(ACTIVITY_FIELD_MAX_BYTES * 2);
     const completed = buildActivityRecord({ type: "activity.completed", runId: "run", id: "c", error: false,
       result: "c".repeat(ACTIVITY_FIELD_MAX_BYTES + 1) }, connection, 1);
-    expect(completed.result).toBe(`${"c".repeat(ACTIVITY_FIELD_MAX_BYTES)}…(이후 1자 생략)`);
+    expect(completed.result).toMatch(/^c+…\(이후 \d+자 생략\)$/);
+    expect(Buffer.byteLength(JSON.stringify(completed.result))).toBeLessThanOrEqual(ACTIVITY_FIELD_MAX_BYTES);
   });
 });
 
@@ -224,6 +244,21 @@ describe("ActivityLogStore", () => {
     expect(snapshot.activities).toHaveLength(512);
     expect(snapshot.activities[0].id).toBe("w0");
     expect(snapshot).toMatchObject({ skippedLines: 0, truncated: true });
+  });
+
+  it("treats a file one byte over the window as truncated and drops the line crossing the boundary", async () => {
+    const rest = Array.from({ length: 511 }, (_, index) => exactLine(`w${index}`, 8192)).join("");
+    const content = exactLine("head", 8193) + rest;
+    expect(Buffer.byteLength(content)).toBe(ACTIVITY_TAIL_BYTES + 1);
+    const snapshot = await new ActivityLogStore(await tempLog(content)).readRecent();
+    expect(snapshot.activities).toHaveLength(511);
+    expect(snapshot.activities[0].id).toBe("w0");
+    expect(snapshot).toMatchObject({ skippedLines: 0, truncated: true });
+
+    const exact = Array.from({ length: 512 }, (_, index) => exactLine(`w${index}`, 8192)).join("");
+    await expect(new ActivityLogStore(await tempLog(exact)).readRecent()).resolves.toMatchObject({
+      activities: expect.arrayContaining([expect.objectContaining({ id: "w0" })]), skippedLines: 0, truncated: false,
+    });
   });
 
   it("drops a partial first line of the window without counting it as corrupt", async () => {
