@@ -856,6 +856,7 @@ export interface StoredSettings {
   preferredRunModel?: string;
   preferredRunProvider?: string;
   lockCurrentSessionModel?: boolean;
+  /** 이전 HTTP 클라이언트가 남긴 세션 모델 잠금. 실행에는 쓰지 않고 기존 설정 보존용으로만 유지한다. */
   sessionModelLock?: SessionModelLock;
   windowBounds?: WindowBounds;
   activityWindowBounds?: WindowBounds;

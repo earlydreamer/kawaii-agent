@@ -18,9 +18,6 @@ export type HarnessEvent =
       type: "session.history";
       sessionId: string;
       messages: HermesMessage[];
-      prepend?: boolean;
-      hasMore?: boolean;
-      loading?: boolean;
     }
   | {
       type: "conversation.user";

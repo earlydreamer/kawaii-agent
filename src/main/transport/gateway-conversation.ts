@@ -606,7 +606,7 @@ export class GatewayConversation {
         return "";
       }).trim();
       return { ...message, content, ...(images.length ? { images } : {}) };
-    }), hasMore: false });
+    }) });
   }
 
   private rememberFiles(text: string): void {
