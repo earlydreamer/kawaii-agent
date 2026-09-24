@@ -162,6 +162,8 @@ export interface AgentClientApi {
   createSession(): Promise<void>;
   switchSession(sessionId: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<void>;
   refreshSessions(includeHidden?: boolean): Promise<void>;
+  /** 목록이 limit만큼 찼을 때 limit을 한 단계 늘려 같은 연결의 목록을 다시 조회한다 */
+  loadMoreSessions(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<void>;
   deleteSession(target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<void>;
   setSessionHidden(hidden: boolean, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<void>;
   renameSession(title: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<void>;

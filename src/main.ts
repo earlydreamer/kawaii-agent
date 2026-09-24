@@ -249,6 +249,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle("session:create", () => controller.createSession());
   ipcMain.handle("session:switch", (_event, sessionId: string, target) => controller.switchSession(sessionId, target));
   ipcMain.handle("session:refresh", (_event, includeHidden) => controller.refreshSessions(includeHidden));
+  ipcMain.handle("session:load-more", (_event, target) => controller.loadMoreSessions(target));
   ipcMain.handle("session:fork", (_event, target) => controller.forkSession(target));
   ipcMain.handle("session:delete", (_event, target) => controller.deleteSession(target));
   ipcMain.handle("session:hidden", (_event, hidden, target) => controller.setSessionHidden(hidden, target));

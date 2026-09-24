@@ -1,3 +1,10 @@
+/**
+ * `session.list`는 offset·cursor 없이 최근 활동순 limit만 받는다. 목록은 이 단위로 limit을 늘려
+ * 다시 조회하고, 앱 상한에서 멈춘다.
+ */
+export const SESSION_LIST_STEP = 200;
+export const SESSION_LIST_MAX = 1000;
+
 export interface SessionListItem {
   id: string;
   title?: string | null;

@@ -832,6 +832,10 @@ export interface ConnectionSummary {
   accountUsage?: import("./session-usage").AccountUsage;
   sessions?: SessionListItem[];
   sessionListIncludesHidden?: boolean;
+  /** 현재 목록을 받을 때 요청한 limit */
+  sessionListLimit?: number;
+  /** 서버가 요청한 limit만큼 돌려줘 더 오래된 세션이 있을 수 있음 */
+  sessionListMayHaveMore?: boolean;
   sessionListLoading?: boolean;
   sessionListError?: string;
   sessionId?: string;
