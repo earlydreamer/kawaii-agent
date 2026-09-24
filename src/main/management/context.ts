@@ -46,6 +46,9 @@ export class ManagementContext {
 
   get summary(): ConnectionSummary { return this.host.summary(); }
 
+  /** 대상 확인 없이 현재 Gateway만 필요한 정리 작업(진행 중 OAuth 흐름 취소)에 쓴다. */
+  gateway(): GatewayConnection | undefined { return this.host.gateway(); }
+
   /**
    * 요청 시점의 Gateway·세대를 고정한다. `current()`는 응답 뒤에도 같은 연결·세대·대상인지
    * 확인해, 재연결이나 프로필 전환 뒤 도착한 늦은 응답을 새 대상에 적용하지 않게 한다.

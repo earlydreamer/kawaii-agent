@@ -729,7 +729,7 @@ it("reads skill hub action status only for skills-* names and maps exit codes", 
 it("reads MCP servers, drops connection settings and rejects a changed connection", async () => {
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary();
-  await expect(controller.listMcpServers({ ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
+  await expect(controller.mcp.listMcpServers({ ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
   expect(mocks.listMcpServers).not.toHaveBeenCalled();
 
   // 서버는 url·command·args·env도 함께 돌려준다. 목록·활성화에 필요한 값만 남긴다.
@@ -741,7 +741,7 @@ it("reads MCP servers, drops connection settings and rejects a changed connectio
   }, { name: "web", transport: "http", enabled: false, auth: "oauth",
     tools: { exclude: ["delete_*"] }, url: "https://mcp.example", command: null, args: [], env: {} },
   { name: "plain", transport: "http", enabled: true, auth: null, tools: null }] });
-  await expect(controller.listMcpServers(target)).resolves.toEqual({ servers: [
+  await expect(controller.mcp.listMcpServers(target)).resolves.toEqual({ servers: [
     { name: "files", transport: "stdio", enabled: true, toolFilter: { include: ["read_file", "list_*"] } },
     { name: "web", transport: "http", enabled: false, auth: "oauth", toolFilter: { exclude: ["delete_*"] } },
     { name: "plain", transport: "http", enabled: true },
@@ -776,7 +776,7 @@ it("reads MCP servers, drops connection settings and rejects a changed connectio
     { name: "odd-type", transport: "http", enabled: true, tools: { include: 7 } },
     { name: "object-scalar", transport: "http", enabled: true, tools: { include: {} } },
   ] });
-  await expect(controller.listMcpServers(target)).resolves.toEqual({ servers: [
+  await expect(controller.mcp.listMcpServers(target)).resolves.toEqual({ servers: [
     { name: "both", transport: "http", enabled: true, toolFilter: { include: ["a"], exclude: ["b"] } },
     { name: "scalar", transport: "http", enabled: true, toolFilter: { include: ["read_*"] } },
     { name: "scalar-both", transport: "http", enabled: true,
@@ -805,60 +805,60 @@ it("reads MCP servers, drops connection settings and rejects a changed connectio
   ], skipped: 0 });
 
   mocks.listMcpServers.mockResolvedValueOnce({ servers: [] });
-  await expect(controller.listMcpServers(target)).resolves.toEqual({ servers: [], skipped: 0 });
+  await expect(controller.mcp.listMcpServers(target)).resolves.toEqual({ servers: [], skipped: 0 });
 
   // 이름·활성화 상태를 읽지 못한 항목만 건너뛰고, 전송 방식이 없으면 unknown으로 표시한다.
   mocks.listMcpServers.mockResolvedValueOnce({ servers: [{ name: "", transport: "http", enabled: true },
     { name: "dup", transport: "http", enabled: true }, { name: "dup", transport: "http", enabled: false },
     { name: "no-flag", transport: "http" }, "broken",
     { name: "odd", transport: 3, enabled: true, tools: { exclude: ["x"] } }] });
-  await expect(controller.listMcpServers(target)).resolves.toEqual({ servers: [
+  await expect(controller.mcp.listMcpServers(target)).resolves.toEqual({ servers: [
     { name: "dup", transport: "http", enabled: true },
     { name: "odd", transport: "unknown", enabled: true, toolFilter: { exclude: ["x"] } },
   ], skipped: 4 });
 
   for (const invalid of [[], { servers: {} }, { items: [] }]) {
     mocks.listMcpServers.mockResolvedValueOnce(invalid);
-    await expect(controller.listMcpServers(target)).rejects.toThrow("응답 형식");
+    await expect(controller.mcp.listMcpServers(target)).rejects.toThrow("응답 형식");
   }
   for (const status of [404, 405, 401, 403]) {
     mocks.listMcpServers.mockRejectedValueOnce(new GatewayAuthError(status));
-    await expect(controller.listMcpServers(target)).rejects.toThrow(status === 404 || status === 405 ? "지원하지 않아" : "권한");
+    await expect(controller.mcp.listMcpServers(target)).rejects.toThrow(status === 404 || status === 405 ? "지원하지 않아" : "권한");
   }
   let finish!: (value: unknown) => void;
   mocks.listMcpServers.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
-  const pending = controller.listMcpServers(target), rejected = expect(pending).rejects.toThrow("연결이 바뀌었어");
+  const pending = controller.mcp.listMcpServers(target), rejected = expect(pending).rejects.toThrow("연결이 바뀌었어");
   await controller.disconnect(); finish({ servers: [] }); await rejected;
 });
 
 it("changes only the current profile MCP server and guards stale or duplicate replies", async () => {
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary();
-  await expect(controller.setMcpServerEnabled("files", false, { ...target, profileId: "other" }))
+  await expect(controller.mcp.setMcpServerEnabled("files", false, { ...target, profileId: "other" }))
     .rejects.toThrow("서버와 프로필");
   expect(mocks.setMcpServerEnabled).not.toHaveBeenCalled();
 
   mocks.setMcpServerEnabled.mockResolvedValueOnce({ ok: true, name: "files", enabled: false });
-  await expect(controller.setMcpServerEnabled("files", false, target))
+  await expect(controller.mcp.setMcpServerEnabled("files", false, target))
     .resolves.toEqual({ ok: true, name: "files", enabled: false });
   expect(mocks.setMcpServerEnabled).toHaveBeenCalledWith("files", false, target.profileId);
 
   for (const invalid of [{ ok: true, name: "other", enabled: false }, { ok: true, name: "files", enabled: "false" },
     { ok: false, name: "files", enabled: false }]) {
     mocks.setMcpServerEnabled.mockResolvedValueOnce(invalid);
-    await expect(controller.setMcpServerEnabled("files", false, target)).rejects.toThrow("응답 형식");
+    await expect(controller.mcp.setMcpServerEnabled("files", false, target)).rejects.toThrow("응답 형식");
   }
   for (const [status, message] of [[405, "지원하지 않아"], [404, "찾지 못했어"], [401, "변경할 권한"],
     [422, "거부했어"]] as const) {
     mocks.setMcpServerEnabled.mockRejectedValueOnce(new GatewayAuthError(status));
-    await expect(controller.setMcpServerEnabled("files", false, target)).rejects.toThrow(message);
+    await expect(controller.mcp.setMcpServerEnabled("files", false, target)).rejects.toThrow(message);
   }
 
   let finish!: (value: unknown) => void;
   mocks.setMcpServerEnabled.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
-  const changing = controller.setMcpServerEnabled("files", true, target);
+  const changing = controller.mcp.setMcpServerEnabled("files", true, target);
   await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
-  await expect(controller.setMcpServerEnabled("files", false, target)).rejects.toThrow("MCP 서버 변경");
+  await expect(controller.mcp.setMcpServerEnabled("files", false, target)).rejects.toThrow("MCP 서버 변경");
   await controller.disconnect();
   finish({ ok: true, name: "files", enabled: true });
   await expect(changing).rejects.toThrow("연결이 바뀌었어");
@@ -867,19 +867,19 @@ it("changes only the current profile MCP server and guards stale or duplicate re
 it("adds an MCP server with the official create shape and maps conflict/rejection", async () => {
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary();
-  await expect(controller.addMcpServer({ name: "files", transport: "stdio", command: "npx" },
+  await expect(controller.mcp.addMcpServer({ name: "files", transport: "stdio", command: "npx" },
     { ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
   expect(mocks.addMcpServer).not.toHaveBeenCalled();
 
   mocks.addMcpServer.mockResolvedValueOnce({ name: "files", transport: "stdio", enabled: true });
-  await expect(controller.addMcpServer(
+  await expect(controller.mcp.addMcpServer(
     { name: "files", transport: "stdio", command: "npx", args: ["-y", "srv"], env: { K: "v" } }, target))
     .resolves.toEqual({ ok: true, name: "files" });
   expect(mocks.addMcpServer).toHaveBeenCalledWith(
     { name: "files", command: "npx", args: ["-y", "srv"], env: { K: "v" } }, target.profileId);
 
   mocks.addMcpServer.mockResolvedValueOnce({ name: "files", transport: "http", enabled: true });
-  await expect(controller.addMcpServer(
+  await expect(controller.mcp.addMcpServer(
     { name: "files", transport: "http", url: "https://mcp.example", auth: "header", bearerToken: "secret-token" }, target))
     .resolves.toEqual({ ok: true, name: "files" });
   expect(mocks.addMcpServer).toHaveBeenCalledWith(
@@ -895,25 +895,25 @@ it("adds an MCP server with the official create shape and maps conflict/rejectio
     { name: "x", transport: "stdio" as const, command: "npx", auth: "oauth" as const },
     { name: "x", transport: "stdio" as const, command: "npx", env: { K: 3 as unknown as string } },
   ]) {
-    await expect(controller.addMcpServer(bad, target)).rejects.toThrow();
+    await expect(controller.mcp.addMcpServer(bad, target)).rejects.toThrow();
     expect(mocks.addMcpServer).toHaveBeenCalledTimes(2);
   }
 
   mocks.addMcpServer.mockRejectedValueOnce(new GatewayAuthError(409));
-  await expect(controller.addMcpServer({ name: "files", transport: "stdio", command: "npx" }, target))
+  await expect(controller.mcp.addMcpServer({ name: "files", transport: "stdio", command: "npx" }, target))
     .rejects.toThrow("이미 있어");
   for (const [status, message] of [[405, "지원하지 않아"], [401, "권한"], [422, "거부했어"]] as const) {
     mocks.addMcpServer.mockRejectedValueOnce(new GatewayAuthError(status));
-    await expect(controller.addMcpServer({ name: "files", transport: "stdio", command: "npx" }, target))
+    await expect(controller.mcp.addMcpServer({ name: "files", transport: "stdio", command: "npx" }, target))
       .rejects.toThrow(message);
   }
 
   let finish!: (value: unknown) => void;
   mocks.addMcpServer.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
-  const adding = controller.addMcpServer({ name: "files", transport: "stdio", command: "npx" }, target);
+  const adding = controller.mcp.addMcpServer({ name: "files", transport: "stdio", command: "npx" }, target);
   await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
-  await expect(controller.setMcpServerEnabled("files", false, target)).rejects.toThrow("MCP 서버 변경");
-  await expect(controller.removeMcpServer("files", target)).rejects.toThrow("MCP 서버 변경");
+  await expect(controller.mcp.setMcpServerEnabled("files", false, target)).rejects.toThrow("MCP 서버 변경");
+  await expect(controller.mcp.removeMcpServer("files", target)).rejects.toThrow("MCP 서버 변경");
   await controller.disconnect();
   finish({ name: "files" });
   await expect(adding).rejects.toThrow("연결이 바뀌었어");
@@ -922,26 +922,26 @@ it("adds an MCP server with the official create shape and maps conflict/rejectio
 it("removes an MCP server only on the current profile and verifies the reply", async () => {
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary();
-  await expect(controller.removeMcpServer("files", { ...target, profileId: "other" }))
+  await expect(controller.mcp.removeMcpServer("files", { ...target, profileId: "other" }))
     .rejects.toThrow("서버와 프로필");
   expect(mocks.removeMcpServer).not.toHaveBeenCalled();
 
   mocks.removeMcpServer.mockResolvedValueOnce({ ok: true });
-  await expect(controller.removeMcpServer("files", target)).resolves.toEqual({ ok: true, name: "files" });
+  await expect(controller.mcp.removeMcpServer("files", target)).resolves.toEqual({ ok: true, name: "files" });
   expect(mocks.removeMcpServer).toHaveBeenCalledWith("files", target.profileId);
 
   mocks.removeMcpServer.mockResolvedValueOnce({ ok: false });
-  await expect(controller.removeMcpServer("files", target)).rejects.toThrow("응답 형식");
+  await expect(controller.mcp.removeMcpServer("files", target)).rejects.toThrow("응답 형식");
   for (const [status, message] of [[404, "찾지 못했어"], [405, "지원하지 않아"], [403, "권한"]] as const) {
     mocks.removeMcpServer.mockRejectedValueOnce(new GatewayAuthError(status));
-    await expect(controller.removeMcpServer("files", target)).rejects.toThrow(message);
+    await expect(controller.mcp.removeMcpServer("files", target)).rejects.toThrow(message);
   }
 });
 
 it("probes one MCP server and never forwards the server failure text", async () => {
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary();
-  await expect(controller.testMcpServer("files", { ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
+  await expect(controller.mcp.testMcpServer("files", { ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
   expect(mocks.testMcpServer).not.toHaveBeenCalled();
 
   mocks.testMcpServer.mockResolvedValueOnce({ ok: true, prompts: 2, resources: 1, tools: [
@@ -950,7 +950,7 @@ it("probes one MCP server and never forwards the server failure text", async () 
     { name: "", description: "이름 없음" },
     { name: "write_file", description: 7 },
   ] });
-  await expect(controller.testMcpServer("files", target)).resolves.toEqual({
+  await expect(controller.mcp.testMcpServer("files", target)).resolves.toEqual({
     ok: true, prompts: 2, resources: 1,
     tools: [{ name: "read_file" }, { name: "read_file" }, { name: "write_file" }],
   });
@@ -960,34 +960,34 @@ it("probes one MCP server and never forwards the server failure text", async () 
   mocks.testMcpServer.mockResolvedValueOnce({
     ok: false, tools: [], error: "spawn npx -y @scope/server --token=secret ENOENT",
   });
-  const failed = await controller.testMcpServer("files", target);
+  const failed = await controller.mcp.testMcpServer("files", target);
   expect(failed).toEqual({ ok: false, tools: [], prompts: 0, resources: 0 });
   expect(JSON.stringify(failed)).not.toContain("secret");
   expect(JSON.stringify(failed)).not.toContain("npx");
 
   // prompts·resources가 없거나 이상하면 0으로 본다.
   mocks.testMcpServer.mockResolvedValueOnce({ ok: true, tools: [], prompts: -3, resources: "2" });
-  await expect(controller.testMcpServer("files", target))
+  await expect(controller.mcp.testMcpServer("files", target))
     .resolves.toEqual({ ok: true, tools: [], prompts: 0, resources: 0 });
 
   for (const invalid of [{ tools: [] }, { ok: "true", tools: [] }, { ok: true, tools: {} }]) {
     mocks.testMcpServer.mockResolvedValueOnce(invalid);
-    await expect(controller.testMcpServer("files", target)).rejects.toThrow("응답 형식");
+    await expect(controller.mcp.testMcpServer("files", target)).rejects.toThrow("응답 형식");
   }
   for (const [status, message] of [[405, "지원하지 않아"], [404, "찾지 못했어"], [401, "권한"]] as const) {
     mocks.testMcpServer.mockRejectedValueOnce(new GatewayAuthError(status));
-    await expect(controller.testMcpServer("files", target)).rejects.toThrow(message);
+    await expect(controller.mcp.testMcpServer("files", target)).rejects.toThrow(message);
   }
   mocks.testMcpServer.mockRejectedValueOnce(new Error("timeout"));
-  await expect(controller.testMcpServer("files", target)).rejects.toThrow("마치지 못했어");
+  await expect(controller.mcp.testMcpServer("files", target)).rejects.toThrow("마치지 못했어");
 
   let finish!: (value: unknown) => void;
   mocks.testMcpServer.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
-  const probing = controller.testMcpServer("files", target);
+  const probing = controller.mcp.testMcpServer("files", target);
   await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
-  await expect(controller.setMcpServerEnabled("files", false, target)).rejects.toThrow("연결 테스트가 끝난 뒤");
-  await expect(controller.testMcpServer("files", target)).rejects.toThrow("연결 테스트가 끝난 뒤");
-  await expect(controller.listMcpServers(target)).rejects.toThrow("연결 테스트가 끝난 뒤");
+  await expect(controller.mcp.setMcpServerEnabled("files", false, target)).rejects.toThrow("연결 테스트가 끝난 뒤");
+  await expect(controller.mcp.testMcpServer("files", target)).rejects.toThrow("연결 테스트가 끝난 뒤");
+  await expect(controller.mcp.listMcpServers(target)).rejects.toThrow("연결 테스트가 끝난 뒤");
   mocks.request.mockResolvedValueOnce({ status: "streaming" });
   await expect(controller.sendMessage("프로브 중에도 전송")).resolves.toBeDefined();
   await controller.disconnect();
@@ -998,7 +998,7 @@ it("probes one MCP server and never forwards the server failure text", async () 
 it("starts an MCP OAuth flow pinned to the current target and sanitizes the snapshot", async () => {
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary();
-  await expect(controller.startMcpOauth("files", { ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
+  await expect(controller.mcp.startMcpOauth("files", { ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
   expect(mocks.startMcpOauth).not.toHaveBeenCalled();
 
   mocks.startMcpOauth.mockResolvedValueOnce({
@@ -1006,7 +1006,7 @@ it("starts an MCP OAuth flow pinned to the current target and sanitizes the snap
     authorization_url: "https://provider.example/authorize?state=abc",
     error: null,
   });
-  await expect(controller.startMcpOauth("files", target)).resolves.toEqual({
+  await expect(controller.mcp.startMcpOauth("files", target)).resolves.toEqual({
     flowId: "flow-1", serverName: "files", status: "authorization_required",
     authorizationUrl: "https://provider.example/authorize?state=abc",
   });
@@ -1016,14 +1016,14 @@ it("starts an MCP OAuth flow pinned to the current target and sanitizes the snap
   mocks.startMcpOauth.mockResolvedValueOnce({
     flow_id: "flow-2", server_name: "files", status: "approved", tools: [{ name: "read_file" }],
   });
-  await expect(controller.startMcpOauth("files", target)).resolves.toMatchObject({ status: "approved", tools: [{ name: "read_file" }] });
+  await expect(controller.mcp.startMcpOauth("files", target)).resolves.toMatchObject({ status: "approved", tools: [{ name: "read_file" }] });
 
   // error 원문은 renderer로 보내지 않는다.
   mocks.startMcpOauth.mockResolvedValueOnce({
     flow_id: "flow-3", server_name: "files", status: "error",
     error: "provider replied: token_endpoint https://internal.example/x?client_secret=s3cr3t",
   });
-  const failed = await controller.startMcpOauth("files", target);
+  const failed = await controller.mcp.startMcpOauth("files", target);
   expect(failed.status).toBe("error");
   expect(JSON.stringify(failed)).not.toContain("s3cr3t");
   expect(JSON.stringify(failed)).not.toContain("internal.example");
@@ -1031,14 +1031,14 @@ it("starts an MCP OAuth flow pinned to the current target and sanitizes the snap
   for (const invalid of [{}, { flow_id: "f" }, { flow_id: "f", server_name: "files", status: "weird" },
     { flow_id: "f", server_name: "other-server", status: "starting" }]) {
     mocks.startMcpOauth.mockResolvedValueOnce(invalid);
-    await expect(controller.startMcpOauth("files", target)).rejects.toThrow("응답 형식");
+    await expect(controller.mcp.startMcpOauth("files", target)).rejects.toThrow("응답 형식");
   }
   for (const [status, message] of [[404, "찾지 못했어"], [409, "이미 진행 중"], [429, "많아"], [400, "지원하지 않아"], [401, "권한"]] as const) {
     mocks.startMcpOauth.mockRejectedValueOnce(new GatewayAuthError(status));
-    await expect(controller.startMcpOauth("files", target)).rejects.toThrow(message);
+    await expect(controller.mcp.startMcpOauth("files", target)).rejects.toThrow(message);
   }
   mocks.startMcpOauth.mockRejectedValueOnce(new Error("timeout"));
-  await expect(controller.startMcpOauth("files", target)).rejects.toThrow("시작하지 못했어");
+  await expect(controller.mcp.startMcpOauth("files", target)).rejects.toThrow("시작하지 못했어");
 });
 
 it("polls and cancels an MCP OAuth flow on the same target, maps 404 to expired, and cleans up on disconnect", async () => {
@@ -1048,48 +1048,48 @@ it("polls and cancels an MCP OAuth flow on the same target, maps 404 to expired,
     flow_id: "flow-9", server_name: "files", status: "authorization_required",
     authorization_url: "https://provider.example/authorize?state=xyz",
   });
-  await controller.startMcpOauth("files", target);
+  await controller.mcp.startMcpOauth("files", target);
 
-  await expect(controller.getMcpOauthFlow("flow-9", { ...target, profileId: "other" })).rejects.toThrow("달라졌어");
+  await expect(controller.mcp.getMcpOauthFlow("flow-9", { ...target, profileId: "other" })).rejects.toThrow("달라졌어");
   expect(mocks.getMcpOauthFlow).not.toHaveBeenCalled();
 
   mocks.getMcpOauthFlow.mockResolvedValueOnce({
     flow_id: "flow-9", server_name: "files", status: "approved",
     tools: [{ name: "read_file", description: "provider raw" }, { name: "" }, "junk"],
   });
-  await expect(controller.getMcpOauthFlow("flow-9", target)).resolves.toEqual({
+  await expect(controller.mcp.getMcpOauthFlow("flow-9", target)).resolves.toEqual({
     flowId: "flow-9", serverName: "files", status: "approved", tools: [{ name: "read_file" }],
   });
   expect(mocks.getMcpOauthFlow).toHaveBeenCalledWith("flow-9");
 
   // 다른 flow_id 스냅샷이 오면 형식 오류다.
   mocks.getMcpOauthFlow.mockResolvedValueOnce({ flow_id: "flow-other", server_name: "files", status: "starting" });
-  await expect(controller.getMcpOauthFlow("flow-9", target)).rejects.toThrow("응답 형식");
+  await expect(controller.mcp.getMcpOauthFlow("flow-9", target)).rejects.toThrow("응답 형식");
 
   // 404는 예외가 아니라 expired 상태다.
   mocks.getMcpOauthFlow.mockRejectedValueOnce(new GatewayAuthError(404));
-  await expect(controller.getMcpOauthFlow("flow-9", target)).resolves.toMatchObject({ status: "expired" });
+  await expect(controller.mcp.getMcpOauthFlow("flow-9", target)).resolves.toMatchObject({ status: "expired" });
   mocks.getMcpOauthFlow.mockRejectedValueOnce(new GatewayAuthError(403));
-  await expect(controller.getMcpOauthFlow("flow-9", target)).rejects.toThrow("권한");
+  await expect(controller.mcp.getMcpOauthFlow("flow-9", target)).rejects.toThrow("권한");
 
   // 취소는 멱등 — 이미 만료된 흐름도 ok로 온다.
   mocks.startMcpOauth.mockResolvedValueOnce({
     flow_id: "flow-10", server_name: "files", status: "authorization_required",
     authorization_url: "https://provider.example/authorize?state=q",
   });
-  await controller.startMcpOauth("files", target);
+  await controller.mcp.startMcpOauth("files", target);
   mocks.cancelMcpOauthFlow.mockResolvedValueOnce({ ok: true, status: "error" });
-  await expect(controller.cancelMcpOauthFlow("flow-10", target)).resolves.toEqual({ ok: true, status: "error" });
+  await expect(controller.mcp.cancelMcpOauthFlow("flow-10", target)).resolves.toEqual({ ok: true, status: "error" });
   expect(mocks.cancelMcpOauthFlow).toHaveBeenCalledWith("flow-10");
   mocks.cancelMcpOauthFlow.mockResolvedValueOnce({ ok: true, status: "expired" });
-  await expect(controller.cancelMcpOauthFlow("flow-10", target)).resolves.toEqual({ ok: true, status: "expired" });
+  await expect(controller.mcp.cancelMcpOauthFlow("flow-10", target)).resolves.toEqual({ ok: true, status: "expired" });
 
   // 진행 중 흐름을 남긴 채 연결 해제 → 서버 측 취소를 보낸다.
   mocks.startMcpOauth.mockResolvedValueOnce({
     flow_id: "flow-11", server_name: "files", status: "authorization_required",
     authorization_url: "https://provider.example/authorize?state=z",
   });
-  await controller.startMcpOauth("files", target);
+  await controller.mcp.startMcpOauth("files", target);
   mocks.cancelMcpOauthFlow.mockResolvedValue({ ok: true, status: "expired" });
   await controller.disconnect();
   expect(mocks.cancelMcpOauthFlow).toHaveBeenCalledWith("flow-11");
@@ -2131,7 +2131,7 @@ it("keeps the restart pointer cleared when another settings snapshot is queued d
 it("lists catalog entries with install state and required-env names only", async () => {
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary();
-  await expect(controller.listMcpCatalog({ ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
+  await expect(controller.mcp.listMcpCatalog({ ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
   expect(mocks.listMcpCatalog).not.toHaveBeenCalled();
   mocks.listMcpCatalog.mockResolvedValueOnce({ entries: [
     { name: "files", description: "파일 도구", transport: "stdio", auth_type: "env",
@@ -2143,7 +2143,7 @@ it("lists catalog entries with install state and required-env names only", async
     { name: "", description: "bad", installed: false, enabled: false },
     { name: "files", description: "dup", installed: true, enabled: true },
   ], diagnostics: [{ name: "x", kind: "warn", message: "m" }] });
-  const result = await controller.listMcpCatalog(target);
+  const result = await controller.mcp.listMcpCatalog(target);
   expect(mocks.listMcpCatalog).toHaveBeenCalledWith(target.profileId);
   expect(result.skipped).toBe(2);
   expect(result.entries).toEqual([{
@@ -2158,10 +2158,10 @@ it("lists catalog entries with install state and required-env names only", async
 it("installs a catalog entry with env and rejects invalid input", async () => {
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary();
-  await expect(controller.installMcpCatalogEntry({ name: " " }, target)).rejects.toThrow("이름");
-  await expect(controller.installMcpCatalogEntry({ name: "x", env: { "": "v" } }, target)).rejects.toThrow("환경변수");
+  await expect(controller.mcp.installMcpCatalogEntry({ name: " " }, target)).rejects.toThrow("이름");
+  await expect(controller.mcp.installMcpCatalogEntry({ name: "x", env: { "": "v" } }, target)).rejects.toThrow("환경변수");
   mocks.installMcpCatalogEntry.mockResolvedValueOnce({ ok: true, name: "files", background: false });
-  await expect(controller.installMcpCatalogEntry({ name: "files", env: { KEY: "v", EMPTY: "" } }, target))
+  await expect(controller.mcp.installMcpCatalogEntry({ name: "files", env: { KEY: "v", EMPTY: "" } }, target))
     .resolves.toEqual({ ok: true, name: "files", background: false });
   expect(mocks.installMcpCatalogEntry).toHaveBeenCalledWith({ name: "files", env: { KEY: "v" } }, target.profileId);
 });
@@ -2170,31 +2170,31 @@ it("returns background action handle and rejects malformed install responses", a
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary();
   mocks.installMcpCatalogEntry.mockResolvedValueOnce({ ok: true, name: "github", background: true, action: "mcp-install-github-1234abcd" });
-  await expect(controller.installMcpCatalogEntry({ name: "github" }, target))
+  await expect(controller.mcp.installMcpCatalogEntry({ name: "github" }, target))
     .resolves.toEqual({ ok: true, name: "github", background: true, action: "mcp-install-github-1234abcd" });
   mocks.installMcpCatalogEntry.mockResolvedValueOnce({ ok: true, name: "github", background: true });
-  await expect(controller.installMcpCatalogEntry({ name: "github" }, target)).rejects.toThrow("추적 이름");
+  await expect(controller.mcp.installMcpCatalogEntry({ name: "github" }, target)).rejects.toThrow("추적 이름");
   for (const bad of [{ ok: true, name: "other", background: false }, { ok: true }]) {
     mocks.installMcpCatalogEntry.mockResolvedValueOnce(bad);
-    await expect(controller.installMcpCatalogEntry({ name: "github" }, target)).rejects.toThrow("응답 형식");
+    await expect(controller.mcp.installMcpCatalogEntry({ name: "github" }, target)).rejects.toThrow("응답 형식");
   }
   mocks.installMcpCatalogEntry.mockRejectedValueOnce(new GatewayAuthError(404));
-  await expect(controller.installMcpCatalogEntry({ name: "github" }, target)).rejects.toThrow("찾지 못했어");
+  await expect(controller.mcp.installMcpCatalogEntry({ name: "github" }, target)).rejects.toThrow("찾지 못했어");
 });
 
 it("reports action status without log lines and maps unknown actions", async () => {
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary();
-  await expect(controller.getMcpActionStatus("gateway-restart", target)).rejects.toThrow("작업 이름");
+  await expect(controller.mcp.getMcpActionStatus("gateway-restart", target)).rejects.toThrow("작업 이름");
   expect(mocks.getActionStatus).not.toHaveBeenCalled();
   mocks.getActionStatus.mockResolvedValueOnce({ name: "mcp-install-x-1", running: true, exit_code: null, pid: 42, lines: ["cloning with KEY=secret"] });
-  await expect(controller.getMcpActionStatus("mcp-install-x-1", target))
+  await expect(controller.mcp.getMcpActionStatus("mcp-install-x-1", target))
     .resolves.toEqual({ name: "mcp-install-x-1", running: true, exitCode: null });
   mocks.getActionStatus.mockResolvedValueOnce({ name: "mcp-install-x-1", running: false, exit_code: 0, lines: ["done"] });
-  await expect(controller.getMcpActionStatus("mcp-install-x-1", target))
+  await expect(controller.mcp.getMcpActionStatus("mcp-install-x-1", target))
     .resolves.toEqual({ name: "mcp-install-x-1", running: false, exitCode: 0 });
   mocks.getActionStatus.mockRejectedValueOnce(new GatewayAuthError(404));
-  await expect(controller.getMcpActionStatus("mcp-install-x-1", target))
+  await expect(controller.mcp.getMcpActionStatus("mcp-install-x-1", target))
     .resolves.toEqual({ name: "mcp-install-x-1", running: false, exitCode: null });
 });
 
