@@ -10,7 +10,7 @@ export function ModelSelector({ connection, busy = false }: { connection: Connec
   const [refreshing, setRefreshing] = useState(false);
   const pending = useRef(false);
   const epoch = useRef(0);
-  useEffect(() => { ++epoch.current; setError(undefined); }, [connection.baseUrl, connection.profileId, connection.sessionId, connection.generation]);
+  useEffect(() => { ++epoch.current; setError(undefined); setRefreshing(false); }, [connection.baseUrl, connection.profileId, connection.sessionId, connection.generation]);
   const catalog = connection.modelOptions;
   const model = connection.model ?? catalog?.model;
   const current = model && catalog?.provider ? encodeModelChoice({ id: model, provider: catalog.provider }) : "";
@@ -43,7 +43,7 @@ export function ModelSelector({ connection, busy = false }: { connection: Connec
         setRefreshing(true); setError(undefined);
         try { await window.agentClient.refreshModels(connection); }
         catch (reason) { if (requestEpoch === epoch.current) setError(toErrorMessage(reason)); }
-        finally { setRefreshing(false); }
+        finally { if (requestEpoch === epoch.current) setRefreshing(false); }
       }}>{refreshing ? "모델 목록 불러오는 중…" : "모델 목록 새로고침"}</button> : null}
     {support !== "supported" ? <span role="status">{support === "unsupported" ? UNSUPPORTED_HERMES_FEATURE_HINT : UNKNOWN_HERMES_FEATURE_HINT}</span> : null}
     {saving ? <span role="status">모델 변경 중…</span> : null}
