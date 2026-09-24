@@ -6,11 +6,7 @@ import type { HarnessEvent } from "./events";
 export function applyDisplayEvent(messages: DisplayMessage[], event: HarnessEvent): DisplayMessage[] {
   switch (event.type) {
     case "session.ready": return [];
-    case "session.history": {
-      if (event.loading) return messages;
-      const incoming = toChatMessages(event.messages, event.prepend ? `hist-${messages.length}` : "hist");
-      return event.prepend ? uniqueMessages([...incoming, ...messages]) : incoming;
-    }
+    case "session.history": return toChatMessages(event.messages, "hist");
     case "conversation.user": return uniqueMessages([...messages, {
       id: `user-${event.runId}`, role: "user", text: event.text, runId: event.runId,
       images: event.images, delivery: event.delivery,

@@ -559,10 +559,6 @@ export class AgentController {
     await this.refreshGatewaySessions();
   }
 
-  async loadOlderMessages(): Promise<void> {
-    await this.selected?.refreshHistory();
-  }
-
   async forkSession(target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<void> {
     this.requireModelChangeComplete();
     await this.ensureConnectionCurrent();
@@ -704,7 +700,7 @@ export class AgentController {
       ++this.sessionListRequest;
       this.setSummary({ ...this.summary, sessionId: undefined, model: undefined, modelOptions: undefined,
         usage: undefined, accountUsage: undefined, sessions: this.summary.sessions?.filter((session) => session.id !== storedId) });
-      this.broadcast({ type: "session.history", sessionId: storedId, messages: [], hasMore: false });
+      this.broadcast({ type: "session.history", sessionId: storedId, messages: [] });
       await this.refreshGatewaySessions(false);
       if (!current()) throw new Error("연결이 바뀌었어.");
       const next = this.summary.sessionListError ? undefined : this.summary.sessions?.find((session) => session.id !== storedId)?.id;

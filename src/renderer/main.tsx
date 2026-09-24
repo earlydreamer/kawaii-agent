@@ -64,8 +64,6 @@ function AgentApp({ role }: { role: WindowRole }) {
       characterState={state.characterState}
       settings={state.settings}
       error={state.error}
-      historyHasMore={state.historyHasMore}
-      historyLoading={state.historyLoading}
       onSend={(text, image, file) => window.agentClient.sendMessage(text, image, state.connection.sessionId, file)}
       onSteer={(text) => window.agentClient.steerActiveRun(text, state.connection.sessionId)}
       onStop={() => void window.agentClient.stopActiveRun(state.connection.sessionId)}

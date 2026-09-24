@@ -168,7 +168,6 @@ export interface AgentClientApi {
   setSessionHidden(hidden: boolean, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<void>;
   renameSession(title: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<void>;
   forkSession(target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<void>;
-  loadOlderMessages(): Promise<void>;
   stopActiveRun(sessionId?: string): Promise<void>;
   steerActiveRun(input: string, sessionId?: string): Promise<void>;
   resolveApproval(choice: ApprovalChoice, action: ActionReference): Promise<void>;
