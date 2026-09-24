@@ -15,7 +15,7 @@ import type {
 import { withConnectionCapabilities, MAX_IMAGE_BYTES, isSupportedImageType } from "../shared/protocol";
 import { parseModelChoice, parseHermesModelOptions } from "../shared/model-options";
 import { readGatewaySessionUsage, readGatewayAccountUsage } from "../shared/session-usage";
-import { parseGatewaySessionList, type SessionListItem } from "../shared/session-list";
+import { parseGatewaySessionList, SESSION_LIST_MAX, SESSION_LIST_STEP, type SessionListItem } from "../shared/session-list";
 import type { SessionFilePreview, SessionFileSaveResult } from "../shared/session-file-links";
 import { randomUUID } from "node:crypto";
 import { chmod, open, rename, rm, stat, type FileHandle } from "node:fs/promises";
@@ -82,6 +82,8 @@ export class AgentController {
   private settingsSaving = false;
   private settingsSaveTask?: Promise<void>;
   private sessionListRequest = 0;
+  /** 이번 연결에서 세션 목록에 요청할 limit. 더 불러오기로만 늘고 연결이 바뀌면 되돌린다. */
+  private sessionListLimit = SESSION_LIST_STEP;
   private modelOptionsRequest = 0;
   private titleChanging = false;
   private visibilityChanging = false;
@@ -415,6 +417,7 @@ export class AgentController {
   private async teardownConnection(preserveProcess = false): Promise<void> {
     const generation = ++this.connectionGeneration;
     ++this.sessionListRequest;
+    this.sessionListLimit = SESSION_LIST_STEP;
     this.detachAllConversations();
     this.currentPendingImages = undefined;
     this.resumeFailures.clear();
@@ -722,6 +725,8 @@ export class AgentController {
     const resolved = this.resolvedConnection;
     const pendingImages = this.currentPendingImages;
     if (!gateway || !resolved || !pendingImages || this.summary.state !== "connected") throw new Error("Hermes 세션에 연결되지 않았어.");
+    // 목록 소속은 현재 연결의 목록에서 고른 선택인지 보는 일관성 검사다. 접근 가능 여부는 서버의
+    // session.resume이 판단하고, 그 실패는 새 세션 생성으로 대신하지 않고 그대로 알린다.
     if (!target || target.baseUrl !== this.summary.baseUrl || target.profileId !== this.summary.profileId
       || !this.summary.sessions?.some((session) => session.id === sessionId)) throw new Error("현재 연결의 세션 목록에서 다시 선택해줘.");
     // 실행 중 세션도 전환할 수 있다. 백그라운드 세션의 run은 그대로 두고 포커스만 바꾼다.
@@ -750,20 +755,41 @@ export class AgentController {
     await this.refreshGatewaySessions(typeof includeHidden === "boolean" ? includeHidden : undefined);
   }
 
+  /**
+   * 서버가 요청한 limit만큼 돌려줘 목록이 가득 찼을 때만 limit을 한 단계 늘려 다시 조회한다.
+   * `session.list`에는 offset·cursor가 없으므로 페이지를 이어 붙이지 않고 목록을 교체한다.
+   */
+  async loadMoreSessions(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<void> {
+    if (!this.gateway || this.summary.state !== "connected") throw new Error("Hermes 세션에 연결되지 않았어.");
+    await this.ensureConnectionCurrent();
+    if (!target || target.baseUrl !== this.summary.baseUrl || target.profileId !== this.summary.profileId) {
+      throw new Error("현재 연결의 세션 목록을 다시 불러와줘.");
+    }
+    const shown = this.summary.sessionListLimit ?? SESSION_LIST_STEP;
+    if (!this.summary.sessionListMayHaveMore || shown >= SESSION_LIST_MAX) return;
+    this.sessionListLimit = Math.min(shown + SESSION_LIST_STEP, SESSION_LIST_MAX);
+    await this.refreshGatewaySessions();
+  }
+
   private async refreshGatewaySessions(includeHidden = this.summary.sessionListIncludesHidden ?? false): Promise<void> {
     const gateway = this.gateway;
     const generation = this.connectionGeneration;
     if (!gateway || this.summary.state !== "connected") return;
     const request = ++this.sessionListRequest;
     const requestGeneration = this.connectionGeneration;
+    const limit = this.sessionListLimit;
     const current = () => requestGeneration === this.connectionGeneration && gateway === this.gateway && generation === this.connectionGeneration
       && request === this.sessionListRequest && this.summary.state === "connected";
     this.setSummary({ ...this.summary, sessionListLoading: true, sessionListError: undefined });
     try {
-      const sessions = parseGatewaySessionList(await gateway.request("session.list", {
-        ...(this.summary.profileId ? { profile: this.summary.profileId } : {}), limit: 200, include_hidden: includeHidden,
-      }));
-      if (current()) this.setSummary({ ...this.summary, sessions: this.withRuntimeFlags(sessions), sessionListIncludesHidden: includeHidden, sessionListLoading: false, sessionListError: undefined });
+      const payload = await gateway.request("session.list", {
+        ...(this.summary.profileId ? { profile: this.summary.profileId } : {}), limit, include_hidden: includeHidden,
+      });
+      const sessions = parseGatewaySessionList(payload);
+      // 압축 계보가 합쳐져 중복이 빠지기 전의 행 수로 서버가 limit을 채웠는지 판단한다.
+      const returned = (payload as { sessions: unknown[] }).sessions.length;
+      if (current()) this.setSummary({ ...this.summary, sessions: this.withRuntimeFlags(sessions), sessionListIncludesHidden: includeHidden,
+        sessionListLimit: limit, sessionListMayHaveMore: returned >= limit, sessionListLoading: false, sessionListError: undefined });
     } catch (error) {
       if (current()) this.setSummary({ ...this.summary, sessionListLoading: false,
         sessionListError: error instanceof GatewayRpcError && error.code === -32601

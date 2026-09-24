@@ -92,6 +92,7 @@ const api: AgentClientApi = {
   createSession: () => ipcRenderer.invoke("session:create"),
   switchSession: (sessionId, target) => ipcRenderer.invoke("session:switch", sessionId, target),
   refreshSessions: (includeHidden) => ipcRenderer.invoke("session:refresh", includeHidden),
+  loadMoreSessions: (target) => ipcRenderer.invoke("session:load-more", target),
   forkSession: (target) => ipcRenderer.invoke("session:fork", target),
   deleteSession: (target) => ipcRenderer.invoke("session:delete", target),
   setSessionHidden: (hidden, target) => ipcRenderer.invoke("session:hidden", hidden, target),
