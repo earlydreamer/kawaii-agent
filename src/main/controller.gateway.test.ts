@@ -3397,6 +3397,9 @@ it("R4: exposes the same mutation block for a background run while reads and sel
   await expect(controller.setToolsetEnabled("web", false, target)).rejects.toThrow(target.managementBlockReason);
   mocks.listProfiles.mockResolvedValueOnce({ profiles: [{ name: "charlotte" }] });
   await expect(controller.listProfiles(target)).resolves.toEqual(["charlotte"]);
+  mocks.scanSkillHub.mockResolvedValueOnce({ identifier: "official:pdf", verdict: "clean", policy: "allow" });
+  await expect(controller.scanSkillHub("official:pdf", target)).resolves.toMatchObject({ verdict: "clean" });
+  expect(controller.getConnectionSummary().managementBlockReason).toBe(target.managementBlockReason);
   expect(mocks.setToolsetEnabled).not.toHaveBeenCalled();
   await controller.disconnect();
 });

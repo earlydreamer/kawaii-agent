@@ -142,10 +142,10 @@ export function SkillsHubPanel({ target, disabled }: {
     }
   }
 
-  /** 검사는 설치용 스캔 파이프라인을 실행하지만 설치하지 않는다. */
+  /** 검사는 설치용 스캔 파이프라인을 실행하지만 설치하지 않으므로 관리 잠금 중에도 허용한다. */
   async function runScan(item: SkillHubItem) {
     if (scan?.id === item.identifier && scan.data) { setScan(undefined); return; }
-    if (disabled || busy()) return;
+    if (busy()) return;
     const id = ++requestId.current;
     const requestEpoch = epoch.current;
     activeScanId.current = id;
@@ -270,7 +270,7 @@ export function SkillsHubPanel({ target, disabled }: {
             ? "미리보기 불러오는 중…"
             : preview?.id === item.identifier && preview.data ? "미리보기 닫기" : "미리보기"}
         </button>
-        <button className="quiet-button" type="button" disabled={controlsDisabled}
+        <button className="quiet-button" type="button" disabled={readsDisabled}
           onClick={() => void runScan(item)}>
           {scan?.id === item.identifier && scan.loading
             ? "검사 중…"

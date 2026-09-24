@@ -2808,65 +2808,60 @@ export class AgentController {
     identifier: string,
     target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
   ): Promise<SkillHubScan> {
-    this.requireManagementIdle();
     if (typeof identifier !== "string" || !identifier.trim()) throw new Error("스킬 식별자를 확인해줘.");
-    this.requireManagementIdle();
-    this.managementRequestPending = true; this.publishManagementState();
-    try {
-      const gateway = this.gateway;
-      const requestGeneration = this.connectionGeneration;
-      const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
-        && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
-      if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 검사를 다시 해줘.");
-      let value: unknown;
-      try { value = await gateway!.scanSkillHub(identifier, this.summary.profileId); } catch (error) {
-        if (error instanceof GatewayAuthError) {
-          if (error.status === 404) throw new Error("Hub에서 이 스킬을 찾지 못했어. 식별자를 확인하고 다시 검색해줘.");
-          if (error.status === 405) throw new Error("이 서버는 Hub 검사를 지원하지 않아.");
-          if (error.status === 401 || error.status === 403) throw new Error("Hub 검사 권한이 없어. Gateway 로그인을 확인해줘.");
-          if (error.status === 400 || error.status === 422) throw new Error("스킬 식별자를 서버가 거부했어.");
-        }
-        throw new Error("Hub 검사를 완료하지 못했어. 다시 시도해줘.");
+    const gateway = this.gateway;
+    const requestGeneration = this.connectionGeneration;
+    const current = () => requestGeneration === this.connectionGeneration && gateway && gateway === this.gateway && this.summary.state === "connected"
+      && target?.baseUrl === this.summary.baseUrl && target.profileId === this.summary.profileId;
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 검사를 다시 해줘.");
+    let value: unknown;
+    try { value = await gateway!.scanSkillHub(identifier, this.summary.profileId); } catch (error) {
+      if (error instanceof GatewayAuthError) {
+        if (error.status === 404) throw new Error("Hub에서 이 스킬을 찾지 못했어. 식별자를 확인하고 다시 검색해줘.");
+        if (error.status === 405) throw new Error("이 서버는 Hub 검사를 지원하지 않아.");
+        if (error.status === 401 || error.status === 403) throw new Error("Hub 검사 권한이 없어. Gateway 로그인을 확인해줘.");
+        if (error.status === 400 || error.status === 422) throw new Error("스킬 식별자를 서버가 거부했어.");
       }
-      if (!current()) throw new Error("검사하는 동안 연결이 바뀌었어. 다시 검사해줘.");
-      const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
-      if (typeof item.identifier !== "string" || item.identifier !== identifier
-        || typeof item.verdict !== "string" || typeof item.policy !== "string") {
-        throw new Error("Hub 검사 응답 형식을 확인하지 못했어.");
+      throw new Error("Hub 검사를 완료하지 못했어. 다시 시도해줘.");
+    }
+    if (!current()) throw new Error("검사하는 동안 연결이 바뀌었어. 다시 검사해줘.");
+    const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
+    if (typeof item.identifier !== "string" || item.identifier !== identifier
+      || typeof item.verdict !== "string" || typeof item.policy !== "string") {
+      throw new Error("Hub 검사 응답 형식을 확인하지 못했어.");
+    }
+    const findings: SkillHubScanFinding[] = [];
+    if (Array.isArray(item.findings)) {
+      for (const row of item.findings) {
+        const f = row && typeof row === "object" ? row as Record<string, unknown> : {};
+        if (typeof f.severity !== "string" || !f.severity.trim() || typeof f.description !== "string") continue;
+        findings.push({
+          severity: f.severity,
+          category: typeof f.category === "string" ? f.category : "",
+          ...(typeof f.file === "string" && f.file.trim() ? { file: f.file } : {}),
+          ...(typeof f.line === "number" && Number.isSafeInteger(f.line) ? { line: f.line } : {}),
+          description: f.description,
+        });
       }
-      const findings: SkillHubScanFinding[] = [];
-      if (Array.isArray(item.findings)) {
-        for (const row of item.findings) {
-          const f = row && typeof row === "object" ? row as Record<string, unknown> : {};
-          if (typeof f.severity !== "string" || !f.severity.trim() || typeof f.description !== "string") continue;
-          findings.push({
-            severity: f.severity,
-            category: typeof f.category === "string" ? f.category : "",
-            ...(typeof f.file === "string" && f.file.trim() ? { file: f.file } : {}),
-            ...(typeof f.line === "number" && Number.isSafeInteger(f.line) ? { line: f.line } : {}),
-            description: f.description,
-          });
-        }
+    }
+    const severityCounts: Record<string, number> = {};
+    if (item.severity_counts && typeof item.severity_counts === "object") {
+      for (const [key, count] of Object.entries(item.severity_counts as Record<string, unknown>)) {
+        if (key.trim() && typeof count === "number" && Number.isSafeInteger(count)) severityCounts[key] = count;
       }
-      const severityCounts: Record<string, number> = {};
-      if (item.severity_counts && typeof item.severity_counts === "object") {
-        for (const [key, count] of Object.entries(item.severity_counts as Record<string, unknown>)) {
-          if (key.trim() && typeof count === "number" && Number.isSafeInteger(count)) severityCounts[key] = count;
-        }
-      }
-      return {
-        name: typeof item.name === "string" && item.name.trim() ? item.name : identifier,
-        identifier,
-        source: typeof item.source === "string" ? item.source : "",
-        trustLevel: typeof item.trust_level === "string" ? item.trust_level : "community",
-        verdict: item.verdict,
-        summary: typeof item.summary === "string" ? item.summary : "",
-        policy: item.policy,
-        policyReason: typeof item.policy_reason === "string" ? item.policy_reason : "",
-        findings,
-        severityCounts,
-      };
-    } finally { this.managementRequestPending = false; this.publishManagementState(); }
+    }
+    return {
+      name: typeof item.name === "string" && item.name.trim() ? item.name : identifier,
+      identifier,
+      source: typeof item.source === "string" ? item.source : "",
+      trustLevel: typeof item.trust_level === "string" ? item.trust_level : "community",
+      verdict: item.verdict,
+      summary: typeof item.summary === "string" ? item.summary : "",
+      policy: item.policy,
+      policyReason: typeof item.policy_reason === "string" ? item.policy_reason : "",
+      findings,
+      severityCounts,
+    };
   }
 
   /** Hub mutation 응답({ok, pid, name})에서 폴링할 action 이름만 꺼낸다. */
