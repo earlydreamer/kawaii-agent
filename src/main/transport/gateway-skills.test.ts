@@ -10,8 +10,12 @@ it("lists only skills and excludes canonical and quick-command collisions", asyn
   expect(skillInvocation("a /review")).toBeUndefined();
 });
 it("rejects incomplete catalogs and non-skill dispatch payloads", async () => {
-  await expect(gatewaySkills(vi.fn(async () => ({ ...catalog, warning: "discovery failed" })) as GatewayRequest)).rejects.toThrow("목록");
+  await expect(gatewaySkills(vi.fn(async () => ({ skills: {}, pairs: [], warning: "skill discovery unavailable" })) as GatewayRequest)).rejects.toThrow("목록");
   await expect(dispatchSkill(vi.fn(async () => ({ type: "exec", output: "ran" })) as GatewayRequest, "live", { name: "review", arg: "" })).rejects.toThrow("반환하지");
+});
+it("returns the list when the catalog carries only an advisory warning", async () => {
+  const request = vi.fn(async () => ({ ...catalog, warning: "slash command /kanban unavailable — name taken by built-in" })) as GatewayRequest;
+  expect(await gatewaySkills(request)).toEqual([{ name: "review", description: "Review code" }]);
 });
 it("checks the server profile before reading an explicitly selected remote profile catalog", async () => {
   const request = vi.fn(async (method: string) => method === "config.get" ? { home: "/root/.hermes" }
