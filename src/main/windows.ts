@@ -294,6 +294,7 @@ export class WindowManager {
     const window = new BrowserWindow({
       ...(activityBounds ?? { width: 440, height: 360 }),
       ...(managementBounds ?? {}),
+      ...(role === "action" ? { width: 440, height: 440, minWidth: 320, minHeight: 360 } : {}),
       ...(role === "history" ? { width: 560, height: 680, minWidth: 360, minHeight: 420 } : {}),
       ...(role === "activity"
         ? {

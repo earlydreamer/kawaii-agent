@@ -55,3 +55,79 @@ it("resets same-ID clarify answers for a new session and blocks an uncertain res
   expect(screen.getByRole("button", { name: "답변 보내기" })).toHaveProperty("disabled", true);
   expect(clarify).not.toHaveBeenCalled();
 });
+
+it("ranks deny as a quiet button and keeps '이번 한 번 허용' the only primary", () => {
+  render(<ActionSurface action={{ generation: 1, sessionId: "s", runId: "r", actionId: "a",
+    kind: "approval", command: "ls", choices: ["once", "session", "always", "deny"] }}
+    onResolve={vi.fn()} onClarify={vi.fn()} />);
+  expect(screen.getByRole("button", { name: "거부" }).className).toContain("quiet-button");
+  expect(screen.getByRole("button", { name: "거부" }).className).not.toContain("danger-button");
+  expect(screen.getByRole("button", { name: "이번 한 번 허용" }).className).toContain("primary-button");
+  expect(screen.getByRole("button", { name: "다른 선택" }).getAttribute("aria-label")).toBe("다른 선택");
+  expect(screen.queryByRole("menuitem")).toBeNull();
+});
+
+it("resolves session/always choices from the menu with their descriptions", async () => {
+  const resolve = vi.fn().mockResolvedValue(undefined);
+  render(<ActionSurface action={{ generation: 1, sessionId: "s", runId: "r", actionId: "a",
+    kind: "approval", command: "ls", choices: ["once", "session", "always", "deny"] }}
+    onResolve={resolve} onClarify={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "다른 선택" }));
+  const session = screen.getByRole("menuitem", { name: /이 세션 동안 허용/ });
+  expect(session.textContent).toContain("이 세션에서 다시 묻지 않아");
+  expect(screen.getByRole("menuitem", { name: /항상 허용/ }).textContent).toContain("재시작 뒤에도 유지돼");
+  fireEvent.click(session);
+  await waitFor(() => expect(resolve).toHaveBeenCalledWith("session", expect.objectContaining({ actionId: "a" })));
+});
+
+it("shows only the choices the server sent", () => {
+  render(<ActionSurface action={{ generation: 1, sessionId: "s", runId: "r", actionId: "a",
+    kind: "approval", command: "ls", choices: ["always", "once"] }}
+    onResolve={vi.fn()} onClarify={vi.fn()} />);
+  expect(screen.queryByRole("button", { name: "거부" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "다른 선택" }));
+  expect(screen.getAllByRole("menuitem")).toHaveLength(1);
+  expect(screen.getByRole("menuitem", { name: /항상 허용/ })).toBeTruthy();
+  expect(screen.queryByRole("menuitem", { name: /이 세션 동안 허용/ })).toBeNull();
+});
+
+it("renders the server command verbatim and copies it", async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.assign(navigator, { clipboard: { writeText } });
+  const command = "kubectl -n dukku patch deployment ai --type=json -p='[{\"op\":\"replace\"}]'\n tail   kept\t ";
+  render(<ActionSurface action={{ generation: 1, sessionId: "s", runId: "r", actionId: "a",
+    kind: "approval", command, choices: ["once", "deny"] }}
+    onResolve={vi.fn()} onClarify={vi.fn()} />);
+  expect(document.querySelector(".action-surface pre")?.textContent).toBe(command);
+  fireEvent.click(screen.getByRole("button", { name: "명령 복사" }));
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith(command));
+  expect(await screen.findByRole("button", { name: "복사됨" })).toBeTruthy();
+});
+
+it("closes the menu with Escape and returns focus to the trigger", () => {
+  render(<ActionSurface action={{ generation: 1, sessionId: "s", runId: "r", actionId: "a",
+    kind: "approval", command: "ls", choices: ["once", "session", "deny"] }}
+    onResolve={vi.fn()} onClarify={vi.fn()} />);
+  const trigger = screen.getByRole("button", { name: "다른 선택" });
+  fireEvent.click(trigger);
+  const item = screen.getByRole("menuitem", { name: /이 세션 동안 허용/ });
+  expect(document.activeElement).toBe(item);
+  fireEvent.keyDown(item, { key: "Escape" });
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+});
+
+it("opens the menu from the trigger with ArrowDown and moves between items", () => {
+  render(<ActionSurface action={{ generation: 1, sessionId: "s", runId: "r", actionId: "a",
+    kind: "approval", command: "ls", choices: ["once", "session", "always", "deny"] }}
+    onResolve={vi.fn()} onClarify={vi.fn()} />);
+  const trigger = screen.getByRole("button", { name: "다른 선택" });
+  fireEvent.keyDown(trigger, { key: "ArrowDown" });
+  const first = screen.getByRole("menuitem", { name: /이 세션 동안 허용/ });
+  const last = screen.getByRole("menuitem", { name: /항상 허용/ });
+  expect(document.activeElement).toBe(first);
+  fireEvent.keyDown(first, { key: "End" });
+  expect(document.activeElement).toBe(last);
+  fireEvent.keyDown(last, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(first);
+});

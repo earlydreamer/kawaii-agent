@@ -1542,7 +1542,8 @@ button { cursor: pointer; }
   letter-spacing: -0.01em;
   color: var(--ink-1);
 }
-.action-copy { color: var(--ink-2); font-size: 13px; margin: 0 0 var(--space-3); }
+.action-header-text { flex: 1; min-width: 0; }
+.action-header-text p { margin: 3px 0 0; color: var(--ink-3); font-size: 12px; }
 .action-surface pre {
   flex: 1;
   min-height: 0;
@@ -1559,7 +1560,46 @@ button { cursor: pointer; }
   scrollbar-width: thin;
   scrollbar-color: var(--scroll-thumb) transparent;
 }
-.action-buttons { margin-top: auto; padding-top: var(--space-4); display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.action-buttons { margin-top: auto; padding-top: var(--space-4); display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
+.action-buttons-grow { flex: 1; }
+.action-menu-wrap { position: relative; }
+.action-menu-trigger { display: inline-flex; align-items: center; gap: 6px; }
+.action-menu {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  right: 0;
+  z-index: 5;
+  width: min(264px, calc(100vw - 40px));
+  margin: 0;
+  padding: 4px 0;
+  background: var(--surface-3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-panel);
+}
+.action-menu button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  min-height: 36px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--ink-1);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+}
+.action-menu button:hover, .action-menu button:focus-visible { background: rgba(26, 26, 40, 0.06); }
+:root[data-theme="dark"] .action-menu button:hover, :root[data-theme="dark"] .action-menu button:focus-visible { background: rgba(255, 255, 255, 0.08); }
+.action-menu button small { color: var(--ink-3); font-size: 11px; font-weight: 400; }
+@media (max-width: 360px) {
+  .action-menu-label { display: none; }
+  .action-menu-trigger { padding: 0 12px; }
+}
 .clarify-form { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: var(--space-3); }
 .clarify-form fieldset { margin: 0; border: 1px solid var(--hairline); border-radius: var(--radius-md); padding: var(--space-3); }
 .clarify-form legend { font-size: 13px; color: var(--ink-1); }
