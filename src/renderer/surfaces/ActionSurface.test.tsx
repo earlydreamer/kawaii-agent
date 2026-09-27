@@ -63,6 +63,7 @@ it("ranks deny as a quiet button and keeps '이번 한 번 허용' the only prim
   expect(screen.getByRole("button", { name: "거부" }).className).toContain("quiet-button");
   expect(screen.getByRole("button", { name: "거부" }).className).not.toContain("danger-button");
   expect(screen.getByRole("button", { name: "이번 한 번 허용" }).className).toContain("primary-button");
+  expect(screen.getByRole("button", { name: "다른 선택" }).getAttribute("aria-label")).toBe("다른 선택");
   expect(screen.queryByRole("menuitem")).toBeNull();
 });
 

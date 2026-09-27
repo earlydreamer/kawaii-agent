@@ -169,6 +169,7 @@ export function ActionSurface({
               className="quiet-button action-menu-trigger"
               aria-haspopup="menu"
               aria-expanded={menuOpen}
+              aria-label="다른 선택"
               disabled={disabled || !action}
               onClick={() => setMenuOpen((value) => !value)}
             >
