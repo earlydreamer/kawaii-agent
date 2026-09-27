@@ -139,6 +139,7 @@ html, body: height:100%; overflow:hidden   ← 페이지 스크롤 절대 금지
 - 모션: transform/opacity만, 루프는 `prefers-reduced-motion` 게이트, duration <300ms(UI), 커스텀 ease-out(`cubic-bezier(0.23,1,0.32,1)`).
 - 히트 영역 ≥36px, `:focus-visible` 액센트 링, 상태(호버/누름/비활성/포커스/빈/에러) 누락 금지.
 - 검증: `npm run typecheck`, `npm test`, `npm run build:renderer`, 실행 스크린샷(라이트+다크) 확인.
+- UX·디자인 리뷰 절차와 도메인별 기준은 [`.claude/skills/design-review`](.claude/skills/design-review/SKILL.md)를 따른다.
 
 ## 7. v3.1 확장 표면 — 토큰과 스펙
 
