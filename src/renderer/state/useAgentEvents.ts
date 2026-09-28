@@ -61,6 +61,7 @@ export function useAgentEvents(role: WindowRole) {
           id: activity.id, kind: activity.kind, tool: activity.tool, detail: activity.detail,
           error: activity.error, duration: activity.duration, args: activity.args,
           result: activity.result, sessionId: activity.sessionId, runId: activity.runId, stored: true,
+          recordedAt: activity.recordedAt,
           connectionScope: activity.connectionScope, connectionLabel: activity.connectionLabel,
         }));
         if (mounted) setState((current) => ({ ...current, activityLog,
