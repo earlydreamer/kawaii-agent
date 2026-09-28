@@ -2018,6 +2018,14 @@ button { cursor: pointer; }
   color: var(--ink-1);
 }
 .management-surface .m-main > p { margin: 0; }
+.management-surface .management-area-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  min-height: 0;
+}
+.management-surface .management-area-detail[hidden] { display: none; }
 @media (max-width: 720px) {
   .management-surface .m-wrap { grid-template-columns: 52px 1fr; }
   .management-surface .m-nav { padding: var(--space-4) 6px; }

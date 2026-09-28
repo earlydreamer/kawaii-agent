@@ -71,6 +71,29 @@ describe("ManagementSurface window chrome", () => {
     expect(screen.getByRole("heading", { name: "프로필 스킬" })).toBeTruthy();
   });
 
+  it("keeps a visited panel mounted so leaving and returning does not re-query or lose state", async () => {
+    const row = { name: "web", label: "Web", description: "Search", enabled: true, configured: false, tools: ["web_search"], platform: "cli" };
+    const getToolsets = vi.fn().mockResolvedValue([row]);
+    const getProfiles = vi.fn().mockResolvedValue(["current"]);
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getToolsets, getProfiles } });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+
+    selectArea("도구");
+    await screen.findByText("Web · 설정 켜짐 · 설정 필요");
+    expect(getToolsets).toHaveBeenCalledTimes(1);
+
+    // 다른 영역으로 이동하면 패널은 숨겨지지만 언마운트되지 않는다.
+    selectArea("프로필");
+    const toolsetsDetail = screen.getByText("Web · 설정 켜짐 · 설정 필요").closest(".management-area-detail")!;
+    expect(toolsetsDetail.hasAttribute("hidden")).toBe(true);
+    expect(screen.queryByRole("checkbox", { name: "Web 도구 묶음 사용" })).toBeNull();
+
+    // 돌아와도 같은 패널 상태가 유지되고 다시 조회하지 않는다.
+    selectArea("도구");
+    expect(screen.getByText("Web · 설정 켜짐 · 설정 필요")).toBeTruthy();
+    expect(getToolsets).toHaveBeenCalledTimes(1);
+  });
+
   it("auto-loads the selected area without calling mutations", async () => {
     const getEnvVars = vi.fn().mockResolvedValue([]);
     const revealEnvVar = vi.fn();

@@ -71,6 +71,8 @@ export function ManagementSurface({
   const [applying, setApplying] = useState(false);
   const [applyError, setApplyError] = useState<string>();
   const [area, setArea] = useState<ManagementArea>(initialArea);
+  // 한 번 연 영역은 마운트 상태로 둔다 — 설치 폴링·OAuth 같은 진행 중 흐름이 전환으로 끊기지 않게.
+  const [visited, setVisited] = useState<ReadonlyArray<ManagementArea>>(() => [initialArea()]);
   const connected = connection.state === "connected";
   busy = Boolean(connection.managementBlockReason) || busy;
   const companionName = profileDisplayName(connection.profileId, connection.model);
@@ -83,7 +85,93 @@ export function ManagementSurface({
 
   function selectArea(next: ManagementArea) {
     setArea(next);
+    setVisited((prev) => (prev.includes(next) ? prev : [...prev, next]));
     window.localStorage.setItem(AREA_STORAGE_KEY, next);
+  }
+
+  const panelKey = (id: string) =>
+    JSON.stringify([id, connection.baseUrl, connection.profileId, connection.generation]);
+
+  function renderArea(id: ManagementArea) {
+    switch (id) {
+      case "profiles":
+        return (
+          <div className="management-card">
+            <ProfilePicker
+              key={panelKey("profiles")}
+              target={connection}
+              value={pendingProfile ?? connection.profileId ?? ""}
+              disabled={busy || applying}
+              onSelect={setPendingProfile}
+              selectionNote="선택한 프로필은 ‘전환’ 버튼으로 적용해요. profile ID 직접 입력은 연결 설정에 있어요."
+            />
+            {pendingProfile && pendingProfile !== connection.profileId ? (
+              <div className="button-row">
+                <button
+                  className="primary-button"
+                  type="button"
+                  disabled={!settings || busy || applying}
+                  onClick={() => void applyProfile(pendingProfile)}
+                >
+                  {applying ? "전환 중…" : `${pendingProfile} 프로필로 전환`}
+                </button>
+                <button
+                  className="quiet-button"
+                  type="button"
+                  disabled={applying}
+                  onClick={() => setPendingProfile(undefined)}
+                >
+                  선택 취소
+                </button>
+              </div>
+            ) : null}
+            {applyError ? <p className="error-banner" role="alert">{applyError}</p> : null}
+            {busy ? <p className="muted">실행이 끝난 뒤 프로필을 바꿀 수 있어.</p> : null}
+          </div>
+        );
+      case "credentials":
+        return (
+          <div className="management-card">
+            <CredentialsPanel key={panelKey("credentials")} target={connection} disabled={busy} />
+          </div>
+        );
+      case "accounts":
+        return (
+          <div className="management-card">
+            <AccountsPanel key={panelKey("accounts")} target={connection} disabled={busy} />
+          </div>
+        );
+      case "cron":
+        return (
+          <div className="management-card">
+            <ScheduledJobsPanel key={panelKey("cron-jobs")} target={connection} disabled={!connection.profileId} />
+          </div>
+        );
+      case "toolsets":
+        return (
+          <div className="management-card">
+            <ToolsetsPanel key={panelKey("toolsets")} target={connection} disabled={busy} />
+          </div>
+        );
+      case "skills":
+        return (
+          <div className="management-card">
+            <ProfileSkillsPanel key={panelKey("profile-skills")} target={connection} disabled={busy} />
+          </div>
+        );
+      case "hub":
+        return (
+          <div className="management-card">
+            <SkillsHubPanel key={panelKey("skills-hub")} target={connection} disabled={busy} />
+          </div>
+        );
+      case "mcp":
+        return (
+          <div className="management-card">
+            <McpServersPanel key={panelKey("mcp-servers")} target={connection} disabled={busy} />
+          </div>
+        );
+    }
   }
 
   async function applyProfile(name: string) {
@@ -150,103 +238,13 @@ export function ManagementSurface({
           <h1>{selected.label}</h1>
           {connection.managementBlockReason ? <p className="muted" role="status">{connection.managementBlockReason} 목록 조회는 계속할 수 있어.</p> : null}
           {!connected ? <p className="muted">{selected.disconnected}</p> : null}
-          {connected && area === "profiles" ? (
-            <div className="management-card">
-              <ProfilePicker
-                key={JSON.stringify(["profiles", connection.baseUrl, connection.profileId, connection.generation])}
-                target={connection}
-                value={pendingProfile ?? connection.profileId ?? ""}
-                disabled={busy || applying}
-                onSelect={setPendingProfile}
-                selectionNote="선택한 프로필은 ‘전환’ 버튼으로 적용해요. profile ID 직접 입력은 연결 설정에 있어요."
-              />
-              {pendingProfile && pendingProfile !== connection.profileId ? (
-                <div className="button-row">
-                  <button
-                    className="primary-button"
-                    type="button"
-                    disabled={!settings || busy || applying}
-                    onClick={() => void applyProfile(pendingProfile)}
-                  >
-                    {applying ? "전환 중…" : `${pendingProfile} 프로필로 전환`}
-                  </button>
-                  <button
-                    className="quiet-button"
-                    type="button"
-                    disabled={applying}
-                    onClick={() => setPendingProfile(undefined)}
-                  >
-                    선택 취소
-                  </button>
-                </div>
-              ) : null}
-              {applyError ? <p className="error-banner" role="alert">{applyError}</p> : null}
-              {busy ? <p className="muted">실행이 끝난 뒤 프로필을 바꿀 수 있어.</p> : null}
-            </div>
-          ) : null}
-          {connected && area === "credentials" ? (
-            <div className="management-card">
-              <CredentialsPanel
-                key={JSON.stringify(["credentials", connection.baseUrl, connection.profileId, connection.generation])}
-                target={connection}
-                disabled={busy}
-              />
-            </div>
-          ) : null}
-          {connected && area === "accounts" ? (
-            <div className="management-card">
-              <AccountsPanel
-                key={JSON.stringify(["accounts", connection.baseUrl, connection.profileId, connection.generation])}
-                target={connection}
-                disabled={busy}
-              />
-            </div>
-          ) : null}
-          {connected && area === "cron" ? (
-            <div className="management-card">
-              <ScheduledJobsPanel
-                key={JSON.stringify(["cron-jobs", connection.baseUrl, connection.profileId, connection.generation])}
-                target={connection}
-                disabled={!connection.profileId}
-              />
-            </div>
-          ) : null}
-          {connected && area === "toolsets" ? (
-            <div className="management-card">
-              <ToolsetsPanel
-                key={JSON.stringify(["toolsets", connection.baseUrl, connection.profileId, connection.generation])}
-                target={connection}
-                disabled={busy}
-              />
-            </div>
-          ) : null}
-          {connected && area === "skills" ? (
-            <div className="management-card">
-              <ProfileSkillsPanel
-                key={JSON.stringify(["profile-skills", connection.baseUrl, connection.profileId, connection.generation])}
-                target={connection}
-                disabled={busy}
-              />
-            </div>
-          ) : null}
-          {connected && area === "hub" ? (
-            <div className="management-card">
-              <SkillsHubPanel
-                key={JSON.stringify(["skills-hub", connection.baseUrl, connection.profileId, connection.generation])}
-                target={connection}
-                disabled={busy}
-              />
-            </div>
-          ) : null}
-          {connected && area === "mcp" ? (
-            <div className="management-card">
-              <McpServersPanel
-                key={JSON.stringify(["mcp-servers", connection.baseUrl, connection.profileId, connection.generation])}
-                target={connection}
-                disabled={busy}
-              />
-            </div>
-          ) : null}
+          {connected
+            ? visited.map((id) => (
+              <div key={id} className="management-area-detail" hidden={id !== area}>
+                {renderArea(id)}
+              </div>
+            ))
+            : null}
         </section>
       </div>
     </main>
