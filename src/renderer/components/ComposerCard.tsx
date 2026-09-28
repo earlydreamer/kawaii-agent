@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { ConnectionSummary, FileAttachment, HermesSkill, ImageAttachment, SupportedImageType } from "../../shared/protocol";
 import { MAX_FILE_BYTES, MAX_IMAGE_BYTES, isSupportedImageType } from "../../shared/protocol";
-import { formatAttachmentSize, toErrorMessage } from "../lib/format";
+import { formatAttachmentSize, profileDisplayName, toErrorMessage } from "../lib/format";
 import { CapabilityGate } from "./CapabilityGate";
 import { ModelChip } from "./ModelChip";
 import { useCapabilities } from "../state/useCapabilities";
@@ -143,7 +143,7 @@ export function ComposerCard({
     if (isComposingRef.current) return;
     if (conversationUnavailable) return;
     if (sendingRef.current || (!input.trim() && !image && !file)) return;
-    if (activeRunId && (image || file)) { onLocalError("첨부는 현재 실행이 끝난 뒤 새 메시지로 보내줘."); return; }
+    if (activeRunId && (image || file)) { onLocalError("첨부는 실행이 끝나면 새 메시지로 보내줘."); return; }
     if (skillsSelectionPendingRef.current) {
       skillsSelectionValidationKeyRef.current = undefined;
     }
@@ -490,7 +490,11 @@ export function ComposerCard({
           onCompositionEnd={() => {
             isComposingRef.current = false;
           }}
-          placeholder={activeRunId ? "추가 지시를 입력해줘" : "메시지를 입력해줘"}
+          placeholder={connection.state !== "connected"
+            ? "연결하면 메시지를 보낼 수 있어"
+            : activeRunId
+              ? "추가 지시를 내면 실행 중에 반영돼"
+              : `${profileDisplayName(connection.profileId, connection.model)}에게 메시지 보내기`}
           disabled={sending || (Boolean(activeRunId) && !isEnabled("run_steer"))}
           rows={1}
           aria-label="메시지 입력"
@@ -670,7 +674,7 @@ export function ComposerCard({
           </>
         ) : (
           <button className="send-button" type="submit" disabled={sending || (!input.trim() && !image && !file) || conversationUnavailable}
-            aria-label={sending ? "전송 중" : "보내기"}>
+            aria-label={sending ? "보내는 중" : "보내기"}>
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
               <path d="M8 13V3.5M4.2 7.3L8 3.5l3.8 3.8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
             </svg>

@@ -55,7 +55,7 @@ it("keeps the preview on failure, blocks duplicate sends and renders current/his
   fireEvent.submit(view.container.querySelector("form")!);
   expect(send).toHaveBeenCalledTimes(1);
   expect(send).toHaveBeenCalledWith("", expect.objectContaining({ name: "picked.png" }), undefined);
-  expect(screen.getByRole("button", { name: "전송 중" }).hasAttribute("disabled")).toBe(true);
+  expect(screen.getByRole("button", { name: "보내는 중" }).hasAttribute("disabled")).toBe(true);
   await act(async () => finish());
   expect(screen.queryByAltText("picked.png")).toBeNull();
   send.mockRejectedValueOnce(new Error("업로드 거부"));

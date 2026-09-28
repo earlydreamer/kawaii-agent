@@ -207,11 +207,11 @@ describe("SettingsModal", () => {
       />,
     );
 
-    expect(screen.getByText(/확인 없이 창만 숨겨요/)).toBeTruthy();
+    expect(screen.getByText(/확인 없이 창만 숨겨/)).toBeTruthy();
     fireEvent.change(screen.getByRole("combobox", { name: "창 닫기" }), {
       target: { value: "quit" },
     });
-    expect(screen.getByText(/실행 중인 작업이 있으면 종료 전에 확인해요/)).toBeTruthy();
+    expect(screen.getByText(/실행 중인 작업이 있으면 종료 전에 확인해/)).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "저장하고 연결" }));
     await waitFor(() => expect(saveConnection).toHaveBeenCalledOnce());

@@ -806,6 +806,23 @@ button { cursor: pointer; }
   user-select: none;
   -webkit-user-select: none;
 }
+.message-delivery {
+  align-self: flex-end;
+  margin-top: calc(-1 * var(--space-1));
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--ink-3);
+  font-size: 11px;
+}
+.message-delivery[data-delivery="failed"],
+.message-delivery[data-delivery="uncertain"] { color: var(--error); }
+.message-delivery .quiet-button {
+  min-height: 0;
+  height: auto;
+  padding: 0 6px;
+  font-size: 11px;
+}
 
 /* ── 에러 배너 ───────────────────────────────────────────────────────── */
 .error-banner {

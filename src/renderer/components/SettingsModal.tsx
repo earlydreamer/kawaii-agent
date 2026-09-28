@@ -156,7 +156,7 @@ export function SettingsModal({
       >
         <header className="settings-head">
           <h2>연결 설정</h2>
-          <p>Hermes 연결 대상과 방식을 정해요.</p>
+          <p>Hermes 연결 대상과 방식을 정해.</p>
         </header>
         <label>
           Hermes 주소
@@ -201,17 +201,17 @@ export function SettingsModal({
           >
             관리 창 열기
           </button>
-          <p className="muted">프로필·도구·스킬·MCP는 별도 관리 창에서 다뤄요.</p>
+          <p className="muted">프로필·도구·스킬·MCP는 별도 관리 창에서 다뤄.</p>
         </div>
         {mode === "local-attach" ? (
           <p className="muted" role="status">
-            선택된 Hermes profile로 앱 전용 서버를 자동 시작해요.
-            로컬 연결에는 위 주소와 기존 API key를 사용하지 않아요.
+            선택된 Hermes profile로 앱 전용 서버를 자동 시작해.
+            로컬 연결에는 위 주소와 기존 API key를 사용하지 않아.
           </p>
         ) : (
           <p className="muted" role="status">
-            실행 중인 Hermes 서버 주소를 입력해요. 인증이 필요하면 연결할 때 서버 로그인 창이 열려요.
-            기존 API 서버 주소와 API key는 Gateway 로그인에 사용할 수 없어요.
+            실행 중인 Hermes 서버 주소를 입력해. 인증이 필요하면 연결할 때 서버 로그인 창이 열려.
+            기존 API 서버 주소와 API key는 Gateway 로그인에 사용할 수 없어.
           </p>
         )}
         <label>
@@ -242,12 +242,12 @@ export function SettingsModal({
         </label>
         <p className="muted">
           {closeBehavior === "tray"
-            ? "확인 없이 창만 숨겨요. 실행 중인 작업은 트레이에서 계속 확인할 수 있어요."
-            : "앱과 모든 창을 완전히 종료해요. 실행 중인 작업이 있으면 종료 전에 확인해요."}
+            ? "확인 없이 창만 숨겨. 실행 중인 작업은 트레이에서 계속 확인할 수 있어."
+            : "앱과 모든 창을 완전히 종료해. 실행 중인 작업이 있으면 종료 전에 확인해."}
         </p>
         {saveError !== null ? (
           <p className="error-banner" role="alert">
-            설정 저장을 완료하지 못했어요. {saveError}
+            설정 저장을 완료하지 못했어. {saveError}
           </p>
         ) : null}
         <div className="button-row settings-foot">

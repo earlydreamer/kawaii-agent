@@ -89,7 +89,7 @@ export function ModelChip({ connection, busy = false }: { connection: Connection
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-label={`실행 모델${model ? ` ${model}` : ""}`}
-        title={busy ? "실행이 끝난 뒤 모델을 바꿀 수 있어요." : "이 세션의 모델"}
+        title={busy ? "실행이 끝난 뒤 모델을 바꿀 수 있어." : "이 세션의 모델"}
         disabled={busy || saving}
         onClick={() => setOpen((value) => !value)}
       >
@@ -100,9 +100,9 @@ export function ModelChip({ connection, busy = false }: { connection: Connection
       </button>
       {open ? (
         <div className="popover model-popover">
-          <p className="popover-sec">이 세션에 바로 적용돼요.</p>
+          <p className="popover-sec">이 세션에 바로 적용돼.</p>
           {items.length === 0 ? (
-            <p className="popover-note">{available ? "표시할 모델 후보가 없어요." : "모델 목록을 사용할 수 없어요."}</p>
+            <p className="popover-note">{available ? "표시할 모델 후보가 없어." : "모델 목록을 쓸 수 없어."}</p>
           ) : null}
           <div role="listbox" aria-label="실행 모델">
             {items.map((row, index) => {
@@ -125,7 +125,7 @@ export function ModelChip({ connection, busy = false }: { connection: Connection
                   <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true" className="menu-check">
                     {selected ? <path d="M3 8.5l3.2 3L13 4.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /> : null}
                   </svg>
-                  <span className="menu-item-label"><span>{row.id}</span><small>{isFallback ? `${row.provider ? `${row.provider} · ` : ""}목록에 없는 현재 모델` : row.provider}</small></span>
+                  <span className="menu-item-label"><span>{row.id}</span>{isFallback ? <small>목록에 없는 현재 모델</small> : null}</span>
                 </button>
               );
             })}

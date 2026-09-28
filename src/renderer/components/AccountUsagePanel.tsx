@@ -22,13 +22,13 @@ export function AccountUsagePanel({ connection }: { connection: ConnectionSummar
   }}>
     <summary>계정 잔여량</summary>
     {loading ? <p role="status">확인 중…</p> : failed || usage?.state === "error"
-      ? <p role="alert">계정 잔여량을 불러오지 못했어요.</p>
+      ? <p role="alert">계정 잔여량을 불러오지 못했어.</p>
       : usage?.state === "available" ? <>
         <p>서버의 Nous 계정{usage.plan ? ` · ${usage.plan}` : ""}</p>
         <p>구독 잔여 {usage.subscriptionRemaining ?? "미확인"} · 추가 충전 {usage.topupRemaining ?? "미확인"}</p>
         {usage.renews ? <p>갱신 {usage.renews}</p> : null}
-      </> : <p>이 연결에서 확인할 수 있는 계정 잔여량이 없어요.</p>}
-    <p>모델 공급자의 한도와 세션 토큰 사용량은 별도예요.</p>
+      </> : <p>이 연결에서 확인할 수 있는 계정 잔여량이 없어.</p>}
+    <p>모델 공급자의 한도와 세션 토큰 사용량은 별도야.</p>
     <button type="button" className="quiet-button" disabled={loading || connection.state !== "connected"} onClick={() => void refresh()}>잔여량 새로고침</button>
   </details>;
 }

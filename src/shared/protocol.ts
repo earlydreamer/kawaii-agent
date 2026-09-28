@@ -863,7 +863,7 @@ export interface StoredSettings {
 }
 
 export const UNSUPPORTED_HERMES_FEATURE_HINT = "이 Hermes 버전 미지원";
-export const UNKNOWN_HERMES_FEATURE_HINT = "기능 지원 여부를 아직 확인하지 못했어요.";
+export const UNKNOWN_HERMES_FEATURE_HINT = "기능 지원 여부를 아직 확인하지 못했어.";
 export type HermesFeatureSupport = "unknown" | "supported" | "unsupported";
 
 export function getHermesFeatureSupport(

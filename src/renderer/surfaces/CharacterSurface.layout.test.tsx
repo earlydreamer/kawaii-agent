@@ -264,3 +264,52 @@ describe("CharacterSurface composer card", () => {
     expect(remove.className).toContain("attach-chip-remove");
   });
 });
+
+describe("CharacterSurface UX3 문구", () => {
+  it("shows delivery states as a caption outside the bubble", () => {
+    const view = renderSurface({
+      messages: [
+        { id: "u1", role: "user", text: "진행해", delivery: "sending" },
+        { id: "u2", role: "user", text: "됐어", delivery: "accepted" },
+        { id: "u3", role: "user", text: "어?", delivery: "uncertain" },
+      ],
+    });
+
+    for (const label of ["보내는 중…", "전달됨", "전달 여부 확인 필요"]) {
+      const caption = screen.getByText(label);
+      expect(caption.closest(".message")).toBeNull();
+      expect(caption.closest(".message-delivery")).toBeTruthy();
+    }
+    expect(view.container.querySelector('.message-delivery[data-delivery="uncertain"]')).toBeTruthy();
+  });
+
+  it("keeps the server address out of the connection meta and in the tooltip", () => {
+    const view = renderSurface();
+
+    const meta = view.container.querySelector(".connection-meta")!;
+    expect(meta.textContent).toBe("charlotte");
+    expect(meta.textContent).not.toContain("8642");
+    expect(meta.getAttribute("title")).toBe("http://127.0.0.1:8642");
+  });
+
+  it("uses the companion name in the composer placeholder", () => {
+    renderSurface();
+
+    expect(screen.getByPlaceholderText("charlotte에게 메시지 보내기")).toBeTruthy();
+  });
+
+  it("points to connection before drafting while disconnected", () => {
+    renderSurface({ connection: { state: "disconnected" } });
+
+    expect(screen.getByPlaceholderText("연결하면 메시지를 보낼 수 있어")).toBeTruthy();
+  });
+
+  it("hides the provider slug in the model picker rows", () => {
+    renderSurface();
+
+    fireEvent.click(screen.getByRole("button", { name: /실행 모델/ }));
+    const option = screen.getByRole("option", { name: "claude-sonnet-4" });
+
+    expect(option.textContent).not.toContain("anthropic");
+  });
+});

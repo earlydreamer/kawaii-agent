@@ -40,7 +40,7 @@ export function CharacterStage({
           <i className="state-dot" aria-hidden="true" />
           {characterStateLabel(characterState)}
         </span>
-        <p className="connection-meta">{connectionMeta}</p>
+        <p className="connection-meta" title={connection.baseUrl}>{connectionMeta}</p>
       </div>
       {hasConversation ? null : connected ? (
         <>

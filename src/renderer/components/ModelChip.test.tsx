@@ -33,7 +33,7 @@ describe("ModelChip", () => {
     expect(options[0].textContent).toContain("a");
     expect(options[0].getAttribute("aria-selected")).toBe("true");
     expect(options[1].textContent).toContain("b");
-    expect(screen.getByText("이 세션에 바로 적용돼요.")).toBeTruthy();
+    expect(screen.getByText("이 세션에 바로 적용돼.")).toBeTruthy();
   });
 
   it("keeps the server selection on failure and follows confirmed session updates", async () => {
@@ -58,7 +58,7 @@ describe("ModelChip", () => {
 
     const chip = screen.getByRole("button", { name: /실행 모델 a/ });
     expect(chip).toHaveProperty("disabled", true);
-    expect(chip.getAttribute("title")).toBe("실행이 끝난 뒤 모델을 바꿀 수 있어요.");
+    expect(chip.getAttribute("title")).toBe("실행이 끝난 뒤 모델을 바꿀 수 있어.");
   });
 
   it("lets unknown model support be retried without a false unsupported label", async () => {
