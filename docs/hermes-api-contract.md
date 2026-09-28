@@ -78,7 +78,7 @@
 
 `gateway-rpc.ts`는 gateway.ready, 요청별 응답/실패/timeout, 실제 request_id가 포함된 이벤트, advertised heartbeat와 close 정리를 처리한다. 자동 reconnect/replay는 하지 않으며 상위 세션 제어가 단절 뒤 상태를 재조회해야 한다.
 
-`gateway-auth.ts`는 endpoint/profile별 비영속 Electron session과 safeStorage 암호문을 사용한다. 공식 `/login`은 명시적 로그인 호출에서만 열고, OAuth 연결마다 `/api/auth/ws-ticket`으로 새 ticket을 받는다. legacy Gateway token은 명시적으로 제공한 값만 사용하며 기존 API key 파일을 읽지 않는다. 원격 서비스 시작/정지는 이 모듈의 기능이 아니다.
+`gateway-auth.ts`는 endpoint/profile별 비영속 Electron session과 safeStorage 암호문을 사용한다. 공식 `/login`은 인증이 필요한(401/403) 원격 연결 시도에서 연다 — 명시적 연결뿐 아니라 시작 자동 연결과 소켓 재연결도 포함한다. 창이 결과 없이 닫히면(취소·시간 초과·페이지 실패) 이후 자동 재시도는 다시 열지 않고 배너 상태로 남으며, 사용자의 명시적 연결·연결 대상 변경·로그인 성공이 억제를 해제한다. OAuth 연결마다 `/api/auth/ws-ticket`으로 새 ticket을 받는다. legacy Gateway token은 명시적으로 제공한 값만 사용하며 기존 API key 파일을 읽지 않는다. 원격 서비스 시작/정지는 이 모듈의 기능이 아니다.
 
 `gateway-connection.ts`는 소켓 세대와 앱 소유 child 수명을 분리한다. 같은 로컬 대상의 소켓 단절·연결 실패에서는 살아 있는 child와 ready endpoint를 유지한다. child가 종료된 경우에만 새 child를 시작하고 새 ready endpoint/token을 사용한다. 수동 연결 해제·대상 변경·앱 종료는 소켓과 소유 child를 함께 정리한다. 이전 소켓의 늦은 이벤트·close와 이전 child의 exit는 현재 연결에 적용하지 않는다. controller의 기존 재연결 간격·중단 조건은 유지하며 재개 후 메타데이터 조회 중 다시 끊겨도 다음 재시도 예약을 지우지 않는다. 로컬 실제 Gateway와 NAS 공식 인증·재접속 검증은 [연결 검증 기록](validation/2026-09-06-gateway-connection.md)에 구분한다.
 

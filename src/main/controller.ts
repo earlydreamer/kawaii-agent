@@ -32,7 +32,7 @@ import { GatewayConversation, type ConversationIdentity } from "./transport/gate
 import { prepareGatewayImage } from "./transport/gateway-image";
 import { prepareGatewayFile } from "./transport/gateway-file";
 import { gatewaySkills, skillInvocation, dispatchSkill } from "./transport/gateway-skills";
-import { gatewayBaseUrl, GatewayAuthError } from "./transport/gateway-auth";
+import { gatewayBaseUrl, GatewayAuthError, GatewayLoginError } from "./transport/gateway-auth";
 import { HermesProfileResolver, resolveLocalGatewayTarget, type LocalGatewayTarget } from "./profile-resolver";
 import { SettingsStore, defaultSettings, normalizeCloseBehavior } from "./settings";
 import { ManagementContext } from "./management/context";
@@ -94,6 +94,8 @@ export class AgentController {
   private resolvedConnection?: ResolvedConnection;
   private summary: ConnectionSummary = { state: "disconnected" };
   private autoConnect = false;
+  /** 자동 표시된 로그인 창이 결과 없이 닫힌 뒤 재연결 루프에서 다시 띄우지 않는다. 사용자 연결·대상 변경·로그인 성공 시 해제. */
+  private autoLoginSuppressed = false;
   private readonly pendingImages = new Map<string, Map<string, string | undefined>>();
   /** `<userData>/avatars`의 사용자 소유 팩 저장소 — A01 ①안(A02). */
   private readonly avatarPacks = new AvatarPackStore(join(app.getPath("userData"), "avatars"));
@@ -271,6 +273,8 @@ export class AgentController {
       delete next.connection.sessionProfileId;
       delete next.connection.sessionBaseUrl;
       delete next.connection.sessionTargetId;
+      // 새 연결 대상에는 로그인 창 자동 표시 억제가 이어지지 않는다.
+      this.autoLoginSuppressed = false;
     }
     this.settingsSaving = true; this.publishManagementState();
     try {
@@ -290,6 +294,8 @@ export class AgentController {
 
   connect(interactive = false): Promise<void> {
     if (this.settingsSaving) return Promise.reject(new Error("설정 저장이 끝난 뒤 연결해줘."));
+    // 사용자가 다시 연결을 눌렀다는 뜻 — 닫힌 로그인 창의 자동 표시 억제를 푼다.
+    if (interactive) this.autoLoginSuppressed = false;
     if (this.connectionTask) return this.connectionTask;
     this.connectionTask = this.openGateway(interactive).finally(() => { this.connectionTask = undefined; });
     return this.connectionTask;
@@ -329,7 +335,11 @@ export class AgentController {
     );
     this.gateway = gateway;
     try {
-      const target = await gateway.connect(this.settings.connection, interactive, resolved.localTarget);
+      // 원격 연결에서 인증이 필요하면 로그인 창을 연다 — 사용자 동작뿐 아니라 자동 연결·재연결에서도.
+      // 사용자가 창을 닫아 로그인이 실패한 뒤에는 재연결 루프에서 다시 띄우지 않는다.
+      const allowLogin = interactive || (this.settings.connection.mode === "remote" && !this.autoLoginSuppressed);
+      const target = await gateway.connect(this.settings.connection, allowLogin, resolved.localTarget);
+      this.autoLoginSuppressed = false;
       if (generation !== this.connectionGeneration || this.quitting) return;
       this.resolvedConnection = target;
       this.capabilities = { features: {
@@ -413,6 +423,11 @@ export class AgentController {
         this.setSummary(withConnectionCapabilities({
           ...this.buildSummary("error", resolved), message: toUserError(error),
         }));
+      }
+      // 자동으로 띄운 로그인 창이 결과 없이 닫히면 자동 재표시를 멈춘다 — 배너로 남긴다.
+      // 구 세대(대상 변경으로 파괴된 로그인 창)의 오류는 새 대상의 억제 해제를 덮지 않는다.
+      if (generation === this.connectionGeneration && error instanceof GatewayLoginError) {
+        this.autoLoginSuppressed = true;
       }
       throw error;
     }

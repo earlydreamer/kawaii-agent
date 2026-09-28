@@ -19,7 +19,7 @@ export class GatewayConnection {
   constructor(private readonly onEvent: (event: GatewayEvent) => void,
     private readonly onClose: () => void) {}
 
-  async connect(connection: ConnectionProfile, interactive = false, localTarget?: LocalGatewayTarget): Promise<ResolvedConnection> {
+  async connect(connection: ConnectionProfile, allowLogin = false, localTarget?: LocalGatewayTarget): Promise<ResolvedConnection> {
     if (this.connecting || this.rpc) throw new Error("기존 Gateway 연결을 먼저 종료해.");
     this.connecting = true;
     const generation = ++this.generation;
@@ -56,7 +56,7 @@ export class GatewayConnection {
         try {
           url = await this.auth.socketUrl();
         } catch (error) {
-          if (!interactive || !(error instanceof GatewayAuthError) || ![401, 403].includes(error.status)) throw error;
+          if (!allowLogin || !(error instanceof GatewayAuthError) || ![401, 403].includes(error.status)) throw error;
           if (generation !== this.generation) throw new Error("Gateway 연결이 취소됐어.");
           await this.auth.login();
           if (generation !== this.generation) throw new Error("Gateway 연결이 취소됐어.");
