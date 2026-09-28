@@ -16,7 +16,11 @@ export interface AgentSurfaceState {
   connection: ConnectionSummary;
   connectionEpoch: number;
   activeRunId?: string;
+  /** 전체 세션의 활성 실행 — 펫 창의 다중 세션 집계에 쓴다. */
+  activeRuns: Array<{ runId: string; sessionId: string }>;
   characterState: string;
+  /** 마지막 run.completed 시각 — 펫의 '끝났어' 버블이 잠시 머무는 기준. */
+  lastDoneAt?: number;
   /** 한 번만 재생되는 몸 움직임. seq가 바뀔 때마다 같은 이름도 다시 재생된다. */
   reaction?: { name: string; seq: number };
   settings?: StoredSettings;
@@ -29,7 +33,7 @@ const IDLE_SLEEP_MS = 60_000;
 export function useAgentEvents(role: WindowRole) {
   const [state, setState] = useState<AgentSurfaceState>({
     messages: [], activities: [], pendingActions: [], connection: { state: "disconnected" },
-    connectionEpoch: 0, characterState: "idle",
+    connectionEpoch: 0, activeRuns: [], characterState: "idle",
   });
 
   useEffect(() => {
@@ -79,7 +83,7 @@ export function useAgentEvents(role: WindowRole) {
       // 이미 연결된 스냅샷에서 시작하면 뒤따르는 connected 이벤트를 재연결로 오인하지 않는다.
       wasConnected = snapshot.connection.state === "connected";
       setState((current) => {
-        const next = applyRuntime(current, snapshot, false);
+        const next = applyRuntime(current, snapshot, false, role);
         // 지속 표정도 스냅샷 결과로 맞춘다 — 활성 실행 중 재오픈이면 thinking이 base다.
         baseFace = next.characterState;
         return { ...next, connectionEpoch: current.connectionEpoch, messages: snapshot.display?.messages ?? [], error: snapshot.display?.error };
@@ -137,13 +141,16 @@ export function useAgentEvents(role: WindowRole) {
     /** 연결된 채 조용하면 졸린 표정. 다음 포그라운드 이벤트에서 바로 깬다. */
     function armSleepTimer() {
       if (sleepTimer) clearTimeout(sleepTimer);
-      if (role !== "character") return;
+      if (role !== "character" && role !== "pet") return;
       sleepTimer = setTimeout(() => {
         if (!mounted) return;
+        // 펫은 전체 세션을 보는 창이라 조용함도 전체 세션 기준으로 판단한다.
+        const idle = (current: AgentSurfaceState) => role === "pet"
+          ? current.connection.state === "connected" && !current.activeRuns.length && !current.pendingActions.length
+          : current.connection.state === "connected" && !current.activeRunId
+            && !current.pendingActions.some((action) => action.sessionId === current.connection.sessionId);
         setState((current) => (
-          current.connection.state === "connected" && !current.activeRunId
-            && !current.pendingActions.some((action) => action.sessionId === current.connection.sessionId)
-            && current.characterState === "idle"
+          idle(current) && current.characterState === "idle"
         ) ? { ...current, characterState: "sleepy", reaction: bumpReaction("settle") } : current);
       }, IDLE_SLEEP_MS);
     }
@@ -166,7 +173,8 @@ export function useAgentEvents(role: WindowRole) {
       if (changedGeneration && reactionTimer) clearTimeout(reactionTimer);
       // 부수효과(타이머·반응 시퀀스)는 setState 밖에서 — updater는 순수하게 둔다.
       const sessionId = envelope.connection.sessionId;
-      const foreground = event.sessionId === undefined || event.sessionId === sessionId;
+      // 펫 창은 모든 세션을 집계해 보여주므로 세션 구분 없이 포그라운드로 처리한다.
+      const foreground = role === "pet" || event.sessionId === undefined || event.sessionId === sessionId;
       const justConnected = event.type === "connection.changed" && envelope.connection.state === "connected" && !wasConnected;
       wasConnected = envelope.connection.state === "connected";
       const reactionName = foreground ? reactionForEvent(event) ?? (justConnected ? "wave" : undefined) : undefined;
@@ -174,7 +182,7 @@ export function useAgentEvents(role: WindowRole) {
       const flash = foreground ? (justConnected ? { face: "greeting", ms: 1800 } : flashForEvent(event)) : undefined;
       if (flash) flashFace(flash.face, flash.ms);
       setState((current) => {
-        let next = applyRuntime(current, envelope, changedGeneration);
+        let next = applyRuntime(current, envelope, changedGeneration, role);
         if (foreground) {
           // 졸린 표정은 다음 포그라운드 이벤트에서 바로 깬다.
           if (current.characterState === "sleepy") next = { ...next, characterState: baseFace = "idle" };
@@ -207,7 +215,7 @@ export function useAgentEvents(role: WindowRole) {
               baseFace = next.activeRunId ? "working" : "idle";
               break;
             case "run.completed":
-              next = { ...next, characterState: "celebrating", error: undefined };
+              next = { ...next, characterState: "celebrating", error: undefined, lastDoneAt: Date.now() };
               baseFace = "idle";
               break;
             case "run.failed":
@@ -219,7 +227,7 @@ export function useAgentEvents(role: WindowRole) {
               break;
           }
         }
-        if (next.pendingActions.some((action) => action.sessionId === next.connection.sessionId)) {
+        if (hasPendingForSurface(next, role)) {
           next = { ...next, characterState: baseFace = "awaiting-action" };
         }
         return applyActivity(next, event, envelope.revision);
@@ -233,7 +241,12 @@ export function useAgentEvents(role: WindowRole) {
   return state;
 }
 
-function applyRuntime(current: AgentSurfaceState, runtime: SurfaceRuntime, changedGeneration: boolean): AgentSurfaceState {
+function applyRuntime(
+  current: AgentSurfaceState,
+  runtime: SurfaceRuntime,
+  changedGeneration: boolean,
+  role: WindowRole,
+): AgentSurfaceState {
   const connection = runtime.connection;
   const changedSession = current.connection.sessionId !== connection.sessionId;
   const connected = connection.state === "connected";
@@ -241,7 +254,7 @@ function applyRuntime(current: AgentSurfaceState, runtime: SurfaceRuntime, chang
   const selected = runtime.pendingActions.find((action) => current.pendingAction && actionKey(action) === actionKey(current.pendingAction));
   const pendingAction = (selected && !selected.submission ? selected : runtime.pendingActions.find((action) => !action.submission))
     ?? selected ?? runtime.pendingActions[0];
-  return { ...current, connection, activeRunId, pendingActions: runtime.pendingActions, pendingAction,
+  const next = { ...current, connection, activeRunId, activeRuns: runtime.activeRuns, pendingActions: runtime.pendingActions, pendingAction,
     connectionEpoch: current.connectionEpoch + (changedGeneration || (current.connection.state === "connected") !== connected ? 1 : 0),
     messages: changedSession || changedGeneration ? [] : current.messages,
     characterState: changedSession || changedGeneration || !connected
@@ -250,6 +263,18 @@ function applyRuntime(current: AgentSurfaceState, runtime: SurfaceRuntime, chang
       : current.characterState,
     error: connection.state === "error" ? connection.message : changedSession || changedGeneration ? undefined : current.error,
   };
+  // 펫은 세션 전환과 무관하게 전체 집계가 표정을 결정한다 — 다른 세션의 실행·대기도 반영한다.
+  if (role === "pet" && (changedSession || changedGeneration || !connected)) {
+    next.characterState = connection.state === "error" ? "connection-error"
+      : next.pendingActions.length ? "awaiting-action" : runtime.activeRuns.length ? "working" : "idle";
+  }
+  return next;
+}
+
+function hasPendingForSurface(state: AgentSurfaceState, role: WindowRole): boolean {
+  return role === "pet"
+    ? state.pendingActions.length > 0
+    : state.pendingActions.some((action) => action.sessionId === state.connection.sessionId);
 }
 
 function applyActivity(current: AgentSurfaceState, event: HarnessEvent, revision: number): AgentSurfaceState {

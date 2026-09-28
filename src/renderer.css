@@ -2301,3 +2301,172 @@ button { cursor: pointer; }
 .image-original { border: 1px solid #d8d6e0; border-radius: 12px; padding: 12px; max-width: 90vw; max-height: 90vh; }
 .image-original::backdrop { background: rgb(24 23 35 / 60%); }
 .image-original img { display: block; max-width: 85vw; max-height: 75vh; margin-top: 8px; object-fit: contain; }
+
+/* ── 컴패니언 분리: 펫 창 ─────────────────────────────────────────── */
+.pet-surface {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+.pet-surface:active { cursor: grabbing; }
+.pet-surface button { cursor: pointer; }
+
+/* Avatar는 무대 크기(196px 이미지)를 그대로 그리므로 래퍼에서 축소한다.
+   반응 애니메이션이 .avatar의 transform을 쓰므로 스케일은 래퍼에만 둔다. */
+.pet-avatar-frame {
+  position: absolute;
+  left: 50%;
+  bottom: -10px;
+  width: 250px;
+  margin-left: -125px;
+  transform: scale(0.7);
+  transform-origin: 50% 100%;
+}
+.pet-avatar-frame .avatar { min-height: 260px; }
+.pet-avatar-frame .avatar-aura { inset: -18px; }
+.pet-aura-none .avatar-aura { display: none; }
+
+.pet-badge {
+  position: absolute;
+  right: 30px;
+  top: 46px;
+  z-index: 6;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: var(--radius-full);
+  background: var(--warn);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  box-shadow: var(--shadow-panel);
+}
+:root[data-theme="dark"] .pet-badge { color: #1A1B26; }
+
+.pet-bubble {
+  position: absolute;
+  top: 6px;
+  left: 50%;
+  translate: -50% 0;
+  z-index: 7;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: max-content;
+  max-width: 168px;
+  padding: 9px 12px;
+  background: var(--surface-3);
+  border: 1px solid var(--hairline);
+  border-radius: 14px 14px 14px 4px;
+  box-shadow: var(--shadow-panel);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink-1);
+  animation: pet-pop 0.24s var(--ease-spring);
+  transform-origin: 50% 100%;
+}
+.pet-bubble-text { min-width: 0; overflow-wrap: anywhere; }
+.pet-bubble-action {
+  align-self: flex-start;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+}
+.pet-bubble-action:hover { filter: brightness(1.06); }
+@keyframes pet-pop {
+  from { transform: scale(0.7); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
+}
+
+/* 드롭 호버 — 말풍선 대신 테두리로 받을 준비를 알린다. */
+.pet-drop .pet-avatar-frame::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 22px;
+  width: 172px;
+  height: 172px;
+  margin-left: -86px;
+  border-radius: var(--radius-full);
+  border: 2px dashed var(--accent);
+  background: var(--accent-soft);
+}
+
+/* 승인 대기·다중 세션은 halo 링이 울린다. */
+.pet-awaiting .pet-avatar-frame::before,
+.pet-error .pet-avatar-frame::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 26px;
+  z-index: 5;
+  width: 166px;
+  height: 166px;
+  margin-left: -83px;
+  border-radius: var(--radius-full);
+  border: 2px solid var(--warn);
+  animation: pet-ring 2s var(--ease-out) infinite;
+  pointer-events: none;
+}
+.pet-error .pet-avatar-frame::before { border-color: var(--error); }
+@keyframes pet-ring {
+  0% { transform: scale(0.92); opacity: 0.9; }
+  70% { transform: scale(1.08); opacity: 0.25; }
+  100% { transform: scale(1.12); opacity: 0; }
+}
+
+.pet-menu {
+  position: absolute;
+  right: 6px;
+  bottom: 46px;
+  z-index: 8;
+  width: 178px;
+  padding: 4px;
+  display: grid;
+  gap: 2px;
+  background: var(--surface-3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-panel);
+}
+.pet-menu button {
+  min-height: 32px;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-1);
+  font-size: 12.5px;
+  text-align: left;
+}
+.pet-menu button:hover, .pet-menu button:focus-visible { background: var(--accent-soft); }
+.pet-menu button[aria-checked="true"]::after { content: " · 켜짐"; color: var(--ink-3); font-size: 11px; }
+
+/* ── 컴패니언 분리: 대화 전용 창 ─────────────────────────────────── */
+.character-surface.detached .conv-sheet {
+  height: 100%;
+  border-top: 0;
+  border-radius: 0;
+  box-shadow: none;
+  transition: none;
+}
+.character-surface.detached .conv-sheet[data-empty="true"] { height: 100%; }
+@media (min-width: 640px) {
+  .character-surface.detached .conv-sheet {
+    width: 100%;
+    border-left: 0;
+    border-radius: 0;
+  }
+}

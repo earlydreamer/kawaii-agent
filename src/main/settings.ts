@@ -4,6 +4,7 @@ import { join } from "node:path";
 import {
   DEFAULT_ACTIVITY_WINDOW_BOUNDS,
   DEFAULT_CHARACTER_WINDOW_BOUNDS,
+  DEFAULT_PET_WINDOW_BOUNDS,
   type CloseBehavior,
   type ConnectionProfile,
   type PersistedWindowRole,
@@ -28,6 +29,8 @@ export const defaultSettings: StoredSettings = {
   lockCurrentSessionModel: false,
   windowBounds: { ...DEFAULT_CHARACTER_WINDOW_BOUNDS },
   activityWindowBounds: { ...DEFAULT_ACTIVITY_WINDOW_BOUNDS },
+  companionDetached: false,
+  petWindowBounds: { ...DEFAULT_PET_WINDOW_BOUNDS },
 };
 
 export class SettingsStore {
@@ -71,7 +74,9 @@ export class SettingsStore {
       ...structuredClone(this.persistedSettings),
       ...(role === "character"
         ? { windowBounds: snapshot }
-        : { activityWindowBounds: snapshot }),
+        : role === "pet"
+          ? { petWindowBounds: snapshot }
+          : { activityWindowBounds: snapshot }),
     }));
   }
 
@@ -126,10 +131,12 @@ export function normalizeSettings(value: PartialStoredSettings): {
     value.activityWindowBounds,
     DEFAULT_ACTIVITY_WINDOW_BOUNDS,
   );
+  const petWindowBounds = normalizeWindowBounds(value.petWindowBounds, DEFAULT_PET_WINDOW_BOUNDS);
   const migrated = connectionMigrated
     || value.closeBehavior !== closeBehavior
     || windowBounds.migrated
-    || activityWindowBounds.migrated;
+    || activityWindowBounds.migrated
+    || petWindowBounds.migrated;
 
   const connection: ConnectionProfile = {
     baseUrl: legacyLocalDefault ? DEFAULT_CHARLOTTE_URL : rawBaseUrl,
@@ -165,6 +172,8 @@ export function normalizeSettings(value: PartialStoredSettings): {
       closeBehavior,
       windowBounds: windowBounds.value,
       activityWindowBounds: activityWindowBounds.value,
+      companionDetached: value.companionDetached === true,
+      petWindowBounds: petWindowBounds.value,
       preferredRunModel: typeof value.preferredRunModel === "string" && value.preferredRunModel.trim()
         ? value.preferredRunModel.trim()
         : undefined,

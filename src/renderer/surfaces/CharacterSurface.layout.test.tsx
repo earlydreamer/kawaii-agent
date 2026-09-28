@@ -50,6 +50,8 @@ function agentClientMock() {
     toggleActivityWindow: vi.fn(async () => undefined),
     closeCurrentWindow: vi.fn(async () => undefined),
     getFilePath: vi.fn(() => undefined),
+    onPetAttach: vi.fn(() => () => undefined),
+    setCompanionDetached: vi.fn(async () => undefined),
   } as unknown as AgentClientApi;
 }
 
@@ -223,6 +225,51 @@ describe("CharacterSurface empty stage", () => {
     fireEvent.click(screen.getByRole("button", { name: "파일 첨부" }));
 
     await waitFor(() => expect(click).toHaveBeenCalled());
+  });
+});
+
+describe("CharacterSurface companion detached", () => {
+  const detachedSettings: StoredSettings = { ...settings, companionDetached: true };
+
+  it("renders a conversation-only window — no stage, no sheet handle, mini avatar in header", () => {
+    const view = renderSurface({ settings: detachedSettings });
+
+    expect(view.container.querySelector(".backstage")).toBeNull();
+    expect(view.container.querySelector(".char-stage")).toBeNull();
+    expect(view.container.querySelector(".sheet-handle")).toBeNull();
+    expect(view.container.querySelector(".surface-header .avatar-mini")).toBeTruthy();
+    expect(view.container.querySelector(".character-surface")!.getAttribute("data-snap")).toBe("full");
+  });
+
+  it("offers merge-back in the more menu and calls the companion IPC", async () => {
+    const { agentClient } = renderSurface({ settings: detachedSettings });
+
+    fireEvent.click(screen.getByRole("button", { name: "더보기" }));
+    const toggle = screen.getByRole("menuitemcheckbox", { name: /컴패니언 합치기/ });
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(toggle);
+
+    await waitFor(() => expect(agentClient.setCompanionDetached).toHaveBeenCalledWith(false));
+  });
+
+  it("offers detach when merged", async () => {
+    const { agentClient } = renderSurface();
+
+    fireEvent.click(screen.getByRole("button", { name: "더보기" }));
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: /컴패니언 분리/ }));
+
+    await waitFor(() => expect(agentClient.setCompanionDetached).toHaveBeenCalledWith(true));
+  });
+
+  it("routes a pet-drop payload into the composer attachment slots", async () => {
+    const { agentClient } = renderSurface({ settings: detachedSettings });
+
+    // 펫 창이 보낸 첨부를 시뮬레이션 — 구독된 리스너를 직접 부른다.
+    const listener = vi.mocked(agentClient.onPetAttach).mock.calls[0]?.[0];
+    const file = { name: "note.txt", mimeType: "text/plain", size: 12, path: "C:/dropped/note.txt" };
+    act(() => listener!({ file }));
+
+    expect(document.querySelector(".attach-chips")?.textContent).toContain("note.txt");
   });
 });
 

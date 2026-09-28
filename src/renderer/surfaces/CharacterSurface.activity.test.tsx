@@ -21,6 +21,7 @@ function renderSurface(initialState: ActivityWindowState) {
       stateListener = listener;
       return unsubscribe;
     }),
+    onPetAttach: () => () => undefined,
   } as unknown as AgentClientApi;
   Object.defineProperty(window, "agentClient", {
     configurable: true,
