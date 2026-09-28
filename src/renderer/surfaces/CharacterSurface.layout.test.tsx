@@ -200,6 +200,21 @@ describe("CharacterSurface empty stage", () => {
     expect(screen.getByRole("menu", { name: "첨부·스킬" })).toBeTruthy();
   });
 
+  it("clears a stale session-switch error when a retry succeeds", async () => {
+    const { agentClient } = renderSurface({ messages: [] });
+    vi.mocked(agentClient.switchSession).mockRejectedValueOnce(new Error("전환 실패"));
+    const chip = screen.getByRole("button", { name: /어제 작업 이어가기/ });
+
+    fireEvent.click(chip);
+    expect((await screen.findByRole("alert")).textContent).toContain("전환 실패");
+    expect(document.querySelector(".character-surface")!.getAttribute("data-snap")).toBe("full");
+
+    fireEvent.click(chip);
+
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    await waitFor(() => expect(agentClient.switchSession).toHaveBeenCalledTimes(2));
+  });
+
   it("routes the attach chip into the composer file input", async () => {
     renderSurface({ messages: [] });
     const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;

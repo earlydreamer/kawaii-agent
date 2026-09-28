@@ -118,6 +118,12 @@ export function CharacterSurface({
     setComposerCommand({ ...command, n: ++composerCommandNonce.current });
   }, []);
 
+  const switchToSession = useCallback((sessionId: string) => {
+    setLocalError(undefined);
+    void window.agentClient.switchSession(sessionId, connection)
+      .catch((reason) => setLocalError(toErrorMessage(reason)));
+  }, [connection]);
+
   return (
     <main className="character-surface" data-snap={effectiveSnap}>
       <CharacterHeader
@@ -148,10 +154,7 @@ export function CharacterSurface({
             hasConversation={hasConversation}
             skillsEnabled={skillsEnabled}
             recentSession={recentSession}
-            onResumeSession={(sessionId) => {
-              void window.agentClient.switchSession(sessionId, connection)
-                .catch((reason) => setLocalError(toErrorMessage(reason)));
-            }}
+            onResumeSession={switchToSession}
             onOpenSkills={() => setPlusOpen(true)}
             onAttach={() => emitComposerCommand({ kind: "attach" })}
             onOpenSettings={() => setSettingsOpen(true)}
@@ -169,10 +172,7 @@ export function CharacterSurface({
                         type="button"
                         className="backstage-session"
                         aria-current={session.id === connection.sessionId ? "true" : undefined}
-                        onClick={() => {
-                          void window.agentClient.switchSession(session.id, connection)
-                            .catch((reason) => setLocalError(toErrorMessage(reason)));
-                        }}
+                        onClick={() => switchToSession(session.id)}
                       >
                         <span>{session.title?.trim() || session.preview?.trim() || session.id}</span>
                         <small>{session.running ? "실행 중" : session.pendingAction ? "승인 대기" : session.id === connection.sessionId ? "현재" : ""}</small>

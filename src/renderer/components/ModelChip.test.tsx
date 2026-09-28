@@ -98,6 +98,28 @@ describe("ModelChip", () => {
     expect(screen.getByRole("button", { name: "모델 목록 새로고침" })).toHaveProperty("disabled", false);
   });
 
+  it("keeps an unlisted current model display-only instead of selectable", async () => {
+    const selectModel = vi.fn();
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { selectModel } });
+    const target: ConnectionSummary = {
+      state: "connected", sessionId: "stored", model: "legacy",
+      capabilities: { features: { model_options: true } },
+      modelOptions: { model: "legacy", provider: "p", models: [{ id: "a", provider: "p" }] },
+    };
+    render(<ModelChip connection={target} />);
+
+    const listbox = openPopover();
+    const fallback = within(listbox).getByRole("option", { name: /legacy/ });
+    expect(fallback.getAttribute("aria-selected")).toBe("true");
+    expect(fallback.getAttribute("aria-disabled")).toBe("true");
+    expect(fallback.textContent).toContain("목록에 없는 현재 모델");
+
+    fireEvent.click(fallback);
+
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(selectModel).not.toHaveBeenCalled();
+  });
+
   it("renders nothing while disconnected", () => {
     render(<ModelChip connection={{ state: "disconnected" }} />);
 

@@ -24,7 +24,9 @@ export function ModelChip({ connection, busy = false }: { connection: Connection
   const available = connection.state === "connected" && connection.capabilities?.features?.model_options === true;
   const support = getHermesFeatureSupport(connection.capabilities, "model_options");
   const listed = rows.some((row) => encodeModelChoice(row) === current);
-  const items = listed || !current ? rows : [{ id: model ?? "", provider: catalog?.provider ?? "" }, ...rows];
+  // 카탈로그에 없는 현재 모델은 선택하면 서버가 거절하므로 표시 전용 행으로 둔다.
+  const fallback = listed || !current ? undefined : { id: model ?? "", provider: catalog?.provider ?? "" };
+  const items = fallback ? [fallback, ...rows] : rows;
 
   // 열림 전이 때만 현재 항목으로 포커스한다. items는 렌더 파생 배열이라 deps에 넣지 않는다.
   useEffect(() => {
@@ -106,6 +108,7 @@ export function ModelChip({ connection, busy = false }: { connection: Connection
             {items.map((row, index) => {
               const value = encodeModelChoice(row);
               const selected = value === current;
+              const isFallback = row === fallback;
               return (
                 <button
                   key={value}
@@ -114,14 +117,15 @@ export function ModelChip({ connection, busy = false }: { connection: Connection
                   role="option"
                   aria-selected={selected}
                   aria-current={selected ? "true" : undefined}
+                  aria-disabled={isFallback ? "true" : undefined}
                   className="menu-item"
                   disabled={!available || saving}
-                  onClick={() => void select(value)}
+                  onClick={() => { if (!isFallback) void select(value); }}
                 >
                   <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true" className="menu-check">
                     {selected ? <path d="M3 8.5l3.2 3L13 4.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /> : null}
                   </svg>
-                  <span className="menu-item-label"><span>{row.id}</span><small>{row.provider}</small></span>
+                  <span className="menu-item-label"><span>{row.id}</span><small>{isFallback ? `${row.provider ? `${row.provider} · ` : ""}목록에 없는 현재 모델` : row.provider}</small></span>
                 </button>
               );
             })}

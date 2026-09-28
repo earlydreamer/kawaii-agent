@@ -1145,12 +1145,14 @@ export class AgentController {
     if (this.settingsSaving) throw new Error("설정 저장이 끝난 뒤 다시 시도해줘.");
     this.settings.clickThrough = enabled;
     await this.settingsStore.save(this.settings);
+    this.broadcast({ type: "settings.changed" });
   }
 
   async setAlwaysOnTop(enabled: boolean): Promise<void> {
     if (this.settingsSaving) throw new Error("설정 저장이 끝난 뒤 다시 시도해줘.");
     this.settings.alwaysOnTop = enabled;
     await this.settingsStore.save(this.settings);
+    this.broadcast({ type: "settings.changed" });
   }
 
   /** 이 프로세스가 소유한 live 세션에서 진행 중인 run 목록. 종료 확인에 쓴다. */
