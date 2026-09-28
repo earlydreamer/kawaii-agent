@@ -123,7 +123,7 @@ const api: AgentClientApi = {
   onPetAttach: (listener) => {
     const handler = (
       _event: Electron.IpcRendererEvent,
-      payload: { image?: ImageAttachment; file?: FileAttachment },
+      payload: { image?: ImageAttachment; file?: FileAttachment; sessionId?: string },
     ) => listener(payload);
     ipcRenderer.on("pet:attach", handler);
     return () => ipcRenderer.removeListener("pet:attach", handler);

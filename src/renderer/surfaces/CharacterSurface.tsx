@@ -130,7 +130,11 @@ export function CharacterSurface({
   }, []);
 
   // 펫 창에 파일을 놓으면 main이 이 창을 열고 첨부를 넘긴다 — 입력창 첨부 슬롯으로 연다.
+  // 읽기·전달 사이에 세션이 바뀌었으면 다른 세션의 컴포저에 들어가지 않게 버린다.
+  const connectionRef = useRef(connection);
+  connectionRef.current = connection;
   useEffect(() => window.agentClient.onPetAttach((payload) => {
+    if (payload.sessionId !== connectionRef.current.sessionId) return;
     emitComposerCommand({ kind: "attach-attachments", image: payload.image, file: payload.file });
   }), [emitComposerCommand]);
 

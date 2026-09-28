@@ -267,9 +267,20 @@ describe("CharacterSurface companion detached", () => {
     // 펫 창이 보낸 첨부를 시뮬레이션 — 구독된 리스너를 직접 부른다.
     const listener = vi.mocked(agentClient.onPetAttach).mock.calls[0]?.[0];
     const file = { name: "note.txt", mimeType: "text/plain", size: 12, path: "C:/dropped/note.txt" };
-    act(() => listener!({ file }));
+    act(() => listener!({ file, sessionId: "current" }));
 
     expect(document.querySelector(".attach-chips")?.textContent).toContain("note.txt");
+  });
+
+  it("drops a pet attachment whose session no longer matches", async () => {
+    const { agentClient } = renderSurface({ settings: detachedSettings });
+
+    // 드롭 읽기 사이에 세션이 바뀐 경우 — 다른 세션의 컴포저를 채우지 않는다.
+    const listener = vi.mocked(agentClient.onPetAttach).mock.calls[0]?.[0];
+    const file = { name: "old.txt", mimeType: "text/plain", size: 12, path: "C:/dropped/old.txt" };
+    act(() => listener!({ file, sessionId: "other-session" }));
+
+    expect(document.querySelector(".attach-chips")?.textContent ?? "").not.toContain("old.txt");
   });
 });
 

@@ -578,18 +578,42 @@ describe("WindowManager pet lifecycle (companion detached)", () => {
     expect(manager.isCharacterWindowUsable()).toBe(true);
   });
 
-  it("toggles the chat window from pet clicks — focused hides, hidden shows", () => {
+  it("toggles the chat window from pet clicks by visibility — visible hides, hidden shows", () => {
     const manager = new WindowManager();
     const character = manager.createCharacterWindow(settings) as unknown as InstanceType<
       typeof electronMock.MockBrowserWindow
     >;
     character.show();
-    character.focused = true;
+    // 펫 클릭은 포커스를 펫이 가져간 뒤 도착하므로 보이기만 하면 숨긴다 — 포커스 여부와 무관하다.
+    character.focused = false;
     manager.toggleCharacterWindow();
     expect(character.hideCalls).toBe(1);
     manager.toggleCharacterWindow();
     expect(character.showCalls).toBe(2);
     expect(character.focusCalls).toBe(1);
+  });
+
+  it("keeps persisted character bounds at the pre-detach size while detached", () => {
+    vi.useFakeTimers();
+    const persist = vi.fn();
+    const manager = new WindowManager(undefined, undefined, persist);
+    const character = manager.createCharacterWindow({
+      ...settings,
+      companionDetached: true,
+      windowBounds: { x: 40, y: 50, width: 460, height: 640, displayId: 1 },
+    }) as unknown as InstanceType<typeof electronMock.MockBrowserWindow>;
+
+    // 분리 상태로 시작해도 대화 전용 크기로 열고, 저장된 bounds는 건드리지 않는다.
+    expect(character.setBoundsCalls[0]).toMatchObject({ width: 380, height: 540 });
+    persist.mockClear();
+    character.bounds = { x: 10, y: 10, width: 380, height: 540 };
+    character.emit("move");
+    vi.advanceTimersByTime(300);
+    expect(persist).not.toHaveBeenCalledWith("character", expect.anything());
+
+    // 재시작 후 합치기도 저장된 분리 전 크기로 돌아간다.
+    manager.setCompanionDetached(false);
+    expect(character.setBoundsCalls.at(-1)).toMatchObject({ width: 460, height: 640 });
   });
 });
 

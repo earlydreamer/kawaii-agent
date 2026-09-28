@@ -113,7 +113,10 @@ export function PetSurface({
         flashNotice(result.error ?? "첨부할 수 있는 파일이 없어.");
         return;
       }
-      void window.agentClient.attachPetFiles({ image: result.image, file: result.file });
+      // 읽는 동안 세션이 바뀔 수 있으니 드롭 시점의 세션을 실어 보낸다 — 대화 창이 불일치면 버린다.
+      void window.agentClient.attachPetFiles({
+        image: result.image, file: result.file, sessionId: connection.sessionId,
+      });
     });
   }
 

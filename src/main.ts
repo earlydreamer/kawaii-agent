@@ -292,13 +292,14 @@ function registerIpcHandlers(): void {
     const summary = controller.getConnectionSummary();
     const dockable = controller.getPendingActions().some((action) => action.sessionId === summary.sessionId);
     // 현재 대화 세션의 요청은 대화 창의 도킹 카드로, 다른 세션 요청은 조치 창으로 연다.
-    if (dockable && windows.isCharacterWindowUsable()) {
+    // 명시적으로 여는 동작이라 숨겨진 대화 창도 띄울 수 있다 — 도킹 가능 여부로 판단한다.
+    if (dockable && windows.isCharacterWindowDockable()) {
       windows.showCharacterWindow();
       return;
     }
     windows.showActionWindow();
   });
-  ipcMain.handle("pet:attach", (_event, attachment: { image?: unknown; file?: unknown }) => {
+  ipcMain.handle("pet:attach", (_event, attachment: { image?: unknown; file?: unknown; sessionId?: string }) => {
     const window = windows.getCharacterWindow();
     if (!window || window.isDestroyed()) return;
     windows.showCharacterWindow();

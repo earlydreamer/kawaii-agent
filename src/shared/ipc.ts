@@ -190,9 +190,9 @@ export interface AgentClientApi {
   hidePetWindow(): Promise<void>;
   /** 대기 중인 요청을 여는 창 — 현재 대화 세션이면 대화 창(도킹 카드), 다른 세션이면 조치 창. */
   openPendingActionTarget(): Promise<void>;
-  /** 펫 위에 끌어 놓은 파일을 대화 창 입력창의 첨부로 넘긴다. */
-  attachPetFiles(attachment: { image?: ImageAttachment; file?: FileAttachment }): Promise<void>;
-  onPetAttach(listener: (payload: { image?: ImageAttachment; file?: FileAttachment }) => void): () => void;
+  /** 펫 위에 끌어 놓은 파일을 대화 창 입력창의 첨부로 넘긴다. sessionId는 드롭 시점의 세션 — 전환됐으면 버린다. */
+  attachPetFiles(attachment: { image?: ImageAttachment; file?: FileAttachment; sessionId?: string }): Promise<void>;
+  onPetAttach(listener: (payload: { image?: ImageAttachment; file?: FileAttachment; sessionId?: string }) => void): () => void;
   onHarnessEvent(listener: (event: SurfaceEvent) => void): () => void;
 }
 
