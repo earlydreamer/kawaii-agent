@@ -27,7 +27,7 @@ describe("needsActionWindow", () => {
 describe("hasUndockableAction", () => {
   const pending = (sessionId: string): PendingAction => ({
     generation: 1, sessionId, runId: "run-1", actionId: `${sessionId}-a`, kind: "approval",
-    command: "npm test", choices: ["once", "deny"], order: 0,
+    command: "npm test", choices: ["once", "deny"],
   });
 
   it("reports a stranded request after the selected session switched away", () => {
