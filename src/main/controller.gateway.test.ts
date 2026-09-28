@@ -1829,6 +1829,28 @@ it("opens the login window on automatic remote connect and suppresses repopup af
   await controller.disconnect();
 });
 
+it("does not let a stale generation's login failure suppress auto-login", async () => {
+  mocks.load.mockResolvedValue({ ...structuredClone(defaultSettings), connection: {
+    mode: "remote", routing: "pinned", transport: "gateway", baseUrl: "https://a.example",
+  } });
+  const controller = new AgentController(vi.fn());
+  await controller.initialize();
+  let rejectA!: (error: Error) => void;
+  mocks.connect.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectA = reject; }));
+  const pending = controller.connect();
+  // 로그인 창이 열린 상태(gateway.connect 진행 중)에서
+  await vi.waitFor(() => expect(mocks.connect).toHaveBeenCalledOnce());
+  // 다른 세대의 연결 해제(대상 전환·연결 해제)가 진행 중 로그인 창을 파괴한다고 가정한다.
+  await controller.disconnect();
+  rejectA(new GatewayLoginError("Gateway 로그인을 취소했어."));
+  await expect(pending).rejects.toThrow("취소");
+  // 구 세대의 취소는 억제에 반영되지 않아 다음 자동 연결도 로그인 창을 연다.
+  mocks.connect.mockResolvedValueOnce({ baseUrl: "https://a.example", source: "remote" });
+  await controller.connect();
+  expect(mocks.connect).toHaveBeenLastCalledWith(expect.objectContaining({ baseUrl: "https://a.example" }), true, undefined);
+  await controller.disconnect();
+});
+
 it("awaits owned shutdown on quit and prevents late startup from marking the app connected", async () => {
   let finishStart!: (value: object) => void;
   let finishStop!: () => void;

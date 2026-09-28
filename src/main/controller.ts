@@ -425,7 +425,10 @@ export class AgentController {
         }));
       }
       // 자동으로 띄운 로그인 창이 결과 없이 닫히면 자동 재표시를 멈춘다 — 배너로 남긴다.
-      if (error instanceof GatewayLoginError) this.autoLoginSuppressed = true;
+      // 구 세대(대상 변경으로 파괴된 로그인 창)의 오류는 새 대상의 억제 해제를 덮지 않는다.
+      if (generation === this.connectionGeneration && error instanceof GatewayLoginError) {
+        this.autoLoginSuppressed = true;
+      }
       throw error;
     }
   }
