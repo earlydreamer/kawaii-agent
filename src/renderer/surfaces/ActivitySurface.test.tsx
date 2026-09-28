@@ -143,6 +143,37 @@ describe("ActivitySurface", () => {
     expect(document.body.textContent).not.toMatch(/✓|✕|●/);
   });
 
+  it("uses recorded timestamps for stored-run elapsed time", () => {
+    const now = Date.now();
+    render(
+      <ActivitySurface
+        connection={CONNECTED}
+        activities={[
+          { id: "r:1:start", kind: "started", tool: "terminal", runId: "r", stored: true, recordedAt: now - 30_000 },
+          { id: "r:1:complete", kind: "completed", tool: "terminal", runId: "r", stored: true, duration: 1, recordedAt: now },
+        ]}
+      />,
+    );
+    // duration 합(1.0초)이 아니라 기록 시각 span(약 30초)을 보여 줘야 한다.
+    const group = screen.getByRole("group", { name: /실행/ });
+    expect(group.querySelector("small")!.textContent).toMatch(/3\d초/);
+  });
+
+  it("preserves an explicit null tool result instead of hiding it", () => {
+    render(
+      <ActivitySurface
+        connection={CONNECTED}
+        activities={[
+          { id: "r:1:complete", kind: "completed", tool: "terminal", runId: "r", duration: 1, result: null },
+        ]}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /터미널/ }));
+    const detail = screen.getByRole("region", { name: "활동 상세" });
+    expect(detail.textContent).toContain("결과");
+    expect(detail.textContent).toContain("null");
+  });
+
   it("shows a running call as 실행 중", () => {
     render(
       <ActivitySurface

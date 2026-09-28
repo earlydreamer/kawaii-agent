@@ -49,15 +49,15 @@ export function groupCalls(items: ActivityItem[]): CallRow[] {
     if (item.kind === "started") {
       row.tool = item.tool;
       row.detail = item.detail ?? row.detail;
-      row.args = item.args ?? row.args;
+      if (item.args !== undefined) row.args = item.args;
       row.running = true;
     } else {
       row.tool = row.tool === "작업" ? item.tool : row.tool;
       row.detail = row.detail ?? item.detail;
-      row.args = item.args ?? row.args;
+      if (item.args !== undefined) row.args = item.args;
       row.duration = item.duration;
       row.error = item.error;
-      row.result = item.result ?? row.result;
+      if (item.result !== undefined) row.result = item.result;
       row.running = false;
     }
     calls.set(base, row);
@@ -71,14 +71,21 @@ export function groupCalls(items: ActivityItem[]): CallRow[] {
  * (재생된 이벤트는 타임스탬프가 한 시각에 몰려 span이 0이 될 수 있다).
  */
 export function runTotalSeconds(items: ActivityItem[], calls: CallRow[], live: boolean, now: number): number | undefined {
+  // 저장 기록에는 startedAt/completedAt이 없으므로 기록 시각(recordedAt)을 대체 시각으로 쓴다.
+  const startAt = (item: ActivityItem) => item.startedAt ?? item.recordedAt;
+  const endAt = (item: ActivityItem) => item.completedAt ?? item.recordedAt;
   const minStart = items.reduce<number | undefined>(
-    (min, item) => item.kind === "started" && item.startedAt !== undefined && (min === undefined || item.startedAt < min)
-      ? item.startedAt : min,
+    (min, item) => {
+      const at = item.kind === "started" ? startAt(item) : undefined;
+      return at !== undefined && (min === undefined || at < min) ? at : min;
+    },
     undefined,
   );
   const maxEnd = items.reduce<number | undefined>(
-    (max, item) => item.kind === "completed" && item.completedAt !== undefined && (max === undefined || item.completedAt > max)
-      ? item.completedAt : max,
+    (max, item) => {
+      const at = item.kind === "completed" ? endAt(item) : undefined;
+      return at !== undefined && (max === undefined || at > max) ? at : max;
+    },
     undefined,
   );
   const durations = calls.map((call) => call.duration).filter((value): value is number => value !== undefined);
