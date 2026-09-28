@@ -1,55 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ActivityItem } from "../types";
-
-const TOOL_LABELS: Record<string, string> = {
-  terminal: "터미널",
-  shell: "터미널",
-  bash: "터미널",
-  read_file: "파일 읽기",
-  write_file: "파일 쓰기",
-  edit_file: "파일 수정",
-  list_dir: "파일 목록",
-  web_search: "웹 검색",
-  web_fetch: "웹 페이지",
-};
-
-function toolLabel(tool: string): string {
-  return TOOL_LABELS[tool] ?? tool;
-}
-
-function formatRunSeconds(seconds: number): string {
-  return seconds < 10 ? `${seconds.toFixed(1)}초` : `${Math.round(seconds)}초`;
-}
-
-interface CallRow {
-  id: string;
-  tool: string;
-  detail?: string;
-  duration?: number;
-  error?: boolean;
-  running: boolean;
-}
-
-/** started/completed 한 쌍(`…:start`/`…:complete`)을 하나의 호출로 묶는다. */
-function groupCalls(items: ActivityItem[]): CallRow[] {
-  const calls = new Map<string, CallRow>();
-  for (const item of items) {
-    const base = item.id.replace(/:start$|:complete$/, "");
-    const row = calls.get(base) ?? { id: base, tool: item.tool, running: false };
-    if (item.kind === "started") {
-      row.tool = item.tool;
-      row.detail = item.detail ?? row.detail;
-      row.running = true;
-    } else {
-      row.tool = row.tool === "작업" ? item.tool : row.tool;
-      row.duration = item.duration;
-      row.error = item.error;
-      row.running = false;
-    }
-    calls.set(base, row);
-  }
-  return [...calls.values()];
-}
+import { formatRunSeconds, groupCalls, runTotalSeconds, toolLabel } from "../lib/activity-groups";
 
 /**
  * 같은 실행(runId)의 도구 호출을 한 줄로 요약한다. 사용자 메시지 바로 아래에 붙고,
@@ -73,27 +24,7 @@ export function RunSummary({ items, live }: { items: ActivityItem[]; live: boole
     return [...counts.entries()];
   }, [calls]);
 
-  const minStart = items.reduce<number | undefined>(
-    (min, item) => item.kind === "started" && item.startedAt !== undefined && (min === undefined || item.startedAt < min)
-      ? item.startedAt : min,
-    undefined,
-  );
-  const maxEnd = items.reduce<number | undefined>(
-    (max, item) => item.kind === "completed" && item.completedAt !== undefined && (max === undefined || item.completedAt > max)
-      ? item.completedAt : max,
-    undefined,
-  );
-  const durations = calls.map((call) => call.duration).filter((value): value is number => value !== undefined);
-  const durationSum = durations.length ? durations.reduce((sum, value) => sum + value, 0) : undefined;
-  // 재생된 이벤트는 startedAt/completedAt이 한 시각에 몰려 벽시계 span이 0이 되므로
-  // 완료된 실행은 게이트웨이가 보고한 duration 합과 벽시계 span 중 큰 값을 쓴다.
-  let totalSeconds: number | undefined;
-  if (live && minStart !== undefined) {
-    totalSeconds = Math.max(0, (now - minStart) / 1000);
-  } else {
-    const span = minStart !== undefined && maxEnd !== undefined ? Math.max(0, (maxEnd - minStart) / 1000) : undefined;
-    totalSeconds = durationSum === undefined ? span : span === undefined ? durationSum : Math.max(durationSum, span);
-  }
+  const totalSeconds = runTotalSeconds(items, calls, live, now);
 
   const toolSummary = live
     ? toolCounts.map(([label]) => label).join(", ")

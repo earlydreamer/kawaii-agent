@@ -13,6 +13,8 @@ export interface ActivityItem {
   duration?: number;
   startedAt?: number;
   completedAt?: number;
+  /** 저장 기록의 기록 시각. 라이브 항목에는 없고 startedAt/completedAt을 쓴다. */
+  recordedAt?: number;
   /** 이벤트가 속한 실행 ID. 없으면 실행 단위 요약에서 묶지 않는다. */
   runId?: string;
   args?: unknown;
