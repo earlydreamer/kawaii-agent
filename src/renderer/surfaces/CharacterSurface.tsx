@@ -21,6 +21,7 @@ export function CharacterSurface({
   connectionEpoch = 0,
   activeRunId,
   characterState,
+  reaction,
   settings,
   error,
   pendingActions = [],
@@ -36,6 +37,7 @@ export function CharacterSurface({
   connectionEpoch?: number;
   activeRunId?: string;
   characterState: string;
+  reaction?: { name: string; seq: number };
   settings?: StoredSettings;
   error?: string;
   pendingActions?: PendingAction[];
@@ -155,6 +157,7 @@ export function CharacterSurface({
         <div className={hasConversation ? "backstage" : "backstage backstage-empty"}>
           <CharacterStage
             characterState={characterState}
+            reaction={reaction}
             connection={connection}
             settings={settings}
             companionName={companionName}

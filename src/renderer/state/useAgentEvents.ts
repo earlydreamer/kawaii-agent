@@ -17,9 +17,14 @@ export interface AgentSurfaceState {
   connectionEpoch: number;
   activeRunId?: string;
   characterState: string;
+  /** 한 번만 재생되는 몸 움직임. seq가 바뀔 때마다 같은 이름도 다시 재생된다. */
+  reaction?: { name: string; seq: number };
   settings?: StoredSettings;
   error?: string;
 }
+
+/** 연결된 채 아무 이벤트도 없으면 졸린 표정으로 넘어가기까지의 시간. */
+const IDLE_SLEEP_MS = 60_000;
 
 export function useAgentEvents(role: WindowRole) {
   const [state, setState] = useState<AgentSurfaceState>({
@@ -32,6 +37,34 @@ export function useAgentEvents(role: WindowRole) {
     let revision = -1, generation = -1, settingsRequest = 0;
     let buffered: SurfaceEvent[] = [];
     let reactionTimer: ReturnType<typeof setTimeout> | undefined;
+    let sleepTimer: ReturnType<typeof setTimeout> | undefined;
+    let reactionSeq = 0;
+    let wasConnected = false;
+    // 지속 표정 — 잠깐 보이는 반응(tool-error·ok·greeting·celebrating)이 끝나면 여기로 돌아간다.
+    let baseFace = "idle";
+
+    const bumpReaction = (name: string) => ({ name, seq: ++reactionSeq });
+
+    /** 이벤트 → 몸 움직임 이름. 빈도가 높을수록 약한 동작만 남긴다. */
+    function reactionForEvent(event: HarnessEvent): string | undefined {
+      switch (event.type) {
+        case "run.started": case "action.resolved": return "hop";
+        case "activity.started": case "clarify.required": return "tilt";
+        case "activity.completed": return event.error ? "shake" : "nod";
+        case "action.required": return "lean";
+        case "run.completed": return "jump";
+        case "run.failed": return "droop";
+        default: return undefined;
+      }
+    }
+
+    /** 이벤트 → 잠깐 보이는 표정과 지속 시간. 지속 표정은 switch가 직접 둔다. */
+    function flashForEvent(event: HarnessEvent): { face: string; ms: number } | undefined {
+      if (event.type === "activity.completed" && event.error) return { face: "tool-error", ms: 750 };
+      if (event.type === "action.resolved") return { face: "ok", ms: 700 };
+      if (event.type === "run.completed") return { face: "celebrating", ms: 900 };
+      return undefined;
+    }
 
     // Subscribe first. The single synchronous main snapshot defines the replay boundary.
     const unsubscribe = window.agentClient.onHarnessEvent((envelope) => {
@@ -51,6 +84,7 @@ export function useAgentEvents(role: WindowRole) {
       for (const envelope of buffered.sort((a, b) => a.revision - b.revision)) receive(envelope);
       buffered = [];
       refreshSettings();
+      armSleepTimer();
     }).catch((reason) => {
       if (mounted) setState((current) => ({ ...current, error: reason instanceof Error ? reason.message : String(reason) }));
     });
@@ -80,8 +114,35 @@ export function useAgentEvents(role: WindowRole) {
       ++settingsRequest;
       buffered = [];
       if (reactionTimer) clearTimeout(reactionTimer);
+      if (sleepTimer) clearTimeout(sleepTimer);
       unsubscribe();
     };
+
+    /** 잠깐 보이는 반응 표정 — ms 뒤 baseFace로 돌아간다. 진행 중 같은 얼굴이면 재점화. */
+    function flashFace(face: string, ms: number) {
+      if (reactionTimer) clearTimeout(reactionTimer);
+      const scope = generation;
+      reactionTimer = setTimeout(() => {
+        if (mounted && scope === generation) {
+          setState((current) => current.characterState === face
+            ? { ...current, characterState: baseFace } : current);
+        }
+      }, ms);
+    }
+
+    /** 연결된 채 조용하면 졸린 표정. 다음 포그라운드 이벤트에서 바로 깬다. */
+    function armSleepTimer() {
+      if (sleepTimer) clearTimeout(sleepTimer);
+      if (role !== "character") return;
+      sleepTimer = setTimeout(() => {
+        if (!mounted) return;
+        setState((current) => (
+          current.connection.state === "connected" && !current.activeRunId
+            && !current.pendingActions.some((action) => action.sessionId === current.connection.sessionId)
+            && current.characterState === "idle"
+        ) ? { ...current, characterState: "sleepy", reaction: bumpReaction("settle") } : current);
+      }, IDLE_SLEEP_MS);
+    }
 
     function refreshSettings() {
       const request = ++settingsRequest, scope = generation;
@@ -99,42 +160,68 @@ export function useAgentEvents(role: WindowRole) {
       generation = envelope.generation;
       const event = envelope.event;
       if (changedGeneration && reactionTimer) clearTimeout(reactionTimer);
+      // 부수효과(타이머·반응 시퀀스)는 setState 밖에서 — updater는 순수하게 둔다.
+      const sessionId = envelope.connection.sessionId;
+      const foreground = event.sessionId === undefined || event.sessionId === sessionId;
+      const justConnected = event.type === "connection.changed" && envelope.connection.state === "connected" && !wasConnected;
+      wasConnected = envelope.connection.state === "connected";
+      const reactionName = foreground ? reactionForEvent(event) ?? (justConnected ? "wave" : undefined) : undefined;
+      const reaction = reactionName ? bumpReaction(reactionName) : undefined;
+      const flash = foreground ? (justConnected ? { face: "greeting", ms: 1800 } : flashForEvent(event)) : undefined;
+      if (flash) flashFace(flash.face, flash.ms);
       setState((current) => {
         let next = applyRuntime(current, envelope, changedGeneration);
-        const foreground = event.sessionId === undefined || event.sessionId === next.connection.sessionId;
         if (foreground) {
+          // 졸린 표정은 다음 포그라운드 이벤트에서 바로 깬다.
+          if (current.characterState === "sleepy") next = { ...next, characterState: baseFace = "idle" };
+          if (reaction) next = { ...next, reaction };
           next = { ...next, messages: applyDisplayEvent(next.messages, event) };
           switch (event.type) {
             case "session.ready":
               if (reactionTimer) clearTimeout(reactionTimer);
-              next = { ...next, error: undefined, characterState: "idle" };
+              next = { ...next, error: undefined, characterState: baseFace = "idle" };
+              break;
+            case "connection.changed":
+              if (justConnected) {
+                next = { ...next, characterState: "greeting", error: undefined };
+                baseFace = next.activeRunId ? "working" : "idle";
+              } else if (next.connection.state === "error") {
+                next = { ...next, characterState: baseFace = "connection-error" };
+              }
               break;
             case "run.started":
               if (reactionTimer) clearTimeout(reactionTimer);
-              next = { ...next, characterState: "thinking", error: undefined };
+              next = { ...next, characterState: baseFace = "thinking", error: undefined };
               break;
-            case "conversation.delta": next = { ...next, characterState: "speaking" }; break;
-            case "activity.started": case "action.resolved": next = { ...next, characterState: "working" }; break;
-            case "run.completed": next = { ...next, characterState: "celebrating", error: undefined }; break;
-            case "run.failed": next = { ...next, characterState: "error", error: event.message }; break;
-            case "run.cancelled": next = { ...next, characterState: "idle", error: undefined }; break;
-            case "run.connection-gap": next = { ...next, characterState: "working", error: event.message }; break;
+            case "conversation.delta": next = { ...next, characterState: baseFace = "speaking" }; break;
+            case "activity.started": next = { ...next, characterState: baseFace = "working" }; break;
+            case "activity.completed":
+              if (event.error) next = { ...next, characterState: "tool-error" };
+              break;
+            case "action.resolved":
+              next = { ...next, characterState: "ok" };
+              baseFace = next.activeRunId ? "working" : "idle";
+              break;
+            case "run.completed":
+              next = { ...next, characterState: "celebrating", error: undefined };
+              baseFace = "idle";
+              break;
+            case "run.failed":
+              next = { ...next, characterState: baseFace = "error", error: event.message };
+              break;
+            case "run.cancelled": next = { ...next, characterState: baseFace = "idle", error: undefined }; break;
+            case "run.connection-gap":
+              next = { ...next, characterState: baseFace = "working", error: event.message };
+              break;
           }
         }
         if (next.pendingActions.some((action) => action.sessionId === next.connection.sessionId)) {
-          next = { ...next, characterState: "awaiting-action" };
+          next = { ...next, characterState: baseFace = "awaiting-action" };
         }
         return applyActivity(next, event, envelope.revision);
       });
       if (event.type === "connection.changed" || event.type === "settings.changed") refreshSettings();
-      if (event.type === "run.completed" && event.sessionId === envelope.connection.sessionId) {
-        const scope = generation;
-        if (reactionTimer) clearTimeout(reactionTimer);
-        reactionTimer = setTimeout(() => {
-          if (mounted && scope === generation) setState((current) => current.activeRunId
-            ? current : { ...current, characterState: "idle" });
-        }, 900);
-      }
+      armSleepTimer();
     }
   }, [role]);
 
@@ -153,7 +240,8 @@ function applyRuntime(current: AgentSurfaceState, runtime: SurfaceRuntime, chang
     connectionEpoch: current.connectionEpoch + (changedGeneration || (current.connection.state === "connected") !== connected ? 1 : 0),
     messages: changedSession || changedGeneration ? [] : current.messages,
     characterState: changedSession || changedGeneration || !connected
-      ? runtime.pendingActions.some((action) => action.sessionId === connection.sessionId) ? "awaiting-action" : activeRunId ? "thinking" : "idle"
+      ? connection.state === "error" ? "connection-error"
+        : runtime.pendingActions.some((action) => action.sessionId === connection.sessionId) ? "awaiting-action" : activeRunId ? "thinking" : "idle"
       : current.characterState,
     error: connection.state === "error" ? connection.message : changedSession || changedGeneration ? undefined : current.error,
   };

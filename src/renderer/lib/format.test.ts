@@ -23,6 +23,15 @@ describe("characterStateLabel", () => {
   it("labels the transient completion reaction", () => {
     expect(characterStateLabel("celebrating")).toBe("완료했어");
   });
+
+  it("distinguishes run failure from connection error", () => {
+    expect(characterStateLabel("error")).toBe("실행이 실패했어");
+    expect(characterStateLabel("connection-error")).toBe("연결 확인 필요");
+    expect(characterStateLabel("tool-error")).toBe("도구가 실패했어");
+    expect(characterStateLabel("greeting")).toBe("연결됐어");
+    expect(characterStateLabel("sleepy")).toBe("조용하네");
+    expect(characterStateLabel("ok")).toBe("알겠어");
+  });
 });
 
 describe("serverProfileSuffix", () => {

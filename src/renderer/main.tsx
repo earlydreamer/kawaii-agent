@@ -62,6 +62,7 @@ function AgentApp({ role }: { role: WindowRole }) {
       connectionEpoch={state.connectionEpoch}
       activeRunId={state.activeRunId}
       characterState={state.characterState}
+      reaction={state.reaction}
       settings={state.settings}
       error={state.error}
       pendingActions={state.pendingActions}

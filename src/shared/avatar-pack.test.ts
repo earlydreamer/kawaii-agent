@@ -75,6 +75,22 @@ describe("resolveStateLayers", () => {
     expect(resolveStateLayers(manifest, "working")).toEqual(["back.png", "base.png", "tool.png", "front.png"]);
     expect(resolveStateLayers(manifest, "unknown-state")).toEqual(["back.png", "base.png", "front.png"]);
   });
+  it("maps new reaction states to the nearest v1 state", () => {
+    const pack = parseAvatarPackManifest({
+      version: 1, name: "p",
+      states: { idle: ["base.png"], error: ["base.png", "worried.png"] },
+    });
+    expect(resolveStateLayers(pack, "tool-error")).toEqual(["base.png", "worried.png"]);
+    expect(resolveStateLayers(pack, "connection-error")).toEqual(["base.png", "worried.png"]);
+    expect(resolveStateLayers(pack, "celebrating")).toEqual(["base.png"]);
+    expect(resolveStateLayers(pack, "sleepy")).toEqual(["base.png"]);
+    // 팩이 새 키를 직접 알면 별칭보다 우선한다.
+    const rich = parseAvatarPackManifest({
+      version: 1, name: "p",
+      states: { idle: ["base.png"], sleepy: ["zzz.png"] },
+    });
+    expect(resolveStateLayers(rich, "sleepy")).toEqual(["zzz.png"]);
+  });
   it("returns undefined when no idle fallback exists", () => {
     const noIdle = parseAvatarPackManifest({ version: 1, name: "p", states: { working: ["w.png"] } });
     expect(resolveStateLayers(noIdle, "idle")).toBeUndefined();
