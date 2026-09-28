@@ -29,6 +29,8 @@ export function ProfilePicker({ target, value, disabled, onSelect, selectionNote
   const creatingRef = useRef(false);
   const mutatingRef = useRef(false);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  // 영역을 열 때 목록을 자동 조회한다 — 조회는 읽기만 수행하고 생성·삭제는 명시 동작에 남긴다.
+  useEffect(() => { void load(); }, [target.baseUrl, target.profileId]);
 
   async function load() {
     if (pending.current) return;

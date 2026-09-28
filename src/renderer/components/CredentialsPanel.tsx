@@ -59,6 +59,7 @@ export function CredentialsPanel({ target, disabled }: {
     setCustomKey("");
     setCustomValue("");
     setShowAdvanced(false);
+    void load();
   }, [target.baseUrl, target.profileId]);
 
   // 관리 창이 숨겨지면 평문·입력 draft를 지운다. 서버 세션은 건드리지 않는다.
@@ -210,8 +211,7 @@ export function CredentialsPanel({ target, disabled }: {
     <h3>인증 · 환경 키</h3>
     <p className="muted">
       {target.profileId ? `${target.profileId} 프로필` : "서버 기본 프로필"}의 자격증명이에요.
-      값은 화면에 저장되지 않고 서버 `.env`에 기록돼요. 저장된 키는 일부만 가려서 보여주고,
-      원문 조회는 명시할 때만 잠깐 표시해요.
+      원문 보기는 명시할 때만 실행돼요.
     </p>
     <div className="button-row">
       <button className="quiet-button" type="button" disabled={loading} onClick={() => void load()}>

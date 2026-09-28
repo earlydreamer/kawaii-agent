@@ -1,18 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ConnectionSummary } from "../../shared/protocol";
-import { serverProfileSuffix } from "../lib/format";
+import { connectionStateLabel, serverProfileSuffix } from "../lib/format";
 import { formatRunSeconds, groupCalls, runTotalSeconds, toolLabel, type CallRow } from "../lib/activity-groups";
 import type { ActivityItem, ActivityLogStatus } from "../types";
 
 type FilterMode = "current" | "all" | "failed";
-
-const CONNECTION_STATE_LABELS: Record<string, string> = {
-  connected: "연결됨",
-  connecting: "연결 중",
-  reconnecting: "재연결 중",
-  disconnected: "연결 끊김",
-  error: "연결 오류",
-};
 
 const FILTERS: ReadonlyArray<{ mode: FilterMode; label: string }> = [
   { mode: "current", label: "현재 세션" },
@@ -163,7 +155,7 @@ export function ActivitySurface({
         </button>
       </header>
       <p className="connection-line">
-        {CONNECTION_STATE_LABELS[connection.state] ?? connection.state} ·{" "}
+        {connectionStateLabel(connection.state)} ·{" "}
         {(connection.profileId ?? "profile 확인 중") + serverProfileSuffix(connection.profileId, connection.serverProfile)}
         {connection.executionHost ? ` · ${connection.executionHost}` : ""}
       </p>

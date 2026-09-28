@@ -51,6 +51,7 @@ export function AccountsPanel({ target, disabled }: {
     setPending(undefined);
     setConfirmingDisconnect(undefined);
     setDisconnecting(undefined);
+    void load();
   }, [target.baseUrl, target.profileId]);
 
   // 창이 숨겨지면 폴링과 코드 입력만 멈춘다 — 서버 세션은 명시 취소가 아니면 그대로 둔다.
@@ -186,7 +187,6 @@ export function AccountsPanel({ target, disabled }: {
     <h3>계정 로그인</h3>
     <p className="muted">
       {target.profileId ? `${target.profileId} 프로필` : "서버 기본 프로필"}의 OAuth 로그인이에요.
-      인증은 서버의 공식 절차로 진행하고, 완료된 자격은 서버가 저장해요.
     </p>
     <button className="quiet-button" type="button" disabled={loading} onClick={() => void load()}>
       {loading ? "불러오는 중…" : "계정 목록 불러오기"}

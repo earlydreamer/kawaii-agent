@@ -43,7 +43,6 @@ describe("AccountsPanel", () => {
   it("lists providers with status and shows external providers as CLI guidance without a login button", async () => {
     const client = mockClient();
     render(<AccountsPanel target={target} disabled={false} />);
-    fireEvent.click(screen.getByRole("button", { name: "계정 목록 불러오기" }));
     await waitFor(() => expect(client.listOAuthProviders).toHaveBeenCalledWith(target));
     expect(await screen.findByText("Nous")).toBeTruthy();
     expect(screen.getByText(/로그인 안 됨/)).toBeTruthy();
@@ -66,7 +65,6 @@ describe("AccountsPanel", () => {
       });
       client.pollOAuthSession.mockResolvedValue({ sessionId: "s1", status: "pending" });
       render(<AccountsPanel target={target} disabled={false} />);
-      fireEvent.click(screen.getByRole("button", { name: "계정 목록 불러오기" }));
       await act(async () => { await vi.advanceTimersByTimeAsync(0); });
       const nousRow = screen.getByText("Nous").closest("li")!;
       fireEvent.click(Array.from(nousRow.querySelectorAll("button")).find((b) => b.textContent === "로그인")!);
@@ -95,7 +93,6 @@ describe("AccountsPanel", () => {
     });
     client.submitOAuthCode.mockResolvedValue({ ok: true, status: "approved" });
     render(<AccountsPanel target={target} disabled={false} />);
-    fireEvent.click(screen.getByRole("button", { name: "계정 목록 불러오기" }));
     await screen.findByText("Anthropic");
     const row = screen.getByText("Anthropic").closest("li")!;
     fireEvent.click(Array.from(row.querySelectorAll("button")).find((b) => b.textContent === "다시 로그인")!);
@@ -113,7 +110,6 @@ describe("AccountsPanel", () => {
     const client = mockClient();
     client.startOAuthLogin.mockRejectedValue(new Error("이 provider는 앱에서 로그인을 시작할 수 없어"));
     render(<AccountsPanel target={target} disabled={false} />);
-    fireEvent.click(screen.getByRole("button", { name: "계정 목록 불러오기" }));
     await screen.findByText("Nous");
     const row = screen.getByText("Nous").closest("li")!;
     fireEvent.click(Array.from(row.querySelectorAll("button")).find((b) => b.textContent === "로그인")!);
@@ -124,7 +120,6 @@ describe("AccountsPanel", () => {
   it("disconnects a provider only after confirmation", async () => {
     const client = mockClient();
     render(<AccountsPanel target={target} disabled={false} />);
-    fireEvent.click(screen.getByRole("button", { name: "계정 목록 불러오기" }));
     await screen.findByText("Anthropic");
     const row = screen.getByText("Anthropic").closest("li")!;
     fireEvent.click(Array.from(row.querySelectorAll("button")).find((b) => b.textContent === "연결 해제")!);

@@ -60,6 +60,7 @@ export function ProfileSkillsPanel({ target, disabled }: {
     setCreating(undefined);
     setConfirmingDelete(undefined);
     setDeletingName(undefined);
+    void load();
   }, [target.baseUrl, target.profileId]);
 
   async function load({ clear = true } = {}): Promise<string | undefined> {

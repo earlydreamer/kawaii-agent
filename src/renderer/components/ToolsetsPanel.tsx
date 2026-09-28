@@ -51,6 +51,7 @@ export function ToolsetsPanel({ target, disabled }: {
     setPostSetup(undefined);
     setEnvDrafts({});
     setEnvSavingKey(undefined);
+    void load();
   }, [target.baseUrl, target.profileId]);
 
   async function load({ clear = true } = {}): Promise<string | undefined> {
