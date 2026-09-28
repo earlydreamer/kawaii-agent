@@ -806,6 +806,24 @@ button { cursor: pointer; }
   user-select: none;
   -webkit-user-select: none;
 }
+.message-delivery {
+  align-self: flex-end;
+  margin-top: calc(-1 * var(--space-1));
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--ink-3);
+  font-size: 11px;
+}
+.message-delivery[data-delivery="failed"],
+.message-delivery[data-delivery="uncertain"] { color: var(--error); }
+/* 캡션 행의 시각 높이는 11px 텍스트에 맞추되 버튼의 36px 히트 영역은 유지한다. */
+.message-delivery .quiet-button {
+  min-height: 36px;
+  padding: 0 8px;
+  font-size: 11px;
+  margin: -10px 0;
+}
 
 /* ── 에러 배너 ───────────────────────────────────────────────────────── */
 .error-banner {

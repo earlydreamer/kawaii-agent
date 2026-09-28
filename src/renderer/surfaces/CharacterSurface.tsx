@@ -79,12 +79,10 @@ export function CharacterSurface({
   const connectionMeta = conversationUnavailable
     ? connection.message ?? "Hermes에 연결됐어. 대화 기능은 아직 준비 중이야."
     : connected
-    ? `${companionName}${serverProfileSuffix(connection.profileId, connection.serverProfile)} · ${connection.baseUrl ?? "주소 확인 중"}`
+    ? `${companionName}${serverProfileSuffix(connection.profileId, connection.serverProfile)}`
     : connecting
       ? `${companionName}에 연결 중…`
-      : connection.profileId
-        ? `${companionName} · 연결 필요`
-        : `${companionName} 연결 필요`;
+      : `${companionName} · 연결 필요`;
 
   const targetKey = JSON.stringify([connection.mode, connection.baseUrl, connection.profileId, connection.sessionId, connectionEpoch]);
 
@@ -189,7 +187,7 @@ export function CharacterSurface({
             type="button"
             className="sheet-handle"
             aria-label="대화 시트 높이 조절"
-            title="누르면 높이가 바뀌고, 방향키로 조절해요"
+            title="누르면 높이가 바뀌고, 방향키로 조절해"
             onClick={() => setSheetSnap((snap) => cycleSheetSnap(snap))}
             onKeyDown={(event) => {
               if (event.key === "ArrowUp" || event.key === "ArrowRight") {

@@ -150,6 +150,14 @@ html, body: height:100%; overflow:hidden   ← 페이지 스크롤 절대 금지
 - 검증: `npm run typecheck`, `npm test`, `npm run build:renderer`, 실행 스크린샷(라이트+다크) 확인.
 - UX·디자인 리뷰 절차와 도메인별 기준은 [`.claude/skills/design-review`](.claude/skills/design-review/SKILL.md)를 따른다.
 
+### 문구 — 캐릭터·조치 창 목소리 (v3.1 / #305)
+
+- 캐릭터 창과 조치 창의 사용자 문구는 컴패니언의 반말로 통일한다. 존댓말(`~요`, `~습니다`)을 섞지 않는다. 활동·관리 창 문구는 각 창의 이슈(#307, #308)가 소유한다.
+- 전송 상태는 `보내는 중…` / `전달됨` / `전달 실패` / `전달 여부 확인 필요` 네 값만 쓰고, 말풍선 밖 작은 캡션(`.message-delivery`, 11px, `--ink-3`)으로 둔다. `failed`·`uncertain`은 `--error` 색이며 `failed`에는 `입력 복원` 행동을 붙인다.
+- 내부 용어를 기본 표시에 노출하지 않는다: raw bytes는 `formatAttachmentSize`(KB/MB), 서버 주소는 연결 메타가 아니라 메타 툴팁과 연결 설정에, 모델 카탈로그에 표시 이름 필드가 없으므로 provider slug는 숨기고 id만 표시한다.
+- 이름 경계: 프로필 ID가 곧 컴패니언 표시 이름이다(`profileDisplayName`이 profileId → model → "Hermes" 순으로 결정). 서버가 실제 적용한 프로필이 다르면 ` → <실제>` 접미사만 붙인다.
+- 오류 문구는 원인과 다음 행동을 한 문장으로 한 번만 말한다. 같은 오류를 상태 필·연결 메타·빈 상태·배너에 반복하지 않는다.
+
 ## 7. v3.1 확장 표면 — 토큰과 스펙
 
 이 절은 이후 기능 Issue(#12 세션 필, #10 사용량 미터, #18 스킬 패널, #19 첨부)가 따를 시각·접근성 계약이다.
