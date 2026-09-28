@@ -29,7 +29,7 @@ function renderSurface(initialState: ActivityWindowState) {
   const result = render(
     <CharacterSurface
       messages={[]}
-      activities={3}
+      activities={[{ id: "act-1", kind: "completed", tool: "terminal" }, { id: "act-2", kind: "completed", tool: "read_file" }, { id: "act-3", kind: "completed", tool: "terminal" }]}
       connection={{ state: "disconnected" }}
       characterState="idle"
       onSend={async () => undefined}

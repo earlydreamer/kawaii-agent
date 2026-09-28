@@ -17,6 +17,7 @@ import type { ActivityWindowState } from "./shared/ipc";
 import type { ApprovalChoice, ConnectionDraft, CronJobInput } from "./shared/protocol";
 import { AgentController } from "./main/controller";
 import { ActivityLogStore, buildActivityRecord } from "./main/activity-log";
+import { needsActionWindow } from "./main/action-window-policy";
 import { isAllowedExternalUrl } from "./main/external-url";
 import { installStdioGuard } from "./main/stdio-guard";
 import { WindowManager } from "./main/windows";
@@ -351,7 +352,9 @@ function broadcastEvent(event: HarnessEvent): void {
       .catch(() => undefined);
   }
   if (envelope.pendingActions.length && (event.type === "action.required" || event.type === "clarify.required")) {
-    windows.showActionWindow();
+    if (needsActionWindow(windows.isCharacterWindowVisible(), event.sessionId, envelope.connection.sessionId)) {
+      windows.showActionWindow();
+    }
   }
   for (const window of windows.getAllWindows()) {
     window.webContents.send("harness:event", envelope);

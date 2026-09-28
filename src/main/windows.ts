@@ -212,6 +212,10 @@ export class WindowManager {
     return this.characterWindow;
   }
 
+  isCharacterWindowVisible(): boolean {
+    return Boolean(this.characterWindow && !this.characterWindow.isDestroyed() && this.characterWindow.isVisible());
+  }
+
   getAllWindows(): BrowserWindow[] {
     return [this.characterWindow, this.activityWindow, this.actionWindow, this.historyWindow, this.managementWindow].filter(
       (window): window is BrowserWindow => Boolean(window && !window.isDestroyed()),

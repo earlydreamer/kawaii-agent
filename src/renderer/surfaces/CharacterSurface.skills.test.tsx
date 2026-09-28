@@ -46,7 +46,7 @@ function renderSurface(
   const view = render(
     <CharacterSurface
       messages={[]}
-      activities={0}
+      activities={[]}
       connection={connection}
       activeRunId={activeRunId}
       characterState="idle"
@@ -340,7 +340,7 @@ describe("CharacterSurface skill autocomplete", () => {
     rerender(
       <CharacterSurface
         messages={[]}
-        activities={0}
+        activities={[]}
         connection={{ ...defaultConnection, routing: "follow-active", state: "reconnecting" }}
         connectionEpoch={1}
         characterState="idle"
@@ -527,7 +527,7 @@ describe("CharacterSurface skill autocomplete", () => {
     rerender(
       <CharacterSurface
         messages={[]}
-        activities={0}
+        activities={[]}
         connection={{
           ...defaultConnection,
           baseUrl: "http://127.0.0.1:9122",
@@ -577,7 +577,7 @@ describe("CharacterSurface skill autocomplete", () => {
       return (
         <CharacterSurface
           messages={[]}
-          activities={0}
+          activities={[]}
           connection={connection}
           characterState="idle"
           onSend={onSend}
@@ -614,7 +614,7 @@ describe("CharacterSurface skill autocomplete", () => {
     rerender(
       <CharacterSurface
         messages={[]}
-        activities={0}
+        activities={[]}
         connection={defaultConnection}
         connectionEpoch={1}
         characterState="idle"
@@ -651,7 +651,7 @@ describe("CharacterSurface skill autocomplete", () => {
     rerender(
       <CharacterSurface
         messages={[]}
-        activities={0}
+        activities={[]}
         connection={defaultConnection}
         connectionEpoch={1}
         characterState="idle"

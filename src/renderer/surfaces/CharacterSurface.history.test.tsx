@@ -23,7 +23,7 @@ function renderSurface(messages: ChatMessage[]) {
   render(
     <CharacterSurface
       messages={messages}
-      activities={0}
+      activities={[]}
       connection={{ state: "disconnected" }}
       characterState="idle"
       onSend={async () => undefined}

@@ -11,7 +11,7 @@ it.each([false, true])("clears at local receipt and restores the exact failed in
     getActivityWindowState: async () => "closed", onActivityWindowStateChanged: () => () => {},
   } });
   const send = vi.fn(async () => ({ runId: "pending" }));
-  const props = { messages: [] as ChatMessage[], activities: 0, connection: { state: "connected" as const, sessionId: "one" },
+  const props = { messages: [] as ChatMessage[], activities: [], connection: { state: "connected" as const, sessionId: "one" },
     characterState: "idle", onSend: send, onStop: () => {}, onSteer: vi.fn() };
   const view = render(<CharacterSurface {...props} />);
   const input = view.container.querySelector("textarea")!;
@@ -45,7 +45,7 @@ it("keeps the preview on failure, blocks duplicate sends and renders current/his
   let finish!: () => void;
   const send = vi.fn(() => new Promise<void>((resolve) => { finish = resolve; }));
   const props = { messages: [{ id: "image", role: "user" as const, text: "look", images: [{ path: "/server/a.png", name: "a.png", previewUrl: "data:image/png;base64,YQ==" }, { path: "/server/b.png", name: "b.png" }] }],
-    activities: 0, connection: { state: "connected" as const, sessionId: "one" }, characterState: "idle", onSend: send, onStop: () => {}, onSteer: vi.fn() };
+    activities: [], connection: { state: "connected" as const, sessionId: "one" }, characterState: "idle", onSend: send, onStop: () => {}, onSteer: vi.fn() };
   const view = render(<CharacterSurface {...props} />);
   expect(screen.getByAltText("a.png")).toBeTruthy();
   expect(screen.getByText("이미지 · 원본을 아직 불러오지 않았어")).toBeTruthy();
@@ -74,7 +74,7 @@ it.each(["remote", undefined] as const)("sends only the selected file bytes and 
     getActivityWindowState: async () => "closed", onActivityWindowStateChanged: () => () => {}, getFilePath,
   } });
   const send = vi.fn(async () => ({ runId: "pending" }));
-  const view = render(<CharacterSurface messages={[]} activities={0} characterState="idle"
+  const view = render(<CharacterSurface messages={[]} activities={[]} characterState="idle"
     connection={{ state: "connected", mode, sessionId: "one" }} onSend={send} onStop={() => {}} onSteer={vi.fn()} />);
   fireEvent.change(view.container.querySelector('input[type="file"]')!, {
     target: { files: [new File(["CLIENT"], "selected.txt", { type: "text/plain" })] },
@@ -95,7 +95,7 @@ it("uses a selected local path only for a confirmed local connection", async () 
     getActivityWindowState: async () => "closed", onActivityWindowStateChanged: () => () => {}, getFilePath,
   } });
   const send = vi.fn(async () => undefined);
-  const view = render(<CharacterSurface messages={[]} activities={0} characterState="idle"
+  const view = render(<CharacterSurface messages={[]} activities={[]} characterState="idle"
     connection={{ state: "connected", mode: "local-attach", sessionId: "one" }} onSend={send} onStop={() => {}} onSteer={vi.fn()} />);
   const selected = new File(["CLIENT"], "selected.txt", { type: "text/plain" });
   fireEvent.change(view.container.querySelector('input[type="file"]')!, { target: { files: [selected] } });
@@ -114,7 +114,7 @@ it.each(["file", "image"] as const)("keeps the other pending attachment when rem
     getActivityWindowState: async () => "closed", onActivityWindowStateChanged: () => () => {}, getFilePath: vi.fn(),
   } });
   const send = vi.fn(async () => undefined);
-  const view = render(<CharacterSurface messages={[]} activities={0} characterState="idle"
+  const view = render(<CharacterSurface messages={[]} activities={[]} characterState="idle"
     connection={{ state: "connected", mode: "remote", sessionId: "one" }} onSend={send} onStop={() => {}} onSteer={vi.fn()} />);
   const attachmentInput = view.container.querySelector('input[type="file"]')!;
   const first = new File(["CLIENT"], removed === "file" ? "removed.txt" : "removed.png", { type: removed === "file" ? "text/plain" : "image/png" });
@@ -144,7 +144,7 @@ it.each(["file", "image"] as const)("replaces an earlier %s read without cancell
   Object.defineProperty(window, "agentClient", { configurable: true, value: {
     getActivityWindowState: async () => "closed", onActivityWindowStateChanged: () => () => {}, getFilePath: vi.fn(),
   } });
-  const view = render(<CharacterSurface messages={[]} activities={0} characterState="idle"
+  const view = render(<CharacterSurface messages={[]} activities={[]} characterState="idle"
     connection={{ state: "connected", mode: "remote", sessionId: "one" }} onSend={vi.fn()} onStop={() => {}} onSteer={vi.fn()} />);
   const attachmentInput = view.container.querySelector('input[type="file"]')!;
   const mime = replaced === "file" ? "text/plain" : "image/png", extension = replaced === "file" ? "txt" : "png";
@@ -172,7 +172,7 @@ it.each(["mode", "connection epoch"])("discards both attachment reads from the p
     getActivityWindowState: async () => "closed", onActivityWindowStateChanged: () => () => {}, getFilePath: vi.fn(),
   } });
   const send = vi.fn(async () => undefined);
-  const props = { messages: [] as ChatMessage[], activities: 0, characterState: "idle",
+  const props = { messages: [] as ChatMessage[], activities: [], characterState: "idle",
     connection: { state: "connected" as const, mode: "remote" as const, sessionId: "one" },
     connectionEpoch: 0, onSend: send, onStop: () => {}, onSteer: vi.fn() };
   const view = render(<CharacterSurface {...props} />);
@@ -209,7 +209,7 @@ it.each(["파일 내용이 없어. 원격 첨부할 파일을 다시 선택해�
       getActivityWindowState: async () => "closed", onActivityWindowStateChanged: () => () => {}, getFilePath: vi.fn(),
     } });
     const send = vi.fn().mockRejectedValue(new Error(message));
-    const view = render(<CharacterSurface messages={[]} activities={0} characterState="idle"
+    const view = render(<CharacterSurface messages={[]} activities={[]} characterState="idle"
       connection={{ state: "connected", mode: "remote", sessionId: "one" }} onSend={send} onStop={() => {}} onSteer={vi.fn()} />);
     const input = view.container.querySelector("textarea")!;
     fireEvent.change(input, { target: { value: "  draft to keep  " } });

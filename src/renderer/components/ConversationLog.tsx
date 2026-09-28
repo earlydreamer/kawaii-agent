@@ -1,10 +1,11 @@
-import { Fragment, useEffect, useRef } from "react";
+import { Fragment, useEffect, useMemo, useRef } from "react";
 import type { ConnectionSummary, FileAttachment, ImageAttachment } from "../../shared/protocol";
 import { sessionFileLinks } from "../../shared/session-file-links";
-import type { ChatMessage } from "../types";
+import type { ActivityItem, ChatMessage } from "../types";
 import { MarkdownMessage } from "./MarkdownMessage";
 import { MessageFile } from "./MessageFile";
 import { MessageImage } from "./MessageImage";
+import { RunSummary } from "./RunSummary";
 
 export function ConversationLog({
   messages,
@@ -15,6 +16,8 @@ export function ConversationLog({
   busy,
   lastSubmitted,
   restoreDisabled,
+  activities = [],
+  activeRunId,
   onRestoreDraft,
 }: {
   messages: ChatMessage[];
@@ -25,9 +28,23 @@ export function ConversationLog({
   busy: boolean;
   lastSubmitted?: { runId: string; text: string; image?: ImageAttachment; file?: FileAttachment };
   restoreDisabled: boolean;
+  activities?: ActivityItem[];
+  activeRunId?: string;
   onRestoreDraft: () => void;
 }) {
   const conversationRef = useRef<HTMLElement>(null);
+
+  // 저장 기록이나 runId가 없는 항목은 실행 요약에 묶지 않는다.
+  const runActivities = useMemo(() => {
+    const groups = new Map<string, ActivityItem[]>();
+    for (const activity of activities) {
+      if (!activity.runId || activity.stored) continue;
+      const list = groups.get(activity.runId) ?? [];
+      list.push(activity);
+      groups.set(activity.runId, list);
+    }
+    return groups;
+  }, [activities]);
 
   useEffect(() => {
     const panel = conversationRef.current;
@@ -37,6 +54,7 @@ export function ConversationLog({
     panel.scrollTop = panel.scrollHeight;
   }, [messages]);
 
+  const summarizedRuns = new Set<string>();
   return (
     <section
       className="conversation-panel"
@@ -46,28 +64,36 @@ export function ConversationLog({
       aria-label="대화"
     >
       <p className="history-status">이전 대화 끝</p>
-      {messages.map((message) => (
-        <Fragment key={message.id}>
-          <article className={`message message-${message.role}`}>
-            <span className="message-role">
-              {message.role === "user" ? "나" : message.role === "assistant" ? companionName : "상태"}
-            </span>
-            {message.role === "assistant" ? <MarkdownMessage text={message.text} /> : <p>{message.text}</p>}
-            {message.role === "assistant" ? sessionFileLinks(message.text).map((file) => (
-              <MessageFile key={`${targetKey}:${connectionEpoch}:${file.path}`} file={file} target={connection} busy={busy} />
-            )) : null}
-            {message.images?.map((attachment) => (
-              <MessageImage key={`${targetKey}:${connectionEpoch}:${attachment.path}`} image={attachment} target={connection} />
-            ))}
-          </article>
-          {message.delivery ? <div className="message-delivery" role="status" data-delivery={message.delivery}>
-            <span>{({ sending: "보내는 중…", accepted: "전달됨", failed: "전달 실패", uncertain: "전달 여부 확인 필요" })[message.delivery]}</span>
-            {message.delivery === "failed" && lastSubmitted?.runId === message.runId ? (
-              <button type="button" className="quiet-button" disabled={restoreDisabled} onClick={onRestoreDraft}>입력 복원</button>
-            ) : null}
-          </div> : null}
-        </Fragment>
-      ))}
+      {messages.map((message) => {
+        // 조향처럼 한 실행에 사용자 메시지가 여러 번 붙어도 요약은 첫 메시지 뒤에 한 번만 둔다.
+        const runItems = message.role === "user" && message.runId && !summarizedRuns.has(message.runId)
+          ? runActivities.get(message.runId)
+          : undefined;
+        if (runItems?.length) summarizedRuns.add(message.runId!);
+        return (
+          <Fragment key={message.id}>
+            <article className={`message message-${message.role}`}>
+              <span className="message-role">
+                {message.role === "user" ? "나" : message.role === "assistant" ? companionName : "상태"}
+              </span>
+              {message.role === "assistant" ? <MarkdownMessage text={message.text} /> : <p>{message.text}</p>}
+              {message.role === "assistant" ? sessionFileLinks(message.text).map((file) => (
+                <MessageFile key={`${targetKey}:${connectionEpoch}:${file.path}`} file={file} target={connection} busy={busy} />
+              )) : null}
+              {message.images?.map((attachment) => (
+                <MessageImage key={`${targetKey}:${connectionEpoch}:${attachment.path}`} image={attachment} target={connection} />
+              ))}
+            </article>
+            {message.delivery ? <div className="message-delivery" role="status" data-delivery={message.delivery}>
+              <span>{({ sending: "보내는 중…", accepted: "전달됨", failed: "전달 실패", uncertain: "전달 여부 확인 필요" })[message.delivery]}</span>
+              {message.delivery === "failed" && lastSubmitted?.runId === message.runId ? (
+                <button type="button" className="quiet-button" disabled={restoreDisabled} onClick={onRestoreDraft}>입력 복원</button>
+              ) : null}
+            </div> : null}
+            {runItems?.length ? <RunSummary items={runItems} live={message.runId === activeRunId} /> : null}
+          </Fragment>
+        );
+      })}
     </section>
   );
 }

@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentClientApi } from "../../shared/ipc";
 import type { ConnectionSummary, StoredSettings } from "../../shared/protocol";
-import type { ChatMessage } from "../types";
+import type { ActivityItem, ChatMessage, PendingAction } from "../types";
 import { CharacterSurface } from "./CharacterSurface";
 
 const connection: ConnectionSummary = {
@@ -59,7 +59,7 @@ function renderSurface(props: Partial<Parameters<typeof CharacterSurface>[0]> = 
   const view = render(
     <CharacterSurface
       messages={messages}
-      activities={3}
+      activities={[{ id: "act-1", kind: "completed", tool: "terminal" }, { id: "act-2", kind: "completed", tool: "read_file" }, { id: "act-3", kind: "completed", tool: "terminal" }]}
       connection={connection}
       characterState="idle"
       settings={settings}
@@ -311,5 +311,128 @@ describe("CharacterSurface UX3 문구", () => {
     const option = screen.getByRole("option", { name: "claude-sonnet-4" });
 
     expect(option.textContent).not.toContain("anthropic");
+  });
+});
+
+describe("CharacterSurface 실행 요약", () => {
+  const runActivities: ActivityItem[] = [
+    { id: "run-1:t1:start", kind: "started", tool: "terminal", detail: "ls -la\n상세 출력", startedAt: 1000, runId: "run-1" },
+    { id: "run-1:t1:complete", kind: "completed", tool: "terminal", duration: 3.2, completedAt: 4200, runId: "run-1" },
+  ];
+
+  it("renders a run summary between the user message and the reply of the same run", () => {
+    renderSurface({
+      messages: [
+        { id: "u1", role: "user", text: "목록 보여줘", runId: "run-1" },
+        { id: "a1", role: "assistant", text: "여기 있어", runId: "run-1" },
+      ],
+      activities: runActivities,
+    });
+
+    const summary = screen.getByText(/작업 1개/).closest("summary")!;
+    expect(summary.textContent).toContain("터미널 1");
+    expect(summary.textContent).toContain("3.2초");
+    const details = summary.closest("details")!;
+    const userMessage = screen.getByText("목록 보여줘").closest("article")!;
+    const reply = screen.getByText("여기 있어").closest("article")!;
+    expect(userMessage.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(details.compareDocumentPosition(reply) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByText("ls -la")).toBeTruthy();
+  });
+
+  it("shows progress while the run is active", () => {
+    renderSurface({
+      messages: [{ id: "u1", role: "user", text: "해줘", runId: "run-1" }],
+      activities: [runActivities[0]],
+      activeRunId: "run-1",
+    });
+
+    expect(screen.getByText(/진행 중/)).toBeTruthy();
+  });
+
+  it("does not group activities without a runId or stored items", () => {
+    renderSurface({
+      messages: [{ id: "u1", role: "user", text: "해줘", runId: "run-1" }],
+      activities: [
+        { id: "no-run", kind: "completed", tool: "terminal", duration: 1 },
+        { id: "stored-1", kind: "completed", tool: "terminal", duration: 1, runId: "run-1", stored: true },
+      ],
+    });
+
+    expect(screen.queryByText(/작업 \d+개/)).toBeNull();
+  });
+
+  it("attaches the summary once even when a run has multiple user messages", () => {
+    renderSurface({
+      messages: [
+        { id: "u1", role: "user", text: "해줘", runId: "run-1" },
+        { id: "u2", role: "user", text: "이것도 같이", runId: "run-1" },
+      ],
+      activities: runActivities,
+    });
+
+    expect(screen.getAllByText(/작업 1개/)).toHaveLength(1);
+  });
+});
+
+describe("CharacterSurface 도킹 카드", () => {
+  const approval: PendingAction = {
+    generation: 1, sessionId: "current", runId: "run-9", actionId: "act-1", kind: "approval",
+    command: "kubectl get pods -n dukku", choices: ["deny", "once", "session"],
+  };
+
+  it("docks a current-session request above the composer and forces the sheet to full", () => {
+    const view = renderSurface({ pendingActions: [approval] });
+    const surface = view.container.querySelector(".character-surface")!;
+
+    expect(surface.getAttribute("data-snap")).toBe("full");
+    const dock = screen.getByRole("group", { name: "명령 실행 허용 요청" });
+    expect(dock.textContent).toContain("kubectl get pods -n dukku");
+    const composer = view.container.querySelector(".composer-card")!;
+    const log = view.container.querySelector(".conversation-panel")!;
+    expect(log.compareDocumentPosition(dock) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(dock.compareDocumentPosition(composer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("leaves another session's request out of the dock", () => {
+    const view = renderSurface({ pendingActions: [{ ...approval, sessionId: "other-session" }] });
+
+    expect(screen.queryByRole("group", { name: "명령 실행 허용 요청" })).toBeNull();
+    expect(view.container.querySelector(".character-surface")!.getAttribute("data-snap")).toBe("half");
+  });
+
+  it("keeps a second pending request of the same session docked", () => {
+    renderSurface({
+      pendingActions: [
+        approval,
+        { ...approval, actionId: "act-2", command: "rm -rf /tmp/x" },
+      ],
+    });
+
+    const docks = screen.getAllByRole("group", { name: "명령 실행 허용 요청" });
+    expect(docks).toHaveLength(2);
+    expect(docks[1].textContent).toContain("rm -rf /tmp/x");
+  });
+
+  it("resolves through the shared approval callback", async () => {
+    const onResolveAction = vi.fn(async () => undefined);
+    renderSurface({ pendingActions: [approval], onResolveAction });
+
+    fireEvent.click(screen.getByRole("button", { name: "이번 한 번 허용" }));
+
+    await waitFor(() => expect(onResolveAction).toHaveBeenCalledWith("once", approval));
+  });
+
+  it("docks a clarify request with the question form", () => {
+    renderSurface({
+      pendingActions: [{
+        ...approval, kind: "clarify", command: undefined,
+        questions: [{ id: "q1", question: "어느 환경에 배포할까?", choices: ["개발", "운영"], multiSelect: false }],
+      }],
+    });
+
+    const dock = screen.getByRole("group", { name: "질문 응답 요청" });
+    expect(within(dock).getByText("어느 환경에 배포할까?")).toBeTruthy();
+    expect(within(dock).getByRole("button", { name: "답변 보내기" })).toBeTruthy();
   });
 });

@@ -825,6 +825,50 @@ button { cursor: pointer; }
   margin: -10px 0;
 }
 
+/* ── 실행 요약 ───────────────────────────────────────────────────────── */
+.run-steps {
+  align-self: stretch;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--surface-1) 70%, transparent);
+}
+.run-steps summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 10px;
+  cursor: pointer;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+.run-steps summary::-webkit-details-marker { display: none; }
+.run-steps summary .run-sum { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.run-steps summary .run-total { color: var(--ink-3); font-variant-numeric: tabular-nums; font-size: 11px; }
+.run-steps .run-chev { color: var(--ink-3); transition: transform var(--dur-fast) var(--ease-out); }
+.run-steps[open] .run-chev { transform: rotate(180deg); }
+.run-steps ul { list-style: none; margin: 0; padding: 0 10px 8px; display: grid; gap: 2px; }
+.run-steps li { display: grid; grid-template-columns: 16px 1fr auto; gap: 8px; align-items: center; min-height: 28px; font-size: 12px; color: var(--ink-1); }
+.run-steps li code { font-family: var(--font-mono); font-size: 11px; color: var(--ink-2); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.run-steps li .run-time { color: var(--ink-3); font-size: 11px; font-variant-numeric: tabular-nums; }
+.run-icon-ok { color: var(--success); }
+.run-icon-bad { color: var(--error); }
+@keyframes spin { to { transform: rotate(360deg); } }
+.run-spinner {
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--accent-soft);
+  border-top-color: var(--accent);
+  animation: spin 0.8s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .run-spinner { animation: none; border-top-color: var(--accent-soft); }
+}
+
 /* ── 에러 배너 ───────────────────────────────────────────────────────── */
 .error-banner {
   flex: 0 0 auto;
@@ -884,6 +928,74 @@ button { cursor: pointer; }
   transition: opacity var(--dur-fast) var(--ease-out);
 }
 .sheet-handle:hover .sheet-handle-bar, .sheet-handle:focus-visible .sheet-handle-bar { opacity: 0.85; }
+
+/* ── 도킹된 승인·질문 카드 ──────────────────────────────────────────── */
+.docked-actions {
+  flex: 0 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-height: 0;
+  max-height: 55%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scroll-thumb) transparent;
+}
+.docked-action {
+  flex: 0 0 auto;
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent);
+  border-radius: var(--radius-md);
+  background: var(--surface-3);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+  container-type: inline-size;
+}
+.docked-action-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px 6px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.docked-action-icon { color: var(--warn); flex: 0 0 auto; }
+.docked-action-head b { font-size: 13px; font-weight: 650; color: var(--ink-1); }
+.docked-action-copy { margin-left: auto; }
+.docked-action > p[role="alert"], .docked-action > p[role="status"] {
+  margin: 0 12px 6px;
+  font-size: 12px;
+  color: var(--error);
+}
+.docked-action > p[role="status"] { color: var(--ink-2); }
+.docked-action pre {
+  margin: 0 12px;
+  padding: 8px 10px;
+  max-height: calc(5 * 18px + 16px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+  border: 1px solid var(--hairline);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: pre-wrap;
+  word-break: break-all;
+  color: var(--ink-1);
+  scrollbar-width: thin;
+  scrollbar-color: var(--scroll-thumb) transparent;
+}
+.docked-action .action-buttons { margin-top: 0; padding: 10px 12px 12px; }
+.docked-action .clarify-form { flex: 0 1 auto; max-height: 240px; padding: 0 12px; }
+.docked-action .clarify-form > button { align-self: flex-end; margin-bottom: var(--space-3); }
+@container (max-width: 330px) {
+  .docked-action .action-menu-label { display: none; }
+  .docked-action .action-menu-trigger { width: 36px; padding: 0; justify-content: center; }
+}
 
 /* ── 컴포저 카드 ─────────────────────────────────────────────────────── */
 .composer-card {

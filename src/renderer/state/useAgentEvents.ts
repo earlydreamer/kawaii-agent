@@ -60,7 +60,7 @@ export function useAgentEvents(role: WindowRole) {
         const stored: ActivityItem[] = activities.map((activity) => ({
           id: activity.id, kind: activity.kind, tool: activity.tool, detail: activity.detail,
           error: activity.error, duration: activity.duration, args: activity.args,
-          result: activity.result, sessionId: activity.sessionId, stored: true,
+          result: activity.result, sessionId: activity.sessionId, runId: activity.runId, stored: true,
           connectionScope: activity.connectionScope, connectionLabel: activity.connectionLabel,
         }));
         if (mounted) setState((current) => ({ ...current, activityLog,
@@ -163,8 +163,8 @@ function applyActivity(current: AgentSurfaceState, event: HarnessEvent, revision
   const item: ActivityItem = event.type === "activity.started" ? {
     id: event.id, kind: "started", tool: event.tool ?? "작업",
     detail: event.preview ? sanitizePreview(event.preview) : undefined, startedAt: Date.now(), args: event.args,
-  } : { id: event.id, kind: "completed", tool: event.tool ?? "작업", error: event.error, duration: event.duration, result: event.result };
-  return { ...current, activities: uniqueActivities([...current.activities, { ...item, revision, sessionId: event.sessionId ?? current.connection.sessionId }]) };
+  } : { id: event.id, kind: "completed", tool: event.tool ?? "작업", error: event.error, duration: event.duration, result: event.result, completedAt: Date.now() };
+  return { ...current, activities: uniqueActivities([...current.activities, { ...item, revision, runId: event.runId, sessionId: event.sessionId ?? current.connection.sessionId }]) };
 }
 
 function uniqueActivities(activities: ActivityItem[]): ActivityItem[] {

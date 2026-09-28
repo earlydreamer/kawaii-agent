@@ -12,6 +12,9 @@ export interface ActivityItem {
   error?: boolean;
   duration?: number;
   startedAt?: number;
+  completedAt?: number;
+  /** 이벤트가 속한 실행 ID. 없으면 실행 단위 요약에서 묶지 않는다. */
+  runId?: string;
   args?: unknown;
   result?: unknown;
   sessionId?: string;

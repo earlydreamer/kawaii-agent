@@ -120,7 +120,7 @@ describe("buildActivityRecord", () => {
     expect(buildActivityRecord({ type: "activity.started", runId: "run", id: "run:1:start", tool: "terminal",
       preview: "ls", args: { command: "ls" }, sessionId: "sess-1" }, connection, 10)).toEqual({
       id: "run:1:start", kind: "started", tool: "terminal", detail: "ls", error: false, args: { command: "ls" },
-      sessionId: "sess-1", connectionScope: "local-target-hash", connectionLabel: "로컬 · default", recordedAt: 10,
+      sessionId: "sess-1", runId: "run", connectionScope: "local-target-hash", connectionLabel: "로컬 · default", recordedAt: 10,
     });
     expect(buildActivityRecord({ type: "activity.completed", runId: "run", id: "run:1:complete", tool: "terminal",
       duration: 0.4, error: true, result: { exit: 1 }, sessionId: "sess-1" }, connection, 11)).toMatchObject({
@@ -133,7 +133,7 @@ describe("buildActivityRecord", () => {
     expect(record.sessionId).toBeUndefined();
     expect(record.connectionScope).toBeUndefined();
     expect(record.connectionLabel).toBeUndefined();
-    expect(JSON.parse(JSON.stringify(record))).toEqual({ id: "x", kind: "completed", tool: "작업", error: false, recordedAt: 12 });
+    expect(JSON.parse(JSON.stringify(record))).toEqual({ id: "x", kind: "completed", tool: "작업", error: false, runId: "run", recordedAt: 12 });
   });
 
   it("caps oversized args and result of new records without touching the live event", () => {

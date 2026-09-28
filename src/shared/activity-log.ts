@@ -13,6 +13,8 @@ export interface StoredActivity {
   result?: unknown;
   /** 이벤트가 가진 세션 ID. 없으면 비워 두고 현재 선택 세션으로 추정하지 않는다. */
   sessionId?: string;
+  /** 이벤트가 속한 실행 ID. 없으면 비워 둔다. */
+  runId?: string;
   /** 기록 당시 R3 연결 범위. 없으면 범위를 남기기 전의 이전 기록(연결 미분류)이다. */
   connectionScope?: string;
   /** 기록 당시 연결의 표시 이름(로컬 · 프로필, 원격 호스트 · 프로필) */
