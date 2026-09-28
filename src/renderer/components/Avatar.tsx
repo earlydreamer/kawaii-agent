@@ -35,12 +35,28 @@ function useAvatarManifest(pack: string | undefined): AvatarPackManifest | undef
   return manifest;
 }
 
-export function Avatar({ state, pack }: { state: string; pack?: string }) {
+export function Avatar({ state, pack, size }: { state: string; pack?: string; size?: "mini" }) {
   const manifest = useAvatarManifest(pack);
   // 실행 중 레이어 파일이 삭제·손상되면 부분 렌더 대신 내장 PNG로 내린다.
   const [layerError, setLayerError] = useState(false);
   useEffect(() => { setLayerError(false); }, [pack, manifest]);
   const layers = pack && manifest && !layerError ? resolveStateLayers(manifest, state) : undefined;
+  if (size === "mini") {
+    const src = layers && pack ? avatarAssetUrl(pack, layers[0]) : EMOTES[state] ?? idleArt;
+    return (
+      <span className={`avatar-mini avatar-${state}`} aria-hidden="true">
+        <span className="avatar-mini-clip">
+          <img
+            className="avatar-mini-image"
+            src={src}
+            alt=""
+            draggable={false}
+            onError={() => setLayerError(true)}
+          />
+        </span>
+      </span>
+    );
+  }
   return (
     <section
       className={`avatar avatar-${state}`}

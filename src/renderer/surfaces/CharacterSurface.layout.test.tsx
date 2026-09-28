@@ -1,0 +1,266 @@
+/** @vitest-environment jsdom */
+
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AgentClientApi } from "../../shared/ipc";
+import type { ConnectionSummary, StoredSettings } from "../../shared/protocol";
+import type { ChatMessage } from "../types";
+import { CharacterSurface } from "./CharacterSurface";
+
+const connection: ConnectionSummary = {
+  state: "connected",
+  baseUrl: "http://127.0.0.1:8642",
+  mode: "local-attach",
+  profileId: "charlotte",
+  sessionId: "current",
+  model: "claude-sonnet-4",
+  capabilities: { features: { skills_api: true, model_options: true } },
+  modelOptions: { model: "claude-sonnet-4", provider: "anthropic", models: [{ id: "claude-sonnet-4", provider: "anthropic" }] },
+  usage: { input: 1200, output: 3400, context: { used: 42_000, max: 100_000, percent: 42 } },
+  sessions: [
+    { id: "current", title: "지금 대화" },
+    { id: "recent", title: "어제 작업", preview: "문서 정리" },
+  ],
+};
+
+const settings: StoredSettings = {
+  connection: { baseUrl: "http://127.0.0.1:8642", mode: "local-attach", routing: "follow-active" },
+  closeBehavior: "tray",
+  alwaysOnTop: true,
+  clickThrough: false,
+  characterState: "idle",
+};
+
+const messages: ChatMessage[] = [
+  { id: "m1", role: "user", text: "안녕" },
+  { id: "m2", role: "assistant", text: "반가워" },
+];
+
+function agentClientMock() {
+  return {
+    getActivityWindowState: vi.fn(async () => "closed"),
+    onActivityWindowStateChanged: vi.fn(() => () => undefined),
+    getSkills: vi.fn(async () => [{ name: "research", description: "자료를 조사해." }]),
+    createSession: vi.fn(async () => undefined),
+    switchSession: vi.fn(async () => undefined),
+    setAlwaysOnTop: vi.fn(async () => undefined),
+    setClickThrough: vi.fn(async () => undefined),
+    showHistoryWindow: vi.fn(async () => undefined),
+    showManagementWindow: vi.fn(async () => undefined),
+    toggleActivityWindow: vi.fn(async () => undefined),
+    closeCurrentWindow: vi.fn(async () => undefined),
+    getFilePath: vi.fn(() => undefined),
+  } as unknown as AgentClientApi;
+}
+
+function renderSurface(props: Partial<Parameters<typeof CharacterSurface>[0]> = {}) {
+  const agentClient = agentClientMock();
+  Object.defineProperty(window, "agentClient", { configurable: true, value: agentClient });
+  const view = render(
+    <CharacterSurface
+      messages={messages}
+      activities={3}
+      connection={connection}
+      characterState="idle"
+      settings={settings}
+      onSend={async () => undefined}
+      onStop={() => undefined}
+      onSteer={async () => undefined}
+      {...props}
+    />,
+  );
+  return { ...view, agentClient };
+}
+
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+  Reflect.deleteProperty(window, "agentClient");
+});
+
+describe("CharacterSurface header", () => {
+  it("keeps the session pill and action names without the English eyebrow title", () => {
+    const view = renderSurface();
+
+    expect(view.container.querySelector(".eyebrow")).toBeNull();
+    expect(view.container.querySelector(".surface-title")).toBeNull();
+    expect(screen.getByRole("button", { name: "지금 대화" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "새 세션" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "더보기" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "창 닫기" })).toBeTruthy();
+  });
+
+  it("disables 새 세션 while disconnected", () => {
+    renderSurface({ connection: { state: "disconnected" } });
+
+    expect(screen.getByRole("button", { name: "새 세션" })).toHaveProperty("disabled", true);
+  });
+});
+
+describe("CharacterSurface 더보기 menu", () => {
+  it("groups activity, history, window toggles, management and settings", async () => {
+    const { agentClient } = renderSurface();
+
+    fireEvent.click(screen.getByRole("button", { name: "더보기" }));
+    const menu = screen.getByRole("menu", { name: "더보기" });
+
+    expect(within(menu).getByRole("menuitemcheckbox", { name: "활동 창 열기 (3건)" })).toBeTruthy();
+    expect(within(menu).getByRole("menuitem", { name: "세션 히스토리" })).toBeTruthy();
+    expect(within(menu).getByRole("menuitemcheckbox", { name: "항상 위에 표시" }).getAttribute("aria-checked")).toBe("true");
+    expect(within(menu).getByRole("menuitemcheckbox", { name: /클릭 통과/ }).getAttribute("aria-checked")).toBe("false");
+    expect(within(menu).getByRole("menuitem", { name: /관리/ })).toBeTruthy();
+    expect(within(menu).getByRole("menuitem", { name: "설정" })).toBeTruthy();
+
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "세션 히스토리" }));
+    await waitFor(() => expect(agentClient.showHistoryWindow).toHaveBeenCalledOnce());
+  });
+
+  it("toggles always-on-top and click-through through existing IPC", async () => {
+    const { agentClient } = renderSurface();
+
+    fireEvent.click(screen.getByRole("button", { name: "더보기" }));
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "항상 위에 표시" }));
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: /클릭 통과/ }));
+
+    await waitFor(() => {
+      expect(agentClient.setAlwaysOnTop).toHaveBeenCalledWith(false);
+      expect(agentClient.setClickThrough).toHaveBeenCalledWith(true);
+    });
+  });
+});
+
+describe("CharacterSurface conversation sheet", () => {
+  it("defaults to half, cycles on handle click and persists the choice", async () => {
+    const view = renderSurface();
+    const surface = view.container.querySelector(".character-surface")!;
+    const handle = screen.getByRole("button", { name: "대화 시트 높이 조절" });
+
+    expect(surface.getAttribute("data-snap")).toBe("half");
+    fireEvent.click(handle);
+    expect(surface.getAttribute("data-snap")).toBe("full");
+    await waitFor(() => expect(localStorage.getItem("character-sheet-snap")).toBe("full"));
+    fireEvent.click(handle);
+    expect(surface.getAttribute("data-snap")).toBe("peek");
+  });
+
+  it("adjusts the sheet with arrow keys and Home/End", () => {
+    const view = renderSurface();
+    const surface = view.container.querySelector(".character-surface")!;
+    const handle = screen.getByRole("button", { name: "대화 시트 높이 조절" });
+
+    fireEvent.keyDown(handle, { key: "ArrowDown" });
+    expect(surface.getAttribute("data-snap")).toBe("peek");
+    fireEvent.keyDown(handle, { key: "ArrowDown" });
+    expect(surface.getAttribute("data-snap")).toBe("peek");
+    fireEvent.keyDown(handle, { key: "Home" });
+    expect(surface.getAttribute("data-snap")).toBe("full");
+    fireEvent.keyDown(handle, { key: "End" });
+    expect(surface.getAttribute("data-snap")).toBe("peek");
+    fireEvent.keyDown(handle, { key: "ArrowUp" });
+    expect(surface.getAttribute("data-snap")).toBe("half");
+  });
+
+  it("restores the last sheet height from localStorage", () => {
+    localStorage.setItem("character-sheet-snap", "full");
+
+    const view = renderSurface();
+
+    expect(view.container.querySelector(".character-surface")!.getAttribute("data-snap")).toBe("full");
+  });
+
+  it("shrinks the character to a mini avatar in the header while full", () => {
+    localStorage.setItem("character-sheet-snap", "full");
+
+    const view = renderSurface();
+
+    expect(view.container.querySelector(".surface-header .avatar-mini")).toBeTruthy();
+  });
+
+  it("forces the sheet open for an error banner", () => {
+    const view = renderSurface({ error: "연결이 끊겼어" });
+
+    expect(view.container.querySelector(".character-surface")!.getAttribute("data-snap")).toBe("full");
+    expect(screen.getByRole("alert").textContent).toContain("연결이 끊겼어");
+  });
+});
+
+describe("CharacterSurface empty stage", () => {
+  it("centers a greeting with working starter chips", async () => {
+    const { agentClient } = renderSurface({ messages: [] });
+    const view = document.querySelector(".character-surface")!;
+
+    expect(view.getAttribute("data-snap")).toBe("peek");
+    expect(screen.queryByRole("log")).toBeNull();
+    expect(screen.getByText("오늘은 뭐부터 할까?")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /어제 작업 이어가기/ }));
+    await waitFor(() => expect(agentClient.switchSession).toHaveBeenCalledWith("recent", connection));
+
+    fireEvent.click(screen.getByRole("button", { name: "스킬 불러오기" }));
+    expect(screen.getByRole("menu", { name: "첨부·스킬" })).toBeTruthy();
+  });
+
+  it("clears a stale session-switch error when a retry succeeds", async () => {
+    const { agentClient } = renderSurface({ messages: [] });
+    vi.mocked(agentClient.switchSession).mockRejectedValueOnce(new Error("전환 실패"));
+    const chip = screen.getByRole("button", { name: /어제 작업 이어가기/ });
+
+    fireEvent.click(chip);
+    expect((await screen.findByRole("alert")).textContent).toContain("전환 실패");
+    expect(document.querySelector(".character-surface")!.getAttribute("data-snap")).toBe("full");
+
+    fireEvent.click(chip);
+
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    await waitFor(() => expect(agentClient.switchSession).toHaveBeenCalledTimes(2));
+  });
+
+  it("routes the attach chip into the composer file input", async () => {
+    renderSurface({ messages: [] });
+    const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const click = vi.spyOn(input, "click");
+
+    fireEvent.click(screen.getByRole("button", { name: "파일 첨부" }));
+
+    await waitFor(() => expect(click).toHaveBeenCalled());
+  });
+});
+
+describe("CharacterSurface composer card", () => {
+  it("places the model chip inside the composer and disables it during a run", () => {
+    const view = renderSurface({ activeRunId: "run-1" });
+    const card = view.container.querySelector(".composer-card")!;
+    const chip = within(card as HTMLElement).getByRole("button", { name: /실행 모델 claude-sonnet-4/ });
+
+    expect(chip).toHaveProperty("disabled", true);
+    expect(chip.getAttribute("title")).toContain("실행이 끝난 뒤");
+  });
+
+  it("shows a usage chip with the context percentage and detail popover", () => {
+    renderSurface();
+
+    const chip = screen.getByRole("button", { name: /컨텍스트 사용량 42%/ });
+    fireEvent.click(chip);
+
+    const popover = screen.getByRole("dialog", { name: "사용량" });
+    expect(popover.textContent).toContain("42k");
+    expect(popover.textContent).toContain("100k");
+  });
+
+  it("keeps attachments inside the composer card with a 36px removal button", async () => {
+    const readers: FileReader[] = [];
+    vi.spyOn(FileReader.prototype, "readAsDataURL").mockImplementation(function (this: FileReader) { readers.push(this); });
+    const view = renderSurface();
+    const input = view.container.querySelector('input[type="file"]')!;
+    fireEvent.change(input, { target: { files: [new File(["DATA"], "note.txt", { type: "text/plain" })] } });
+    await act(async () => {
+      Object.defineProperty(readers[0], "result", { value: "data:text/plain;base64,REFUQQ==" });
+      readers[0].dispatchEvent(new ProgressEvent("load"));
+    });
+
+    const card = view.container.querySelector(".composer-card")!;
+    const remove = within(card as HTMLElement).getByRole("button", { name: "첨부 제거 note.txt" });
+    expect(card.textContent).toContain("4 B");
+    expect(remove.className).toContain("attach-chip-remove");
+  });
+});

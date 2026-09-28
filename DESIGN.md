@@ -107,24 +107,33 @@ Hermes 에이전트를 위한 캐릭터형 데스크톱 표면의 디자인 정�
 ```
 html, body: height:100%; overflow:hidden   ← 페이지 스크롤 절대 금지
 ┌─────────────────────────────┐
-│ ◈ AGENT SURFACE      ⚙  ✕ │ ← 유일한 drag-region (44px 스트립)
-│ Hermes                     │
+│ [미니 아바타*] 세션 필  ＋ ◔ ⋯ ✕ │ ← 유일한 drag-region (44px 스트립)
 ├─────────────────────────────┤
-│      샬럿 PNG (히어로)      │ ← 초점. drag 아님
-│      ● 대기 중 · 연결 메타  │
-├─────────────────────────────┤
-│  대화 패널 flex:1 min-h:0   │ ← 내부 스크롤만 (overscroll contain)
-│  (빈 상태: 안내 + CTA)      │
-├─────────────────────────────┤
-│ [활동 N] [메시지 ...... ↑] │ ← 컴포저 48px
+│      샬럿 PNG (무대)        │ ← 시트 뒤 배경. drag 아님
+│      ● 대기 중 · 연결 메타   │
+│   인사 + 시작 칩 (대화 없을 때) │
+│ ╭─────────────────────────╮ │
+│ │ ──── 시트 핸들 ────      │ │ ← 대화 시트 peek/half/full
+│ │  대화 로그 flex:1 min-h:0│ │ ← 내부 스크롤만 (overscroll contain)
+│ │ ┌─────────────────────┐ │ │
+│ │ │ 메시지 입력          │ │ │ ← 컴포저 카드
+│ │ │ [+] [모델 칩]    [↑] │ │ │
+│ │ └─────────────────────┘ │ │
+│ ╰─────────────────────────╯ │
 └─────────────────────────────┘
+* 시트 full일 때만 캐릭터가 헤더 미니 아바타로 줄어든다.
 ```
 
-- 캐릭터 카드: `margin:12px; height:calc(100vh - 24px); border-radius:20px; overflow:hidden`.
-- **모든 창**: `frame:false, transparent:true` + 12px 마진 카드로 통일 (보조 창의 네이티브 캡션·메뉴바는 이중 캡션/테마 색 충돌을 만들어 제거). 표면 `height:calc(100vh - 24px); overflow:hidden` + 스크롤 목록만 `flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain`.
+- 캐릭터 카드: `margin:6px; height:calc(100vh - 12px); border-radius:var(--radius-xl); overflow:hidden`. **실측 카드 여백은 6px** — 창 테두리와 카드 사이의 보이는 간격이다.
+- **함께 모드(B안)가 기본**이다. 캐릭터 무대가 배경을 채우고 대화 시트가 그 위에 올라온다. 시트 스냅은 `peek`(200px, 컴포저+대화 한 조각) → `half`(62%) → `full`(100%) 세 단계이며 핸들 클릭은 순환, 방향키는 양 끝에서 멈춘다(`Home`=full, `End`=peek). 마지막 스냅은 창별로 `localStorage`(`character-sheet-snap`)에 기억한다.
+- 오류 배너가 뜨면 시트는 스냅과 무관하게 `full`로 연다. 대화가 없으면 `peek`으로 두고 무대에 인사와 시작 칩(최근 세션 이어가기·스킬·첨부)을 보인다.
+- 헤더는 `[세션 필] [새 세션] [사용량 칩] [더보기] [창 닫기]`다. 영문 eyebrow·프로필 ID 제목을 두지 않는다. 활동·히스토리·항상 위·클릭 통과·관리·설정은 모두 `더보기` 메뉴 안이다.
+- **폭 640px 이상**: 왼쪽 캐릭터 컬럼(무대+사용량 미터+최근 세션)과 오른쪽 대화 컬럼으로 도킹한다. 시트는 높이를 모두 쓰는 오른쪽 영역이 되고 스냅 핸들은 숨긴다.
+- **모든 창**: `frame:false, transparent:true` + 6px 마진 카드로 통일 (보조 창의 네이티브 캡션·메뉴바는 이중 캡션/테마 색 충돌을 만들어 제거). 표면 `height:calc(100vh - 12px); overflow:hidden` + 스크롤 목록만 `flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain`.
 - 보조 창 캐시: `isDestroyed()` 가드 + `closed` 핸들로 참조 해제 (네이티브 닫기로 파괴된 뒤 재사용 시 TypeError 방지).
 - activity 창: 헤더+연결 메타 고정, 목록만 내부 스크롤. action 창: 복사+버튼 고정, 명령 프리뷰(flex:1)만 내부 스크롤.
 - 드래그는 헤더 스트립만. 버블 접힌 모서리(4pt) 구분, 유저 `align-self:flex-end`.
+- 팝오버·메뉴는 카드 밖으로 넘치지 않는다: 헤더의 메뉴는 아래로, 컴포저의 메뉴는 위로 연다. 320px 폭에서도 카드 안에 머문다.
 
 ### 설정 모달 (F7)
 
@@ -152,7 +161,7 @@ html, body: height:100%; overflow:hidden   ← 페이지 스크롤 절대 금지
 - 치수·상태 토큰만 `src/renderer.css` `:root`에 추가한다. 기존 변수 값을 바꾸지 않는다.
 - 액센트 필은 전송 CTA에만 쓴다. 필·패널·미터·프리뷰를 액센트 면으로 채우지 않는다.
 - 히트 영역 ≥36px, `:focus-visible` 액센트 링, `prefers-reduced-motion`에서 루프·펄스 정지.
-- 제어와 상태를 섞지 않는다. 모델 선택은 설정 모달, 세션 전환은 헤더 필, 사용량은 히어로 메타.
+- 제어와 상태를 섞지 않는다. 모델 선택은 컴포저의 모델 칩, 세션 전환은 헤더 필, 사용량은 헤더의 사용량 칩.
 
 추가 토큰 (`src/renderer.css` 정본):
 
@@ -168,7 +177,7 @@ html, body: height:100%; overflow:hidden   ← 페이지 스크롤 절대 금지
 
 ### 7.1 헤더 세션 필 (F7 / #12)
 
-위치: `.surface-header` 브랜드와 `.header-actions` 사이. **유일한 drag-region은 헤더 스트립**이므로 필과 메뉴는 `.no-drag`.
+위치: `.surface-header`의 `.header-actions` **왼쪽**. 헤더에 영문 eyebrow·제목 텍스트를 두지 않으므로 필이 헤더의 유일한 타이틀 역할이다. 시트가 `full`일 때 미니 아바타(20px, `Avatar size="mini"`)가 필 왼쪽에 붙어 캐릭터 존재감을 유지한다. **유일한 drag-region은 헤더 스트립**이므로 필과 메뉴는 `.no-drag`.
 
 시각:
 
@@ -187,35 +196,35 @@ html, body: height:100%; overflow:hidden   ← 페이지 스크롤 절대 금지
 - 활성 세션 하나만 보여 준다. 모아보기(E3) 타임라인을 여기 넣지 않는다.
 - 삭제·이름 변경 컨트롤을 필에 넣지 않는다.
 
-### 7.2 컨텍스트 사용량 미니 미터 (F2 / #10)
+### 7.2 컨텍스트 사용량 칩과 미터 (F2 / #10)
 
-위치: `.hero-meta` 안, `.connection-meta` **아래**. 캐릭터 PNG·상태 필을 가리거나 설정 모달로 올리지 않는다. 프로바이더 잔여량(F3)과 혼용하지 않는다.
+위치: 헤더 액션의 **사용량 칩** — `.session-pill`과 같은 언어의 버튼에 14px 링 미터와 현재 퍼센트(11px, tabular-nums)를 담고, 누르면 아래로 팝오버가 열린다. 640px+ 와이드에서는 왼쪽 캐릭터 컬럼(`.backstage-extra`)에 같은 규격의 미터가 다시 나타난다. 캐릭터 PNG·상태 필을 가리거나 설정 모달로 올리지 않는다. 프로바이더 잔여량(F3)과 혼용하지 않는다 — `accountUsage`는 팝오버 안에서 별도 행으로만 보인다.
 
 시각:
 
 - 트랙 너비 `--meter-width`, 높이 `--meter-height`, `radius-full`, 배경 `--meter-track`.
-- 채움 `--meter-fill` (`--accent`). 70% 이상 `--warn`, 90% 이상 `--error`. 면 전체가 아니라 채움만 색이 바뀐다.
+- 채움 `--meter-fill` (`--accent`). 70% 이상 `--warn`, 90% 이상 `--error`. 면 전체가 아니라 채움만 색이 바뀐다. 칩의 링 미터도 같은 퍼센트 규칙을 따른다.
 - 캡션 11px `--ink-3`, `font-variant-numeric: tabular-nums`. 형식 `사용 12.4k / 128k`처럼 수치와 비율을 함께. 비율만 남기지 않는다.
-- 정렬은 히어로와 같이 가운데. 미터는 장식이 아니라 상태이므로 클릭·호버 액션을 붙이지 않는다.
+- 칩의 팝오버는 `.surface-menu` 패턴(위로 아래로 카드 안)이다: 컨텍스트 미터+캡션, 계정 사용량 한 줄, 마지막 수신 시각, 수신 실패 시 `--error` 한 줄.
 
 동작·접근성:
 
-- `role="meter"` + `aria-valuemin`/`aria-valuemax`/`aria-valuenow` + `aria-label="세션 컨텍스트 사용량"`.
-- 세션 전환 시 트랙·캡션이 그 세션 값으로 바뀐다. 값을 모르면 미터를 숨기고 캡션만 “사용량 없음”.
+- 칩은 `button` + `aria-haspopup="true"` + `aria-expanded` + `aria-label="세션 컨텍스트 사용량"`. 팝오버 안의 미터는 `role="meter"` + `aria-valuemin`/`aria-valuemax`/`aria-valuenow`.
+- 세션 전환 시 칩·미터·캡션이 그 세션 값으로 바뀐다. 값을 모르면 칩을 렌더하지 않는다.
 - 임계 알림·자동 요약 트리거를 넣지 않는다.
 
-### 7.3 /skill 패널 (F10 / #18)
+### 7.3 /skill 패널과 + 메뉴 (F10 / #18)
 
-위치: 컴포저 **위**, 대화 패널을 덮는 플로팅 카드. `.composer-footer` 높이를 상시 늘리지 않는다. `/` 입력 또는 명시적 스킬 트리거가 있을 때만 연다.
+위치: 컴포저 카드의 **`+` 메뉴**. `/` 토큰 자동완성은 기존처럼 컴포저 위 listbox로 열리고, 명시적 스킬 탐색은 `+` 버튼의 메뉴에서 검색 입력+목록으로 한다. 메뉴는 컴포저 위로 열리며 `.composer-bar` 높이를 상시 늘리지 않는다. 파일 첨부 항목도 같은 `+` 메뉴 첫 행에 둔다.
 
 시각:
 
-- 카드: `--surface-3`, `--hairline`, `radius-md`, `--shadow-panel`, 너비는 컴포저 입력과 정렬, 최대 높이 220px.
+- `+` 메뉴는 `.surface-menu` 패턴(`--surface-3`, `--hairline`, `radius-md`, `--shadow-panel`), 최대 높이는 카드를 넘지 않게 하고 목록만 내부 스크롤. 검색 입력은 메뉴 최상단의 고정 칸이다.
 - 목록 행 ≥36px, 이름 13/600 `--ink-1`, 한 줄 설명 11 `--ink-3` ellipsis.
 - 활성/키보드 포커스 행: `--accent-tint` 배경, 왼쪽 2px `--accent` 바.
 - [REVISE] 기존 merged 요구사항은 미리보기 스트립을 목록 아래 `--surface-1` 띠로 두고, 캡션 11/500 `--ink-2`로 스킬 이름, 인자 12 `--font-mono` `--ink-3`를 표시하며 인자가 없으면 “인자 없음”을 보여주는 것이다.
-- 현재 자동완성은 `/` 토큰에 일치하는 skill name과 한 줄 description을 검색·선택한다. 명시적 스킬 패널은 name/category/description과 `사용`을 통한 `/{skill.name} ` 삽입을 유지한다. 두 surface 모두 arguments metadata를 표시하거나 slash command를 해석하지 않는다.
-- 미지원(capability 꺼짐): 패널을 열지 않는다. 트리거가 보이면 `disabled` + 툴팁 “이 Hermes 버전 미지원”.
+- 현재 자동완성은 `/` 토큰에 일치하는 skill name과 한 줄 description을 검색·선택한다. `+` 메뉴의 스킬 목록은 name/description의 `menuitem`이며 선택하면 `/{skill.name} `를 입력에 삽입한다. 두 surface 모두 arguments metadata를 표시하거나 slash command를 해석하지 않는다.
+- 미지원(capability 꺼짐): `+` 메뉴를 열지 않는다. 트리거가 보이면 `disabled` + 툴팁 “이 Hermes 버전 미지원”.
 
 동작·접근성:
 
@@ -224,30 +233,27 @@ html, body: height:100%; overflow:hidden   ← 페이지 스크롤 절대 금지
 - [REVISE] 기존 merged 요구사항은 preview 영역에 `aria-live="polite"`를 두고 제출 전 이름·인자를 보여주는 것이다. 현재 공식 `GET /v1/skills` 응답과 `HermesSkill`은 name/description/category만 제공하고, `run:send` → `AgentController.sendMessage` consumer는 text와 optional image만 전달하므로 arguments schema/command contract와 불일치한 상태가 unresolved다. 실제 skill 이름·arguments preview는 해당 schema와 command contract가 정해진 별도 Issue에서 정의한다.
 - 스킬 설치/삭제 UI를 넣지 않는다.
 
-### 7.4 이미지 첨부 프리뷰와 드롭존 (F9 / #19)
+### 7.4 첨부 칩과 파일 선택 (F9 / #19)
 
-위치: 컴포저 입력 **위** 가로 스트립. 대화 버블 안에 미리 넣지 않는다. 첨부 중일 때만 공간을 쓴다.
+위치: **컴포저 카드 안**의 입력 위 칩 스트립(`.attach-chips`). 대화 버블 안에 미리 넣지 않고, 첨부가 있을 때만 공간을 쓴다. 이미지와 일반 파일이 같은 칩 언어를 쓴다.
 
 제약 (기능 계약, 시각에도 반영):
 
-- 크기 상한 10MB. 타입 화이트리스트 PNG / JPEG / WebP.
-- 위반·로드 실패는 프리뷰 칸에 남기고, 전송은 막는다.
+- 이미지: PNG / JPEG / WebP / GIF, 10MB. 일반 파일: 64MB, 비어 있으면 거부.
+- 위반·로드 실패는 칩 스트립에 `role="alert"` 칩으로 남기고 전송은 막지 않는다(첨부 자체를 선택 취소하지 않으므로 재시도가 가능하다). 실행 중에는 첨부·스킬 진입이 비활성이고 첨부 상태로 전송을 시도하면 컴포저 아래에 로컬 안내를 둔다.
 
-프리뷰 칸:
+첨부 칩:
 
-- 썸네일 `--preview-thumb` 정사각, `radius-sm`, 배경 `--surface-1`, 테두리 `--hairline`. 이미지는 `object-fit: cover`.
-- **로딩**: 썸네일 `--accent-soft` 펄스(1600ms, reduced-motion이면 정적 틴트), 캡션 11 `--ink-3` “미리보기 준비 중”.
-- **준비**: 이미지 + 파일명 11 `--ink-2` ellipsis(최대 120px) + 용량 11 `--ink-3` tabular-nums.
-- **실패**: 썸네일 `--error-soft`, 아이콘 `--error`, 캡션 11 `--error` (용량 초과 / 형식이 아님 / 미리보기 실패). 칸은 유지해 재시도를 가능하게 한다.
-- 제거 버튼: 칸 우상단 28px 시각 / 36px 히트, `aria-label="첨부 제거"`. 호버 `--error-soft`.
+- 칩: `--surface-2`, `--hairline`, `radius-sm`, 36px 높이. 이미지는 `previewDataUrl`/원본 썸네일, 일반 파일은 문서 아이콘을 앞에 둔다.
+- 칩 본문: 파일명 11/600 `--ink-1` ellipsis + 용량 11 `--ink-3` tabular-nums.
+- 제거 버튼: 칩 안 `icon-button`, 36px 히트, `aria-label="첨부 제거 <파일명>"` — 이름 없는 공통 라벨을 두지 않는다. 전송 중에는 disabled.
+- 실패 칩: `--error` 텍스트의 한 줄 알림. 실패 칸이 첨부 칸을 밀어내지 않는다.
 
-드롭존·키보드:
+진입점·키보드:
 
-- 드롭 대상은 컴포저 카드 전체. 드래그 오버 때 2px dashed `--accent` 링 + `--accent-soft` 면. 본문 카피를 바꾸지 않는다.
-- 첨부 컨트롤은 숨은 `<input type="file">`만이 아니라 **포커스 가능한 버튼**(또는 `role="button"`)이다. `Enter`/`Space`로 파일 선택, `Escape`로 드롭 하이라이트 해제.
-- `aria-label="이미지 첨부"`, `aria-describedby`로 “PNG, JPEG, WebP, 최대 10MB”.
-- 실패·완료는 `aria-live="polite"`로 한 줄 알린다. 드래그 전용 동작을 키보드 경로 없이 남기지 않는다.
-- 카메라 등 다른 소스를 이 표면에 두지 않는다.
+- 첨부 진입은 `+` 메뉴의 `파일 첨부` 항목(숨은 `<input type="file">`, `aria-label="파일 첨부"`)이다. 포커스 가능한 버튼 경로이므로 키보드만으로 전체 흐름이 가능하다.
+- [REVISE] merged spec의 드롭존(카드 전체 드래그 오버 링)은 어느 consumer에도 아직 구현되지 않았다. 드롭존을 도입할 때 2px dashed `--accent` 링 + `--accent-soft` 면, 본문 카피 불변, `Escape` 해제 규칙을 따른다.
+- 실패는 칩 스트립의 `role="alert"`로 알린다. 카메라 등 다른 소스를 이 표면에 두지 않는다.
 
 ### 7.5 승인·질문 조치 창 (F6 / #303)
 

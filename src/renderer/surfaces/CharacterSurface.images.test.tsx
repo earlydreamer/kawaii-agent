@@ -126,7 +126,7 @@ it.each(["file", "image"] as const)("keeps the other pending attachment when rem
   });
   expect(screen.getByText(first.name)).toBeTruthy();
   fireEvent.change(attachmentInput, { target: { files: [next] } });
-  fireEvent.click(screen.getByRole("button", { name: "제거" }));
+  fireEvent.click(screen.getByRole("button", { name: `첨부 제거 ${first.name}` }));
   await act(async () => {
     Object.defineProperty(readers[1], "result", { value: `data:${next.type};base64,Q0xJRU5U` });
     readers[1].dispatchEvent(new ProgressEvent("load"));

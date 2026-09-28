@@ -27,6 +27,12 @@ export function sanitizePreview(value: string): string {
   return value.replace(/\s+/g, " ").trim().slice(0, 160);
 }
 
+export function formatAttachmentSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 export function characterStateLabel(state: string): string {
   return (
     {

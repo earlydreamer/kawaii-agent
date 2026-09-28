@@ -2962,6 +2962,18 @@ it("lists avatar packs with the pack root and persists only validated selections
   expect(mocks.save).toHaveBeenLastCalledWith(expect.not.objectContaining({ avatarPack: "good" }));
 });
 
+it("broadcasts settings.changed after window toggles persist", async () => {
+  const emit = vi.fn();
+  const controller = new AgentController(emit); await controller.initialize();
+
+  await controller.setAlwaysOnTop(true);
+  await controller.setClickThrough(true);
+
+  expect(controller.getSettings().alwaysOnTop).toBe(true);
+  expect(controller.getSettings().clickThrough).toBe(true);
+  expect(emit.mock.calls.filter(([event]) => event.type === "settings.changed")).toHaveLength(2);
+});
+
 it("delegates avatar:// asset resolution to the pack store untouched", async () => {
   const controller = new AgentController(vi.fn()); await controller.initialize();
   mocks.avatarResolveAsset.mockResolvedValueOnce("/tmp/avatars/p/a.png");

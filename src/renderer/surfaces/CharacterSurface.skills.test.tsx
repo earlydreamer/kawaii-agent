@@ -189,25 +189,27 @@ describe("CharacterSurface skill autocomplete", () => {
     expect(textarea.value).toBe("/res");
   });
 
-  it("keeps the explicit panel and autocomplete mutually exclusive", async () => {
+  it("keeps the + menu and autocomplete mutually exclusive", async () => {
     const { textarea } = renderSurface();
 
     fireEvent.change(textarea, { target: { value: "/res" } });
     await screen.findByRole("option", { name: /\/research/ });
 
-    fireEvent.click(screen.getByRole("button", { name: /스킬/ }));
+    fireEvent.click(screen.getByRole("button", { name: "첨부·스킬" }));
 
-    expect(screen.getAllByRole("button", { name: "사용" })).toHaveLength(skills.length);
+    const menu = screen.getByRole("menu", { name: "첨부·스킬" });
+    expect(within(menu).getAllByRole("menuitem", { name: /^\// })).toHaveLength(skills.length);
     expect(screen.queryByRole("listbox", { name: "스킬 자동완성" })).toBeNull();
-    fireEvent.click(screen.getAllByRole("button", { name: "사용" })[0]);
+    fireEvent.click(within(menu).getAllByRole("menuitem", { name: /^\// })[0]);
     expect(textarea.value).toBe("/research ");
+    expect(screen.queryByRole("menu", { name: "첨부·스킬" })).toBeNull();
 
     fireEvent.change(textarea, { target: { value: "/rev" } });
     textarea.setSelectionRange(4, 4);
     fireEvent.select(textarea);
 
     await waitFor(() => {
-      expect(screen.queryAllByRole("button", { name: "사용" })).toHaveLength(0);
+      expect(screen.queryByRole("menu", { name: "첨부·스킬" })).toBeNull();
       expect(screen.getByRole("listbox", { name: "스킬 자동완성" })).toBeTruthy();
     });
   });
@@ -421,10 +423,10 @@ describe("CharacterSurface skill autocomplete", () => {
       routing: "follow-active",
     });
 
-    fireEvent.click(screen.getByRole("button", { name: /스킬/ }));
-    const useButton = await screen.findByRole("button", { name: "사용" });
+    fireEvent.click(screen.getByRole("button", { name: "첨부·스킬" }));
+    const skillItem = await screen.findByRole("menuitem", { name: /\/old/ });
     expect(requestSkills).toHaveBeenCalledOnce();
-    fireEvent.click(useButton);
+    fireEvent.click(skillItem);
 
     await waitFor(() => expect(requestSkills).toHaveBeenCalledTimes(2));
     expect(textarea.value).toBe("");
@@ -448,9 +450,9 @@ describe("CharacterSurface skill autocomplete", () => {
       routing: "follow-active",
     });
 
-    fireEvent.click(screen.getByRole("button", { name: /스킬/ }));
-    const useButton = await screen.findByRole("button", { name: "사용" });
-    fireEvent.click(useButton);
+    fireEvent.click(screen.getByRole("button", { name: "첨부·스킬" }));
+    const skillItem = await screen.findByRole("menuitem", { name: /\/old/ });
+    fireEvent.click(skillItem);
     await waitFor(() => expect(requestSkills).toHaveBeenCalledTimes(2));
 
     const editedInput = "내가 입력한 내용";
