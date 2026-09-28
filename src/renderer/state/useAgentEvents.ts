@@ -76,8 +76,12 @@ export function useAgentEvents(role: WindowRole) {
       if (!mounted) return;
       revision = snapshot.revision;
       generation = snapshot.generation;
+      // 이미 연결된 스냅샷에서 시작하면 뒤따르는 connected 이벤트를 재연결로 오인하지 않는다.
+      wasConnected = snapshot.connection.state === "connected";
       setState((current) => {
         const next = applyRuntime(current, snapshot, false);
+        // 지속 표정도 스냅샷 결과로 맞춘다 — 활성 실행 중 재오픈이면 thinking이 base다.
+        baseFace = next.characterState;
         return { ...next, connectionEpoch: current.connectionEpoch, messages: snapshot.display?.messages ?? [], error: snapshot.display?.error };
       });
       ready = true;
@@ -221,7 +225,8 @@ export function useAgentEvents(role: WindowRole) {
         return applyActivity(next, event, envelope.revision);
       });
       if (event.type === "connection.changed" || event.type === "settings.changed") refreshSettings();
-      armSleepTimer();
+      // 다른 세션의 이벤트는 조용함 카운트를 리셋하지 않는다.
+      if (foreground) armSleepTimer();
     }
   }, [role]);
 

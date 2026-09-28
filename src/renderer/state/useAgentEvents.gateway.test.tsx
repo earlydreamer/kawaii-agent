@@ -334,3 +334,39 @@ it("never sleeps for non-character roles", async () => {
     vi.useRealTimers();
   }
 });
+
+it("restores to the snapshot-derived base face after a transient reaction", async () => {
+  vi.useFakeTimers();
+  try {
+    // 활성 실행 중에 창을 다시 연 경우 — 스냅샷의 지속 표정이 반응 복귀 base가 된다.
+    const snapshot: SurfaceSnapshot = { revision: 0, generation: 1,
+      connection: { state: "connected", sessionId: "one" },
+      activeRuns: [{ runId: "r1", sessionId: "one" }], pendingActions: [] };
+    const { emit } = client(undefined, Promise.resolve(structuredClone(snapshot)));
+    const { result } = renderHook(() => useAgentEvents("character"));
+    await act(async () => { await Promise.resolve(); });
+    expect(result.current.characterState).toBe("thinking");
+    act(() => emit({ type: "activity.completed", id: "c1", runId: "r1", sessionId: "one", error: true }));
+    expect(result.current.characterState).toBe("tool-error");
+    act(() => vi.advanceTimersByTime(800));
+    expect(result.current.characterState).toBe("thinking");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("does not reset the sleep countdown for another session's events", async () => {
+  vi.useFakeTimers();
+  try {
+    const { emit } = client();
+    const { result } = renderHook(() => useAgentEvents("character"));
+    await act(async () => { await Promise.resolve(); });
+    act(() => vi.advanceTimersByTime(59_000));
+    // 다른 세션의 활동은 조용함 카운트를 리셋하지 않는다.
+    act(() => emit({ type: "activity.started", id: "a1", runId: "rX", sessionId: "other", tool: "terminal" }));
+    act(() => vi.advanceTimersByTime(2_000));
+    expect(result.current.characterState).toBe("sleepy");
+  } finally {
+    vi.useRealTimers();
+  }
+});
