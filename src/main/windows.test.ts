@@ -469,3 +469,35 @@ describe("WindowManager persisted bounds", () => {
     ]);
   });
 });
+
+describe("WindowManager character usability", () => {
+  it("reports usable only while the character window exists and is shown", () => {
+    const manager = new WindowManager();
+
+    expect(manager.isCharacterWindowUsable()).toBe(false);
+    const characterWindow = manager.createCharacterWindow(settings) as unknown as InstanceType<
+      typeof electronMock.MockBrowserWindow
+    >;
+    expect(manager.isCharacterWindowUsable()).toBe(false);
+    characterWindow.show();
+    expect(manager.isCharacterWindowUsable()).toBe(true);
+    characterWindow.hide();
+    expect(manager.isCharacterWindowUsable()).toBe(false);
+    characterWindow.destroyed = true;
+    expect(manager.isCharacterWindowUsable()).toBe(false);
+  });
+
+  it("reports unusable while click-through ignores pointer input", () => {
+    const manager = new WindowManager();
+    const characterWindow = manager.createCharacterWindow(settings) as unknown as InstanceType<
+      typeof electronMock.MockBrowserWindow
+    >;
+    characterWindow.show();
+    expect(manager.isCharacterWindowUsable()).toBe(true);
+
+    manager.setClickThrough(true);
+    expect(manager.isCharacterWindowUsable()).toBe(false);
+    manager.setClickThrough(false);
+    expect(manager.isCharacterWindowUsable()).toBe(true);
+  });
+});

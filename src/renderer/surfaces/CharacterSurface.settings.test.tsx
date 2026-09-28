@@ -35,7 +35,7 @@ function renderSurface() {
   render(
     <CharacterSurface
       messages={[]}
-      activities={0}
+      activities={[]}
       connection={{ state: "disconnected" }}
       characterState="idle"
       settings={settings}
@@ -49,7 +49,7 @@ function renderSurface() {
 describe("CharacterSurface settings button", () => {
   it("preserves draft input while the Gateway conversation is not ready", () => {
     const onSend = vi.fn();
-    render(<CharacterSurface messages={[]} activities={0}
+    render(<CharacterSurface messages={[]} activities={[]}
       connection={{ state: "connected", capabilities: { features: { run_submission: false } },
         message: "Hermes에 연결됐어. 대화 기능은 아직 준비 중이야." }}
       characterState="idle" settings={settings} onSend={onSend}

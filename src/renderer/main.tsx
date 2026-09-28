@@ -57,16 +57,19 @@ function AgentApp({ role }: { role: WindowRole }) {
   return (
     <CharacterSurface
       messages={state.messages}
-      activities={state.activities.length}
+      activities={state.activities}
       connection={state.connection}
       connectionEpoch={state.connectionEpoch}
       activeRunId={state.activeRunId}
       characterState={state.characterState}
       settings={state.settings}
       error={state.error}
+      pendingActions={state.pendingActions}
       onSend={(text, image, file) => window.agentClient.sendMessage(text, image, state.connection.sessionId, file)}
       onSteer={(text) => window.agentClient.steerActiveRun(text, state.connection.sessionId)}
       onStop={() => void window.agentClient.stopActiveRun(state.connection.sessionId)}
+      onResolveAction={(choice, action) => window.agentClient.resolveApproval(choice, action)}
+      onClarifyAction={(action, answers) => window.agentClient.resolveClarify(action, answers)}
     />
   );
 }

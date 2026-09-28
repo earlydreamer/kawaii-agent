@@ -81,6 +81,22 @@ it("keeps the stored connection and log status alongside the stored records", as
   expect(JSON.parse(screen.getByTestId("activities").getAttribute("data-log")!)).toEqual({ skippedLines: 2, truncated: true, lastWriteFailureAt: 1234 });
 });
 
+it("preserves runId on stored and live activity items", async () => {
+  const { receive } = mount(Promise.resolve({ activities: [
+    { id: "stored-run:9:start", kind: "started", tool: "terminal", sessionId: "s", runId: "stored-run" },
+  ], skippedLines: 0, truncated: false }));
+  await waitFor(() => expect(rows()).toHaveLength(1));
+  await act(async () => {
+    receive({ type: "activity.started", runId: "run-9", id: "run-9:1:start", tool: "terminal" });
+    receive({ type: "activity.completed", runId: "run-9", id: "run-9:1:complete", tool: "terminal", duration: 1.2, error: false });
+  });
+  const items = rows();
+  expect(items[0]).toMatchObject({ id: "stored-run:9:start", runId: "stored-run", stored: true });
+  expect(items[1]).toMatchObject({ id: "run-9:1:start", runId: "run-9" });
+  expect(items[2]).toMatchObject({ id: "run-9:1:complete", runId: "run-9" });
+  expect(items[2].completedAt).toEqual(expect.any(Number));
+});
+
 it("marks a stored-log read failure without dropping live activity", async () => {
   const { receive } = mount(Promise.reject(new Error("Error invoking remote method 'activity:list'")));
   await waitFor(() => expect(JSON.parse(screen.getByTestId("activities").getAttribute("data-log")!)).toEqual({ failed: true }));

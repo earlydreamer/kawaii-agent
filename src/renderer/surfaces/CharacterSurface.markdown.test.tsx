@@ -22,7 +22,7 @@ function renderSurface(text: string) {
   render(
     <CharacterSurface
       messages={[{ id: "assistant-1", role: "assistant", text }]}
-      activities={0}
+      activities={[]}
       connection={{ state: "disconnected" }}
       characterState="idle"
       onSend={async () => undefined}

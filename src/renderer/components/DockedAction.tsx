@@ -1,0 +1,63 @@
+import { useEffect, useState } from "react";
+import type { ApprovalChoice } from "../../shared/protocol";
+import { actionKey, type ActionReference, type PendingAction } from "../../shared/surface-state";
+import { ActionCard } from "./ActionCard";
+
+/**
+ * 현재 세션의 승인·질문을 컴포저 위에 고정하는 도킹 카드.
+ * 선택 위계와 응답 경로는 조치 창과 같다(#303 계약).
+ */
+export function DockedAction({
+  action,
+  onResolve,
+  onClarify,
+}: {
+  action: PendingAction;
+  onResolve: (choice: ApprovalChoice, action: ActionReference) => Promise<void>;
+  onClarify: (action: ActionReference, answers: Record<string, string>) => Promise<void>;
+}) {
+  const [copied, setCopied] = useState(false);
+  const key = actionKey(action);
+  useEffect(() => { setCopied(false); }, [key]);
+  const isClarify = action.kind === "clarify";
+
+  async function copyCommand() {
+    if (!action.command) return;
+    await navigator.clipboard.writeText(action.command);
+    setCopied(true);
+  }
+
+  return (
+    <section className="docked-action" role="group" aria-label={isClarify ? "질문 응답 요청" : "명령 실행 허용 요청"}>
+      <div className="docked-action-head">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true" className="docked-action-icon">
+          <path d="M8 2.2 15 13.6H1L8 2.2Z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+          <path d="M8 6.4v3.2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+          <circle cx="8" cy="11.6" r="0.9" fill="currentColor" />
+        </svg>
+        <b>{isClarify ? "질문에 답해줄래?" : "이 명령을 실행해도 될까?"}</b>
+        {!isClarify && action.command ? (
+          <button
+            type="button"
+            className="icon-button docked-action-copy"
+            onClick={() => void copyCommand()}
+            aria-label={copied ? "복사됨" : "명령 복사"}
+            title="명령 복사"
+          >
+            {copied ? (
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M3 8.5l3.2 3L13 4.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            ) : (
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <rect x="5.5" y="5.5" width="8" height="9" rx="1.5" stroke="currentColor" strokeWidth="1.4" />
+                <path d="M10.5 5.5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9a1.5 1.5 0 0 0 1.5 1.5h2" stroke="currentColor" strokeWidth="1.4" />
+              </svg>
+            )}
+          </button>
+        ) : null}
+      </div>
+      <ActionCard action={action} onResolve={onResolve} onClarify={onClarify} />
+    </section>
+  );
+}

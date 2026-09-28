@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ActivityWindowState } from "../../shared/ipc";
-import type { ConnectionSummary, FileAttachment, ImageAttachment, StoredSettings } from "../../shared/protocol";
-import type { ChatMessage } from "../types";
+import type { ApprovalChoice, ConnectionSummary, FileAttachment, ImageAttachment, StoredSettings } from "../../shared/protocol";
+import { actionKey, type ActionReference } from "../../shared/surface-state";
+import type { ActivityItem, ChatMessage, PendingAction } from "../types";
 import { profileDisplayName, serverProfileSuffix, toErrorMessage } from "../lib/format";
 import { ContextUsageMeter } from "../components/ContextUsageMeter";
 import { SettingsModal } from "../components/SettingsModal";
@@ -10,6 +11,7 @@ import { CharacterHeader } from "../components/CharacterHeader";
 import { CharacterStage } from "../components/CharacterStage";
 import { ConversationLog } from "../components/ConversationLog";
 import { ComposerCard, type ComposerCommand, type ComposerCommandBody } from "../components/ComposerCard";
+import { DockedAction } from "../components/DockedAction";
 import { cycleSheetSnap, getSheetSnap, shiftSheetSnap, storeSheetSnap, type SheetSnap } from "../lib/sheet-snap";
 
 export function CharacterSurface({
@@ -21,21 +23,27 @@ export function CharacterSurface({
   characterState,
   settings,
   error,
+  pendingActions = [],
   onSend,
   onStop,
   onSteer,
+  onResolveAction,
+  onClarifyAction,
 }: {
   messages: ChatMessage[];
-  activities: number;
+  activities: ActivityItem[];
   connection: ConnectionSummary;
   connectionEpoch?: number;
   activeRunId?: string;
   characterState: string;
   settings?: StoredSettings;
   error?: string;
+  pendingActions?: PendingAction[];
   onSend: (text: string, image?: ImageAttachment, file?: FileAttachment) => Promise<{ runId: string } | void>;
   onStop: () => void;
   onSteer: (text: string) => Promise<void>;
+  onResolveAction?: (choice: ApprovalChoice, action: ActionReference) => Promise<void>;
+  onClarifyAction?: (action: ActionReference, answers: Record<string, string>) => Promise<void>;
 }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [localError, setLocalError] = useState<string>();
@@ -101,8 +109,10 @@ export function CharacterSurface({
 
   const banner = error ?? localError;
   const hasConversation = messages.length > 0;
-  // 오류 배너는 시트를 full로 강제한다. 대화가 없으면 무대를 보여 주기 위해 peek로 둔다.
-  const effectiveSnap: SheetSnap = banner ? "full" : hasConversation ? sheetSnap : "peek";
+  // 현재 세션의 승인·질문만 도킹한다. 다른 세션 요청은 조치 창이 맡는다.
+  const dockedActions = pendingActions.filter((action) => action.sessionId === connection.sessionId);
+  // 오류 배너와 도킹 카드는 시트를 full로 강제한다. 대화가 없으면 무대를 보여 주기 위해 peek로 둔다.
+  const effectiveSnap: SheetSnap = banner || dockedActions.length ? "full" : hasConversation ? sheetSnap : "peek";
 
   useEffect(() => {
     storeSheetSnap(sheetSnap);
@@ -128,7 +138,7 @@ export function CharacterSurface({
         connection={connection}
         busy={Boolean(activeRunId)}
         sessionCreating={sessionCreating}
-        activities={activities}
+        activities={activities.length}
         activityWindowVisible={activityWindowVisible}
         alwaysOnTop={settings?.alwaysOnTop}
         clickThrough={settings?.clickThrough}
@@ -222,6 +232,8 @@ export function CharacterSurface({
               busy={Boolean(activeRunId)}
               lastSubmitted={lastSubmitted}
               restoreDisabled={composerState.sending || composerState.hasDraft}
+              activities={activities}
+              activeRunId={activeRunId}
               onRestoreDraft={() => {
                 if (!lastSubmitted) return;
                 emitComposerCommand({
@@ -233,6 +245,18 @@ export function CharacterSurface({
                 setLastSubmitted(undefined);
               }}
             />
+          ) : null}
+          {dockedActions.length ? (
+            <div className="docked-actions">
+              {dockedActions.map((action) => (
+                <DockedAction
+                  key={actionKey(action)}
+                  action={action}
+                  onResolve={onResolveAction ?? (async () => undefined)}
+                  onClarify={onClarifyAction ?? (async () => undefined)}
+                />
+              ))}
+            </div>
           ) : null}
           <ComposerCard
             connection={connection}
