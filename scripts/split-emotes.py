@@ -15,7 +15,8 @@
   4. 전체 20종 중 가장 큰 bounding box에 맞춘 같은 캔버스에, 콘텐츠 하단을
      기준선(캔버스 아래 여백)에 맞추고 가로 중앙에 배치한다.
 
-실행:
+실행(Python 3.10+, 의존성은 scripts/requirements.txt):
+  python -m pip install -r scripts/requirements.txt
   python scripts/split-emotes.py \
       --sheet "<hermes-runtime>/profiles/charlotte/assets/emotes/charlotte/source-spritesheet.png" \
       --out-dir <임시 출력 디렉터리> \

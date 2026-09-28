@@ -25,6 +25,7 @@
 않는다. 덩어리 단위 재분할·배경 제거·기준선 정렬은 스크립트가 수행한다.
 
 ```bash
+python -m pip install -r scripts/requirements.txt  # Pillow · NumPy
 python scripts/split-emotes.py \
   --sheet "<HERMES>/runtime/profiles/charlotte/assets/emotes/charlotte/source-spritesheet.png" \
   --out-dir <임시 출력> \
