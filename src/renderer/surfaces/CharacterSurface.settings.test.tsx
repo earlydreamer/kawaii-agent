@@ -63,37 +63,46 @@ describe("CharacterSurface settings button", () => {
     expect(input).toHaveProperty("value", "보존할 입력");
   });
 
-  it.each([
-    ["설정", "Escape"],
-    ["연결 설정 열기", "취소"],
-  ])("restores focus to %s after closing with %s", (openerName, closeAction) => {
+  it("restores focus to 더보기 after closing 설정 with Escape", () => {
     renderSurface();
-    const opener = screen.getByRole("button", { name: openerName });
+    const opener = screen.getByRole("button", { name: "더보기" });
     opener.focus();
     fireEvent.click(opener);
+    fireEvent.click(screen.getByRole("menuitem", { name: "설정" }));
     expect(document.activeElement).toBe(screen.getByLabelText("Hermes 주소"));
 
-    if (closeAction === "Escape") {
-      fireEvent.keyDown(document.activeElement!, { key: "Escape" });
-    } else {
-      fireEvent.click(screen.getByRole("button", { name: "취소" }));
-    }
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
 
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.activeElement).toBe(opener);
   });
 
-  it("keeps the accessible name and tooltip", () => {
+  it("restores focus to 연결 설정 열기 after closing with 취소", () => {
     renderSurface();
+    const opener = screen.getByRole("button", { name: "연결 설정 열기" });
+    opener.focus();
+    fireEvent.click(opener);
+    expect(document.activeElement).toBe(screen.getByLabelText("Hermes 주소"));
 
-    const button = screen.getByRole("button", { name: "설정" });
-    expect(button.getAttribute("title")).toBe("설정");
+    fireEvent.click(screen.getByRole("button", { name: "취소" }));
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(opener);
   });
 
-  it("opens the settings modal when clicked", () => {
+  it("keeps the 설정 accessible name inside the 더보기 menu", () => {
     renderSurface();
 
-    fireEvent.click(screen.getByRole("button", { name: "설정" }));
+    fireEvent.click(screen.getByRole("button", { name: "더보기" }));
+
+    expect(screen.getByRole("menuitem", { name: "설정" })).toBeTruthy();
+  });
+
+  it("opens the settings modal from the 더보기 menu", () => {
+    renderSurface();
+
+    fireEvent.click(screen.getByRole("button", { name: "더보기" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "설정" }));
 
     expect(screen.getByRole("dialog", { name: "연결 설정" })).toBeTruthy();
   });

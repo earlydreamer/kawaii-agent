@@ -46,31 +46,38 @@ function renderSurface(initialState: ActivityWindowState) {
   };
 }
 
-describe("CharacterSurface activity button", () => {
+async function openMoreMenu() {
+  fireEvent.click(await screen.findByRole("button", { name: "더보기" }));
+}
+
+describe("CharacterSurface activity menu item", () => {
   it("restores the main-process state after a renderer mount", async () => {
     const { agentClient } = renderSurface("visible");
 
-    const button = await screen.findByRole("button", { name: "활동 창 숨기기 (3건)" });
-    expect(button.getAttribute("aria-pressed")).toBe("true");
+    await openMoreMenu();
+    const item = await screen.findByRole("menuitemcheckbox", { name: "활동 창 숨기기 (3건)" });
+    expect(item.getAttribute("aria-checked")).toBe("true");
     expect(agentClient.getActivityWindowState).toHaveBeenCalledOnce();
   });
 
   it("follows visible and closed state events", async () => {
     const { emitState } = renderSurface("closed");
-    await waitFor(() => expect(screen.getByRole("button", { name: "활동 창 열기 (3건)" })).toBeTruthy());
+    await openMoreMenu();
+    await waitFor(() => expect(screen.getByRole("menuitemcheckbox", { name: "활동 창 열기 (3건)" })).toBeTruthy());
 
     act(() => emitState("visible"));
-    expect(screen.getByRole("button", { name: "활동 창 숨기기 (3건)" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("menuitemcheckbox", { name: "활동 창 숨기기 (3건)" }).getAttribute("aria-checked")).toBe("true");
 
     act(() => emitState("closed"));
-    expect(screen.getByRole("button", { name: "활동 창 열기 (3건)" }).getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getByRole("menuitemcheckbox", { name: "활동 창 열기 (3건)" }).getAttribute("aria-checked")).toBe("false");
   });
 
   it("requests a toggle and removes its state listener on unmount", async () => {
     const { toggleActivityWindow, unsubscribe, unmount } = renderSurface("closed");
-    await waitFor(() => expect(screen.getByRole("button", { name: "활동 창 열기 (3건)" })).toBeTruthy());
+    await openMoreMenu();
+    await waitFor(() => expect(screen.getByRole("menuitemcheckbox", { name: "활동 창 열기 (3건)" })).toBeTruthy());
 
-    fireEvent.click(screen.getByRole("button", { name: "활동 창 열기 (3건)" }));
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "활동 창 열기 (3건)" }));
     expect(toggleActivityWindow).toHaveBeenCalledOnce();
 
     unmount();

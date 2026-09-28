@@ -235,40 +235,13 @@ describe("SettingsModal", () => {
     expect(screen.getByText(/실행 중인 Hermes 서버 주소/).textContent).toContain("서버 로그인 창");
   });
 
-  it("shows catalog rows when model_options is enabled", () => {
-    const connection: ConnectionSummary = {
-      state: "connected",
-      capabilities: { features: { model_options: true } },
-      modelOptions: {
-        models: [
-          { id: "gpt-4.1", provider: "openai" },
-          { id: "claude-sonnet-4", provider: "anthropic" },
-        ],
-      },
-    };
-
-    render(
-      <SettingsModal
-        settings={settings}
-        connection={connection}
-        onClose={() => undefined}
-        onSaved={async () => undefined}
-      />,
-    );
-
-    expect(screen.getByRole("region", { name: "모델 목록" })).toBeTruthy();
-    expect(screen.getByRole("combobox", { name: "실행 모델" })).toBeTruthy();
-    expect(screen.getByRole("option", { name: "gpt-4.1 (openai)" })).toBeTruthy();
-    expect(screen.getByRole("option", { name: "claude-sonnet-4 (anthropic)" })).toBeTruthy();
-  });
-
-  it("shows the server session model instead of an old local preference", () => {
+  it("moved session model selection out to the composer chip", () => {
     render(
       <SettingsModal
         settings={{ ...settings, preferredRunModel: "old-model", preferredRunProvider: "openai" }}
         connection={{
           state: "connected",
-          capabilities: { features: { model_options: true } },
+          capabilities: { features: { model_options: true, session_model_lock: true } },
           model: "gpt-4.1",
           modelOptions: { model: "gpt-4.1", provider: "openai", models: [{ id: "gpt-4.1", provider: "openai" }] },
         }}
@@ -277,40 +250,9 @@ describe("SettingsModal", () => {
       />,
     );
 
-    expect(screen.getByLabelText("실행 모델")).toHaveProperty("value", "openai::gpt-4.1");
-  });
-
-  it("keeps unknown model support visible and retryable", () => {
-    render(
-      <SettingsModal
-        settings={settings}
-        connection={{ state: "connected" }}
-        onClose={() => undefined}
-        onSaved={async () => undefined}
-      />,
-    );
-
-    expect(screen.getByRole("region", { name: "모델 목록" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "모델 목록 새로고침" })).toHaveProperty("disabled", false);
-    expect(screen.queryByText("gpt-4.1")).toBeNull();
-  });
-
-  it("explains session scope and preserves old lock settings without exposing the HTTP control", () => {
-    render(
-      <SettingsModal
-        settings={{ ...settings, lockCurrentSessionModel: true }}
-        connection={{
-          state: "connected",
-          capabilities: { features: { model_options: true, session_model_lock: true } },
-          modelOptions: { models: [{ id: "gpt-4.1", provider: "openai" }] },
-        }}
-        onClose={() => undefined}
-        onSaved={async () => undefined}
-      />,
-    );
-
+    expect(screen.queryByRole("region", { name: "모델 목록" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "실행 모델" })).toBeNull();
     expect(screen.queryByRole("checkbox", { name: "현재 세션에 모델 고정" })).toBeNull();
-    expect(screen.getByText(/모델 선택은 현재 세션에 바로 적용돼요/)).toBeTruthy();
   });
 
   it("hides session lock when the capability is missing", () => {
