@@ -39,7 +39,6 @@ describe("CredentialsPanel", () => {
   it("lists keys grouped by provider, hides channel-managed, and gates advanced behind a toggle", async () => {
     const client = mockClient();
     render(<CredentialsPanel target={target} disabled={false} />);
-    fireEvent.click(screen.getByRole("button", { name: "키 목록 불러오기" }));
     await waitFor(() => expect(client.getEnvVars).toHaveBeenCalledWith(target));
     expect(await screen.findByText("OPENAI_API_KEY")).toBeTruthy();
     expect(screen.getByText("MY_CUSTOM")).toBeTruthy();
@@ -54,7 +53,6 @@ describe("CredentialsPanel", () => {
   it("validates then saves a draft, clears it on success, and keeps it on failure", async () => {
     const client = mockClient();
     render(<CredentialsPanel target={target} disabled={false} />);
-    fireEvent.click(screen.getByRole("button", { name: "키 목록 불러오기" }));
     await screen.findByText("OPENAI_API_KEY");
 
     const input = screen.getByLabelText("OPENAI_API_KEY 값");
@@ -86,7 +84,6 @@ describe("CredentialsPanel", () => {
     try {
       const client = mockClient();
       render(<CredentialsPanel target={target} disabled={false} />);
-      fireEvent.click(screen.getByRole("button", { name: "키 목록 불러오기" }));
       await act(async () => { await vi.advanceTimersByTimeAsync(0); });
       expect(screen.getByText("OPENAI_API_KEY")).toBeTruthy();
       // 평문은 사용자가 누르기 전까지 어디에도 없다.
@@ -108,7 +105,6 @@ describe("CredentialsPanel", () => {
   it("deletes a key only after explicit confirmation and refreshes", async () => {
     const client = mockClient();
     render(<CredentialsPanel target={target} disabled={false} />);
-    fireEvent.click(screen.getByRole("button", { name: "키 목록 불러오기" }));
     await screen.findByText("OPENAI_API_KEY");
     const input = screen.getByLabelText("OPENAI_API_KEY 값");
     const row = input.closest("li")!;
@@ -124,7 +120,6 @@ describe("CredentialsPanel", () => {
   it("saves a custom key through the same path", async () => {
     const client = mockClient();
     render(<CredentialsPanel target={target} disabled={false} />);
-    fireEvent.click(screen.getByRole("button", { name: "키 목록 불러오기" }));
     await screen.findByText("키 직접 추가");
     fireEvent.change(screen.getByLabelText("새 키 이름"), { target: { value: "NEW_KEY" } });
     fireEvent.change(screen.getByLabelText("새 키 값"), { target: { value: "v1" } });

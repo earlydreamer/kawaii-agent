@@ -68,6 +68,7 @@ export function SkillsHubPanel({ target, disabled }: {
     setNotice(undefined);
     setLoading(false);
     setSearching(false);
+    void loadSources();
   }, [target.baseUrl, target.profileId]);
 
   const busy = () => activeSourcesId.current !== undefined || activeSearchId.current !== undefined

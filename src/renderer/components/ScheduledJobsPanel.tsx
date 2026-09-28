@@ -124,6 +124,7 @@ export function ScheduledJobsPanel({ target, disabled }: {
     setRowError({});
     setTargets(undefined);
     setTargetsError(undefined);
+    if (target.profileId) void load();
   }, [target.baseUrl, target.profileId]);
 
   const fresh = (requestEpoch: number) => mounted.current && requestEpoch === epoch.current;

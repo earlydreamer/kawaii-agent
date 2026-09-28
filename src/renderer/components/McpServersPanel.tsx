@@ -156,6 +156,7 @@ export function McpServersPanel({ target, disabled }: {
     setFormError(undefined);
     setMutating(undefined);
     setConfirmDelete(undefined);
+    void load();
   }, [target.baseUrl, target.profileId]);
 
   async function load({ clear = true } = {}): Promise<string | undefined> {

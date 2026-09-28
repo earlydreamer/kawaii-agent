@@ -47,6 +47,18 @@ export function characterStateLabel(state: string): string {
   );
 }
 
+export function connectionStateLabel(state: string): string {
+  return (
+    {
+      connected: "연결됨",
+      connecting: "연결 중",
+      reconnecting: "재연결 중",
+      disconnected: "연결 끊김",
+      error: "연결 오류",
+    }[state] ?? state
+  );
+}
+
 export function approvalLabel(choice: ApprovalChoice): string {
   return {
     once: "이번 한 번 허용",
