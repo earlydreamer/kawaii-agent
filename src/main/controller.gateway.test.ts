@@ -2,7 +2,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { Readable } from "node:stream";
 import { defaultSettings } from "./settings";
 import { GatewayRpcError } from "./transport/gateway-rpc";
-import { GatewayAuthError } from "./transport/gateway-auth";
+import { GatewayAuthError, GatewayLoginError } from "./transport/gateway-auth";
 
 const mocks = vi.hoisted(() => ({
   connect: vi.fn(), disconnect: vi.fn(), closeSocket: vi.fn(), load: vi.fn(), save: vi.fn(),
@@ -1806,6 +1806,27 @@ it("auto-connects without API keys, uses the ready endpoint, and preserves store
   expect(controller.getConnectionSummary().sessionId).toBe("stored-new");
   expect(controller.getSettings().connection).toEqual(stored.connection);
   expect(mocks.save).not.toHaveBeenCalled();
+});
+
+it("opens the login window on automatic remote connect and suppresses repopup after it closes", async () => {
+  mocks.load.mockResolvedValue({ ...structuredClone(defaultSettings), connection: {
+    mode: "remote", routing: "pinned", transport: "gateway", baseUrl: "https://remote.example",
+  } });
+  const controller = new AgentController(vi.fn());
+  await controller.initialize();
+  // 자동 연결도 인증이 필요하면 로그인 창을 연다.
+  mocks.connect.mockRejectedValueOnce(new GatewayLoginError("Gateway 로그인을 취소했어."));
+  await expect(controller.connect()).rejects.toThrow("취소");
+  expect(mocks.connect).toHaveBeenLastCalledWith(expect.objectContaining({ mode: "remote" }), true, undefined);
+  // 창이 결과 없이 닫힌 뒤의 자동 재시도는 창을 다시 띄우지 않고 배너로 남는다.
+  mocks.connect.mockRejectedValueOnce(new GatewayAuthError(401));
+  await expect(controller.connect()).rejects.toThrow("로그인이 필요");
+  expect(mocks.connect).toHaveBeenLastCalledWith(expect.objectContaining({ mode: "remote" }), false, undefined);
+  // 사용자가 다시 연결을 누르면 억제가 풀리고, 성공한 연결은 억제를 초기화한다.
+  mocks.connect.mockResolvedValueOnce({ baseUrl: "https://remote.example", source: "remote" });
+  await controller.connect(true);
+  expect(mocks.connect).toHaveBeenLastCalledWith(expect.objectContaining({ mode: "remote" }), true, undefined);
+  await controller.disconnect();
 });
 
 it("awaits owned shutdown on quit and prevents late startup from marking the app connected", async () => {

@@ -27,6 +27,9 @@ export class GatewayAuthError extends Error {
   }
 }
 
+/** 로그인 창이 결과 없이 끝난 경우 — 취소·시간 초과·페이지 실패를 묶어 자동 재표시 억제에 쓴다. */
+export class GatewayLoginError extends Error {}
+
 const SESSION_COOKIE = /^(?:__Host-|__Secure-)?hermes_session_(?:at|rt|provider)$/;
 
 /** Isolated, nonpersistent Chromium cookie jar. Persist only safeStorage ciphertext. */
@@ -191,16 +194,16 @@ export class GatewayAuth {
           finish();
         } catch (error) {
           if (!(error instanceof GatewayAuthError && (error.status === 401 || error.status === 403))) {
-            finish(new Error("Gateway 로그인 확인에 실패했어. 다시 연결해."));
+            finish(new GatewayLoginError("Gateway 로그인 확인에 실패했어. 다시 연결해."));
           }
         } finally { checking = false; }
       };
-      const timer = setTimeout(() => finish(new Error("Gateway 로그인 시간이 초과됐어.")), 5 * 60_000);
+      const timer = setTimeout(() => finish(new GatewayLoginError("Gateway 로그인 시간이 초과됐어.")), 5 * 60_000);
       this.partition.cookies.on("changed", check);
-      window.on("closed", () => finish(new Error("Gateway 로그인을 취소했어.")));
+      window.on("closed", () => finish(new GatewayLoginError("Gateway 로그인을 취소했어.")));
       window.webContents.on("did-navigate", check);
       window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-      void window.loadURL(`${this.baseUrl}/login`).catch(() => finish(new Error("Gateway 로그인 페이지를 열지 못했어.")));
+      void window.loadURL(`${this.baseUrl}/login`).catch(() => finish(new GatewayLoginError("Gateway 로그인 페이지를 열지 못했어.")));
     }).finally(() => { this.loginWindow = undefined; this.loginPending = undefined; });
     return this.loginPending;
   }
