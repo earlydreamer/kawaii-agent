@@ -212,8 +212,13 @@ export class WindowManager {
     return this.characterWindow;
   }
 
-  isCharacterWindowVisible(): boolean {
-    return Boolean(this.characterWindow && !this.characterWindow.isDestroyed() && this.characterWindow.isVisible());
+  /**
+   * 도킹 카드를 담을 수 있는지 본다. 보이는 것만으로는 부족하다 —
+   * click-through가 켜진 창은 포인터를 무시해 도킹 카드 버튼을 누를 수 없다.
+   */
+  isCharacterWindowUsable(): boolean {
+    return Boolean(this.characterWindow && !this.characterWindow.isDestroyed() && this.characterWindow.isVisible())
+      && !this.clickThrough;
   }
 
   getAllWindows(): BrowserWindow[] {

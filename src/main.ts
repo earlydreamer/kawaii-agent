@@ -17,7 +17,7 @@ import type { ActivityWindowState } from "./shared/ipc";
 import type { ApprovalChoice, ConnectionDraft, CronJobInput } from "./shared/protocol";
 import { AgentController } from "./main/controller";
 import { ActivityLogStore, buildActivityRecord } from "./main/activity-log";
-import { needsActionWindow } from "./main/action-window-policy";
+import { hasUndockableAction, needsActionWindow } from "./main/action-window-policy";
 import { isAllowedExternalUrl } from "./main/external-url";
 import { installStdioGuard } from "./main/stdio-guard";
 import { WindowManager } from "./main/windows";
@@ -351,10 +351,15 @@ function broadcastEvent(event: HarnessEvent): void {
     void activityLog.append(buildActivityRecord(event, controller?.getActivityConnection(), Date.now()))
       .catch(() => undefined);
   }
+  const characterUsable = windows.isCharacterWindowUsable();
   if (envelope.pendingActions.length && (event.type === "action.required" || event.type === "clarify.required")) {
-    if (needsActionWindow(windows.isCharacterWindowVisible(), event.sessionId, envelope.connection.sessionId)) {
+    if (needsActionWindow(characterUsable, event.sessionId, envelope.connection.sessionId)) {
       windows.showActionWindow();
     }
+  }
+  // 세션을 전환하면 이전 세션에 도킹돼 있던 카드가 사라진다. 남은 다른 세션 요청은 조치 창으로 다시 보낸다.
+  if (event.type === "session.ready" && hasUndockableAction(characterUsable, envelope.pendingActions, envelope.connection.sessionId)) {
+    windows.showActionWindow();
   }
   for (const window of windows.getAllWindows()) {
     window.webContents.send("harness:event", envelope);
