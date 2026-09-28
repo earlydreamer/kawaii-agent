@@ -631,7 +631,9 @@ button { cursor: pointer; }
   0%, 100% { transform: scale(1); opacity: 0.65; }
   50% { transform: scale(1.07); opacity: 0.2; }
 }
-.avatar-error .avatar-glow {
+.avatar-error .avatar-glow,
+.avatar-tool-error .avatar-glow,
+.avatar-connection-error .avatar-glow {
   background: radial-gradient(circle, var(--error-soft), transparent 68%);
 }
 .avatar-error .avatar-image {
@@ -644,6 +646,66 @@ button { cursor: pointer; }
   45% { transform: rotate(3deg); }
   70% { transform: rotate(-1.5deg); }
   100% { transform: rotate(-3deg); }
+}
+
+/* ── 반응 움직임 (transform만 · 한 번 재생 · 강도는 빈도에 반비례) ── */
+/* 창이 숨겨지면 data-paused가 루프를 멈춘다. */
+.avatar[data-paused] *,
+.avatar[data-paused] *::before,
+.avatar[data-paused] *::after { animation-play-state: paused !important; }
+.avatar[data-reaction="hop"] .avatar-image-frame { animation: avatar-react-hop 0.45s var(--ease-spring) 1; }
+@keyframes avatar-react-hop {
+  0% { transform: translateY(0); }
+  40% { transform: translateY(-8px); }
+  100% { transform: translateY(0); }
+}
+.avatar[data-reaction="nod"] .avatar-image-frame { animation: avatar-react-nod 0.3s var(--ease-out) 1; }
+@keyframes avatar-react-nod {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(2px); }
+}
+.avatar[data-reaction="shake"] .avatar-image-frame { animation: avatar-react-shake 0.45s var(--ease-out) 1; }
+@keyframes avatar-react-shake {
+  0%, 100% { transform: translateX(0) rotate(0deg); }
+  20% { transform: translateX(-5px) rotate(-2deg); }
+  45% { transform: translateX(4px) rotate(1.5deg); }
+  70% { transform: translateX(-2px) rotate(-1deg); }
+}
+.avatar[data-reaction="tilt"] .avatar-image-frame { animation: avatar-react-tilt 0.7s var(--ease-inout) 1; }
+@keyframes avatar-react-tilt {
+  0%, 100% { transform: rotate(0deg) translateX(0); }
+  30%, 70% { transform: rotate(4deg) translateX(4px); }
+}
+.avatar[data-reaction="lean"] .avatar-image-frame { animation: avatar-react-lean 0.5s var(--ease-spring) 1; }
+@keyframes avatar-react-lean {
+  0% { transform: translateY(0) scale(1); }
+  45% { transform: translateY(-4px) scale(1.035); }
+  100% { transform: translateY(0) scale(1); }
+}
+.avatar[data-reaction="jump"] .avatar-image-frame { animation: avatar-react-jump 0.75s var(--ease-spring) 1; }
+@keyframes avatar-react-jump {
+  0% { transform: translateY(0) scale(1); }
+  35% { transform: translateY(-18px) scale(1.05, 0.95); }
+  70% { transform: translateY(3px) scale(0.97, 1.04); }
+  100% { transform: translateY(0) scale(1); }
+}
+.avatar[data-reaction="droop"] .avatar-image-frame { animation: avatar-react-droop 0.9s var(--ease-inout) 1; }
+@keyframes avatar-react-droop {
+  0% { transform: translateY(0) rotate(0deg); }
+  40%, 75% { transform: translateY(6px) rotate(2.5deg); }
+  100% { transform: translateY(0) rotate(0deg); }
+}
+.avatar[data-reaction="wave"] .avatar-image-frame { animation: avatar-react-wave 0.8s var(--ease-spring) 1; }
+@keyframes avatar-react-wave {
+  0% { transform: translateY(0) rotate(0deg); }
+  30% { transform: translateY(-10px) rotate(-3deg); }
+  60% { transform: translateY(-6px) rotate(2deg); }
+  100% { transform: translateY(0) rotate(0deg); }
+}
+.avatar[data-reaction="settle"] .avatar-image-frame { animation: avatar-react-settle 1s var(--ease-inout) 1; }
+@keyframes avatar-react-settle {
+  0% { transform: translateY(0) scale(1); }
+  100% { transform: translateY(3px) scale(0.99); }
 }
 @media (prefers-reduced-motion: reduce) {
   .avatar *,
@@ -689,7 +751,8 @@ button { cursor: pointer; }
   animation: state-pulse 1.6s var(--ease-inout) infinite;
 }
 .state-awaiting-action .state-dot { background: var(--warn); animation: state-pulse 2s var(--ease-inout) infinite; }
-.state-error .state-dot { background: var(--error); }
+.state-error .state-dot, .state-connection-error .state-dot, .state-tool-error .state-dot { background: var(--error); }
+.state-celebrating .state-dot, .state-done .state-dot, .state-ok .state-dot, .state-greeting .state-dot { background: var(--success, var(--accent)); }
 @keyframes state-pulse {
   0%, 100% { transform: scale(1); opacity: 1; }
   50% { transform: scale(1.35); opacity: 0.6; }

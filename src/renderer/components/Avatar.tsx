@@ -24,6 +24,8 @@ const EMOTES: Record<string, string> = {
   "awaiting-action": awaitingArt,
   error: errorArt,
   "tool-error": toolErrorArt,
+  // 연결 오류 전용 아트는 없다 — 실행 실패와 구분하되 같은 error 아트를 쓴다.
+  "connection-error": errorArt,
   done: doneArt,
   // run.completed가 보내는 기존 상태 키 — done과 같은 아트를 쓴다.
   celebrating: doneArt,
@@ -47,11 +49,31 @@ function useAvatarManifest(pack: string | undefined): AvatarPackManifest | undef
   return manifest;
 }
 
-export function Avatar({ state, pack, size }: { state: string; pack?: string; size?: "mini" }) {
+export function Avatar({ state, pack, size, reaction }: {
+  state: string;
+  pack?: string;
+  size?: "mini";
+  reaction?: { name: string; seq: number };
+}) {
   const manifest = useAvatarManifest(pack);
   // 실행 중 레이어 파일이 삭제·손상되면 부분 렌더 대신 내장 PNG로 내린다.
   const [layerError, setLayerError] = useState(false);
   useEffect(() => { setLayerError(false); }, [pack, manifest]);
+  // 한 번만 재생되는 몸 움직임 — seq가 바뀌면 속성을 비웠다 다시 채워 같은 반응도 재생한다.
+  const [liveReaction, setLiveReaction] = useState<string>();
+  useEffect(() => {
+    if (!reaction) { setLiveReaction(undefined); return; }
+    setLiveReaction(undefined);
+    const frame = requestAnimationFrame(() => setLiveReaction(reaction.name));
+    return () => cancelAnimationFrame(frame);
+  }, [reaction?.name, reaction?.seq]);
+  // 창이 숨겨지면 애니메이션을 멈춘다 — data-paused가 animation-play-state를 잠근다.
+  const [paused, setPaused] = useState(() => typeof document !== "undefined" && document.hidden);
+  useEffect(() => {
+    const onVisibility = () => setPaused(document.hidden);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, []);
   const layers = pack && manifest && !layerError ? resolveStateLayers(manifest, state) : undefined;
   if (size === "mini") {
     const src = layers && pack ? avatarAssetUrl(pack, layers[0]) : EMOTES[state] ?? idleArt;
@@ -73,6 +95,11 @@ export function Avatar({ state, pack, size }: { state: string; pack?: string; si
     <section
       className={`avatar avatar-${state}`}
       aria-label={`캐릭터 상태: ${state}`}
+      data-reaction={liveReaction}
+      data-paused={paused || undefined}
+      onAnimationEnd={(event) => {
+        if (event.animationName.startsWith("avatar-react-")) setLiveReaction(undefined);
+      }}
     >
       <div className="avatar-aura" aria-hidden="true">
         <span className="aura-blob aura-blob-a" />

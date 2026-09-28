@@ -67,6 +67,14 @@ it("falls back to the pack's idle layers for an unknown state, then to built-in 
   await waitFor(() => expect(document.querySelector(".avatar-image")).not.toBeNull());
 });
 
+it("applies a one-shot reaction attribute and replays it on a new seq", async () => {
+  const { rerender } = render(<Avatar state="idle" reaction={{ name: "jump", seq: 1 }} />);
+  const avatar = document.querySelector(".avatar")!;
+  await waitFor(() => expect(avatar.getAttribute("data-reaction")).toBe("jump"));
+  rerender(<Avatar state="idle" reaction={{ name: "shake", seq: 2 }} />);
+  await waitFor(() => expect(avatar.getAttribute("data-reaction")).toBe("shake"));
+});
+
 it("falls back to built-in when the manifest lookup fails", async () => {
   const getAvatarManifest = vi.fn(async () => { throw new Error("no pack"); });
   Object.defineProperty(window, "agentClient", { configurable: true, value: { getAvatarManifest } });

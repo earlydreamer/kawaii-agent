@@ -337,3 +337,12 @@ html, body: height:100%; overflow:hidden   ← 페이지 스크롤 절대 금지
 - 내장 폴백 에셋은 `src/renderer/assets/char/`의 PNG 11종이다. 모두 같은 321×291 RGBA 캔버스에 발끝(콘텐츠 하단)·가로 중앙이 정렬돼 있어 상태 전환 시 캐릭터가 흔들리지 않는다.
 - 원본은 Hermes 프로필의 `source-spritesheet.png`(4×5) 하나뿐이며 수정하지 않는다. 재분할은 `scripts/split-emotes.py`가 수행한다 — 테두리 flood fill로 근백색 배경만 지우고(외곽선에 둘러싸인 흰 내부 보존), 전경을 8-연결 덩어리로 나눈 뒤 각 덩어리를 중심이 속한 셀에 배정한다. 말풍선·하트·`!?`·이펙트처럼 셀 경계를 넘는 부속 요소가 원래 캐릭터에 붙은 채 유지된다.
 - 상태 키와 파일 대응은 `src/renderer/assets/char/README.md` 표가 기준이다. `Avatar`는 알 수 없는 상태 키에 `idle`을 쓰는 폴백 계약을 유지하고, `tool-error`·`done`·`ok`·`greeting`·`sleepy` 5종은 UX8 반응 상태를 위해 미리 매핑돼 있다.
+
+### 7.10 캐릭터 반응 (v4 / #310)
+
+- 이벤트 → 표정·몸 움직임 매핑은 `useAgentEvents`가 만든다: 실행 시작 `thinking`+hop, 스트리밍 `speaking`, 도구 시작 `working`+tilt, 도구 실패 `tool-error`+shake(0.75초 뒤 복귀), 도구 성공 nod, 허용 요청 `awaiting-action`+lean, 질문 tilt, 허용 처리 `ok`+hop(0.7초), 실행 완료 `celebrating`+jump(0.9초), 실행 실패 `error`+droop, 연결됨 `greeting`+wave(1.8초).
+- 연결 오류(`connection.state === "error"`)는 `connection-error` 상태로 구분하고 라벨은 `연결 확인 필요` — 실행 실패(`error`, `실행이 실패했어`)와 얼굴·라벨이 다르다.
+- 연결된 채 60초 동안 포그라운드 이벤트가 없으면 `sleepy`로 내려앉고, 다음 이벤트에서 바로 깬다. 캐릭터 창 외의 표면은 졸리지 않는다.
+- 잠깐 보이는 표정은 `baseFace`(직전 지속 표정)로 돌아간다. 반응 중 새 이벤트가 오면 기존 타이머를 버리고 새 반응이 이긴다.
+- 몸 움직임은 `reaction`(이름+seq) prop으로 `Avatar`에 내려 CSS keyframe을 한 번 재생한다 — transform만 쓰고, `data-paused`는 `document.hidden`에 따라 모든 애니메이션을 멈춘다. `prefers-reduced-motion`에서는 표정 교체만 남는다.
+- 아바타 팩 v1은 새 상태 키를 별칭(`tool-error`·`connection-error`→`error`, `done`→`celebrating`, 나머지→`idle`)으로 해석한다. 별칭·idle 모두 없으면 내장 PNG로 폴백한다.

@@ -41,7 +41,13 @@ export function characterStateLabel(state: string): string {
       speaking: "응답 중",
       working: "작업 중",
       "awaiting-action": "확인 필요",
-      error: "실패했어",
+      error: "실행이 실패했어",
+      "connection-error": "연결 확인 필요",
+      "tool-error": "도구가 실패했어",
+      ok: "알겠어",
+      greeting: "연결됐어",
+      sleepy: "조용하네",
+      done: "완료했어",
       celebrating: "완료했어",
     }[state] ?? state
   );

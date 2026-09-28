@@ -92,9 +92,22 @@ export function parseAvatarPackManifest(value: unknown): AvatarPackManifest {
   };
 }
 
-/** 상태에 맞는 전체 레이어 순서(뒤→앞). 없는 상태는 idle → undefined 시 내장 팩으로 폴백. */
+/** 새 반응 상태 → 팩 v1의 가장 가까운 상태. 팩이 새 키를 모를 때 기존 레이어로 반응한다. */
+const STATE_ALIASES: Record<string, string> = {
+  "tool-error": "error",
+  "connection-error": "error",
+  // 팩이 done 레이어를 갖고 있으면 완료 반응에도 그 아트를 재사용한다.
+  celebrating: "done",
+  ok: "idle",
+  greeting: "idle",
+  sleepy: "idle",
+};
+
+/** 상태에 맞는 전체 레이어 순서(뒤→앞). 없는 상태는 별칭 → idle → undefined 시 내장 팩으로 폴백. */
 export function resolveStateLayers(manifest: AvatarPackManifest, state: string): string[] | undefined {
-  const stateLayers = manifest.states[state] ?? manifest.states.idle;
+  const stateLayers = manifest.states[state]
+    ?? manifest.states[STATE_ALIASES[state] ?? ""]
+    ?? manifest.states.idle;
   if (!stateLayers) return undefined;
   return [...manifest.backLayers ?? [], ...stateLayers, ...manifest.frontLayers ?? []];
 }

@@ -237,3 +237,136 @@ it.each(["sending", "uncertain"] as const)("keeps another session actionable whi
   act(() => emit({ type: "action.resolved", sessionId: b.sessionId, runId: b.runId, actionId: b.actionId }, { pendingActions: [{ ...a, submission: "uncertain" }] }));
   expect(result.current.pendingAction).toEqual({ ...a, submission: "uncertain" });
 });
+
+it("maps events to reaction faces and springs: tool failure flashes then returns to work", async () => {
+  const { emit } = client();
+  const { result } = renderHook(() => useAgentEvents("character")); await act(async () => undefined);
+  const running = { activeRuns: [{ runId: "r1", sessionId: "one" }] };
+  act(() => emit({ type: "run.started", runId: "r1", sessionId: "one" }, running));
+  expect(result.current.characterState).toBe("thinking");
+  expect(result.current.reaction?.name).toBe("hop");
+  act(() => emit({ type: "activity.started", id: "r1:t1:start", runId: "r1", sessionId: "one", tool: "terminal" }));
+  expect(result.current.characterState).toBe("working");
+  expect(result.current.reaction?.name).toBe("tilt");
+  act(() => emit({ type: "activity.completed", id: "r1:t1:complete", runId: "r1", sessionId: "one", tool: "terminal", error: true }));
+  expect(result.current.characterState).toBe("tool-error");
+  expect(result.current.reaction?.name).toBe("shake");
+  act(() => emit({ type: "activity.completed", id: "r1:t2:complete", runId: "r1", sessionId: "one", tool: "read_file", error: false }));
+  expect(result.current.reaction?.name).toBe("nod");
+  expect(result.current.characterState).toBe("tool-error");
+});
+
+it("reverts flashed faces to the running work state", async () => {
+  vi.useFakeTimers();
+  try {
+    const { emit } = client();
+    const { result } = renderHook(() => useAgentEvents("character")); await act(async () => undefined);
+    const running = { activeRuns: [{ runId: "r1", sessionId: "one" }] };
+    act(() => emit({ type: "run.started", runId: "r1", sessionId: "one" }, running));
+    act(() => emit({ type: "activity.started", id: "r1:t1:start", runId: "r1", sessionId: "one", tool: "terminal" }, running));
+    act(() => emit({ type: "activity.completed", id: "r1:t1:complete", runId: "r1", sessionId: "one", tool: "terminal", error: true }, running));
+    expect(result.current.characterState).toBe("tool-error");
+    act(() => vi.advanceTimersByTime(800));
+    expect(result.current.characterState).toBe("working");
+    act(() => emit({ type: "action.resolved", runId: "r1", sessionId: "one", actionId: "a1" }, running));
+    expect(result.current.characterState).toBe("ok");
+    act(() => vi.advanceTimersByTime(750));
+    expect(result.current.characterState).toBe("working");
+    act(() => emit({ type: "run.completed", runId: "r1", sessionId: "one", output: "done" }, { activeRuns: [] }));
+    expect(result.current.characterState).toBe("celebrating");
+    expect(result.current.reaction?.name).toBe("jump");
+    act(() => vi.advanceTimersByTime(950));
+    expect(result.current.characterState).toBe("idle");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("distinguishes connection errors from run failures and greets on reconnect", async () => {
+  vi.useFakeTimers();
+  try {
+    const { emit } = client();
+    const { result } = renderHook(() => useAgentEvents("character")); await act(async () => undefined);
+    act(() => emit({ type: "run.started", runId: "r1", sessionId: "one" }));
+    act(() => emit({ type: "run.failed", runId: "r1", sessionId: "one", message: "실행이 중단됐어" }));
+    expect(result.current.characterState).toBe("error");
+    expect(result.current.reaction?.name).toBe("droop");
+    act(() => emit({ type: "connection.changed", state: "error", message: "Gateway 응답 없음" }));
+    expect(result.current.characterState).toBe("connection-error");
+    expect(result.current.error).toBe("Gateway 응답 없음");
+    act(() => emit({ type: "connection.changed", state: "connected", sessionId: "one" }));
+    expect(result.current.characterState).toBe("greeting");
+    expect(result.current.reaction?.name).toBe("wave");
+    act(() => vi.advanceTimersByTime(1900));
+    expect(result.current.characterState).toBe("idle");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("falls asleep after a quiet connected minute and wakes on the next event", async () => {
+  vi.useFakeTimers();
+  try {
+    const { emit } = client();
+    const { result } = renderHook(() => useAgentEvents("character"));
+    await act(async () => { await Promise.resolve(); });
+    act(() => vi.advanceTimersByTime(59_000));
+    expect(result.current.characterState).toBe("idle");
+    act(() => vi.advanceTimersByTime(2_000));
+    expect(result.current.characterState).toBe("sleepy");
+    expect(result.current.reaction?.name).toBe("settle");
+    act(() => emit({ type: "conversation.delivery", runId: "r9", sessionId: "one", status: "accepted" }));
+    expect(result.current.characterState).toBe("idle");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("never sleeps for non-character roles", async () => {
+  vi.useFakeTimers();
+  try {
+    client();
+    const { result } = renderHook(() => useAgentEvents("activity"));
+    await act(async () => { await Promise.resolve(); });
+    act(() => vi.advanceTimersByTime(120_000));
+    expect(result.current.characterState).not.toBe("sleepy");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("restores to the snapshot-derived base face after a transient reaction", async () => {
+  vi.useFakeTimers();
+  try {
+    // 활성 실행 중에 창을 다시 연 경우 — 스냅샷의 지속 표정이 반응 복귀 base가 된다.
+    const snapshot: SurfaceSnapshot = { revision: 0, generation: 1,
+      connection: { state: "connected", sessionId: "one" },
+      activeRuns: [{ runId: "r1", sessionId: "one" }], pendingActions: [] };
+    const { emit } = client(undefined, Promise.resolve(structuredClone(snapshot)));
+    const { result } = renderHook(() => useAgentEvents("character"));
+    await act(async () => { await Promise.resolve(); });
+    expect(result.current.characterState).toBe("thinking");
+    act(() => emit({ type: "activity.completed", id: "c1", runId: "r1", sessionId: "one", error: true }));
+    expect(result.current.characterState).toBe("tool-error");
+    act(() => vi.advanceTimersByTime(800));
+    expect(result.current.characterState).toBe("thinking");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("does not reset the sleep countdown for another session's events", async () => {
+  vi.useFakeTimers();
+  try {
+    const { emit } = client();
+    const { result } = renderHook(() => useAgentEvents("character"));
+    await act(async () => { await Promise.resolve(); });
+    act(() => vi.advanceTimersByTime(59_000));
+    // 다른 세션의 활동은 조용함 카운트를 리셋하지 않는다.
+    act(() => emit({ type: "activity.started", id: "a1", runId: "rX", sessionId: "other", tool: "terminal" }));
+    act(() => vi.advanceTimersByTime(2_000));
+    expect(result.current.characterState).toBe("sleepy");
+  } finally {
+    vi.useRealTimers();
+  }
+});
