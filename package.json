@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "description": "A lightweight character desktop surface for Hermes agent runs.",
   "main": ".vite/build/main.js",
-  "author": "",
+  "author": "earlydreamer",
   "license": "MIT",
   "private": true,
   "scripts": {
