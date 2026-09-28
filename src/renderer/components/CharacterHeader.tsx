@@ -12,6 +12,7 @@ export function CharacterHeader({
   activityWindowVisible,
   alwaysOnTop,
   clickThrough,
+  companionDetached,
   miniAvatar,
   onCreateSession,
   onOpenSettings,
@@ -23,6 +24,7 @@ export function CharacterHeader({
   activityWindowVisible: boolean;
   alwaysOnTop?: boolean;
   clickThrough?: boolean;
+  companionDetached?: boolean;
   miniAvatar?: { state: string; pack?: string };
   onCreateSession: () => void;
   onOpenSettings: () => void;
@@ -48,6 +50,7 @@ export function CharacterHeader({
           activityWindowVisible={activityWindowVisible}
           alwaysOnTop={alwaysOnTop}
           clickThrough={clickThrough}
+          companionDetached={companionDetached}
           onOpenSettings={onOpenSettings}
         />
         <button

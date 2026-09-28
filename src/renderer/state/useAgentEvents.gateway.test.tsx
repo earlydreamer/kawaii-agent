@@ -335,6 +335,42 @@ it("never sleeps for non-character roles", async () => {
   }
 });
 
+it("pet role aggregates every session's runs and pending actions", async () => {
+  const { emit } = client();
+  const { result } = renderHook(() => useAgentEvents("pet"));
+  await act(async () => undefined);
+  // 다른 세션의 실행도 펫의 표정과 집계에 반영된다.
+  act(() => emit({ type: "run.started", runId: "r2", sessionId: "two" }, { activeRuns: [{ runId: "r2", sessionId: "two" }] }));
+  expect(result.current.activeRuns).toEqual([{ runId: "r2", sessionId: "two" }]);
+  expect(result.current.characterState).toBe("thinking");
+  // 다른 세션의 승인 대기도 awaiting으로 접힌다.
+  const other = { ...pending, sessionId: "two" };
+  act(() => emit({ type: "action.required", ...other, kind: "approval" }, { pendingActions: [other] }));
+  expect(result.current.characterState).toBe("awaiting-action");
+  // 완료 시각은 펫의 '끝났어' 버블 기준이 된다.
+  act(() => emit({ type: "run.completed", runId: "r2", sessionId: "two", output: "끝" }, { pendingActions: [], activeRuns: [] }));
+  expect(result.current.characterState).toBe("celebrating");
+  expect(result.current.lastDoneAt).toBeTypeOf("number");
+});
+
+it("pet sleeps only when every session is quiet", async () => {
+  vi.useFakeTimers();
+  try {
+    const { emit } = client();
+    const { result } = renderHook(() => useAgentEvents("pet"));
+    await act(async () => { await Promise.resolve(); });
+    act(() => emit({ type: "run.started", runId: "r2", sessionId: "two" }, { activeRuns: [{ runId: "r2", sessionId: "two" }] }));
+    // 다른 세션이 실행 중이면 펫은 자지 않는다.
+    act(() => vi.advanceTimersByTime(120_000));
+    expect(result.current.characterState).not.toBe("sleepy");
+    act(() => emit({ type: "run.completed", runId: "r2", sessionId: "two", output: "끝" }, { activeRuns: [] }));
+    act(() => vi.advanceTimersByTime(120_000));
+    expect(result.current.characterState).toBe("sleepy");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("restores to the snapshot-derived base face after a transient reaction", async () => {
   vi.useFakeTimers();
   try {

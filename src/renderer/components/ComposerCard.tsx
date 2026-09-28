@@ -15,7 +15,9 @@ import {
 
 export type ComposerCommandBody =
   | { kind: "restore"; text: string; image?: ImageAttachment; file?: FileAttachment }
-  | { kind: "attach" };
+  | { kind: "attach" }
+  /** 펫 창에 놓인 파일 등 — 입력 중인 텍스트를 덮지 않고 첨부 슬롯만 채운다. */
+  | { kind: "attach-attachments"; image?: ImageAttachment; file?: FileAttachment };
 
 export type ComposerCommand = { n: number } & ComposerCommandBody;
 
@@ -127,6 +129,11 @@ export function ComposerCard({
     if (!command) return;
     if (command.kind === "attach") {
       fileInputRef.current?.click();
+      return;
+    }
+    if (command.kind === "attach-attachments") {
+      if (command.image) { setImage(command.image); setImageError(undefined); }
+      if (command.file) { setFile(command.file); setFileError(undefined); }
       return;
     }
     pendingCaretRef.current = command.text.length;

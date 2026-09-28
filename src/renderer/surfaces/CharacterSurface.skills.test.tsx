@@ -37,6 +37,7 @@ function renderSurface(
   const agentClient = {
     getActivityWindowState: vi.fn(async () => "closed"),
     onActivityWindowStateChanged: vi.fn(() => () => undefined),
+    onPetAttach: () => () => undefined,
     getSkills: vi.fn(getSkills),
   } as unknown as AgentClientApi;
   Object.defineProperty(window, "agentClient", {
@@ -558,6 +559,7 @@ describe("CharacterSurface skill autocomplete", () => {
     const agentClient = {
       getActivityWindowState: vi.fn(async () => "closed"),
       onActivityWindowStateChanged: vi.fn(() => () => undefined),
+    onPetAttach: () => () => undefined,
       getSkills: vi.fn(getSkills),
     } as unknown as AgentClientApi;
     Object.defineProperty(window, "agentClient", {

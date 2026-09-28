@@ -74,6 +74,7 @@ describe("close behavior settings", () => {
     const bounds = {
       windowBounds: defaultSettings.windowBounds,
       activityWindowBounds: defaultSettings.activityWindowBounds,
+      petWindowBounds: defaultSettings.petWindowBounds,
     };
     const tray = normalizeSettings({ connection, closeBehavior: "tray", ...bounds });
     const quit = normalizeSettings({ connection, closeBehavior: "quit", ...bounds });
@@ -155,6 +156,31 @@ describe("window bounds settings", () => {
     });
     expect(normalized.migrated).toBe(true);
   });
+
+  it("adds companion defaults to settings that predate the pet window", () => {
+    const normalized = normalizeSettings({ connection, closeBehavior: "tray" });
+
+    expect(normalized.settings.companionDetached).toBe(false);
+    expect(normalized.settings.petWindowBounds).toEqual({ width: 180, height: 220 });
+    expect(normalized.migrated).toBe(true);
+  });
+
+  it("keeps a valid saved pet position and detached flag", () => {
+    const normalized = normalizeSettings({
+      connection,
+      closeBehavior: "tray",
+      windowBounds: defaultSettings.windowBounds,
+      activityWindowBounds: defaultSettings.activityWindowBounds,
+      companionDetached: true,
+      petWindowBounds: { x: 900, y: 700, width: 180, height: 220, displayId: 1 },
+    });
+
+    expect(normalized.settings.companionDetached).toBe(true);
+    expect(normalized.settings.petWindowBounds).toEqual({
+      x: 900, y: 700, width: 180, height: 220, displayId: 1,
+    });
+    expect(normalized.migrated).toBe(false);
+  });
 });
 
 describe("SettingsStore write lifecycle", () => {
@@ -205,6 +231,19 @@ describe("SettingsStore write lifecycle", () => {
       width: 500,
       height: 680,
       displayId: 1,
+    });
+  });
+
+  it("persists pet bounds under their own key", async () => {
+    const store = new SettingsStore();
+    await store.save(structuredClone(defaultSettings));
+
+    await store.saveWindowBounds("pet", { x: 800, y: 620, width: 180, height: 220, displayId: 1 });
+
+    const writes = fsMock.writeFile.mock.calls as unknown as Array<[string, string, string]>;
+    const persisted = JSON.parse(writes.at(-1)![1]);
+    expect(persisted.petWindowBounds).toEqual({
+      x: 800, y: 620, width: 180, height: 220, displayId: 1,
     });
   });
 });

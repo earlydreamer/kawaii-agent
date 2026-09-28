@@ -79,6 +79,7 @@ export function CharacterSurface({
   }, []);
 
   const connected = connection.state === "connected";
+  const detached = settings?.companionDetached === true;
   const conversationUnavailable = connected && connection.capabilities?.features?.run_submission === false;
   const activityWindowVisible = activityWindowState === "visible";
   const { isEnabled } = useCapabilities(connection);
@@ -128,6 +129,15 @@ export function CharacterSurface({
     setComposerCommand({ ...command, n: ++composerCommandNonce.current });
   }, []);
 
+  // 펫 창에 파일을 놓으면 main이 이 창을 열고 첨부를 넘긴다 — 입력창 첨부 슬롯으로 연다.
+  // 읽기·전달 사이에 세션이 바뀌었으면 다른 세션의 컴포저에 들어가지 않게 버린다.
+  const connectionRef = useRef(connection);
+  connectionRef.current = connection;
+  useEffect(() => window.agentClient.onPetAttach((payload) => {
+    if (payload.sessionId !== connectionRef.current.sessionId) return;
+    emitComposerCommand({ kind: "attach-attachments", image: payload.image, file: payload.file });
+  }), [emitComposerCommand]);
+
   const switchToSession = useCallback((sessionId: string) => {
     setLocalError(undefined);
     void window.agentClient.switchSession(sessionId, connection)
@@ -135,7 +145,7 @@ export function CharacterSurface({
   }, [connection]);
 
   return (
-    <main className="character-surface" data-snap={effectiveSnap}>
+    <main className={`character-surface${detached ? " detached" : ""}`} data-snap={detached ? "full" : effectiveSnap}>
       <CharacterHeader
         connection={connection}
         busy={Boolean(activeRunId)}
@@ -144,7 +154,8 @@ export function CharacterSurface({
         activityWindowVisible={activityWindowVisible}
         alwaysOnTop={settings?.alwaysOnTop}
         clickThrough={settings?.clickThrough}
-        miniAvatar={effectiveSnap === "full" ? { state: characterState, pack: settings?.avatarPack } : undefined}
+        companionDetached={detached}
+        miniAvatar={detached || effectiveSnap === "full" ? { state: characterState, pack: settings?.avatarPack } : undefined}
         onCreateSession={() => {
           setSessionCreating(true);
           setLocalError(undefined);
@@ -154,6 +165,8 @@ export function CharacterSurface({
         onOpenSettings={() => setSettingsOpen(true)}
       />
       <div className="surface-body">
+        {/* 분리 모드에서는 무대가 펫 창으로 옮겨가므로 이 창은 대화 전용이 된다. */}
+        {!detached ? (
         <div className={hasConversation ? "backstage" : "backstage backstage-empty"}>
           <CharacterStage
             characterState={characterState}
@@ -195,7 +208,9 @@ export function CharacterSurface({
             </div>
           ) : null}
         </div>
+        ) : null}
         <section className="conv-sheet" data-empty={hasConversation ? undefined : "true"} aria-label="대화 시트">
+          {!detached ? (
           <button
             type="button"
             className="sheet-handle"
@@ -220,6 +235,7 @@ export function CharacterSurface({
           >
             <i className="sheet-handle-bar" aria-hidden="true" />
           </button>
+          ) : null}
           {banner ? (
             <div className="error-banner" role="alert">
               {banner}

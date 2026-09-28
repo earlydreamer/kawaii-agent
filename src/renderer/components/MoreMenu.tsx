@@ -5,12 +5,14 @@ export function MoreMenu({
   activityWindowVisible,
   alwaysOnTop,
   clickThrough,
+  companionDetached,
   onOpenSettings,
 }: {
   activities: number;
   activityWindowVisible: boolean;
   alwaysOnTop?: boolean;
   clickThrough?: boolean;
+  companionDetached?: boolean;
   onOpenSettings: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -120,6 +122,24 @@ export function MoreMenu({
             type="button"
             role="menuitemcheckbox"
             className="menu-item"
+            aria-checked={companionDetached === true}
+            onClick={() => {
+              closeMenu();
+              void window.agentClient.setCompanionDetached(!(companionDetached === true));
+            }}
+          >
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <rect x="1.5" y="4" width="8" height="8" rx="1.6" stroke="currentColor" strokeWidth="1.3" />
+              <rect x="10" y="9" width="4.5" height="4.5" rx="1.4" stroke="currentColor" strokeWidth="1.3" />
+            </svg>
+            <span className="menu-item-label"><span>{companionDetached ? "컴패니언 합치기" : "컴패니언 분리"}</span><small>캐릭터를 작은 펫 창으로 띄워</small></span>
+            <span className={`menu-toggle${companionDetached === true ? " on" : ""}`} aria-hidden="true" />
+          </button>
+          <button
+            ref={item(3)}
+            type="button"
+            role="menuitemcheckbox"
+            className="menu-item"
             aria-checked={alwaysOnTop === true}
             onClick={() => void window.agentClient.setAlwaysOnTop(!(alwaysOnTop === true))}
           >
@@ -130,7 +150,7 @@ export function MoreMenu({
             <span className={`menu-toggle${alwaysOnTop === true ? " on" : ""}`} aria-hidden="true" />
           </button>
           <button
-            ref={item(3)}
+            ref={item(4)}
             type="button"
             role="menuitemcheckbox"
             className="menu-item"
@@ -145,7 +165,7 @@ export function MoreMenu({
           </button>
           <div className="menu-sep" role="separator" />
           <button
-            ref={item(4)}
+            ref={item(5)}
             type="button"
             role="menuitem"
             className="menu-item"
@@ -163,7 +183,7 @@ export function MoreMenu({
             <span className="menu-item-label"><span>관리</span><small>프로필·키·도구·스킬·예약 작업</small></span>
           </button>
           <button
-            ref={item(5)}
+            ref={item(6)}
             type="button"
             role="menuitem"
             className="menu-item"

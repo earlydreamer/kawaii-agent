@@ -87,6 +87,9 @@ void app.whenReady().then(async () => {
   createTray();
   windows.setClickThrough(settings.clickThrough);
   characterWindow.show();
+  if (settings.companionDetached) {
+    windows.showPetWindow();
+  }
   if (controller.shouldAutoConnect()) {
     void controller.connect().catch(() => undefined);
   }
@@ -281,12 +284,39 @@ function registerIpcHandlers(): void {
   ipcMain.handle("window:activity-toggle", () => windows.toggleActivityWindow());
   ipcMain.handle("window:history-show", () => windows.showHistoryWindow());
   ipcMain.handle("window:management-show", () => windows.showManagementWindow());
+  ipcMain.handle("companion:set", (_event, detached: boolean) => applyCompanionDetached(detached === true));
+  ipcMain.handle("window:character-toggle", () => windows.toggleCharacterWindow());
+  ipcMain.handle("window:pet-drag", (_event, position) => windows.movePetWindowTo(position));
+  ipcMain.handle("window:pet-hide", () => windows.hidePetWindow());
+  ipcMain.handle("window:open-action", () => {
+    const summary = controller.getConnectionSummary();
+    const dockable = controller.getPendingActions().some((action) => action.sessionId === summary.sessionId);
+    // 현재 대화 세션의 요청은 대화 창의 도킹 카드로, 다른 세션 요청은 조치 창으로 연다.
+    // 명시적으로 여는 동작이라 숨겨진 대화 창도 띄울 수 있다 — 도킹 가능 여부로 판단한다.
+    if (dockable && windows.isCharacterWindowDockable()) {
+      windows.showCharacterWindow();
+      return;
+    }
+    windows.showActionWindow();
+  });
+  ipcMain.handle("pet:attach", (_event, attachment: { image?: unknown; file?: unknown; sessionId?: string }) => {
+    const window = windows.getCharacterWindow();
+    if (!window || window.isDestroyed()) return;
+    windows.showCharacterWindow();
+    window.webContents.send("pet:attach", attachment);
+  });
   ipcMain.handle("window:close-current", (event) => {
     const window = BrowserWindow.fromWebContents(event.sender);
     if (window) {
       windows.closeCurrentWindow(window);
     }
   });
+}
+
+async function applyCompanionDetached(detached: boolean): Promise<void> {
+  await controller.setCompanionDetached(detached);
+  windows.setCompanionDetached(detached);
+  tray?.setContextMenu(createTrayMenu());
 }
 
 function broadcastActivityWindowState(state: ActivityWindowState): void {
@@ -378,10 +408,21 @@ function createTray(): void {
 }
 
 function createTrayMenu(): Electron.Menu {
+  const detached = windows.isCompanionDetached();
   return Menu.buildFromTemplate([
     {
-      label: "캐릭터 창 열기",
+      label: detached ? "대화 창 열기" : "캐릭터 창 열기",
       click: () => windows.showCharacterWindow(),
+    },
+    ...(detached
+      ? [{
+          label: "펫 창 열기",
+          click: () => windows.showPetWindow(),
+        }]
+      : []),
+    {
+      label: detached ? "컴패니언 합치기" : "컴패니언 분리",
+      click: () => void applyCompanionDetached(!detached),
     },
     {
       label: "Activity 열기",
@@ -411,9 +452,7 @@ function createTrayMenu(): Electron.Menu {
     {
       label: "항상 위 전환",
       click: () => {
-        const characterWindow = windows.getCharacterWindow();
-        if (!characterWindow) return;
-        const enabled = !characterWindow.isAlwaysOnTop();
+        const enabled = !windows.isAlwaysOnTop();
         windows.setAlwaysOnTop(enabled);
         void controller.setAlwaysOnTop(enabled);
       },

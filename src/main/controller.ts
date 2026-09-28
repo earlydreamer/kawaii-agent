@@ -1135,6 +1135,8 @@ export class AgentController {
   persistWindowState(role: PersistedWindowRole, bounds: WindowBounds): Promise<void> {
     if (role === "character") {
       this.settings.windowBounds = bounds;
+    } else if (role === "pet") {
+      this.settings.petWindowBounds = bounds;
     } else {
       this.settings.activityWindowBounds = bounds;
     }
@@ -1151,6 +1153,13 @@ export class AgentController {
   async setAlwaysOnTop(enabled: boolean): Promise<void> {
     if (this.settingsSaving) throw new Error("설정 저장이 끝난 뒤 다시 시도해줘.");
     this.settings.alwaysOnTop = enabled;
+    await this.settingsStore.save(this.settings);
+    this.broadcast({ type: "settings.changed" });
+  }
+
+  async setCompanionDetached(detached: boolean): Promise<void> {
+    if (this.settingsSaving) throw new Error("설정 저장이 끝난 뒤 다시 시도해줘.");
+    this.settings.companionDetached = detached;
     await this.settingsStore.save(this.settings);
     this.broadcast({ type: "settings.changed" });
   }

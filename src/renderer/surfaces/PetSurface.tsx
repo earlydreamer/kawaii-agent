@@ -1,0 +1,182 @@
+import { useEffect, useRef, useState } from "react";
+import type { ConnectionSummary, StoredSettings } from "../../shared/protocol";
+import type { PendingAction } from "../types";
+import { Avatar } from "../components/Avatar";
+import { PET_DONE_BUBBLE_MS, derivePetStatus, droppedFilesToAttachments } from "../lib/pet";
+
+const DRAG_THRESHOLD_PX = 4;
+
+export function PetSurface({
+  connection,
+  pendingActions,
+  activeRuns,
+  characterState,
+  reaction,
+  error,
+  lastDoneAt,
+  settings,
+}: {
+  connection: ConnectionSummary;
+  pendingActions: PendingAction[];
+  activeRuns: Array<{ runId: string; sessionId: string }>;
+  characterState: string;
+  reaction?: { name: string; seq: number };
+  error?: string;
+  lastDoneAt?: number;
+  settings?: StoredSettings;
+}) {
+  const [now, setNow] = useState(() => Date.now());
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [dropActive, setDropActive] = useState(false);
+  const [notice, setNotice] = useState<string>();
+  const status = derivePetStatus({
+    connection, pendingActions, activeRuns, characterState, error, lastDoneAt, now,
+  });
+  const drag = useRef<{ pointerId: number; offsetX: number; offsetY: number; moved: boolean } | undefined>(undefined);
+  const frame = useRef(0);
+
+  // 완료 버블이 끝나는 시점에 다시 계산해 조용한 상태로 돌아간다.
+  useEffect(() => {
+    if (status.status !== "done" || lastDoneAt === undefined) return;
+    const remaining = PET_DONE_BUBBLE_MS - (Date.now() - lastDoneAt) + 30;
+    const timer = setTimeout(() => setNow(Date.now()), Math.max(0, remaining));
+    return () => clearTimeout(timer);
+  }, [status.status, lastDoneAt]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const close = () => setMenuOpen(false);
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") close();
+    };
+    window.addEventListener("pointerdown", close);
+    window.addEventListener("blur", close);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("pointerdown", close);
+      window.removeEventListener("blur", close);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [menuOpen]);
+
+  function flashNotice(text: string) {
+    setNotice(text);
+    setTimeout(() => setNotice((current) => (current === text ? undefined : current)), 2400);
+  }
+
+  function onPointerDown(event: React.PointerEvent) {
+    if (event.button !== 0) return;
+    if ((event.target as HTMLElement).closest("button")) return;
+    drag.current = { pointerId: event.pointerId, offsetX: event.clientX, offsetY: event.clientY, moved: false };
+    // jsdom 등 capture를 지원하지 않는 환경에서는 건너뛴다 — 드래그 자체는 move 이벤트로 충분하다.
+    (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
+  }
+
+  function onPointerMove(event: React.PointerEvent) {
+    const active = drag.current;
+    if (!active || active.pointerId !== event.pointerId) return;
+    if (!active.moved) {
+      // 창이 아직 안 움직였으면 client 좌표가 눌렀을 때 위치와 비교된다.
+      if (Math.hypot(event.clientX - active.offsetX, event.clientY - active.offsetY) < DRAG_THRESHOLD_PX) return;
+      active.moved = true;
+      setMenuOpen(false);
+    }
+    if (frame.current) return;
+    const { screenX, screenY } = event;
+    frame.current = requestAnimationFrame(() => {
+      frame.current = 0;
+      void window.agentClient.petDragTo({
+        screenX, screenY, offsetX: active.offsetX, offsetY: active.offsetY,
+      });
+    });
+  }
+
+  function onPointerUp(event: React.PointerEvent) {
+    const active = drag.current;
+    if (!active || active.pointerId !== event.pointerId) return;
+    drag.current = undefined;
+    if (!active.moved) void window.agentClient.toggleCharacterWindow();
+  }
+
+  function onContextMenu(event: React.MouseEvent) {
+    event.preventDefault();
+    setMenuOpen(true);
+  }
+
+  function onDrop(event: React.DragEvent) {
+    event.preventDefault();
+    setDropActive(false);
+    const files = [...event.dataTransfer.files];
+    if (!files.length) return;
+    void droppedFilesToAttachments(files, connection.mode === "local-attach").then((result) => {
+      if (!result.image && !result.file) {
+        flashNotice(result.error ?? "첨부할 수 있는 파일이 없어.");
+        return;
+      }
+      // 읽는 동안 세션이 바뀔 수 있으니 드롭 시점의 세션을 실어 보낸다 — 대화 창이 불일치면 버린다.
+      void window.agentClient.attachPetFiles({
+        image: result.image, file: result.file, sessionId: connection.sessionId,
+      });
+    });
+  }
+
+  const bubble = notice ? { kind: "drop" as const, text: notice }
+    : dropActive ? { kind: "drop" as const, text: "여기 놓으면 첨부할게" }
+    : status.bubble;
+
+  return (
+    <main
+      className={`pet-surface pet-${status.status}${dropActive ? " pet-drop" : ""}`}
+      aria-label={`컴패니언 상태: ${status.status}`}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={() => { drag.current = undefined; }}
+      onContextMenu={onContextMenu}
+      onDragOver={(event) => { event.preventDefault(); setDropActive(true); }}
+      onDragLeave={() => setDropActive(false)}
+      onDrop={onDrop}
+    >
+      {bubble ? (
+        <div className={`pet-bubble pet-bubble-${bubble.kind}`} role={bubble.kind === "drop" ? "status" : "alert"}>
+          <span className="pet-bubble-text">{bubble.text}</span>
+          {bubble.kind === "approval" ? (
+            <button type="button" className="pet-bubble-action" onClick={() => void window.agentClient.openPendingActionTarget()}>
+              열기
+            </button>
+          ) : null}
+          {bubble.kind === "connection" ? (
+            <button type="button" className="pet-bubble-action" onClick={() => void window.agentClient.connect()}>
+              다시 연결
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      <div className="pet-avatar-frame">
+        <Avatar state={status.face} pack={settings?.avatarPack} reaction={reaction} />
+        {status.badge ? <span className="pet-badge" aria-label={`대기 ${status.badge}건`}>{status.badge}</span> : null}
+      </div>
+      {menuOpen ? (
+        <div className="pet-menu" role="menu" onPointerDown={(event) => event.stopPropagation()}>
+          <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); void window.agentClient.toggleCharacterWindow(); }}>
+            대화 창 열기
+          </button>
+          <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); void window.agentClient.setCompanionDetached(false); }}>
+            다시 합치기
+          </button>
+          <button
+            type="button"
+            role="menuitemcheckbox"
+            aria-checked={settings?.clickThrough === true}
+            onClick={() => { setMenuOpen(false); void window.agentClient.setClickThrough(!(settings?.clickThrough === true)); }}
+          >
+            클릭 통과
+          </button>
+          <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); void window.agentClient.hidePetWindow(); }}>
+            숨기기
+          </button>
+        </div>
+      ) : null}
+    </main>
+  );
+}

@@ -8,7 +8,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 it.each([false, true])("clears at local receipt and restores the exact failed input explicitly (image=%s)", async (attach) => {
   Object.defineProperty(window, "agentClient", { configurable: true, value: {
-    getActivityWindowState: async () => "closed", onActivityWindowStateChanged: () => () => {},
+    getActivityWindowState: async () => "closed", onActivityWindowStateChanged: () => () => {}, onPetAttach: () => () => {},
   } });
   const send = vi.fn(async () => ({ runId: "pending" }));
   const props = { messages: [] as ChatMessage[], activities: [], connection: { state: "connected" as const, sessionId: "one" },
@@ -40,7 +40,7 @@ it.each([false, true])("clears at local receipt and restores the exact failed in
 });
 it("keeps the preview on failure, blocks duplicate sends and renders current/history image states", async () => {
   Object.defineProperty(window, "agentClient", { configurable: true, value: {
-    getActivityWindowState: async () => "closed", onActivityWindowStateChanged: () => () => {},
+    getActivityWindowState: async () => "closed", onActivityWindowStateChanged: () => () => {}, onPetAttach: () => () => {},
   } });
   let finish!: () => void;
   const send = vi.fn(() => new Promise<void>((resolve) => { finish = resolve; }));
@@ -71,7 +71,7 @@ it("keeps the preview on failure, blocks duplicate sends and renders current/his
 it.each(["remote", undefined] as const)("sends only the selected file bytes and name when mode is %s", async (mode) => {
   const getFilePath = vi.fn(() => "C:/client/selected.txt");
   Object.defineProperty(window, "agentClient", { configurable: true, value: {
-    getActivityWindowState: async () => "closed", onActivityWindowStateChanged: () => () => {}, getFilePath,
+    getActivityWindowState: async () => "closed", onActivityWindowStateChanged: () => () => {}, onPetAttach: () => () => {}, getFilePath,
   } });
   const send = vi.fn(async () => ({ runId: "pending" }));
   const view = render(<CharacterSurface messages={[]} activities={[]} characterState="idle"
@@ -92,7 +92,7 @@ it("uses a selected local path only for a confirmed local connection", async () 
   const getFilePath = vi.fn(() => "C:/client/selected.txt");
   const read = vi.spyOn(FileReader.prototype, "readAsDataURL");
   Object.defineProperty(window, "agentClient", { configurable: true, value: {
-    getActivityWindowState: async () => "closed", onActivityWindowStateChanged: () => () => {}, getFilePath,
+    getActivityWindowState: async () => "closed", onActivityWindowStateChanged: () => () => {}, onPetAttach: () => () => {}, getFilePath,
   } });
   const send = vi.fn(async () => undefined);
   const view = render(<CharacterSurface messages={[]} activities={[]} characterState="idle"
@@ -111,7 +111,7 @@ it.each(["file", "image"] as const)("keeps the other pending attachment when rem
   const readers: FileReader[] = [];
   vi.spyOn(FileReader.prototype, "readAsDataURL").mockImplementation(function (this: FileReader) { readers.push(this); });
   Object.defineProperty(window, "agentClient", { configurable: true, value: {
-    getActivityWindowState: async () => "closed", onActivityWindowStateChanged: () => () => {}, getFilePath: vi.fn(),
+    getActivityWindowState: async () => "closed", onActivityWindowStateChanged: () => () => {}, onPetAttach: () => () => {}, getFilePath: vi.fn(),
   } });
   const send = vi.fn(async () => undefined);
   const view = render(<CharacterSurface messages={[]} activities={[]} characterState="idle"
@@ -142,7 +142,7 @@ it.each(["file", "image"] as const)("replaces an earlier %s read without cancell
   const readers: FileReader[] = [];
   vi.spyOn(FileReader.prototype, "readAsDataURL").mockImplementation(function (this: FileReader) { readers.push(this); });
   Object.defineProperty(window, "agentClient", { configurable: true, value: {
-    getActivityWindowState: async () => "closed", onActivityWindowStateChanged: () => () => {}, getFilePath: vi.fn(),
+    getActivityWindowState: async () => "closed", onActivityWindowStateChanged: () => () => {}, onPetAttach: () => () => {}, getFilePath: vi.fn(),
   } });
   const view = render(<CharacterSurface messages={[]} activities={[]} characterState="idle"
     connection={{ state: "connected", mode: "remote", sessionId: "one" }} onSend={vi.fn()} onStop={() => {}} onSteer={vi.fn()} />);
@@ -169,7 +169,7 @@ it.each(["mode", "connection epoch"])("discards both attachment reads from the p
   const readers: FileReader[] = [];
   vi.spyOn(FileReader.prototype, "readAsDataURL").mockImplementation(function (this: FileReader) { readers.push(this); });
   Object.defineProperty(window, "agentClient", { configurable: true, value: {
-    getActivityWindowState: async () => "closed", onActivityWindowStateChanged: () => () => {}, getFilePath: vi.fn(),
+    getActivityWindowState: async () => "closed", onActivityWindowStateChanged: () => () => {}, onPetAttach: () => () => {}, getFilePath: vi.fn(),
   } });
   const send = vi.fn(async () => undefined);
   const props = { messages: [] as ChatMessage[], activities: [], characterState: "idle",
@@ -206,7 +206,7 @@ it.each(["mode", "connection epoch"])("discards both attachment reads from the p
 it.each(["파일 내용이 없어. 원격 첨부할 파일을 다시 선택해줘.", "업로드 거부"])(
   "preserves the draft and selected file when main rejects the send: %s", async (message) => {
     Object.defineProperty(window, "agentClient", { configurable: true, value: {
-      getActivityWindowState: async () => "closed", onActivityWindowStateChanged: () => () => {}, getFilePath: vi.fn(),
+      getActivityWindowState: async () => "closed", onActivityWindowStateChanged: () => () => {}, onPetAttach: () => () => {}, getFilePath: vi.fn(),
     } });
     const send = vi.fn().mockRejectedValue(new Error(message));
     const view = render(<CharacterSurface messages={[]} activities={[]} characterState="idle"

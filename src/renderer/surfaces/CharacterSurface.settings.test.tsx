@@ -27,6 +27,7 @@ beforeEach(() => {
     value: {
       getActivityWindowState: async () => "closed",
       onActivityWindowStateChanged: () => () => undefined,
+      onPetAttach: () => () => undefined,
     },
   });
 });

@@ -4,6 +4,7 @@ import type { ActivityWindowState } from "../shared/ipc";
 import {
   DEFAULT_ACTIVITY_WINDOW_BOUNDS,
   DEFAULT_CHARACTER_WINDOW_BOUNDS,
+  DEFAULT_PET_WINDOW_BOUNDS,
   type CloseBehavior,
   type PersistedWindowRole,
   type StoredSettings,
@@ -13,14 +14,17 @@ import {
 declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string | undefined;
 declare const MAIN_WINDOW_VITE_NAME: string | undefined;
 
-export type WindowRole = "character" | "activity" | "action" | "history" | "management";
+export type WindowRole = "character" | "activity" | "action" | "history" | "management" | "pet";
 
 const WINDOW_BOUNDS_DEBOUNCE_MS = 300;
 const MANAGEMENT_WINDOW_BOUNDS = { width: 960, height: 720 } as const;
+/** 분리 중 대화 전용 창의 크기 — 합칠 때는 분리 전 크기로 되돌린다. */
+const DETACHED_CHAT_BOUNDS = { width: 380, height: 540 } as const;
 const WINDOW_MINIMUMS = {
   character: { width: 320, height: 480 },
   activity: { width: 320, height: 360 },
   management: { width: 640, height: 480 },
+  pet: { width: 140, height: 180 },
 } as const;
 
 export class WindowManager {
@@ -29,11 +33,18 @@ export class WindowManager {
   private actionWindow?: BrowserWindow;
   private historyWindow?: BrowserWindow;
   private managementWindow?: BrowserWindow;
+  private petWindow?: BrowserWindow;
   private clickThrough = false;
+  private alwaysOnTop = false;
+  private companionDetached = false;
+  private closingPet = false;
+  /** 합칠 때 돌려줄 분리 전 대화 창 크기 — 재시작 사이만 필요한 비영속 상태다. */
+  private preDetachBounds?: WindowBounds;
   private closeBehavior: CloseBehavior = "tray";
   private allowCharacterClose = false;
   private allowAuxiliaryClose = false;
   private activityWindowBounds: WindowBounds = { ...DEFAULT_ACTIVITY_WINDOW_BOUNDS };
+  private petWindowBounds: WindowBounds = { ...DEFAULT_PET_WINDOW_BOUNDS };
   private readonly boundsSaveTimers = new Map<PersistedWindowRole, ReturnType<typeof setTimeout>>();
 
   constructor(
@@ -52,7 +63,14 @@ export class WindowManager {
     }
 
     this.closeBehavior = settings.closeBehavior;
+    this.alwaysOnTop = settings.alwaysOnTop;
     this.activityWindowBounds = settings.activityWindowBounds ?? { ...DEFAULT_ACTIVITY_WINDOW_BOUNDS };
+    this.petWindowBounds = settings.petWindowBounds ?? { ...DEFAULT_PET_WINDOW_BOUNDS };
+    this.companionDetached = settings.companionDetached === true;
+    // 분리 상태로 시작하면 저장된 bounds가 분리 전 크기다 — 합칠 때 이걸로 되돌린다.
+    if (this.companionDetached) {
+      this.preDetachBounds = settings.windowBounds ?? { ...DEFAULT_CHARACTER_WINDOW_BOUNDS };
+    }
     const bounds = safeBounds(
       settings.windowBounds ?? { ...DEFAULT_CHARACTER_WINDOW_BOUNDS },
       "character",
@@ -75,6 +93,13 @@ export class WindowManager {
       },
     });
     this.trackWindowBounds("character", this.characterWindow);
+    // 분리 상태로 시작한 창도 대화 전용 크기로 연다 — 분리 중 변경은 저장하지 않으므로 영속 bounds는 그대로다.
+    if (this.companionDetached) {
+      this.characterWindow.setBounds({
+        x: bounds.x, y: bounds.y,
+        width: DETACHED_CHAT_BOUNDS.width, height: DETACHED_CHAT_BOUNDS.height,
+      });
+    }
     this.characterWindow.on("close", (event) => {
       if (!this.allowCharacterClose) {
         event.preventDefault();
@@ -174,6 +199,103 @@ export class WindowManager {
     this.characterWindow?.hide();
   }
 
+  toggleCharacterWindow(): void {
+    if (!this.characterWindow || this.characterWindow.isDestroyed()) return;
+    // 펫 클릭은 펫이 포커스를 가져간 뒤 도착하므로 isFocused()는 기준이 못 된다 — 보이면 숨기기가 토글 계약이다.
+    if (this.characterWindow.isVisible()) {
+      this.characterWindow.hide();
+      return;
+    }
+    this.characterWindow.show();
+    this.characterWindow.focus();
+  }
+
+  /** 컴패니언 분리 모드 — 켜면 펫 창이 뜨고, 클릭 통과·항상 위는 펫 창 기준이 된다. */
+  setCompanionDetached(detached: boolean): void {
+    this.companionDetached = detached;
+    if (detached) {
+      if (this.characterWindow && !this.characterWindow.isDestroyed()) {
+        const normal = this.characterWindow.getNormalBounds();
+        this.preDetachBounds = normal;
+        this.characterWindow.setBounds({
+          x: normal.x, y: normal.y,
+          width: DETACHED_CHAT_BOUNDS.width, height: DETACHED_CHAT_BOUNDS.height,
+        });
+      }
+      this.showPetWindow();
+      this.applyPointerSettings();
+      return;
+    }
+    // 대화 창에 잠시 빌려준 플래그를 되돌리고 펫 창을 닫는다.
+    this.applyPointerSettings();
+    if (this.characterWindow && !this.characterWindow.isDestroyed() && this.preDetachBounds) {
+      this.characterWindow.setBounds(safeBounds(this.preDetachBounds, "character"));
+    }
+    this.closingPet = true;
+    this.petWindow?.close();
+    this.closingPet = false;
+  }
+
+  isCompanionDetached(): boolean {
+    return this.companionDetached;
+  }
+
+  showPetWindow(): void {
+    if (this.allowAuxiliaryClose) return;
+    if (!this.petWindow || this.petWindow.isDestroyed()) {
+      const bounds = safeBounds(this.petWindowBounds, "pet");
+      const window = new BrowserWindow({
+        ...bounds,
+        minWidth: WINDOW_MINIMUMS.pet.width,
+        minHeight: WINDOW_MINIMUMS.pet.height,
+        frame: false,
+        transparent: true,
+        resizable: false,
+        alwaysOnTop: this.alwaysOnTop,
+        skipTaskbar: true,
+        show: false,
+        backgroundColor: "#00000000",
+        webPreferences: {
+          preload: join(__dirname, "preload.js"),
+          contextIsolation: true,
+          nodeIntegration: false,
+          sandbox: true,
+        },
+      });
+      this.petWindow = window;
+      this.trackWindowBounds("pet", window);
+      window.on("close", (event) => {
+        if (!this.allowAuxiliaryClose && !this.closingPet) {
+          event.preventDefault();
+          window.hide();
+        }
+      });
+      window.on("closed", () => {
+        if (this.petWindow === window) this.petWindow = undefined;
+      });
+      void loadRenderer(window, "pet");
+    }
+    this.applyPointerSettings();
+    this.petWindow.show();
+  }
+
+  hidePetWindow(): void {
+    this.petWindow?.hide();
+  }
+
+  /** 펫 드래그 — 커서 화면 좌표에서 눌렀을 때의 창 안 지점을 빼 새 위치를 잡는다. */
+  movePetWindowTo(position: { screenX: number; screenY: number; offsetX: number; offsetY: number }): void {
+    if (!this.petWindow || this.petWindow.isDestroyed()) return;
+    this.petWindow.setPosition(
+      Math.round(position.screenX - position.offsetX),
+      Math.round(position.screenY - position.offsetY),
+    );
+  }
+
+  getPetWindow(): BrowserWindow | undefined {
+    return this.petWindow;
+  }
+
   closeCurrentWindow(window: BrowserWindow): void {
     if (window === this.characterWindow) {
       this.handleCharacterClose();
@@ -183,12 +305,17 @@ export class WindowManager {
       this.hideActionWindow();
       return;
     }
+    if (window === this.petWindow) {
+      window.hide();
+      return;
+    }
     window.close();
   }
 
   prepareForQuit(): void {
     this.flushPendingWindowBounds("character", this.characterWindow);
     this.flushPendingWindowBounds("activity", this.activityWindow);
+    this.flushPendingWindowBounds("pet", this.petWindow);
     this.allowCharacterClose = true;
     this.allowAuxiliaryClose = true;
   }
@@ -199,13 +326,27 @@ export class WindowManager {
 
   setClickThrough(enabled: boolean): void {
     this.clickThrough = enabled;
-    if (this.characterWindow && !this.characterWindow.isDestroyed()) {
-      this.characterWindow.setIgnoreMouseEvents(enabled, { forward: true });
-    }
+    this.applyPointerSettings();
   }
 
   setAlwaysOnTop(enabled: boolean): void {
-    this.characterWindow?.setAlwaysOnTop(enabled);
+    this.alwaysOnTop = enabled;
+    this.applyPointerSettings();
+  }
+
+  /** 클릭 통과·항상 위는 컴패니언 창에 붙는다 — 분리 중이면 펫, 아니면 캐릭터 창. */
+  private applyPointerSettings(): void {
+    const companion = this.companionDetached ? this.petWindow : this.characterWindow;
+    const chat = this.companionDetached ? this.characterWindow : undefined;
+    if (companion && !companion.isDestroyed()) {
+      companion.setIgnoreMouseEvents(this.clickThrough, { forward: true });
+      companion.setAlwaysOnTop(this.alwaysOnTop);
+    }
+    // 분리 중 대화 창은 일반 창 — 항상 위·클릭 통과를 펫에게 넘긴다.
+    if (chat && !chat.isDestroyed()) {
+      chat.setIgnoreMouseEvents(false);
+      chat.setAlwaysOnTop(false);
+    }
   }
 
   getCharacterWindow(): BrowserWindow | undefined {
@@ -215,20 +356,34 @@ export class WindowManager {
   /**
    * 도킹 카드를 담을 수 있는지 본다. 보이는 것만으로는 부족하다 —
    * click-through가 켜진 창은 포인터를 무시해 도킹 카드 버튼을 누를 수 없다.
+   * 분리 모드에서는 click-through가 펫 창으로 옮겨가므로 대화 창은 사용 가능하다.
    */
   isCharacterWindowUsable(): boolean {
     return Boolean(this.characterWindow && !this.characterWindow.isDestroyed() && this.characterWindow.isVisible())
-      && !this.clickThrough;
+      && (this.companionDetached || !this.clickThrough);
+  }
+
+  /**
+   * 도킹 카드를 보여줄 수 있는지 본다 — isCharacterWindowUsable와 달리 숨김은 차단이 아니다.
+   * 사용자가 명시적으로 여는 동작(펫 버블의 '열기')은 창을 띄운 뒤 도킹 카드를 보여줄 수 있다.
+   */
+  isCharacterWindowDockable(): boolean {
+    return Boolean(this.characterWindow && !this.characterWindow.isDestroyed())
+      && (this.companionDetached || !this.clickThrough);
   }
 
   getAllWindows(): BrowserWindow[] {
-    return [this.characterWindow, this.activityWindow, this.actionWindow, this.historyWindow, this.managementWindow].filter(
+    return [this.characterWindow, this.petWindow, this.activityWindow, this.actionWindow, this.historyWindow, this.managementWindow].filter(
       (window): window is BrowserWindow => Boolean(window && !window.isDestroyed()),
     );
   }
 
   isClickThrough(): boolean {
     return this.clickThrough;
+  }
+
+  isAlwaysOnTop(): boolean {
+    return this.alwaysOnTop;
   }
 
   private handleCharacterClose(): void {
@@ -285,10 +440,17 @@ export class WindowManager {
     if (window.isDestroyed()) {
       return;
     }
+    // 분리 중 대화 창의 크기·위치는 임시 상태다 — 저장된 windowBounds는 분리 전 값을 유지해 합치기 복귀에 쓴다.
+    if (role === "character" && this.companionDetached) {
+      this.clearPendingWindowBounds(role);
+      return;
+    }
     const rectangle = window.getNormalBounds();
     const bounds = { ...rectangle, displayId: screen.getDisplayMatching(rectangle).id };
     if (role === "activity") {
       this.activityWindowBounds = bounds;
+    } else if (role === "pet") {
+      this.petWindowBounds = bounds;
     }
     this.onWindowBoundsChanged(role, bounds);
   }
@@ -371,7 +533,9 @@ export class WindowManager {
 export function safeBounds(bounds: WindowBounds, role: PersistedWindowRole): Electron.Rectangle {
   const defaults = role === "character"
     ? DEFAULT_CHARACTER_WINDOW_BOUNDS
-    : DEFAULT_ACTIVITY_WINDOW_BOUNDS;
+    : role === "pet"
+      ? DEFAULT_PET_WINDOW_BOUNDS
+      : DEFAULT_ACTIVITY_WINDOW_BOUNDS;
   const minimums = WINDOW_MINIMUMS[role];
   const primary = screen.getPrimaryDisplay();
   const displays = screen.getAllDisplays();

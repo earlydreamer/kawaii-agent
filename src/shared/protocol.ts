@@ -9,7 +9,7 @@ export type ProfileRouting = "follow-active" | "pinned";
 
 export type CloseBehavior = "tray" | "quit";
 
-export type PersistedWindowRole = "character" | "activity";
+export type PersistedWindowRole = "character" | "activity" | "pet";
 
 export interface WindowBounds {
   x?: number;
@@ -21,6 +21,7 @@ export interface WindowBounds {
 
 export const DEFAULT_CHARACTER_WINDOW_BOUNDS = { width: 460, height: 640 } as const;
 export const DEFAULT_ACTIVITY_WINDOW_BOUNDS = { width: 560, height: 700 } as const;
+export const DEFAULT_PET_WINDOW_BOUNDS = { width: 180, height: 220 } as const;
 
 export type ProfileResolutionSource =
   | "desktop-preference"
@@ -860,6 +861,9 @@ export interface StoredSettings {
   sessionModelLock?: SessionModelLock;
   windowBounds?: WindowBounds;
   activityWindowBounds?: WindowBounds;
+  /** 컴패니언 분리 모드 — 캐릭터는 펫 창, 캐릭터 창은 대화 전용이 된다. */
+  companionDetached?: boolean;
+  petWindowBounds?: WindowBounds;
 }
 
 export const UNSUPPORTED_HERMES_FEATURE_HINT = "이 Hermes 버전 미지원";

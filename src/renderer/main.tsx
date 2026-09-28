@@ -9,6 +9,7 @@ import { ActivitySurface } from "./surfaces/ActivitySurface";
 import { ActionSurface } from "./surfaces/ActionSurface";
 import { HistorySurface } from "./surfaces/HistorySurface";
 import { ManagementSurface } from "./surfaces/ManagementSurface";
+import { PetSurface } from "./surfaces/PetSurface";
 import type { WindowRole } from "./types";
 import "../renderer.css";
 import "./markdown.css";
@@ -40,6 +41,20 @@ function AgentApp({ role }: { role: WindowRole }) {
         activities={state.activities}
         connection={state.connection}
         activityLog={state.activityLog}
+      />
+    );
+  }
+  if (role === "pet") {
+    return (
+      <PetSurface
+        connection={state.connection}
+        pendingActions={state.pendingActions}
+        activeRuns={state.activeRuns}
+        characterState={state.characterState}
+        reaction={state.reaction}
+        error={state.error}
+        lastDoneAt={state.lastDoneAt}
+        settings={state.settings}
       />
     );
   }

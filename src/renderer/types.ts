@@ -1,4 +1,4 @@
-export type WindowRole = "character" | "activity" | "action" | "history" | "management";
+export type WindowRole = "character" | "activity" | "action" | "history" | "management" | "pet";
 
 export type { DisplayMessage as ChatMessage, PendingAction } from "../shared/surface-state";
 
