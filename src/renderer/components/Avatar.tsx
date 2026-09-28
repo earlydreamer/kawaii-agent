@@ -5,6 +5,11 @@ import speakingArt from "../assets/char/speaking.png";
 import workingArt from "../assets/char/working.png";
 import awaitingArt from "../assets/char/awaiting.png";
 import errorArt from "../assets/char/error.png";
+import toolErrorArt from "../assets/char/tool-error.png";
+import doneArt from "../assets/char/done.png";
+import okArt from "../assets/char/ok.png";
+import greetingArt from "../assets/char/greeting.png";
+import sleepyArt from "../assets/char/sleepy.png";
 import {
   avatarAssetUrl,
   resolveStateLayers,
@@ -18,6 +23,13 @@ const EMOTES: Record<string, string> = {
   working: workingArt,
   "awaiting-action": awaitingArt,
   error: errorArt,
+  "tool-error": toolErrorArt,
+  done: doneArt,
+  // run.completed가 보내는 기존 상태 키 — done과 같은 아트를 쓴다.
+  celebrating: doneArt,
+  ok: okArt,
+  greeting: greetingArt,
+  sleepy: sleepyArt,
 };
 
 /** 선택된 팩의 avatar.json을 IPC로 읽는다. 실패·미선택이면 undefined → 내장 PNG 폴백. */
