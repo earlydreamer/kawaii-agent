@@ -21,7 +21,7 @@ function App() {
     applyTheme(getTheme());
   }, []);
 
-  return role === "history" ? <HistorySurface /> : <AgentApp role={role} />;
+  return <AgentApp role={role} />;
 }
 
 function AgentApp({ role }: { role: WindowRole }) {
@@ -32,6 +32,13 @@ function AgentApp({ role }: { role: WindowRole }) {
       <ManagementSurface
         connection={state.connection}
         settings={state.settings}
+      />
+    );
+  }
+  if (role === "history") {
+    return (
+      <HistorySurface
+        connection={state.connection}
       />
     );
   }

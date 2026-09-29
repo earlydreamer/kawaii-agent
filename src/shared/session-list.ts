@@ -21,6 +21,8 @@ export interface SessionOrigin {
   chatType?: string;
   chatName?: string;
   threadId?: string;
+  /** origin_json의 토픽 기술문. 서버가 보장하는 주제 이름이 아니라 표시용 보조 텍스트다. */
+  chatTopic?: string;
 }
 
 export interface SessionListItem {
@@ -74,6 +76,7 @@ function parseOrigin(value: unknown): SessionOrigin | undefined {
     chatType: text(record.chat_type),
     chatName: text(record.chat_name),
     threadId: text(record.thread_id),
+    chatTopic: text(record.chat_topic),
   };
   return Object.values(origin).some(Boolean) ? origin : undefined;
 }

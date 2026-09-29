@@ -292,6 +292,16 @@ export class GatewayConnection {
   }
 
   /**
+   * `GET /api/sessions/{id}?profile=` — 목록 윈도우 밖으로 밀린 고정 세션의
+   * 제목·미리보기를 정확한 ID로 보강한다. 서버가 압축 계보를 해석해 주므로
+   * tip id가 돌아올 수 있다. 404는 호출자가 구분한다.
+   */
+  async getSessionDetail(sessionId: string, profileId: string): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    return this.auth.requestJson(`/api/sessions/${encodeURIComponent(sessionId)}?profile=${encodeURIComponent(profileId)}`, "GET", true);
+  }
+
+  /**
    * `GET /api/cron/jobs?profile=` — 예약 작업 목록. `?profile`을 항상 명시한다:
    * 생략 시 서버 기본 프로필로 해석되고 `all`은 다른 프로필 스토어까지 읽는
    * 집계라 이 앱의 프로필 격리 규칙에 어긋난다(C01 계약).

@@ -252,6 +252,8 @@ function registerIpcHandlers(): void {
   ipcMain.handle("model:refresh", (_event, target) => controller.refreshModels(target));
   ipcMain.handle("session:create", () => controller.createSession());
   ipcMain.handle("session:switch", (_event, sessionId: string, target) => controller.switchSession(sessionId, target));
+  ipcMain.handle("session:open-stored", (_event, sessionId: string, target) => controller.openStoredSession(sessionId, target));
+  ipcMain.handle("session:set-pinned", (_event, sessionId: string, pinned, target, meta) => controller.setSessionPinned(sessionId, pinned === true, target, meta));
   ipcMain.handle("session:refresh", (_event, includeHidden) => controller.refreshSessions(includeHidden));
   ipcMain.handle("session:load-more", (_event, target) => controller.loadMoreSessions(target));
   ipcMain.handle("session:fork", (_event, target) => controller.forkSession(target));
@@ -429,7 +431,7 @@ function createTrayMenu(): Electron.Menu {
       click: () => void windows.showActivityWindow(),
     },
     {
-      label: "세션 히스토리 열기",
+      label: "대화 찾아보기 열기",
       click: () => windows.showHistoryWindow(),
     },
     {

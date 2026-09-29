@@ -114,7 +114,7 @@ export function MoreMenu({
               <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="1.4" />
               <path d="M8 4.5V8l2.5 1.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
-            <span className="menu-item-label"><span>세션 히스토리</span></span>
+            <span className="menu-item-label"><span>대화 찾아보기</span></span>
           </button>
           <div className="menu-sep" role="separator" />
           <button

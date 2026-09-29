@@ -161,6 +161,11 @@ export interface AgentClientApi {
   saveSessionFile(path: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<SessionFileSaveResult>;
   createSession(): Promise<void>;
   switchSession(sessionId: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<void>;
+  /** 탐색 표면의 '대화 이어가기' — 목록 윈도우 밖 세션도 명시적 선택으로 열어본다. */
+  openStoredSession(sessionId: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<void>;
+  /** 현재 연결 스코프의 로컬 세션 고정 토글. 서버 pinned와 별개다. meta는 목록에 없는 세션을 고정할 때의 표시용 제목·미리보기다. */
+  setSessionPinned(sessionId: string, pinned: boolean, target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+    meta?: { title?: string; preview?: string }): Promise<void>;
   refreshSessions(includeHidden?: boolean): Promise<void>;
   /** 목록이 limit만큼 찼을 때 limit을 한 단계 늘려 같은 연결의 목록을 다시 조회한다 */
   loadMoreSessions(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<void>;

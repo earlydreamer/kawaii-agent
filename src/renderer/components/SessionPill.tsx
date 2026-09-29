@@ -22,13 +22,23 @@ export function SessionPill({ connection, busy = false }: { connection: Connecti
   const selectionRef = useRef(selection);
   selectionRef.current = selection;
   const sessions = connection.sessions ?? [];
+  const pins = connection.pinnedSessions ?? [];
+  const pinnedIds = new Set(pins.map((pin) => pin.id));
   // 출처가 담긴 목록에서는 반복 실행을 대화와 나눠 아래로 내린다. 키보드 이동은 하나의 배열로 유지한다.
-  const conversations = sessions.filter((session) => session.source !== "cron");
-  const runs = sessions.filter((session) => session.source === "cron");
+  const conversations = sessions.filter((session) => session.source !== "cron" && !pinnedIds.has(session.id));
+  const runs = sessions.filter((session) => session.source === "cron" && !pinnedIds.has(session.id));
   const grouped = runs.length > 0 && conversations.length > 0;
-  const ordered = grouped ? [...conversations, ...runs] : sessions;
-  const current = sessions.find((session) => session.id === connection.sessionId);
-  const parent = sessions.find((session) => session.id === current?.parentSessionId);
+  // 고정 영역은 사용자가 고정한 순서로 앞에 두고, 목록 밖 항목도 서버 재개로 열 수 있다.
+  const ordered: Array<{ id: string; session?: (typeof sessions)[number]; pin?: (typeof pins)[number] }> = [
+    ...pins.map((pin) => ({ id: pin.id, session: sessions.find((session) => session.id === pin.id), pin })),
+    ...conversations.map((session) => ({ id: session.id, session })),
+    ...runs.map((session) => ({ id: session.id, session })),
+  ];
+  const pinCount = pins.length;
+  const currentSession = sessions.find((session) => session.id === connection.sessionId);
+  const currentPin = pins.find((pin) => pin.id === connection.sessionId);
+  const current = currentSession ?? currentPin;
+  const parent = sessions.find((session) => session.id === currentSession?.parentSessionId);
   const canFork = isHermesFeatureEnabled(connection.capabilities, "session_fork");
 
   useEffect(() => { setOpen(false); setError(undefined); }, [scope]);
@@ -39,7 +49,7 @@ export function SessionPill({ connection, busy = false }: { connection: Connecti
     const selected = Math.max(0, ordered.findIndex((session) => session.id === connection.sessionId));
     setActiveIndex(selected);
     optionRefs.current[selected]?.focus();
-  }, [open, editing, connection.sessions, connection.sessionId]);
+  }, [open, editing, connection.sessions, connection.pinnedSessions, connection.sessionId]);
 
   async function act(action: () => Promise<void>, close = false, errorFollowsScope = false) {
     if (switching) return;
@@ -54,7 +64,7 @@ export function SessionPill({ connection, busy = false }: { connection: Connecti
 
   if (connection.state !== "connected") return null;
   const label = switching ? "전환 중…" : current?.title?.trim() || current?.preview?.trim() || current?.id || (connection.sessionId ? "현재 대화" : "새 대화");
-  const origin = current?.parentSessionId ? parent?.title?.trim() || parent?.id || current.parentSessionId : undefined;
+  const origin = currentSession?.parentSessionId ? parent?.title?.trim() || parent?.id || currentSession.parentSessionId : undefined;
   return (
     <div className="session-pill no-drag" onKeyDown={(event) => {
       if (!open) return;
@@ -88,20 +98,26 @@ export function SessionPill({ connection, busy = false }: { connection: Connecti
         {!sessions.length && !connection.sessionListLoading && !connection.sessionListError
           ? <p>저장된 대화가 없어. 메시지를 보내면 목록에 나타나.</p> : null}
         <ul role="listbox" aria-label="세션">
-          {ordered.map((session, index) => <li key={session.id}>
-            {grouped && index === 0 ? <p className="session-group-label">대화</p> : null}
-            {grouped && index === conversations.length ? <p className="session-group-label">자동 실행</p> : null}
+          {ordered.map((row, index) => <li key={row.id}>
+            {pinCount > 0 && index === 0 ? <p className="session-group-label">고정한 대화</p> : null}
+            {grouped && index === pinCount ? <p className="session-group-label">대화</p> : null}
+            {grouped && index === pinCount + conversations.length ? <p className="session-group-label">자동 실행</p> : null}
             <button ref={(node) => { optionRefs.current[index] = node; }} type="button" role="option"
-              aria-current={session.id === connection.sessionId ? "true" : undefined}
-              aria-selected={session.id === connection.sessionId} tabIndex={index === activeIndex ? 0 : -1}
+              aria-current={row.id === connection.sessionId ? "true" : undefined}
+              aria-selected={row.id === connection.sessionId} tabIndex={index === activeIndex ? 0 : -1}
               disabled={switching} onFocus={() => setActiveIndex(index)}
-              onClick={() => void act(() => window.agentClient.switchSession(session.id, connection), true)}>
-              <span>{session.title?.trim() || session.preview?.trim() || session.id}</span>
-              {session.title?.trim() && session.preview?.trim() ? <small>{session.preview}</small> : null}
-              {session.running ? <small className="session-badge" aria-label="실행 중">● 실행 중</small> : null}
-              {session.pendingAction ? <small className="session-badge">확인 필요</small> : null}
-              {session.uncertain ? <small className="session-badge">상태 확인 필요</small> : null}
-              {session.externalActive ? <small className="session-badge">이 프로세스 외 활성</small> : null}
+              onClick={() => void act(() => row.session
+                ? window.agentClient.switchSession(row.id, connection)
+                : window.agentClient.openStoredSession(row.id, connection), true)}>
+              <span>{row.session?.title?.trim() || row.pin?.title?.trim() || row.session?.preview?.trim() || row.pin?.preview?.trim() || row.id}</span>
+              {(row.session?.title?.trim() || row.pin?.title?.trim()) && (row.session?.preview?.trim() || row.pin?.preview?.trim())
+                ? <small>{row.session?.preview ?? row.pin?.preview}</small> : null}
+              {row.pin ? <small className="session-badge">★ 고정됨</small> : null}
+              {row.pin?.missing ? <small className="session-badge">서버에서 확인 안 됨</small> : null}
+              {row.session?.running ? <small className="session-badge" aria-label="실행 중">● 실행 중</small> : null}
+              {row.session?.pendingAction ? <small className="session-badge">확인 필요</small> : null}
+              {row.session?.uncertain ? <small className="session-badge">상태 확인 필요</small> : null}
+              {row.session?.externalActive ? <small className="session-badge">이 프로세스 외 활성</small> : null}
             </button>
           </li>)}
         </ul>
@@ -119,6 +135,14 @@ export function SessionPill({ connection, busy = false }: { connection: Connecti
             ? <p>{`서버가 돌려준 세션 ${sessions.length}개를 모두 보여주고 있어.`}</p> : null}
         {connection.activeSessionsUnsupported
           ? <p>이 서버에서는 다른 활성 세션을 확인할 수 없어.</p> : null}
+        <button type="button" disabled={switching} onClick={() => {
+          setOpen(false);
+          void window.agentClient.showHistoryWindow();
+        }}>대화 찾아보기</button>
+        <button type="button" disabled={switching || !connection.sessionId}
+          onClick={() => void act(() => window.agentClient.setSessionPinned(connection.sessionId!, !pinnedIds.has(connection.sessionId!), connection), false, true)}>
+          {connection.sessionId && pinnedIds.has(connection.sessionId) ? "현재 세션 고정 해제" : "현재 세션 고정"}
+        </button>
         <CapabilityGate enabled={canFork}>
           <button type="button" disabled={switching} onClick={() => void act(() => window.agentClient.forkSession(connection), true)}>이 세션 포크</button>
         </CapabilityGate>

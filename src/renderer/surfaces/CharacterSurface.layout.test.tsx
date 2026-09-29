@@ -107,13 +107,13 @@ describe("CharacterSurface 더보기 menu", () => {
     const menu = screen.getByRole("menu", { name: "더보기" });
 
     expect(within(menu).getByRole("menuitemcheckbox", { name: "활동 창 열기 (3건)" })).toBeTruthy();
-    expect(within(menu).getByRole("menuitem", { name: "세션 히스토리" })).toBeTruthy();
+    expect(within(menu).getByRole("menuitem", { name: "대화 찾아보기" })).toBeTruthy();
     expect(within(menu).getByRole("menuitemcheckbox", { name: "항상 위에 표시" }).getAttribute("aria-checked")).toBe("true");
     expect(within(menu).getByRole("menuitemcheckbox", { name: /클릭 통과/ }).getAttribute("aria-checked")).toBe("false");
     expect(within(menu).getByRole("menuitem", { name: /관리/ })).toBeTruthy();
     expect(within(menu).getByRole("menuitem", { name: "설정" })).toBeTruthy();
 
-    fireEvent.click(within(menu).getByRole("menuitem", { name: "세션 히스토리" }));
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "대화 찾아보기" }));
     await waitFor(() => expect(agentClient.showHistoryWindow).toHaveBeenCalledOnce());
   });
 

@@ -154,7 +154,7 @@ export class WindowManager {
   showHistoryWindow(): void {
     if (this.allowAuxiliaryClose) return;
     if (!this.historyWindow || this.historyWindow.isDestroyed()) {
-      this.historyWindow = this.createAuxiliaryWindow("history", "세션 히스토리");
+      this.historyWindow = this.createAuxiliaryWindow("history", "대화 찾아보기");
       this.historyWindow.on("closed", () => {
         this.historyWindow = undefined;
       });
