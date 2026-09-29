@@ -2844,9 +2844,11 @@ it("pages the session timeline through after_row_id and marks route-missing serv
   mocks.getSessionTimeline.mockRejectedValueOnce(new GatewayAuthError(405));
   await expect(controller.history.getSessionTimeline("s1", undefined, target))
     .resolves.toMatchObject({ supported: false });
-  // 세션 없음은 미지원이 아니라 오류다.
+  // 세션 없음은 미지원이 아니라 오류다. 다른 자원의 404(프로필 등)도 마찬가지로 오류다.
   mocks.getSessionTimeline.mockRejectedValueOnce(new GatewayAuthError(404, "Session not found", { detail: "Session not found" }));
   await expect(controller.history.getSessionTimeline("gone", undefined, target)).rejects.toThrow("찾지 못했어");
+  mocks.getSessionTimeline.mockRejectedValueOnce(new GatewayAuthError(404, "Profile not found", { detail: "Profile not found" }));
+  await expect(controller.history.getSessionTimeline("s1", undefined, target)).rejects.toThrow("찾지 못했어");
   mocks.getSessionTimeline.mockRejectedValueOnce(new GatewayAuthError(401));
   await expect(controller.history.getSessionTimeline("s1", undefined, target)).rejects.toThrow("권한");
 });

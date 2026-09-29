@@ -151,6 +151,28 @@ describe("buildRequestDetail", () => {
     expect(detail.answerExcerpt).toBe("연결은 정상이야");
   });
 
+  it("stays truncated when the known next row is beyond the fetched window", () => {
+    // 목차가 다음 요청 행(200)을 알려줘도 60행 창이 거기까지 못 미치면 범위 미확정이다.
+    const detail = buildRequestDetail({
+      sessionId: "s1", rowId: 100, nextRowId: 200,
+      messages: [request, assistantNote, tool, answer],
+      hasNewer: true,
+    });
+    expect(detail.status).toBe("partial");
+    expect(detail.scopeConfirmed).toBe(false);
+    expect(detail.truncated).toBe(true);
+  });
+
+  it("confirms the scope when the transcript end is reached even without a boundary", () => {
+    const detail = buildRequestDetail({
+      sessionId: "s1", rowId: 100, nextRowId: 200,
+      messages: [request, answer],
+      hasNewer: false,
+    });
+    expect(detail.status).toBe("answered");
+    expect(detail.scopeConfirmed).toBe(true);
+  });
+
   it("reports no-answer when the next request exists but no reply text does", () => {
     const detail = buildRequestDetail({
       sessionId: "s1", rowId: 100, nextRowId: 110,
@@ -243,6 +265,30 @@ describe("groupStoredActivities", () => {
     expect(merged.args).toEqual({ x: 1 });
     // 최근 완료 순 — b(40)가 a(20)보다 위다.
     expect(calls[0].id).toBe("b");
+  });
+
+  it("joins the producer's runId:callId:start/complete ids into one call", () => {
+    // 실제 기록 형식 — 시작과 완료는 같은 호출 id에 :start/:complete를 붙인다.
+    const calls = groupStoredActivities([
+      record({ id: "run1:call9:start", kind: "started", sessionId: "s", args: { command: "df -h" }, recordedAt: 10 }),
+      record({ id: "run1:call9:complete", kind: "completed", sessionId: "s", result: { exit_code: 0 }, duration: 0.4, recordedAt: 20 }),
+    ]);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({
+      sessionId: "s", startedAt: 10, completedAt: 20,
+      duration: 0.4, openEnded: false, recordCount: 2,
+    });
+    expect(calls[0].args).toEqual({ command: "df -h" });
+    expect(calls[0].result).toEqual({ exit_code: 0 });
+  });
+
+  it("does not merge a different call's complete event into an orphan start", () => {
+    const calls = groupStoredActivities([
+      record({ id: "run1:callA:start", kind: "started", recordedAt: 10 }),
+      record({ id: "run1:callB:complete", kind: "completed", recordedAt: 11 }),
+    ]);
+    expect(calls).toHaveLength(2);
+    expect(calls.find((call) => call.id === "run1:callA:start")!.openEnded).toBe(true);
   });
 
   it("keeps a started-only record open-ended and a completed-only record standalone", () => {

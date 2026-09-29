@@ -331,10 +331,12 @@ export function buildRequestDetail(args: {
     }
   }
 
-  // 다음 요청 행을 찾았거나 저장된 transcript 끝까지 읽었으면 범위가 확인된 것이다.
-  // 둘 다 아니고 한도를 다 쓴 창이면 범위 미확정 — 이어졌을 수 있는 상태로 둔다.
-  const truncated = boundary === undefined && hasNewer;
-  const scopeConfirmed = boundary !== undefined || !hasNewer;
+  // 범위 확정은 경계를 응답 안에서 실제로 봤거나 저장된 transcript 끝까지
+  // 읽었을 때뿐이다. 다음 요청 행 번호를 목차에서 알아도 조회 창이 거기까지
+  // 닿지 않았으면 범위 미확정 — 중간 답변을 완료로 읽지 않는다.
+  const boundarySeen = boundary !== undefined && scoped.some((message) => message.id >= boundary);
+  const truncated = !boundarySeen && hasNewer;
+  const scopeConfirmed = boundarySeen || !hasNewer;
   let status: SessionRequestStatus;
   if (sawError) status = "error";
   else if (sawInterrupted) status = "interrupted";
@@ -437,26 +439,31 @@ export interface StoredActivityCall {
   recordCount: number;
 }
 
+/** producer가 쓰는 호출 이벤트 접미사 — `${runId}:${callId}:start|complete`. */
+const ACTIVITY_EVENT_SUFFIX = /:(?:start|complete)$/;
+
 /**
- * 로컬 activity 기록을 호출 단위로 합친다. 같은 이벤트 id의 started/completed만
- * 결합하고 id가 없거나 어긋나면 각각 독립 호출로 남긴다 — 시간 근접성으로
- * 임의 결합하지 않는다. 반환은 최근 기록이 위에 오는 순서다.
+ * 로컬 activity 기록을 호출 단위로 합친다. producer는 한 호출의 시작·완료를
+ * `${runId}:${callId}:start`·`:complete`로 기록하므로 접미사를 제외한 호출 키가
+ * 같을 때만 결합하고, 키가 없거나 어긋나면 각각 독립 호출로 남긴다 —
+ * 시간 근접성으로 임의 결합하지 않는다. 반환은 최근 기록이 위에 오는 순서다.
  */
 export function groupStoredActivities(records: StoredActivity[]): StoredActivityCall[] {
   const groups = new Map<string, StoredActivity[]>();
   for (const record of records) {
-    const list = groups.get(record.id) ?? [];
+    const key = record.id.replace(ACTIVITY_EVENT_SUFFIX, "");
+    const list = groups.get(key) ?? [];
     list.push(record);
-    groups.set(record.id, list);
+    groups.set(key, list);
   }
   const calls: StoredActivityCall[] = [];
-  for (const [id, rows] of groups) {
+  for (const [, rows] of groups) {
     const started = rows.filter((row) => row.kind === "started");
     const completed = rows.filter((row) => row.kind === "completed");
     const base = started[0] ?? completed[0] ?? rows[0];
     const done = completed[completed.length - 1];
     calls.push({
-      id,
+      id: base.id,
       tool: base.tool,
       sessionId: base.sessionId,
       runId: base.runId,

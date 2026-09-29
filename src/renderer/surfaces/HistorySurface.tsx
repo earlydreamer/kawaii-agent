@@ -446,6 +446,9 @@ function SessionHistoryPanel({ sessionId, target }: {
   const [detail, setDetail] = useState<{ rowId: number; loading?: boolean; error?: string; value?: SessionRequestDetail }>();
   const [fallback, setFallback] = useState<{ loading?: boolean; error?: string; value?: SessionMessagePage }>();
   const epoch = useRef(0);
+  // 요청 선택은 건수와 무관하게 마지막 선택만 반영한다 — 응답 순서가 뒤집혀도
+  // 먼저 끝난 조회가 나중 선택을 덮지 않게 선택별 토큰을 둔다.
+  const detailToken = useRef(0);
   const mounted = useRef(true);
   const entriesRef = useRef<SessionTimelinePage["entries"]>([]);
 
@@ -494,12 +497,13 @@ function SessionHistoryPanel({ sessionId, target }: {
     const index = entries.findIndex((entry) => entry.rowId === rowId);
     const nextRowId = index >= 0 ? entries[index + 1]?.rowId : undefined;
     const requestEpoch = epoch.current;
+    const token = ++detailToken.current;
     setDetail({ rowId, loading: true });
     try {
       const value = await window.agentClient.getSessionRequestDetail(sessionId, rowId, nextRowId, target);
-      if (mounted.current && requestEpoch === epoch.current) setDetail({ rowId, value });
+      if (mounted.current && requestEpoch === epoch.current && detailToken.current === token) setDetail({ rowId, value });
     } catch (reason) {
-      if (mounted.current && requestEpoch === epoch.current) setDetail({ rowId, error: toErrorMessage(reason) });
+      if (mounted.current && requestEpoch === epoch.current && detailToken.current === token) setDetail({ rowId, error: toErrorMessage(reason) });
     }
   }
 

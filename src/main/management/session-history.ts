@@ -147,10 +147,11 @@ export class SessionHistoryManagement {
    * FastAPI는 라우트 자체가 없으면 본문 `{"detail":"Not Found"}`의 404를 돌려주고,
    * 라우트는 있지만 세션이 없으면 "Session not found"다. 프록시·구버전 서버의
    * JSON이 아닌 404는 본문이 비어 있으므로 같은 "미지원"으로 본다.
+   * "Profile not found" 같은 다른 자원의 404는 미지원이 아니라 오류로 올린다.
    */
   private isRouteMissing(error: GatewayAuthError): boolean {
     const detail = error.detail;
     if (detail === undefined) return true;
-    return !/session/i.test(detail);
+    return detail.trim().toLowerCase() === "not found";
   }
 }
