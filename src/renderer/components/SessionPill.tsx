@@ -22,6 +22,11 @@ export function SessionPill({ connection, busy = false }: { connection: Connecti
   const selectionRef = useRef(selection);
   selectionRef.current = selection;
   const sessions = connection.sessions ?? [];
+  // 출처가 담긴 목록에서는 반복 실행을 대화와 나눠 아래로 내린다. 키보드 이동은 하나의 배열로 유지한다.
+  const conversations = sessions.filter((session) => session.source !== "cron");
+  const runs = sessions.filter((session) => session.source === "cron");
+  const grouped = runs.length > 0 && conversations.length > 0;
+  const ordered = grouped ? [...conversations, ...runs] : sessions;
   const current = sessions.find((session) => session.id === connection.sessionId);
   const parent = sessions.find((session) => session.id === current?.parentSessionId);
   const canFork = isHermesFeatureEnabled(connection.capabilities, "session_fork");
@@ -31,7 +36,7 @@ export function SessionPill({ connection, busy = false }: { connection: Connecti
   useEffect(() => { if (editing) { titleRef.current?.focus(); titleRef.current?.select(); } }, [editing]);
   useEffect(() => {
     if (!open || editing) return;
-    const selected = Math.max(0, sessions.findIndex((session) => session.id === connection.sessionId));
+    const selected = Math.max(0, ordered.findIndex((session) => session.id === connection.sessionId));
     setActiveIndex(selected);
     optionRefs.current[selected]?.focus();
   }, [open, editing, connection.sessions, connection.sessionId]);
@@ -58,12 +63,12 @@ export function SessionPill({ connection, busy = false }: { connection: Connecti
         if (editing) { event.preventDefault(); if (!switching) setEditing(false); return; }
         event.preventDefault(); setOpen(false); triggerRef.current?.focus(); return;
       }
-      if (!sessions.length || switching || !optionRefs.current.includes(event.target as HTMLButtonElement)) return;
+      if (!ordered.length || switching || !optionRefs.current.includes(event.target as HTMLButtonElement)) return;
       let next = activeIndex;
-      if (event.key === "ArrowDown") next = (activeIndex + 1) % sessions.length;
-      else if (event.key === "ArrowUp") next = (activeIndex - 1 + sessions.length) % sessions.length;
+      if (event.key === "ArrowDown") next = (activeIndex + 1) % ordered.length;
+      else if (event.key === "ArrowUp") next = (activeIndex - 1 + ordered.length) % ordered.length;
       else if (event.key === "Home") next = 0;
-      else if (event.key === "End") next = sessions.length - 1;
+      else if (event.key === "End") next = ordered.length - 1;
       else return;
       event.preventDefault(); setActiveIndex(next); optionRefs.current[next]?.focus();
     }}>
@@ -83,7 +88,9 @@ export function SessionPill({ connection, busy = false }: { connection: Connecti
         {!sessions.length && !connection.sessionListLoading && !connection.sessionListError
           ? <p>저장된 대화가 없어. 메시지를 보내면 목록에 나타나.</p> : null}
         <ul role="listbox" aria-label="세션">
-          {sessions.map((session, index) => <li key={session.id}>
+          {ordered.map((session, index) => <li key={session.id}>
+            {grouped && index === 0 ? <p className="session-group-label">대화</p> : null}
+            {grouped && index === conversations.length ? <p className="session-group-label">자동 실행</p> : null}
             <button ref={(node) => { optionRefs.current[index] = node; }} type="button" role="option"
               aria-current={session.id === connection.sessionId ? "true" : undefined}
               aria-selected={session.id === connection.sessionId} tabIndex={index === activeIndex ? 0 : -1}
@@ -98,13 +105,16 @@ export function SessionPill({ connection, busy = false }: { connection: Connecti
             </button>
           </li>)}
         </ul>
-        {/* session.list는 최근 활동순 limit만 받는다. 목록이 찼는지와 앱 상한만 사실대로 알린다. */}
-        {connection.sessionListMayHaveMore && (connection.sessionListLimit ?? 0) < SESSION_LIST_MAX ? <>
-          <p>{`최근 활동순 ${connection.sessionListLimit}개만 보여주고 있어.`}</p>
-          <button type="button" disabled={switching || connection.sessionListLoading}
-            onClick={() => void act(() => window.agentClient.loadMoreSessions(connection))}>더 불러오기</button>
-        </> : connection.sessionListMayHaveMore
-          ? <p>{`최근 활동순으로 최대 ${connection.sessionListLimit}개까지만 보여줘. 그보다 오래된 세션이 있어도 이 목록에서는 열 수 없어.`}</p>
+        {/* 목록이 찼는지와 앱·서버 상한만 사실대로 알린다. 서버 상한에 닿으면 더 불러오기로 해소되지 않는다. */}
+        {/* REST 경로의 sessionListLimit은 출처 슬라이스별 한도라 병합 목록의 총량이 아니다.
+            표시 개수는 실제 행 수로, 상한 문구는 슬라이스별 한도임을 밝힌다. */}
+        {connection.sessionListMayHaveMore ? connection.sessionListServerCapped
+          ? <p>{`이 서버는 출처별로 최근 활동순 최대 ${connection.sessionListLimit}개씩까지만 보여줘. 그보다 오래된 세션이 있어도 이 목록에서는 열 수 없어.`}</p>
+          : (connection.sessionListLimit ?? 0) < SESSION_LIST_MAX ? <>
+            <p>{`최근 활동순 ${sessions.length}개를 보여주고 있어.`}</p>
+            <button type="button" disabled={switching || connection.sessionListLoading}
+              onClick={() => void act(() => window.agentClient.loadMoreSessions(connection))}>더 불러오기</button>
+          </> : <p>{`최근 활동순으로 최대 ${connection.sessionListLimit}개까지만 보여줘. 그보다 오래된 세션이 있어도 이 목록에서는 열 수 없어.`}</p>
           : (connection.sessionListLimit ?? 0) > SESSION_LIST_STEP
             ? <p>{`서버가 돌려준 세션 ${sessions.length}개를 모두 보여주고 있어.`}</p> : null}
         {connection.activeSessionsUnsupported
