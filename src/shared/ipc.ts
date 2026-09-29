@@ -1,5 +1,6 @@
 import type { ActionReference, SurfaceEvent, SurfaceSnapshot } from "./surface-state";
 import type { SessionFilePreview, SessionFileSaveResult } from "./session-file-links";
+import type { SessionMessagePage, SessionRequestDetail, SessionTimelinePage } from "./session-history";
 import type {
   ApprovalChoice,
   ConnectionDraft,
@@ -166,6 +167,15 @@ export interface AgentClientApi {
   /** 현재 연결 스코프의 로컬 세션 고정 토글. 서버 pinned와 별개다. meta는 목록에 없는 세션을 고정할 때의 표시용 제목·미리보기다. */
   setSessionPinned(sessionId: string, pinned: boolean, target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
     meta?: { title?: string; preview?: string }): Promise<void>;
+  /** 세션의 요청 목차 한 페이지. `afterRowId`는 이전 응답의 `nextCursor`다. 라우트가 없는 서버는 supported:false를 돌려준다. */
+  getSessionTimeline(sessionId: string, afterRowId: number | undefined,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<SessionTimelinePage>;
+  /** 요청 한 건의 상세 — 선택 시에만 불러오는 지연 조회. `nextRowId`는 목차의 다음 요청 행이다. */
+  getSessionRequestDetail(sessionId: string, rowId: number, nextRowId: number | undefined,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<SessionRequestDetail>;
+  /** 요청 목차를 지원하지 않는 서버의 대화 읽기 폴백 — 최신 페이지를 돌려준다. */
+  getSessionMessages(sessionId: string,
+    target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<SessionMessagePage>;
   refreshSessions(includeHidden?: boolean): Promise<void>;
   /** 목록이 limit만큼 찼을 때 limit을 한 단계 늘려 같은 연결의 목록을 다시 조회한다 */
   loadMoreSessions(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<void>;

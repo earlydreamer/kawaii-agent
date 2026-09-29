@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   submitOAuthCode: vi.fn(), pollOAuthSession: vi.fn(), cancelOAuthSession: vi.fn(),
   disconnectOAuthProvider: vi.fn(),
   listCronJobs: vi.fn(), getCronJobRuns: vi.fn(), listSessionsRest: vi.fn(), getSessionDetail: vi.fn(),
+  getSessionTimeline: vi.fn(), getSessionMessagesAround: vi.fn(), getSessionMessages: vi.fn(),
   createCronJob: vi.fn(), updateCronJob: vi.fn(), pauseCronJob: vi.fn(), resumeCronJob: vi.fn(),
   triggerCronJob: vi.fn(), deleteCronJob: vi.fn(), getCronDeliveryTargets: vi.fn(),
   listProfileSkills: vi.fn(), setProfileSkillEnabled: vi.fn(), getSkillContent: vi.fn(),
@@ -83,6 +84,9 @@ vi.mock("./transport/gateway-connection", () => ({ GatewayConnection: class {
   getCronJobRuns = mocks.getCronJobRuns;
   listSessionsRest = mocks.listSessionsRest;
   getSessionDetail = mocks.getSessionDetail;
+  getSessionTimeline = mocks.getSessionTimeline;
+  getSessionMessagesAround = mocks.getSessionMessagesAround;
+  getSessionMessages = mocks.getSessionMessages;
   createCronJob = mocks.createCronJob;
   updateCronJob = mocks.updateCronJob;
   pauseCronJob = mocks.pauseCronJob;
@@ -2808,6 +2812,108 @@ it("lists cron job runs as session rows and keeps no-agent emptiness honest", as
   }
   mocks.getCronJobRuns.mockRejectedValueOnce(new GatewayAuthError(405));
   await expect(controller.cron.getCronJobRuns("abc", target)).rejects.toThrow("지원하지 않아");
+});
+
+it("pages the session timeline through after_row_id and marks route-missing servers unsupported", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  await expect(controller.history.getSessionTimeline("s1", undefined, { ...target, profileId: "other" }))
+    .rejects.toThrow("서버와 프로필");
+  expect(mocks.getSessionTimeline).not.toHaveBeenCalled();
+
+  mocks.getSessionTimeline.mockResolvedValueOnce({
+    session_id: "s1",
+    entries: [{ row_id: 10, preview: "요청", timestamp: 1700000000 }],
+    pagination: { limit: 20, after_row_id: 0, returned: 1, total: 3, has_more: true, next_cursor: 10 },
+  });
+  await expect(controller.history.getSessionTimeline("s1", undefined, target)).resolves.toEqual({
+    sessionId: "s1", supported: true,
+    entries: [{ rowId: 10, preview: "요청", at: 1700000000000 }],
+    total: 3, hasMore: true, nextCursor: 10,
+  });
+  expect(mocks.getSessionTimeline).toHaveBeenCalledWith("s1", target.profileId, { limit: 20, afterRowId: undefined });
+
+  mocks.getSessionTimeline.mockResolvedValueOnce({ entries: [], pagination: { has_more: false } });
+  await controller.history.getSessionTimeline("s1", 10, target);
+  expect(mocks.getSessionTimeline).toHaveBeenLastCalledWith("s1", target.profileId, { limit: 20, afterRowId: 10 });
+
+  // 라우트 자체가 없는 서버 — 목차 미지원을 빈 이력이나 세션 없음과 구분한다.
+  mocks.getSessionTimeline.mockRejectedValueOnce(new GatewayAuthError(404, "Not Found", { detail: "Not Found" }));
+  await expect(controller.history.getSessionTimeline("s1", undefined, target))
+    .resolves.toEqual({ sessionId: "s1", supported: false, entries: [], hasMore: false });
+  mocks.getSessionTimeline.mockRejectedValueOnce(new GatewayAuthError(405));
+  await expect(controller.history.getSessionTimeline("s1", undefined, target))
+    .resolves.toMatchObject({ supported: false });
+  // 세션 없음은 미지원이 아니라 오류다. 다른 자원의 404(프로필 등)도 마찬가지로 오류다.
+  mocks.getSessionTimeline.mockRejectedValueOnce(new GatewayAuthError(404, "Session not found", { detail: "Session not found" }));
+  await expect(controller.history.getSessionTimeline("gone", undefined, target)).rejects.toThrow("찾지 못했어");
+  mocks.getSessionTimeline.mockRejectedValueOnce(new GatewayAuthError(404, "Profile not found", { detail: "Profile not found" }));
+  await expect(controller.history.getSessionTimeline("s1", undefined, target)).rejects.toThrow("찾지 못했어");
+  mocks.getSessionTimeline.mockRejectedValueOnce(new GatewayAuthError(401));
+  await expect(controller.history.getSessionTimeline("s1", undefined, target)).rejects.toThrow("권한");
+});
+
+it("builds a request detail from messages/around scoped by the next request row", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  mocks.getSessionMessagesAround.mockResolvedValueOnce({
+    session_id: "s1",
+    messages: [
+      { id: 10, role: "user", content: "NAS 상태 확인해 줘", timestamp: 100 },
+      { id: 11, role: "assistant", content: "보는 중", finish_reason: "tool_calls",
+        tool_calls: [{ call_id: "c1", function: { name: "terminal" } }] },
+      { id: 12, role: "tool", tool_name: "terminal", tool_call_id: "c1", content: "{\"ok\":true}" },
+      { id: 13, role: "assistant", content: "연결은 정상이야", finish_reason: "stop" },
+      { id: 20, role: "user", content: "다음 요청" },
+    ],
+    pagination: { row_id: 10, limit: 60, returned: 5, order: "oldest", offset: 0, total: 20, has_newer: true },
+  });
+  const detail = await controller.history.getRequestDetail("s1", 10, 20, target);
+  expect(detail.status).toBe("answered");
+  expect(detail.scopeConfirmed).toBe(true);
+  expect(detail.answerExcerpt).toBe("연결은 정상이야");
+  expect(detail.steps).toHaveLength(1);
+  expect(mocks.getSessionMessagesAround).toHaveBeenCalledWith("s1", target.profileId, 10, { limit: 60 });
+
+  // 페이지 끝까지 읽었는데 범위 끝이 없으면 답변이 있어도 일부로만 표시한다.
+  mocks.getSessionMessagesAround.mockResolvedValueOnce({
+    messages: [
+      { id: 10, role: "user", content: "요청" },
+      { id: 11, role: "assistant", content: "답변" },
+    ],
+    pagination: { returned: 60, limit: 60, has_newer: true },
+  });
+  const truncated = await controller.history.getRequestDetail("s1", 10, undefined, target);
+  expect(truncated.status).toBe("partial");
+  expect(truncated.truncated).toBe(true);
+
+  mocks.getSessionMessagesAround.mockRejectedValueOnce(new GatewayAuthError(404, "Not Found"));
+  await expect(controller.history.getRequestDetail("s1", 10, undefined, target)).rejects.toThrow("지원하지 않아");
+  mocks.getSessionMessagesAround.mockRejectedValueOnce(new GatewayAuthError(404, "Session not found"));
+  await expect(controller.history.getRequestDetail("gone", 10, undefined, target)).rejects.toThrow("찾지 못했어");
+});
+
+it("reads stored messages as the fallback for timeline-unsupported servers", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  mocks.getSessionMessages.mockResolvedValueOnce({
+    session_id: "s1",
+    messages: [
+      { id: 1, role: "user", content: "이전 요청" },
+      { id: 2, role: "assistant", content: "이전 답변" },
+    ],
+    pagination: { limit: 60, offset: 0, order: "latest", returned: 2 },
+  });
+  await expect(controller.history.getSessionMessages("s1", target)).resolves.toEqual({
+    sessionId: "s1", hasMore: false,
+    messages: [
+      { id: 1, role: "user", displayKind: undefined, toolName: undefined, text: "이전 요청", at: undefined },
+      { id: 2, role: "assistant", displayKind: undefined, toolName: undefined, text: "이전 답변", at: undefined },
+    ],
+  });
+  expect(mocks.getSessionMessages).toHaveBeenCalledWith("s1", target.profileId, { limit: 60, order: "latest" });
+  mocks.getSessionMessages.mockRejectedValueOnce(new GatewayAuthError(404, "Session not found"));
+  await expect(controller.history.getSessionMessages("gone", target)).rejects.toThrow("찾지 못했어");
 });
 
 it("creates cron jobs with server-side field names, scoped profile, and 424 saved semantics", async () => {

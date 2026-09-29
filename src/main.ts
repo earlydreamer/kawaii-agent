@@ -254,6 +254,9 @@ function registerIpcHandlers(): void {
   ipcMain.handle("session:switch", (_event, sessionId: string, target) => controller.switchSession(sessionId, target));
   ipcMain.handle("session:open-stored", (_event, sessionId: string, target) => controller.openStoredSession(sessionId, target));
   ipcMain.handle("session:set-pinned", (_event, sessionId: string, pinned, target, meta) => controller.setSessionPinned(sessionId, pinned === true, target, meta));
+  ipcMain.handle("session:timeline", (_event, sessionId: string, afterRowId, target) => controller.history.getSessionTimeline(sessionId, afterRowId, target));
+  ipcMain.handle("session:request-detail", (_event, sessionId: string, rowId: number, nextRowId, target) => controller.history.getRequestDetail(sessionId, rowId, nextRowId, target));
+  ipcMain.handle("session:messages", (_event, sessionId: string, target) => controller.history.getSessionMessages(sessionId, target));
   ipcMain.handle("session:refresh", (_event, includeHidden) => controller.refreshSessions(includeHidden));
   ipcMain.handle("session:load-more", (_event, target) => controller.loadMoreSessions(target));
   ipcMain.handle("session:fork", (_event, target) => controller.forkSession(target));

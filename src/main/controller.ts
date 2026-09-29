@@ -42,6 +42,7 @@ import { ProfileManagement } from "./management/profiles";
 import { ToolsetManagement } from "./management/toolsets";
 import { CredentialManagement } from "./management/credentials";
 import { CronManagement } from "./management/cron";
+import { SessionHistoryManagement } from "./management/session-history";
 import { SkillManagement } from "./management/skills";
 import { McpManagement } from "./management/mcp";
 
@@ -118,6 +119,7 @@ export class AgentController {
   readonly toolsets = new ToolsetManagement(this.management);
   readonly credentials = new CredentialManagement(this.management);
   readonly cron = new CronManagement(this.management);
+  readonly history = new SessionHistoryManagement(this.management);
   readonly skills = new SkillManagement(this.management);
   readonly mcp = new McpManagement(this.management);
 
