@@ -69,6 +69,20 @@ describe("session browser", () => {
     expect(within(convo).queryByText("반복 실행")).toBeNull();
   });
 
+  it("keeps a pinned telegram session only in the pinned section", async () => {
+    browserSetup([
+      { id: "tg-pin", source: "telegram", title: "고정 텔레그램", lastActive: 10,
+        origin: { platform: "telegram", chatId: "-100", chatType: "group", chatName: "모임방" } },
+      { id: "tg-2", source: "telegram", title: "일반 방 대화", lastActive: 5,
+        origin: { platform: "telegram", chatId: "-100", chatType: "group", chatName: "모임방" } },
+    ], [{ id: "tg-pin", title: "고정 텔레그램", pinnedAt: 1 }]);
+    expect(document.querySelectorAll(".browser-row")).toHaveLength(2);
+    // 고정 세션이 방 트리에 중복되지 않고, 비어 있지 않은 방에는 다른 세션만 남는다.
+    const telegram = screen.getByRole("heading", { name: "Telegram" }).closest("section")!;
+    expect(within(telegram).queryByText("고정 텔레그램")).toBeNull();
+    expect(within(telegram).getByText("일반 방 대화")).toBeTruthy();
+  });
+
   it("opens a session only through the explicit continue action", async () => {
     const api = browserSetup([{ id: "conv-1", source: "cli", title: "주제 대화" }]);
     await screen.findByText("주제 대화");

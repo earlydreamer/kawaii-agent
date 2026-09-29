@@ -25,7 +25,10 @@ export function HistorySurface({ connection }: {
   const [actionBusyId, setActionBusyId] = useState<string>();
 
   const areas = useMemo(() => splitSessionsByArea(sessions), [sessions]);
-  const telegramBots = useMemo(() => groupTelegramSessions(areas.telegram), [areas.telegram]);
+  // 고정된 세션은 고정 섹션에만 두고 원래 영역에서 뺀다 — 같은 행이 두 곳에 보이지 않게.
+  const telegramBots = useMemo(
+    () => groupTelegramSessions(areas.telegram.filter((session) => !pinnedIds.has(session.id))),
+    [areas.telegram, pinnedIds]);
   const unpinned = useMemo(() => ({
     conversations: areas.conversations.filter((session) => !pinnedIds.has(session.id)),
     api: areas.api.filter((session) => !pinnedIds.has(session.id)),
@@ -69,16 +72,19 @@ export function HistorySurface({ connection }: {
   }
 
   function pinRow(pin: SessionPin) {
+    // 목록에 있는 고정 세션은 최신 시각·런타임 배지를 그 행에서 이어받는다.
+    const match = sessions.find((session) => session.id === pin.id);
     return (
       <SessionRow
         key={pin.id}
         id={pin.id}
         title={pin.title || pin.preview || "제목 없는 대화"}
         preview={pin.title ? pin.preview : undefined}
+        time={match?.lastActive ?? match?.startedAt}
         current={pin.id === connection.sessionId}
         pinned
         missing={pin.missing}
-        badges={[]}
+        badges={match ? sessionBadges(match) : []}
         busy={busyId === pin.id || actionBusyId === pin.id}
         onOpen={() => void openSession(pin.id)}
         onPin={() => void togglePin(pin.id, true)}
@@ -136,7 +142,7 @@ export function HistorySurface({ connection }: {
               <ul className="browser-list">{unpinned.other.map((session) => sessionRow(session, { showSource: true }))}</ul>
             </section>
           ) : null}
-          <CronSection target={target} connected={connected}
+          <CronSection target={target} connected={connected} excludeIds={pinnedIds}
             orphanRuns={areas.cron.filter((session) => !pinnedIds.has(session.id))}
             renderOrphan={(session) => sessionRow(session)}
             renderRun={(run) => (
@@ -145,7 +151,7 @@ export function HistorySurface({ connection }: {
                 id={run.id}
                 title={run.title || run.preview || "제목 없는 실행"}
                 preview={run.title ? run.preview : undefined}
-                time={run.endedAt ?? run.startedAt}
+                time={(run.endedAt ?? run.startedAt) * 1000}
                 current={run.id === connection.sessionId}
                 pinned={pinnedIds.has(run.id)}
                 badges={run.isActive ? ["실행 중"] : []}
@@ -248,9 +254,11 @@ function TelegramThreadSection({ thread, renderSession }: {
 type RunsState = { loading?: boolean; error?: string; list?: CronJobRunList };
 
 /** 예약 작업은 잡당 한 줄, 실행 이력은 펼칠 때만 조회한다. */
-function CronSection({ target, connected, orphanRuns, renderOrphan, renderRun }: {
+function CronSection({ target, connected, excludeIds, orphanRuns, renderOrphan, renderRun }: {
   target: { baseUrl?: string; profileId?: string };
   connected: boolean;
+  /** 고정 등 다른 섹션에 이미 보이는 실행 id — 여기선 제외해 중복 표시를 막는다. */
+  excludeIds?: Set<string>;
   /** 잡 매핑 없이 세션 목록에 남은 cron 실행 — 삭제된 잡의 실행도 접근 가능하게 접어 둔다. */
   orphanRuns: SessionListItem[];
   renderOrphan: (session: SessionListItem) => ReactNode;
@@ -320,8 +328,8 @@ function CronSection({ target, connected, orphanRuns, renderOrphan, renderRun }:
               {state?.loading ? <p className="history-note">실행 이력을 불러오는 중…</p> : null}
               {state?.error ? <p className="history-note" role="alert">실행 이력을 불러오지 못했어. {state.error}</p> : null}
               {state?.list ? (
-                state.list.runs.length ? (
-                  <ul className="browser-list">{state.list.runs.map((run) => renderRun(run))}</ul>
+                state.list.runs.filter((run) => !excludeIds?.has(run.id)).length ? (
+                  <ul className="browser-list">{state.list.runs.filter((run) => !excludeIds?.has(run.id)).map((run) => renderRun(run))}</ul>
                 ) : (
                   <p className="history-note">대화로 남은 실행이 없어.</p>
                 )

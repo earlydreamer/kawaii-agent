@@ -36,7 +36,7 @@ import { prepareGatewayFile } from "./transport/gateway-file";
 import { gatewaySkills, skillInvocation, dispatchSkill } from "./transport/gateway-skills";
 import { gatewayBaseUrl, GatewayAuthError, GatewayLoginError } from "./transport/gateway-auth";
 import { HermesProfileResolver, resolveLocalGatewayTarget, type LocalGatewayTarget } from "./profile-resolver";
-import { SettingsStore, defaultSettings, normalizeCloseBehavior } from "./settings";
+import { PINNED_SESSIONS_PER_SCOPE, SettingsStore, defaultSettings, normalizeCloseBehavior } from "./settings";
 import { ManagementContext } from "./management/context";
 import { ProfileManagement } from "./management/profiles";
 import { ToolsetManagement } from "./management/toolsets";
@@ -829,6 +829,9 @@ export class AgentController {
     const list = [...(this.settings.pinnedSessions?.[scope] ?? [])];
     const index = list.findIndex((pin) => pin.id === sessionId);
     if (pinned && index === -1) {
+      // 정규화가 스코프당 상한을 적용하므로 추가 시점에도 같은 상한을 강제한다 —
+      // 넘기면 다음 시작 때 뒤쪽 고정이 조용히 잘린다.
+      if (list.length >= PINNED_SESSIONS_PER_SCOPE) throw new Error(`고정은 스코프당 ${PINNED_SESSIONS_PER_SCOPE}개까지야. 먼저 다른 고정을 해제해 줘.`);
       const row = this.summary.sessions?.find((session) => session.id === sessionId);
       const title = row?.title ?? (typeof meta?.title === "string" && meta.title.trim() ? meta.title.trim() : undefined);
       const preview = row?.preview ?? (typeof meta?.preview === "string" && meta.preview.trim() ? meta.preview.trim() : undefined);
@@ -974,7 +977,10 @@ export class AgentController {
       try {
         const detail = await gateway.getSessionDetail(pin.id, profileId);
         const row = (detail && typeof detail === "object" ? detail : {}) as Record<string, unknown>;
-        return { id: pin.id, pinnedAt: pin.pinnedAt,
+        // 서버가 압축 계보를 해석해 최신 tip id를 돌려줄 수 있다 — 고정을 그 id로
+        // 이전하지 않으면 목록의 새 id와 영구히 어긋나 같은 대화가 두 번 보인다.
+        const resolvedId = typeof row.id === "string" && row.id.trim() ? row.id : pin.id;
+        return { id: resolvedId, pinnedAt: pin.pinnedAt,
           title: typeof row.title === "string" && row.title ? row.title : pin.title,
           preview: typeof row.preview === "string" && row.preview ? row.preview : pin.preview };
       } catch (error) {
@@ -984,10 +990,19 @@ export class AgentController {
         return pin;
       }
     }));
-    const byId = new Map(updated.map((pin) => [pin.id, pin]));
+    // 이전된 id가 기존 고정과 겹치면 먼저 저장된 항목을 살리고 이전분을 버린다.
+    const byOriginalId = new Map<string, SessionPin>();
+    offList.forEach((pin, index) => byOriginalId.set(pin.id, updated[index]));
     const current = this.settings.pinnedSessions?.[scope];
     if (!current?.length) return;
-    const merged = current.map((pin) => byId.get(pin.id) ?? pin);
+    const merged: SessionPin[] = [];
+    const seen = new Set<string>();
+    for (const pin of current) {
+      const next = byOriginalId.get(pin.id) ?? pin;
+      if (seen.has(next.id)) continue;
+      seen.add(next.id);
+      merged.push(next);
+    }
     if (JSON.stringify(merged) === JSON.stringify(current)) return;
     this.settings = { ...this.settings,
       pinnedSessions: { ...this.settings.pinnedSessions, [scope]: merged } };

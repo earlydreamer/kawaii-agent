@@ -2204,6 +2204,43 @@ it("hydrates off-list pins by exact ID and marks missing ones without dropping t
   ]);
 });
 
+it("migrates a pin to the resolved tip id and merges collisions on hydrate", async () => {
+  const scope = fixtureLocalTarget().targetId;
+  mocks.load.mockResolvedValue({ ...structuredClone(defaultSettings),
+    pinnedSessions: { [scope]: [
+      { id: "stale-id", title: "압축 전 대화", pinnedAt: 1 },
+      { id: "new-tip", title: "같은 대화의 최신 행", pinnedAt: 2 },
+    ] } });
+  mocks.listSessionsRest.mockImplementation(async () => ({ sessions: [], total: 0, errors: [] }));
+  mocks.getSessionDetail.mockImplementation(async (id: string) => {
+    if (id === "stale-id") return { id: "new-tip", title: "최신 제목", preview: "최신 미리보기" };
+    if (id === "new-tip") return { id: "new-tip", title: "서버 최신 제목" };
+    throw new Error("unexpected id");
+  });
+  const controller = new AgentController(vi.fn());
+  await controller.initialize(); await controller.connect();
+  await controller.refreshSessions();
+  const pins = controller.getConnectionSummary().pinnedSessions;
+  // 이전된 id가 기존 고정과 겹치면 하나로 합쳐지고, 다음 조회에서 최종 id로 보강된다.
+  expect(pins?.map((pin) => pin.id)).toEqual(["new-tip"]);
+  expect(pins?.[0].title).toBe("서버 최신 제목");
+  expect(mocks.getSessionDetail.mock.calls.map(([id]) => id)).toContain("stale-id");
+});
+
+it("rejects a pin beyond the per-scope cap instead of losing it on next load", async () => {
+  const scope = fixtureLocalTarget().targetId;
+  const full = Array.from({ length: 50 }, (_, index) => ({ id: `pin-${index}`, pinnedAt: index }));
+  mocks.load.mockResolvedValue({ ...structuredClone(defaultSettings), pinnedSessions: { [scope]: full } });
+  const controller = new AgentController(vi.fn());
+  await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  await expect(controller.setSessionPinned("one-more", true, target)).rejects.toThrow("50개까지");
+  expect(controller.getConnectionSummary().pinnedSessions).toHaveLength(50);
+  // 해제는 상한과 무관하게 동작한다.
+  await controller.setSessionPinned("pin-0", false, target);
+  expect(controller.getConnectionSummary().pinnedSessions).toHaveLength(49);
+});
+
 it("keeps the prior identity, summary, and transcript when resume succeeds but persistence fails", async () => {
   const emit = vi.fn();
   const controller = new AgentController(emit);

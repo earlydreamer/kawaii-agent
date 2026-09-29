@@ -194,8 +194,8 @@ export function normalizeSettings(value: PartialStoredSettings): {
   };
 }
 
-/** 스코프당 고정 수 상한 — 설정 파일이 비정상적으로 커지는 것을 막는다. */
-const PINNED_SESSIONS_PER_SCOPE = 50;
+/** 스코프당 고정 수 상한 — 설정 파일이 비정상적으로 커지는 것을 막는다. 추가 경로도 같은 상한을 강제한다. */
+export const PINNED_SESSIONS_PER_SCOPE = 50;
 
 function normalizePinnedSessions(value: unknown): Record<string, SessionPin[]> | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
