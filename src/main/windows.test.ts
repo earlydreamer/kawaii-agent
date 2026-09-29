@@ -533,7 +533,7 @@ describe("WindowManager pet lifecycle (companion detached)", () => {
     expect(pet.hideCalls).toBe(2);
   });
 
-  it("moves the pet window by cursor position minus the grab offset", () => {
+  it("moves the pet window by cursor position minus the grab offset with fixed bounds", () => {
     const manager = new WindowManager();
     manager.createCharacterWindow(settings);
     manager.setCompanionDetached(true);
@@ -541,7 +541,9 @@ describe("WindowManager pet lifecycle (companion detached)", () => {
 
     manager.movePetWindowTo({ screenX: 500, screenY: 400, offsetX: 40, offsetY: 60 });
 
-    expect(pet.setPositionCalls).toEqual([{ x: 460, y: 340 }]);
+    // Windows 투명 창에서 setPosition은 호출마다 높이가 커지는 버그가 있어 setBounds로 이동한다.
+    expect(pet.setPositionCalls).toEqual([]);
+    expect(pet.setBoundsCalls).toEqual([{ x: 460, y: 340, width: 180, height: 220 }]);
   });
 
   it("persists pet bounds with the pet role after debounced moves", () => {
