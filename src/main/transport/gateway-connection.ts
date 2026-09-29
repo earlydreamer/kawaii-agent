@@ -302,6 +302,62 @@ export class GatewayConnection {
   }
 
   /**
+   * `GET /api/sessions/{id}/timeline?profile=&limit=&after_row_id=` — 서버가 보존한
+   * 사용자 요청 목차. 커서는 `after_row_id`다(`cursor` 등 다른 이름은 서버가 무시하고
+   * 첫 페이지를 돌려준다 — 응답의 `next_cursor`를 그대로 다음 `after_row_id`에 쓴다).
+   * 라우트가 없는 서버는 404(detail이 "Not Found")나 405로 응답한다.
+   */
+  async getSessionTimeline(sessionId: string, profileId: string, options: {
+    limit?: number; afterRowId?: number;
+  } = {}): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    const params = [
+      `profile=${encodeURIComponent(profileId)}`,
+      `limit=${options.limit ?? 20}`,
+      options.afterRowId !== undefined ? `after_row_id=${options.afterRowId}` : "",
+    ].filter(Boolean);
+    return this.auth.requestJson(
+      `/api/sessions/${encodeURIComponent(sessionId)}/timeline?${params.join("&")}`, "GET", true);
+  }
+
+  /**
+   * `GET /api/sessions/{id}/messages/around?profile=&row_id=&limit=` — 요청 행부터
+   * 앞으로 최대 limit개의 메시지. `before`/`after`/`window` 같은 파라미터는
+   * 서버가 지원하지 않아 무시된다 — 범위 끝은 호출자가 다음 요청 행으로 자른다.
+   */
+  async getSessionMessagesAround(sessionId: string, profileId: string, rowId: number, options: {
+    limit?: number;
+  } = {}): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    const params = [
+      `profile=${encodeURIComponent(profileId)}`,
+      `row_id=${rowId}`,
+      `limit=${options.limit ?? 60}`,
+    ];
+    return this.auth.requestJson(
+      `/api/sessions/${encodeURIComponent(sessionId)}/messages/around?${params.join("&")}`, "GET", true);
+  }
+
+  /**
+   * `GET /api/sessions/{id}/messages?profile=&limit=&order=` — 저장된 메시지 페이지.
+   * 요청 목차를 지원하지 않는 서버의 읽기 폴백으로만 쓴다. 기본은 최신 페이지를
+   * 시간순으로 돌려주는 서버 동작을 따른다.
+   */
+  async getSessionMessages(sessionId: string, profileId: string, options: {
+    limit?: number; offset?: number; order?: "oldest" | "latest";
+  } = {}): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    const params = [
+      `profile=${encodeURIComponent(profileId)}`,
+      `limit=${options.limit ?? 60}`,
+      options.offset ? `offset=${options.offset}` : "",
+      options.order ? `order=${options.order}` : "",
+    ].filter(Boolean);
+    return this.auth.requestJson(
+      `/api/sessions/${encodeURIComponent(sessionId)}/messages?${params.join("&")}`, "GET", true);
+  }
+
+  /**
    * `GET /api/cron/jobs?profile=` — 예약 작업 목록. `?profile`을 항상 명시한다:
    * 생략 시 서버 기본 프로필로 해석되고 `all`은 다른 프로필 스토어까지 읽는
    * 집계라 이 앱의 프로필 격리 규칙에 어긋난다(C01 계약).

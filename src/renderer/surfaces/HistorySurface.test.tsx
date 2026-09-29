@@ -33,6 +33,12 @@ function browserSetup(sessions: SessionListItem[], pinnedSessions?: ConnectionSu
     setSessionPinned: vi.fn().mockResolvedValue(undefined),
     getCronJobs: vi.fn().mockResolvedValue([]),
     getCronJobRuns: vi.fn().mockResolvedValue({ runs: [], limit: 50 }),
+    getSessionTimeline: vi.fn().mockResolvedValue({ sessionId: "", supported: true, entries: [], hasMore: false }),
+    getSessionRequestDetail: vi.fn().mockResolvedValue({
+      sessionId: "", rowId: 0, requestText: "", status: "unconfirmed",
+      steps: [], assistantNotes: 0, scopeConfirmed: false, truncated: false,
+    }),
+    getSessionMessages: vi.fn().mockResolvedValue({ sessionId: "", messages: [], hasMore: false }),
   };
   window.agentClient = api as unknown as AgentClientApi;
   render(<HistorySurface connection={connection({
@@ -116,6 +122,88 @@ describe("session browser", () => {
     await screen.findByText("대화로 남은 실행이 없어.");
   });
 
+  it("loads the request timeline only when a session's history is expanded", async () => {
+    const api = browserSetup([{ id: "conv-1", source: "cli", title: "주제 대화" }]);
+    await screen.findByText("주제 대화");
+    expect(api.getSessionTimeline).not.toHaveBeenCalled();
+    api.getSessionTimeline.mockResolvedValue({
+      sessionId: "conv-1", supported: true,
+      entries: [{ rowId: 10, preview: "첫 요청", at: 1700000000000 }],
+      total: 1, hasMore: false,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "주제 대화 작업 이력" }));
+    await waitFor(() => expect(api.getSessionTimeline)
+      .toHaveBeenCalledWith("conv-1", undefined, { baseUrl: "https://nas.example", profileId: "alice" }));
+    await screen.findByText("첫 요청");
+    expect(screen.getByText("요청 1건 표시 중 · 서버 전체 1건")).toBeTruthy();
+  });
+
+  it("fetches a request's detail on selection with the next row as scope boundary", async () => {
+    const api = browserSetup([{ id: "conv-1", source: "cli", title: "주제 대화" }]);
+    await screen.findByText("주제 대화");
+    api.getSessionTimeline.mockResolvedValue({
+      sessionId: "conv-1", supported: true,
+      entries: [
+        { rowId: 10, preview: "첫 요청", at: 1700000000000 },
+        { rowId: 20, preview: "다음 요청", at: 1700000100000 },
+      ],
+      total: 2, hasMore: true, nextCursor: 20,
+    });
+    api.getSessionRequestDetail.mockResolvedValue({
+      sessionId: "conv-1", rowId: 10, requestText: "NAS 상태 확인해 줘",
+      answerExcerpt: "연결은 정상이야", status: "answered",
+      steps: [{ callId: "c1", name: "terminal", at: 1700000005000 }],
+      assistantNotes: 1, scopeConfirmed: true, truncated: false,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "주제 대화 작업 이력" }));
+    await screen.findByText("첫 요청");
+    expect(api.getSessionRequestDetail).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("첫 요청"));
+    await waitFor(() => expect(api.getSessionRequestDetail)
+      .toHaveBeenCalledWith("conv-1", 10, 20, { baseUrl: "https://nas.example", profileId: "alice" }));
+    await screen.findByText("답변 발췌: 연결은 정상이야");
+    expect(screen.getByText("응답 있음")).toBeTruthy();
+    expect(screen.getByText("terminal")).toBeTruthy();
+  });
+
+  it("pages the timeline through next_cursor as after_row_id", async () => {
+    const api = browserSetup([{ id: "conv-1", source: "cli", title: "주제 대화" }]);
+    await screen.findByText("주제 대화");
+    api.getSessionTimeline
+      .mockResolvedValueOnce({
+        sessionId: "conv-1", supported: true,
+        entries: [{ rowId: 10, preview: "첫 요청" }], hasMore: true, nextCursor: 10,
+      })
+      .mockResolvedValueOnce({
+        sessionId: "conv-1", supported: true,
+        entries: [{ rowId: 20, preview: "다음 요청" }], hasMore: false,
+      });
+    fireEvent.click(screen.getByRole("button", { name: "주제 대화 작업 이력" }));
+    await screen.findByText("다음 요청 불러오기");
+    fireEvent.click(screen.getByText("다음 요청 불러오기"));
+    await waitFor(() => expect(api.getSessionTimeline)
+      .toHaveBeenLastCalledWith("conv-1", 10, { baseUrl: "https://nas.example", profileId: "alice" }));
+    await screen.findByText("다음 요청");
+    expect(screen.queryByText("다음 요청 불러오기")).toBeNull();
+  });
+
+  it("offers stored-message reading with a clear notice when the timeline is unsupported", async () => {
+    const api = browserSetup([{ id: "conv-1", source: "cli", title: "주제 대화" }]);
+    await screen.findByText("주제 대화");
+    api.getSessionTimeline.mockResolvedValue({ sessionId: "conv-1", supported: false, entries: [], hasMore: false });
+    api.getSessionMessages.mockResolvedValue({
+      sessionId: "conv-1", hasMore: false,
+      messages: [{ id: 1, role: "user", text: "오래된 요청" }, { id: 2, role: "assistant", text: "오래된 답변" }],
+    });
+    fireEvent.click(screen.getByRole("button", { name: "주제 대화 작업 이력" }));
+    await screen.findByText("이 서버는 요청 목차를 지원하지 않아. 저장된 대화 메시지를 대신 읽을 수 있어.");
+    expect(api.getSessionMessages).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "저장된 메시지 읽기" }));
+    await waitFor(() => expect(api.getSessionMessages)
+      .toHaveBeenCalledWith("conv-1", { baseUrl: "https://nas.example", profileId: "alice" }));
+    await screen.findByText("오래된 답변");
+  });
+
   it("shows the local log notice without server sections when disconnected", async () => {
     window.agentClient = {
       getActivityLog: vi.fn().mockResolvedValue(snapshot([])),
@@ -129,15 +217,15 @@ describe("session browser", () => {
 });
 
 describe("session history", () => {
-  it("orders interleaved sessions by recorded time and keeps duplicate IDs and unknown legacy times", async () => {
+  it("pairs started/completed records by event id and sorts calls by recorded time", async () => {
     setup([
-      { id: "same", kind: "started", tool: "earlier", sessionId: "a", recordedAt: 1000 },
-      { id: "same", kind: "completed", tool: "latest", sessionId: "b", recordedAt: 3000, result: "saved result", duration: 0.6 },
+      { id: "same", kind: "started", tool: "same", sessionId: "a", recordedAt: 1000 },
+      { id: "same", kind: "completed", tool: "same", sessionId: "a", recordedAt: 3000, result: "saved result", duration: 0.6 },
       { id: "bad", kind: "completed", tool: "legacy", recordedAt: 1e20 },
       { id: "middle", kind: "completed", tool: "middle", sessionId: "a", recordedAt: 2000 },
     ]);
-    await screen.findByText("4개 활동 기록");
-    expect([...document.querySelectorAll("summary strong")].map((element) => element.textContent)).toEqual(["latest", "middle", "earlier", "legacy"]);
+    await screen.findByText("활동 이벤트 4개 · 호출 3건");
+    expect([...document.querySelectorAll("summary strong")].map((element) => element.textContent)).toEqual(["same", "middle", "legacy"]);
     expect(screen.getByText("기록 시각 미확인")).toBeTruthy();
     expect(screen.getByText("세션 미확인")).toBeTruthy();
     expect(screen.queryByText("실행 중")).toBeNull();
@@ -147,14 +235,21 @@ describe("session history", () => {
     expect(newest.textContent).toContain("saved result");
     expect(newest.textContent).toContain("0.6s");
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "a" } });
-    expect([...document.querySelectorAll("summary strong")].map((element) => element.textContent)).toEqual(["middle", "earlier"]);
+    expect([...document.querySelectorAll("summary strong")].map((element) => element.textContent)).toEqual(["same", "middle"]);
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "" } });
-    expect(document.querySelectorAll("details")).toHaveLength(4);
+    expect(document.querySelectorAll("details")).toHaveLength(3);
+  });
+
+  it("marks a started-only record as missing its completion instead of running", async () => {
+    setup([{ id: "orphan", kind: "started", tool: "half", sessionId: "s", recordedAt: 500 }]);
+    await screen.findByText("활동 이벤트 1개 · 호출 1건");
+    expect(screen.getByText("완료 기록 없음")).toBeTruthy();
+    expect(screen.queryByText("실행 중")).toBeNull();
   });
 
   it("refreshes the snapshot without dropping a selected session from the filter", async () => {
     const getActivityLog = setup([{ id: "old", kind: "started", tool: "old", sessionId: "old-session" }]);
-    await screen.findByText("1개 활동 기록");
+    await screen.findByText("활동 이벤트 1개 · 호출 1건");
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "old-session" } });
     let complete!: (value: Snapshot) => void;
     getActivityLog.mockReturnValueOnce(new Promise<Snapshot>((resolve) => { complete = resolve; }));
@@ -188,7 +283,7 @@ describe("session history", () => {
     render(<HistorySurface connection={connection()} />);
     expect((await screen.findByRole("alert")).textContent).toBe("저장된 활동 기록을 읽지 못했어. 파일 권한이나 디스크 상태를 확인한 뒤 새로고침해 줘.");
     expect(screen.queryByText("아직 저장된 활동이 없어.")).toBeNull();
-    expect(screen.queryByText("0개 활동 기록")).toBeNull();
+    expect(screen.queryByText("활동 이벤트 0개 · 호출 0건")).toBeNull();
   });
 
   it("labels each record with its recorded connection and leaves unscoped records unclassified", async () => {
@@ -197,17 +292,17 @@ describe("session history", () => {
       { id: "scoped", kind: "completed", tool: "scoped-tool", sessionId: "s", recordedAt: 2000,
         connectionScope: "[\"https://nas.example\",\"alice\"]", connectionLabel: "nas.example · alice" },
     ]);
-    await screen.findByText("2개 활동 기록");
+    await screen.findByText("활동 이벤트 2개 · 호출 2건");
     const [scoped, legacy] = [...document.querySelectorAll("details")];
     expect(scoped.textContent).toContain("nas.example · alice");
-    expect(legacy.textContent).toContain("이전 기록(연결 미분류)");
+    expect(legacy.textContent).toContain("출처 미확인");
     expect(legacy.textContent).not.toContain("nas.example");
   });
 
   it("explains skipped lines, the bounded window and a recent write failure", async () => {
     const failedAt = new Date(2026, 8, 24, 9, 30).getTime();
     setup([{ id: "a", kind: "completed", tool: "a", recordedAt: 1000 }], { skippedLines: 2, truncated: true, lastWriteFailureAt: failedAt });
-    await screen.findByText("1개 활동 기록");
+    await screen.findByText("활동 이벤트 1개 · 호출 1건");
     expect(screen.getByText("손상된 기록 2줄은 건너뛰었어.")).toBeTruthy();
     expect(screen.getByText("최근 기록만 불러왔어. 더 오래된 기록은 파일에 그대로 남아 있어.")).toBeTruthy();
     expect(screen.getByText(`활동 기록 저장에 실패한 적이 있어(마지막 ${new Date(failedAt).toLocaleString("ko-KR")}). 일부 기록이 빠졌을 수 있어.`)).toBeTruthy();

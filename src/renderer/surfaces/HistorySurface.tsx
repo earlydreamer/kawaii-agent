@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ActivityLogSnapshot } from "../../shared/activity-log";
 import type { ConnectionSummary, CronJobRunList, CronJobSummary, SessionPin } from "../../shared/protocol";
+import type { SessionMessagePage, SessionRequestDetail, SessionRequestStatus, SessionTimelinePage } from "../../shared/session-history";
+import { groupStoredActivities } from "../../shared/session-history";
 import type { SessionListItem } from "../../shared/session-list";
 import { groupTelegramSessions, sessionSourceLabel, splitSessionsByArea, type TelegramRoomGroup, type TelegramThreadGroup } from "../../shared/session-groups";
 import { activityLogNotices, formatActivityValue, storedConnectionText } from "./ActivitySurface";
@@ -23,6 +25,8 @@ export function HistorySurface({ connection }: {
   const [actionError, setActionError] = useState<string>();
   const [busyId, setBusyId] = useState<string>();
   const [actionBusyId, setActionBusyId] = useState<string>();
+  // 작업 이력 패널은 한 번에 하나만 연다 — 행 위치가 밀리며 여러 조회가 경쟁하지 않게.
+  const [historyId, setHistoryId] = useState<string>();
 
   const areas = useMemo(() => splitSessionsByArea(sessions), [sessions]);
   // 고정된 세션은 고정 섹션에만 두고 원래 영역에서 뺀다 — 같은 행이 두 곳에 보이지 않게.
@@ -51,6 +55,10 @@ export function HistorySurface({ connection }: {
     finally { setActionBusyId(undefined); }
   }
 
+  function historyPanel(sessionId: string): ReactNode {
+    return historyId === sessionId ? <SessionHistoryPanel sessionId={sessionId} target={target} /> : undefined;
+  }
+
   function sessionRow(session: SessionListItem, options: { pinned?: boolean; showSource?: boolean } = {}) {
     const pinned = options.pinned ?? pinnedIds.has(session.id);
     return (
@@ -65,9 +73,11 @@ export function HistorySurface({ connection }: {
         badges={sessionBadges(session)}
         sourceLabel={options.showSource ? sessionSourceLabel(session.source) : undefined}
         busy={busyId === session.id || actionBusyId === session.id}
+        historyOpen={historyId === session.id}
+        onToggleHistory={() => setHistoryId((value) => value === session.id ? undefined : session.id)}
         onOpen={() => void openSession(session.id)}
         onPin={() => void togglePin(session.id, pinned, { title: session.title ?? undefined, preview: session.preview })}
-      />
+      >{historyPanel(session.id)}</SessionRow>
     );
   }
 
@@ -86,9 +96,12 @@ export function HistorySurface({ connection }: {
         missing={pin.missing}
         badges={match ? sessionBadges(match) : []}
         busy={busyId === pin.id || actionBusyId === pin.id}
+        historyOpen={historyId === pin.id}
+        onToggleHistory={pin.missing ? undefined
+          : () => setHistoryId((value) => value === pin.id ? undefined : pin.id)}
         onOpen={() => void openSession(pin.id)}
         onPin={() => void togglePin(pin.id, true)}
-      />
+      >{pin.missing ? undefined : historyPanel(pin.id)}</SessionRow>
     );
   }
 
@@ -156,9 +169,11 @@ export function HistorySurface({ connection }: {
                 pinned={pinnedIds.has(run.id)}
                 badges={run.isActive ? ["실행 중"] : []}
                 busy={busyId === run.id || actionBusyId === run.id}
+                historyOpen={historyId === run.id}
+                onToggleHistory={() => setHistoryId((value) => value === run.id ? undefined : run.id)}
                 onOpen={() => void openSession(run.id)}
                 onPin={() => void togglePin(run.id, pinnedIds.has(run.id), { title: run.title, preview: run.preview })}
-              />
+              >{historyPanel(run.id)}</SessionRow>
             )} />
         </>
       ) : null}
@@ -357,7 +372,7 @@ function OrphanRuns({ runs, render }: { runs: SessionListItem[]; render: (sessio
   );
 }
 
-function SessionRow({ id, title, preview, time, current, pinned, missing, badges, sourceLabel, busy, onOpen, onPin }: {
+function SessionRow({ id, title, preview, time, current, pinned, missing, badges, sourceLabel, busy, historyOpen, onToggleHistory, onOpen, onPin, children }: {
   id: string;
   title: string;
   preview?: string;
@@ -368,33 +383,241 @@ function SessionRow({ id, title, preview, time, current, pinned, missing, badges
   badges: string[];
   sourceLabel?: string;
   busy: boolean;
+  historyOpen?: boolean;
+  onToggleHistory?: () => void;
   onOpen: () => void;
   onPin: () => void;
+  children?: ReactNode;
 }) {
   return (
     <li className={`browser-row${current ? " current" : ""}`}>
-      <div className="browser-row-main">
-        <strong>{title}</strong>
-        {preview && preview !== title ? <small>{preview}</small> : null}
-        <span className="browser-row-meta">
-          {current ? <span className="browser-chip current">현재</span> : null}
-          {missing ? <span className="browser-chip attention">서버에서 확인 안 됨</span> : null}
-          {sourceLabel ? <span className="browser-chip">{sourceLabel}</span> : null}
-          {badges.filter((badge) => badge !== "서버에서 확인 안 됨").map((badge) => (
-            <span key={badge} className="browser-chip">{badge}</span>
-          ))}
-          {time ? <time>{formatTime(time)}</time> : null}
-        </span>
+      <div className="browser-row-line">
+        <div className="browser-row-main">
+          <strong>{title}</strong>
+          {preview && preview !== title ? <small>{preview}</small> : null}
+          <span className="browser-row-meta">
+            {current ? <span className="browser-chip current">현재</span> : null}
+            {missing ? <span className="browser-chip attention">서버에서 확인 안 됨</span> : null}
+            {sourceLabel ? <span className="browser-chip">{sourceLabel}</span> : null}
+            {badges.filter((badge) => badge !== "서버에서 확인 안 됨").map((badge) => (
+              <span key={badge} className="browser-chip">{badge}</span>
+            ))}
+            {time ? <time>{formatTime(time)}</time> : null}
+          </span>
+        </div>
+        <div className="browser-row-actions">
+          {onToggleHistory ? (
+            <button className="quiet-button" onClick={onToggleHistory}
+              aria-expanded={historyOpen === true} aria-label={`${title} 작업 이력`}>
+              {historyOpen ? "이력 닫기" : "작업 이력"}
+            </button>
+          ) : null}
+          <button className="quiet-button" disabled={busy} onClick={onPin} aria-label={pinned ? `${title} 고정 해제` : `${title} 고정`}>
+            {pinned ? "고정 해제" : "고정"}
+          </button>
+          <button className="quiet-button" disabled={busy || current} onClick={onOpen} aria-label={`${title} 이어가기`}>
+            {busy ? "여는 중…" : current ? "현재 대화" : "이어가기"}
+          </button>
+        </div>
       </div>
-      <div className="browser-row-actions">
-        <button className="quiet-button" disabled={busy} onClick={onPin} aria-label={pinned ? `${title} 고정 해제` : `${title} 고정`}>
-          {pinned ? "고정 해제" : "고정"}
-        </button>
-        <button className="quiet-button" disabled={busy || current} onClick={onOpen} aria-label={`${title} 이어가기`}>
-          {busy ? "여는 중…" : current ? "현재 대화" : "이어가기"}
-        </button>
-      </div>
+      {children}
     </li>
+  );
+}
+
+const REQUEST_STATUS_LABELS: Record<SessionRequestStatus, string> = {
+  answered: "응답 있음",
+  partial: "답변 일부 · 범위 미확인",
+  "no-answer": "응답 확인 안 됨",
+  unconfirmed: "상태 미확인",
+  error: "오류 확인",
+  interrupted: "중단 확인",
+};
+
+/**
+ * 한 세션의 요청 단위 작업 이력. 목차는 과거→최근 순으로 쌓고 요청을 골랐을 때만
+ * 상세를 조회한다 — 목록 전체의 transcript를 앞세워 불러오지 않는다.
+ */
+function SessionHistoryPanel({ sessionId, target }: {
+  sessionId: string;
+  target: { baseUrl?: string; profileId?: string };
+}) {
+  const [page, setPage] = useState<{ loading?: boolean; error?: string; timeline?: SessionTimelinePage }>({});
+  const [detail, setDetail] = useState<{ rowId: number; loading?: boolean; error?: string; value?: SessionRequestDetail }>();
+  const [fallback, setFallback] = useState<{ loading?: boolean; error?: string; value?: SessionMessagePage }>();
+  const epoch = useRef(0);
+  const mounted = useRef(true);
+  const entriesRef = useRef<SessionTimelinePage["entries"]>([]);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  useEffect(() => {
+    epoch.current += 1;
+    entriesRef.current = [];
+    setPage({ loading: true });
+    setDetail(undefined);
+    setFallback(undefined);
+    const requestEpoch = epoch.current;
+    void window.agentClient.getSessionTimeline(sessionId, undefined, target).then((result) => {
+      if (!mounted.current || requestEpoch !== epoch.current) return;
+      entriesRef.current = result.entries;
+      setPage({ timeline: result });
+    }).catch((reason) => {
+      if (mounted.current && requestEpoch === epoch.current) setPage({ error: toErrorMessage(reason) });
+    });
+  }, [sessionId, target.baseUrl, target.profileId]);
+
+  async function loadMore() {
+    const timeline = page.timeline;
+    if (!timeline?.hasMore || timeline.nextCursor === undefined) return;
+    const requestEpoch = epoch.current;
+    setPage((prev) => ({ ...prev, loading: true, error: undefined }));
+    try {
+      const next = await window.agentClient.getSessionTimeline(sessionId, timeline.nextCursor, target);
+      if (!mounted.current || requestEpoch !== epoch.current) return;
+      const seen = new Set(entriesRef.current.map((entry) => entry.rowId));
+      const merged = [...entriesRef.current, ...next.entries.filter((entry) => !seen.has(entry.rowId))];
+      entriesRef.current = merged;
+      setPage({ timeline: { ...next, entries: merged } });
+    } catch (reason) {
+      if (mounted.current && requestEpoch === epoch.current) {
+        setPage((prev) => ({ ...prev, loading: false, error: toErrorMessage(reason) }));
+      }
+    }
+  }
+
+  async function selectRequest(rowId: number) {
+    const entries = entriesRef.current;
+    const index = entries.findIndex((entry) => entry.rowId === rowId);
+    const nextRowId = index >= 0 ? entries[index + 1]?.rowId : undefined;
+    const requestEpoch = epoch.current;
+    setDetail({ rowId, loading: true });
+    try {
+      const value = await window.agentClient.getSessionRequestDetail(sessionId, rowId, nextRowId, target);
+      if (mounted.current && requestEpoch === epoch.current) setDetail({ rowId, value });
+    } catch (reason) {
+      if (mounted.current && requestEpoch === epoch.current) setDetail({ rowId, error: toErrorMessage(reason) });
+    }
+  }
+
+  async function loadMessages() {
+    const requestEpoch = epoch.current;
+    setFallback({ loading: true });
+    try {
+      const value = await window.agentClient.getSessionMessages(sessionId, target);
+      if (mounted.current && requestEpoch === epoch.current) setFallback({ value });
+    } catch (reason) {
+      if (mounted.current && requestEpoch === epoch.current) setFallback({ error: toErrorMessage(reason) });
+    }
+  }
+
+  const timeline = page.timeline;
+  return (
+    <div className="request-history" aria-label="요청 단위 작업 이력" aria-busy={page.loading === true}>
+      {page.error ? <p className="history-note" role="alert">{page.error}</p> : null}
+      {page.loading && !timeline ? <p className="history-note">요청 목차를 불러오는 중…</p> : null}
+      {timeline && !timeline.supported ? (
+        <>
+          <p className="history-note">이 서버는 요청 목차를 지원하지 않아. 저장된 대화 메시지를 대신 읽을 수 있어.</p>
+          <button className="quiet-button" disabled={fallback?.loading} onClick={() => void loadMessages()}>
+            {fallback?.loading ? "불러오는 중…" : fallback?.value ? "메시지 다시 읽기" : "저장된 메시지 읽기"}
+          </button>
+          {fallback?.error ? <p className="history-note" role="alert">{fallback.error}</p> : null}
+          {fallback?.value ? (
+            <ul className="request-list">
+              {fallback.value.messages.map((message) => (
+                <li key={message.id} className="request-row-message">
+                  <span className="browser-chip">{message.displayKind ? `${message.role} · ${message.displayKind}` : message.toolName ? `${message.role} · ${message.toolName}` : message.role}</span>
+                  <span>{message.text || "(내용 없음)"}</span>
+                  {message.at ? <time>{formatTime(message.at)}</time> : null}
+                </li>
+              ))}
+              {fallback.value.hasMore ? <li className="history-note">최근 일부만 표시해. 더 오래된 메시지가 서버에 남아 있을 수 있어.</li> : null}
+            </ul>
+          ) : null}
+        </>
+      ) : null}
+      {timeline?.supported ? (
+        <>
+          {timeline.entries.length === 0 ? <p className="history-note">서버에 남은 요청 기록이 없어.</p> : null}
+          <ul className="request-list">
+            {timeline.entries.map((entry) => (
+              <li key={entry.rowId}>
+                <button
+                  className={`request-row${detail?.rowId === entry.rowId ? " current" : ""}`}
+                  onClick={() => void selectRequest(entry.rowId)}
+                  aria-expanded={detail?.rowId === entry.rowId}
+                >
+                  <time>{entry.at ? formatTime(entry.at) : "시각 미확인"}</time>
+                  <span className="request-preview">{entry.preview || "(미리보기 없음)"}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          <p className="history-note" role="status">
+            요청 {timeline.entries.length}건 표시 중{timeline.total !== undefined ? ` · 서버 전체 ${timeline.total}건` : ""}
+          </p>
+          {timeline.hasMore ? (
+            <button className="quiet-button" disabled={page.loading} onClick={() => void loadMore()}>
+              {page.loading ? "불러오는 중…" : "다음 요청 불러오기"}
+            </button>
+          ) : null}
+          {detail?.loading ? <p className="history-note">요청 내용을 불러오는 중…</p> : null}
+          {detail?.error ? <p className="history-note" role="alert">{detail.error}</p> : null}
+          {detail?.value ? <RequestDetailView detail={detail.value} /> : null}
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+/** 선택한 요청 한 건의 답변 발췌와 수행 과정. 상태는 서버가 확인한 범위까지만 표시한다. */
+function RequestDetailView({ detail }: { detail: SessionRequestDetail }) {
+  return (
+    <div className="request-detail">
+      <p className="request-detail-text">{detail.requestText || "(요청 본문 없음)"}</p>
+      <span className="browser-row-meta">
+        <span className={`browser-chip${detail.status === "error" || detail.status === "interrupted" ? " attention" : ""}`}>
+          {REQUEST_STATUS_LABELS[detail.status]}
+        </span>
+        {detail.requestAt ? <time>{formatTime(detail.requestAt)}</time> : null}
+      </span>
+      {detail.answerExcerpt ? (
+        <blockquote className="request-answer">답변 발췌: {detail.answerExcerpt}</blockquote>
+      ) : (
+        <p className="history-note">확인된 답변 텍스트가 없어.</p>
+      )}
+      {detail.steps.length ? (
+        <ul className="request-steps" aria-label="수행 과정">
+          {detail.steps.map((step, index) => (
+            <li key={`${step.callId ?? index}`}>
+              <span className="browser-chip">{step.name}</span>
+              {step.at ? <time>{formatTime(step.at)}</time> : null}
+              {step.error ? <span className="browser-chip attention">오류</span> : null}
+              {step.label ? <small>{step.label}</small> : null}
+              {step.excerpt ? (
+                <details className="request-step-detail">
+                  <summary>결과 보기</summary>
+                  <pre>{step.excerpt}</pre>
+                </details>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <p className="history-note">
+        수행 과정: 도구 호출 {detail.steps.length}회 · 답변 메모 {detail.assistantNotes}개
+        {detail.truncated ? " · 조회 범위가 잘려 이 요청이 더 이어졌을 수 있어" : ""}
+        {!detail.scopeConfirmed && !detail.truncated ? " · 요청 범위 끝 미확인" : ""}
+      </p>
+      <details className="request-step-detail">
+        <summary>기술 상세</summary>
+        <p className="history-note">세션 {detail.sessionId} · 요청 행 {detail.rowId}</p>
+      </details>
+    </div>
   );
 }
 
@@ -427,10 +650,11 @@ function LocalActivitySection() {
     if (sessionFilter) ids.add(sessionFilter);
     return [...ids];
   }, [records, sessionFilter]);
-  const timeline = useMemo(() => records
-    .map((record, index) => ({ record, index, date: recordedDate(record.recordedAt) }))
-    .filter(({ record }) => !sessionFilter || record.sessionId === sessionFilter)
-    .sort((left, right) => (right.date?.getTime() ?? 0) - (left.date?.getTime() ?? 0)),
+  // 시작·완료가 같은 이벤트 id를 공유할 때만 한 호출로 합친다. 시작만 남은 기록은
+  // "완료 기록 없음"으로 보고 실행 중으로 표시하지 않는다.
+  const timeline = useMemo(() => groupStoredActivities(records)
+    .filter((call) => !sessionFilter || call.sessionId === sessionFilter)
+    .map((call) => ({ call, date: recordedDate(call.completedAt ?? call.startedAt) })),
   [records, sessionFilter]);
 
   return (
@@ -451,28 +675,28 @@ function LocalActivitySection() {
       </div>
       {error ? <p role="alert">저장된 활동 기록을 읽지 못했어. 파일 권한이나 디스크 상태를 확인한 뒤 새로고침해 줘.</p> : null}
       {activityLogNotices(snapshot).map((notice) => <p className="history-note" key={notice}>{notice}</p>)}
-      <p className="history-count" role="status">{loading ? "저장된 활동을 읽고 있어." : snapshot ? `${timeline.length}개 활동 기록` : ""}</p>
+      <p className="history-count" role="status">{loading ? "저장된 활동을 읽고 있어." : snapshot ? `활동 이벤트 ${records.length}개 · 호출 ${timeline.length}건` : ""}</p>
       <section className="activity-list history-timeline" aria-label="세션 활동 타임라인" aria-busy={loading}>
         {!loading && !error && timeline.length === 0 ? <p className="empty-state">{sessionFilter ? "이 세션에 저장된 활동이 없어." : "아직 저장된 활동이 없어."}</p> : null}
-        {timeline.map(({ record, index, date }) => (
-          <details className={`history-entry activity-${record.kind}${record.error ? " activity-error" : ""}`} key={`${revision}-${index}`}>
+        {timeline.map(({ call, date }) => (
+          <details className={`history-entry activity-${call.openEnded ? "started" : "completed"}${call.error ? " activity-error" : ""}`} key={`${revision}-${call.id}`}>
             <summary>
-              <span className="activity-mark" aria-hidden="true">{record.error ? "✕" : record.kind === "started" ? "●" : "✓"}</span>
+              <span className="activity-mark" aria-hidden="true">{call.error ? "✕" : call.openEnded ? "●" : "✓"}</span>
               <span className="history-entry-content">
                 <time dateTime={date?.toISOString()}>{date ? date.toLocaleString("ko-KR") : "기록 시각 미확인"}</time>
-                <strong>{record.tool}</strong>
-                <span className="history-session">{record.sessionId || "세션 미확인"}</span>
-                <span>{storedConnectionText(record)}</span>
-                <span>{record.kind === "started" ? "시작 기록" : record.error ? "실패 기록" : "완료 기록"}
-                  {typeof record.duration === "number" && Number.isFinite(record.duration) ? ` · ${record.duration.toFixed(1)}s` : ""}
+                <strong>{call.tool}</strong>
+                <span className="history-session">{call.sessionId || "세션 미확인"}</span>
+                <span>{call.connectionScope ? storedConnectionText(call) : "출처 미확인"}</span>
+                <span>{call.openEnded ? "완료 기록 없음" : call.error ? "실패" : "완료"}
+                  {typeof call.duration === "number" && Number.isFinite(call.duration) ? ` · ${call.duration.toFixed(1)}s` : ""}
                 </span>
               </span>
             </summary>
             <div className="activity-detail">
-              {record.detail ? <p>{record.detail}</p> : null}
-              {record.args !== undefined ? <><h3>인자</h3><pre>{formatActivityValue(record.args)}</pre></> : null}
-              {record.result !== undefined ? <><h3>결과</h3><pre>{formatActivityValue(record.result)}</pre></> : null}
-              {!record.detail && record.args === undefined && record.result === undefined ? <p className="muted">상세 필드가 없는 기록이야.</p> : null}
+              {call.detail ? <p>{call.detail}</p> : null}
+              {call.args !== undefined ? <><h3>인자</h3><pre>{formatActivityValue(call.args)}</pre></> : null}
+              {call.result !== undefined ? <><h3>결과</h3><pre>{formatActivityValue(call.result)}</pre></> : null}
+              {!call.detail && call.args === undefined && call.result === undefined ? <p className="muted">상세 필드가 없는 기록이야.</p> : null}
             </div>
           </details>
         ))}
