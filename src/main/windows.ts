@@ -283,13 +283,17 @@ export class WindowManager {
     this.petWindow?.hide();
   }
 
-  /** 펫 드래그 — 커서 화면 좌표에서 눌렀을 때의 창 안 지점을 빼 새 위치를 잡는다. */
+  /** 펫 드래그 — 커서 화면 좌표에서 눌렀을 때의 창 안 지점을 빼 새 위치를 잡는다.
+   * Windows 투명·무프레임 창에서 setPosition은 호출마다 높이가 1px씩 커지는 버그가 있어
+   * 고정 크기인 펫 창은 생성 크기를 명시한 setBounds로 이동한다. */
   movePetWindowTo(position: { screenX: number; screenY: number; offsetX: number; offsetY: number }): void {
     if (!this.petWindow || this.petWindow.isDestroyed()) return;
-    this.petWindow.setPosition(
-      Math.round(position.screenX - position.offsetX),
-      Math.round(position.screenY - position.offsetY),
-    );
+    this.petWindow.setBounds({
+      x: Math.round(position.screenX - position.offsetX),
+      y: Math.round(position.screenY - position.offsetY),
+      width: this.petWindowBounds.width,
+      height: this.petWindowBounds.height,
+    });
   }
 
   getPetWindow(): BrowserWindow | undefined {
