@@ -1,7 +1,9 @@
 /** @vitest-environment jsdom */
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentClientApi } from "../../shared/ipc";
+import type { ConnectionSummary } from "../../shared/protocol";
+import type { SessionListItem } from "../../shared/session-list";
 import { HistorySurface } from "./HistorySurface";
 
 type Snapshot = Awaited<ReturnType<AgentClientApi["getActivityLog"]>>;
@@ -12,12 +14,119 @@ function snapshot(activities: Records, status: Partial<Snapshot> = {}): Snapshot
   return { activities, skippedLines: 0, truncated: false, ...status };
 }
 
-function setup(records: Records, status: Partial<Snapshot> = {}) {
+function connection(overrides: Partial<ConnectionSummary> = {}): ConnectionSummary {
+  return { state: "disconnected", ...overrides };
+}
+
+function setup(records: Records, status: Partial<Snapshot> = {}, summary: ConnectionSummary = connection()) {
   const getActivityLog = vi.fn().mockResolvedValue(snapshot(records, status));
   window.agentClient = { getActivityLog, closeCurrentWindow: vi.fn() } as unknown as AgentClientApi;
-  render(<HistorySurface />);
+  render(<HistorySurface connection={summary} />);
   return getActivityLog;
 }
+
+function browserSetup(sessions: SessionListItem[], pinnedSessions?: ConnectionSummary["pinnedSessions"]) {
+  const api = {
+    getActivityLog: vi.fn().mockResolvedValue(snapshot([])),
+    closeCurrentWindow: vi.fn(),
+    openStoredSession: vi.fn().mockResolvedValue(undefined),
+    setSessionPinned: vi.fn().mockResolvedValue(undefined),
+    getCronJobs: vi.fn().mockResolvedValue([]),
+    getCronJobRuns: vi.fn().mockResolvedValue({ runs: [], limit: 50 }),
+  };
+  window.agentClient = api as unknown as AgentClientApi;
+  render(<HistorySurface connection={connection({
+    state: "connected", baseUrl: "https://nas.example", profileId: "alice",
+    sessions, pinnedSessions,
+  })} />);
+  return api;
+}
+
+describe("session browser", () => {
+  it("splits sessions into pinned, conversation, telegram, api and other sections", async () => {
+    browserSetup([
+      { id: "conv-1", source: "cli", title: "주제 대화", lastActive: 50 },
+      { id: "tg-1", source: "telegram", title: "방 대화", lastActive: 40,
+        origin: { platform: "telegram", chatId: "-100", chatType: "supergroup", chatName: "개발 그룹", threadId: "9" } },
+      { id: "api-1", source: "api_server", title: "API 호출", lastActive: 30 },
+      { id: "cron-1", source: "cron", title: "반복 실행", lastActive: 20 },
+      { id: "pin-1", source: "cli", title: "고정 대화", lastActive: 10 },
+    ], [{ id: "pin-1", title: "고정 대화", pinnedAt: 1 }]);
+    expect(screen.getByRole("heading", { name: "고정한 대화" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "내 대화" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Telegram" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "API 요청" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "이전 기기 기록" })).toBeTruthy();
+    // 고정된 세션은 다른 영역에 중복으로 나타나지 않는다.
+    expect(document.querySelectorAll(".browser-row")).toHaveLength(5);
+    // 텔레그램 행은 방·토픽 트리 아래에 둔다.
+    expect(screen.getByText("개발 그룹")).toBeTruthy();
+    expect(screen.getByText("그룹")).toBeTruthy();
+    // cron 세션은 대화 목록을 밀지 않고 자동 실행 영역에 접어 둔다.
+    const automation = screen.getByRole("heading", { name: "자동 실행" }).closest("section")!;
+    expect(within(automation).getByText("반복 실행")).toBeTruthy();
+    const convo = screen.getByRole("heading", { name: "내 대화" }).closest("section")!;
+    expect(within(convo).queryByText("반복 실행")).toBeNull();
+  });
+
+  it("keeps a pinned telegram session only in the pinned section", async () => {
+    browserSetup([
+      { id: "tg-pin", source: "telegram", title: "고정 텔레그램", lastActive: 10,
+        origin: { platform: "telegram", chatId: "-100", chatType: "group", chatName: "모임방" } },
+      { id: "tg-2", source: "telegram", title: "일반 방 대화", lastActive: 5,
+        origin: { platform: "telegram", chatId: "-100", chatType: "group", chatName: "모임방" } },
+    ], [{ id: "tg-pin", title: "고정 텔레그램", pinnedAt: 1 }]);
+    expect(document.querySelectorAll(".browser-row")).toHaveLength(2);
+    // 고정 세션이 방 트리에 중복되지 않고, 비어 있지 않은 방에는 다른 세션만 남는다.
+    const telegram = screen.getByRole("heading", { name: "Telegram" }).closest("section")!;
+    expect(within(telegram).queryByText("고정 텔레그램")).toBeNull();
+    expect(within(telegram).getByText("일반 방 대화")).toBeTruthy();
+  });
+
+  it("opens a session only through the explicit continue action", async () => {
+    const api = browserSetup([{ id: "conv-1", source: "cli", title: "주제 대화" }]);
+    await screen.findByText("주제 대화");
+    fireEvent.click(screen.getByRole("button", { name: "주제 대화 이어가기" }));
+    await waitFor(() => expect(api.openStoredSession)
+      .toHaveBeenCalledWith("conv-1", { baseUrl: "https://nas.example", profileId: "alice" }));
+  });
+
+  it("toggles a local pin scoped to the current connection", async () => {
+    const api = browserSetup([{ id: "conv-1", source: "cli", title: "주제 대화" }]);
+    await screen.findByText("주제 대화");
+    fireEvent.click(screen.getByRole("button", { name: "주제 대화 고정" }));
+    await waitFor(() => expect(api.setSessionPinned)
+      .toHaveBeenCalledWith("conv-1", true, { baseUrl: "https://nas.example", profileId: "alice" }, { title: "주제 대화", preview: undefined }));
+  });
+
+  it("loads cron runs only when a job is expanded", async () => {
+    const api = browserSetup([]);
+    api.getCronJobs.mockResolvedValue([{ id: "job-1", name: "뉴스 수집", enabled: true, state: "idle", failureStreak: 0, profile: "alice", isDefaultProfile: false, prompt: "", noAgent: false }]);
+    // jobs는 연결 시점 조회이므로 재렌더한다.
+    cleanup();
+    render(<HistorySurface connection={connection({
+      state: "connected", baseUrl: "https://nas.example", profileId: "alice", sessions: [],
+    })} />);
+    await screen.findByText("뉴스 수집");
+    expect(api.getCronJobRuns).not.toHaveBeenCalled();
+    const job = screen.getByText("뉴스 수집").closest("details")!;
+    job.open = true;
+    fireEvent(job, new Event("toggle"));
+    await waitFor(() => expect(api.getCronJobRuns).toHaveBeenCalledWith("job-1", { baseUrl: "https://nas.example", profileId: "alice" }));
+    await screen.findByText("대화로 남은 실행이 없어.");
+  });
+
+  it("shows the local log notice without server sections when disconnected", async () => {
+    window.agentClient = {
+      getActivityLog: vi.fn().mockResolvedValue(snapshot([])),
+      closeCurrentWindow: vi.fn(),
+    } as unknown as AgentClientApi;
+    render(<HistorySurface connection={connection()} />);
+    await screen.findByText("이전 기기 기록");
+    expect(screen.getByText("연결된 서버가 없어 서버 대화 목록은 표시하지 못해. 아래의 이전 기기 기록만 볼 수 있어.")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "내 대화" })).toBeNull();
+  });
+});
 
 describe("session history", () => {
   it("orders interleaved sessions by recorded time and keeps duplicate IDs and unknown legacy times", async () => {
@@ -76,7 +185,7 @@ describe("session history", () => {
   it("shows a read failure as an error instead of an empty history", async () => {
     const getActivityLog = vi.fn().mockRejectedValue(new Error("Error invoking remote method 'activity:list'"));
     window.agentClient = { getActivityLog, closeCurrentWindow: vi.fn() } as unknown as AgentClientApi;
-    render(<HistorySurface />);
+    render(<HistorySurface connection={connection()} />);
     expect((await screen.findByRole("alert")).textContent).toBe("저장된 활동 기록을 읽지 못했어. 파일 권한이나 디스크 상태를 확인한 뒤 새로고침해 줘.");
     expect(screen.queryByText("아직 저장된 활동이 없어.")).toBeNull();
     expect(screen.queryByText("0개 활동 기록")).toBeNull();

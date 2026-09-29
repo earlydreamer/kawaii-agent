@@ -8,6 +8,7 @@ import {
   type CloseBehavior,
   type ConnectionProfile,
   type PersistedWindowRole,
+  type SessionPin,
   type StoredSettings,
   type WindowBounds,
 } from "../shared/protocol";
@@ -132,11 +133,13 @@ export function normalizeSettings(value: PartialStoredSettings): {
     DEFAULT_ACTIVITY_WINDOW_BOUNDS,
   );
   const petWindowBounds = normalizeWindowBounds(value.petWindowBounds, DEFAULT_PET_WINDOW_BOUNDS);
+  const pinnedSessions = normalizePinnedSessions(value.pinnedSessions);
   const migrated = connectionMigrated
     || value.closeBehavior !== closeBehavior
     || windowBounds.migrated
     || activityWindowBounds.migrated
-    || petWindowBounds.migrated;
+    || petWindowBounds.migrated
+    || JSON.stringify(value.pinnedSessions ?? null) !== JSON.stringify(pinnedSessions ?? null);
 
   const connection: ConnectionProfile = {
     baseUrl: legacyLocalDefault ? DEFAULT_CHARLOTTE_URL : rawBaseUrl,
@@ -185,9 +188,40 @@ export function normalizeSettings(value: PartialStoredSettings): {
         : undefined,
       lockCurrentSessionModel: value.lockCurrentSessionModel === true,
       sessionModelLock: isSessionModelLock(value.sessionModelLock) ? value.sessionModelLock : undefined,
+      pinnedSessions,
     },
     migrated,
   };
+}
+
+/** 스코프당 고정 수 상한 — 설정 파일이 비정상적으로 커지는 것을 막는다. 추가 경로도 같은 상한을 강제한다. */
+export const PINNED_SESSIONS_PER_SCOPE = 50;
+
+function normalizePinnedSessions(value: unknown): Record<string, SessionPin[]> | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const out: Record<string, SessionPin[]> = {};
+  for (const [scope, list] of Object.entries(value as Record<string, unknown>)) {
+    if (!scope || !Array.isArray(list)) continue;
+    const pins: SessionPin[] = [];
+    for (const entry of list) {
+      if (!entry || typeof entry !== "object") continue;
+      const id = (entry as SessionPin).id;
+      if (typeof id !== "string" || !id.trim()) continue;
+      const title = (entry as SessionPin).title;
+      const preview = (entry as SessionPin).preview;
+      const pinnedAt = (entry as SessionPin).pinnedAt;
+      pins.push({
+        id: id.trim(),
+        ...(typeof title === "string" && title ? { title } : {}),
+        ...(typeof preview === "string" && preview ? { preview } : {}),
+        pinnedAt: typeof pinnedAt === "number" && Number.isFinite(pinnedAt) ? pinnedAt : 0,
+        ...((entry as SessionPin).missing === true ? { missing: true as const } : {}),
+      });
+      if (pins.length >= PINNED_SESSIONS_PER_SCOPE) break;
+    }
+    if (pins.length) out[scope] = pins;
+  }
+  return Object.keys(out).length ? out : undefined;
 }
 
 export function normalizeCloseBehavior(value: unknown): CloseBehavior {

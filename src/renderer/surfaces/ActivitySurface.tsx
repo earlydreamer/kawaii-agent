@@ -178,7 +178,7 @@ export function ActivitySurface({
             <circle cx="8" cy="8" r="5.6" stroke="currentColor" strokeWidth="1.4" />
             <path d="M8 5.2V8l2 1.6" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
           </svg>
-          세션 히스토리
+          대화 찾아보기
         </button>
       </div>
       {activityLog?.failed ? <p className="history-note" role="alert">저장된 활동 기록을 읽지 못했어. 지금 받은 활동만 보여 줄게.</p> : null}

@@ -842,10 +842,23 @@ export interface ConnectionSummary {
   sessionListLoading?: boolean;
   sessionListError?: string;
   sessionId?: string;
+  /** 현재 연결 스코프에 고정된 세션 — 사용자 고정 순서. 목록 밖 항목은 서버 보강 결과를 담는다. */
+  pinnedSessions?: SessionPin[];
   /** 이 프로세스가 소유한 live 세션 중 run이 진행 중인 수 */
   runningCount?: number;
   /** 서버가 session.active_list를 지원하지 않아 외부 활성 세션을 대조할 수 없음 */
   activeSessionsUnsupported?: boolean;
+}
+
+/** 연결 스코프(baseUrl+profileId 또는 로컬 대상)에 저장되는 로컬 고정 항목. 서버 pinned와 별개다. */
+export interface SessionPin {
+  id: string;
+  title?: string;
+  preview?: string;
+  /** 고정한 시각 epoch ms */
+  pinnedAt: number;
+  /** 최근 정확한 ID 조회에서 서버가 세션을 찾지 못함 — 항목을 지우지 않고 표시만 둔다. */
+  missing?: boolean;
 }
 
 export interface StoredSettings {
@@ -866,6 +879,8 @@ export interface StoredSettings {
   /** 컴패니언 분리 모드 — 캐릭터는 펫 창, 캐릭터 창은 대화 전용이 된다. */
   companionDetached?: boolean;
   petWindowBounds?: WindowBounds;
+  /** 연결 스코프별 로컬 세션 고정 목록 — 키는 connectionScope 직렬화 값 */
+  pinnedSessions?: Record<string, SessionPin[]>;
 }
 
 export const UNSUPPORTED_HERMES_FEATURE_HINT = "이 Hermes 버전 미지원";
@@ -902,6 +917,7 @@ export function withConnectionCapabilities(
   delete next.usage;
   delete next.accountUsage;
   delete next.sessions;
+  delete next.pinnedSessions;
   delete next.sessionId;
   delete next.serverProfile;
   delete next.runningCount;

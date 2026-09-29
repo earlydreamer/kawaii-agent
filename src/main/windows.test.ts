@@ -153,7 +153,7 @@ describe("WindowManager history lifecycle", () => {
     manager.showHistoryWindow();
     expect(electronMock.MockBrowserWindow.instances).toHaveLength(2);
     expect(history.showCalls).toBe(2);
-    expect(history.options.title).toBe("세션 히스토리");
+    expect(history.options.title).toBe("대화 찾아보기");
     expect(manager.getAllWindows()).toContain(history);
     expect(manager.getActivityWindowState()).toBe("closed");
     manager.closeCurrentWindow(history as unknown as Electron.BrowserWindow);

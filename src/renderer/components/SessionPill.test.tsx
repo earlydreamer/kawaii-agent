@@ -248,3 +248,47 @@ it("groups cron runs below conversations and keeps keyboard order over the group
   fireEvent.keyDown(options[1], { key: "End" });
   expect(document.activeElement).toBe(options[3]);
 });
+
+it("lists pinned sessions first, opens off-list pins via resume, and offers a browser entry point", async () => {
+  const openStoredSession = vi.fn(async () => undefined);
+  const switchSession = vi.fn(async () => undefined);
+  const setSessionPinned = vi.fn(async () => undefined);
+  const showHistoryWindow = vi.fn(async () => undefined);
+  window.agentClient = { openStoredSession, switchSession, setSessionPinned, showHistoryWindow } as unknown as typeof window.agentClient;
+  const connection = {
+    state: "connected" as const, baseUrl: "https://nas", profileId: "p", sessionId: "chat",
+    sessions: [
+      { id: "chat", title: "지금 대화", source: "desktop" },
+      { id: "other", title: "다른 대화", source: "desktop" },
+    ],
+    pinnedSessions: [
+      { id: "pin-off", title: "밀려난 고정", pinnedAt: 1 },
+      { id: "other", pinnedAt: 2 },
+    ],
+  };
+  render(<SessionPill connection={connection} />);
+  fireEvent.click(screen.getByRole("button", { name: "지금 대화" }));
+  expect(screen.getByText("고정한 대화")).toBeTruthy();
+  const options = screen.getAllByRole("option");
+  // 고정 → 대화 순서를 유지하고 목록 소속 고정 행은 한 번만 나온다.
+  expect(options.map((option) => option.textContent)).toEqual([
+    expect.stringContaining("밀려난 고정"),
+    expect.stringContaining("다른 대화"),
+    expect.stringContaining("지금 대화"),
+  ]);
+  // 목록 밖 고정은 명시적 이어가기(openStoredSession)로 열고 목록 소속은 switchSession을 쓴다.
+  fireEvent.click(options[0]);
+  await waitFor(() => expect(openStoredSession).toHaveBeenCalledWith("pin-off", connection));
+  expect(switchSession).not.toHaveBeenCalled();
+  // 선택 성공 시 팝오버가 닫히므로 다시 연다.
+  fireEvent.click(screen.getByRole("button", { name: "지금 대화" }));
+  fireEvent.click(screen.getAllByRole("option")[1]);
+  await waitFor(() => expect(switchSession).toHaveBeenCalledWith("other", connection));
+  // 현재 세션 고정 토글과 찾아보기 진입점.
+  fireEvent.click(screen.getByRole("button", { name: "지금 대화" }));
+  fireEvent.click(screen.getByRole("button", { name: "현재 세션 고정" }));
+  await waitFor(() => expect(setSessionPinned).toHaveBeenCalledWith("chat", true, connection));
+  fireEvent.click(screen.getByRole("button", { name: "대화 찾아보기" }));
+  expect(showHistoryWindow).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("listbox")).toBeNull();
+});

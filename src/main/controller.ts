@@ -9,6 +9,7 @@ import type {
   ImageAttachment,
   PersistedWindowRole,
   ResolvedConnection,
+  SessionPin,
   StoredSettings,
   WindowBounds,
 } from "../shared/protocol";
@@ -35,7 +36,7 @@ import { prepareGatewayFile } from "./transport/gateway-file";
 import { gatewaySkills, skillInvocation, dispatchSkill } from "./transport/gateway-skills";
 import { gatewayBaseUrl, GatewayAuthError, GatewayLoginError } from "./transport/gateway-auth";
 import { HermesProfileResolver, resolveLocalGatewayTarget, type LocalGatewayTarget } from "./profile-resolver";
-import { SettingsStore, defaultSettings, normalizeCloseBehavior } from "./settings";
+import { PINNED_SESSIONS_PER_SCOPE, SettingsStore, defaultSettings, normalizeCloseBehavior } from "./settings";
 import { ManagementContext } from "./management/context";
 import { ProfileManagement } from "./management/profiles";
 import { ToolsetManagement } from "./management/toolsets";
@@ -196,8 +197,22 @@ export class AgentController {
 
   getConnectionSummary(): ConnectionSummary {
     return { ...this.summary, sessions: this.summary.sessions ? this.withRuntimeFlags(this.summary.sessions) : undefined,
+      pinnedSessions: this.pinnedForCurrentScope(),
       runningCount: this.activeRuns().length, generation: this.connectionGeneration,
       managementBlockReason: this.managementBlockReason() };
+  }
+
+  /** 현재 연결 스코프의 고정 목록. 목록에 있는 행은 최신 제목·미리보기로 갱신해보낸다. */
+  private pinnedForCurrentScope(): SessionPin[] | undefined {
+    const target = this.resolvedConnection;
+    if (!target || this.summary.state !== "connected") return undefined;
+    const pins = this.settings.pinnedSessions?.[connectionScope(target)];
+    if (!pins?.length) return undefined;
+    const rows = new Map((this.summary.sessions ?? []).map((session) => [session.id, session]));
+    return pins.map((pin) => {
+      const row = rows.get(pin.id);
+      return row ? { ...pin, title: row.title ?? pin.title, preview: row.preview ?? pin.preview, missing: undefined } : pin;
+    });
   }
 
   /** 활동 기록에 남길 현재 연결 범위(R3)와 표시 이름. 연결된 상태가 아니면 undefined다. */
@@ -752,7 +767,33 @@ export class AgentController {
     // session.resume이 판단하고, 그 실패는 새 세션 생성으로 대신하지 않고 그대로 알린다.
     if (!target || target.baseUrl !== this.summary.baseUrl || target.profileId !== this.summary.profileId
       || !this.summary.sessions?.some((session) => session.id === sessionId)) throw new Error("현재 연결의 세션 목록에서 다시 선택해줘.");
-    // 실행 중 세션도 전환할 수 있다. 백그라운드 세션의 run은 그대로 두고 포커스만 바꾼다.
+    await this.openStoredConversation(sessionId, gateway, generation, resolved, pendingImages);
+  }
+
+  /**
+   * 탐색 표면의 '대화 이어가기' — 목록 윈도우 밖의 세션(고정 항목, 예약 작업 실행
+   * 이력)도 명시적 선택이므로 목록 소속 검사 없이 열어본다. 접근 가능 여부는
+   * 서버의 session.resume이 판단하고, 실패는 새 세션으로 대신하지 않는다.
+   */
+  async openStoredSession(sessionId: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<void> {
+    this.requireModelChangeComplete();
+    if (typeof sessionId !== "string" || !sessionId.trim()) throw new Error("선택한 세션이 없어.");
+    await this.ensureConnectionCurrent();
+    this.requireModelChangeComplete();
+    const gateway = this.gateway;
+    const generation = this.connectionGeneration;
+    const resolved = this.resolvedConnection;
+    const pendingImages = this.currentPendingImages;
+    if (!gateway || !resolved || !pendingImages || this.summary.state !== "connected") throw new Error("Hermes 세션에 연결되지 않았어.");
+    if (!target || target.baseUrl !== this.summary.baseUrl || target.profileId !== this.summary.profileId) {
+      throw new Error("현재 연결의 세션 목록을 다시 불러와줘.");
+    }
+    await this.openStoredConversation(sessionId, gateway, generation, resolved, pendingImages);
+  }
+
+  /** 세션 전환 공통 본체. 실행 중 세션도 전환할 수 있다 — 백그라운드 run은 두고 포커스만 바꾼다. */
+  private async openStoredConversation(sessionId: string, gateway: GatewayConnection, generation: number,
+    resolved: ResolvedConnection, pendingImages: Map<string, string | undefined>): Promise<void> {
     const previous = this.selected;
     const conversation = this.findByStoredId(sessionId) ?? this.createConversation(gateway, generation, resolved, pendingImages);
     if (conversation === previous) {
@@ -770,6 +811,42 @@ export class AgentController {
     this.syncSessionRuntimeFlags();
     await this.refreshGatewayModels();
     await this.refreshGatewaySessions();
+  }
+
+  /**
+   * 현재 연결 스코프의 로컬 세션 고정 토글. 서버 pinned와 별개로 이 앱의
+   * settings.json에만 저장되며, 스코프(연결+프로필)가 다르면 목록이 섞이지 않는다.
+   */
+  async setSessionPinned(sessionId: string, pinned: boolean, target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+    meta?: { title?: string; preview?: string }): Promise<void> {
+    if (typeof sessionId !== "string" || !sessionId.trim()) throw new Error("선택한 세션이 없어.");
+    const resolved = this.resolvedConnection;
+    if (!resolved || this.summary.state !== "connected"
+      || !target || target.baseUrl !== this.summary.baseUrl || target.profileId !== this.summary.profileId) {
+      throw new Error("현재 연결의 세션 목록에서 다시 선택해줘.");
+    }
+    const scope = connectionScope(resolved);
+    const list = [...(this.settings.pinnedSessions?.[scope] ?? [])];
+    const index = list.findIndex((pin) => pin.id === sessionId);
+    if (pinned && index === -1) {
+      // 정규화가 스코프당 상한을 적용하므로 추가 시점에도 같은 상한을 강제한다 —
+      // 넘기면 다음 시작 때 뒤쪽 고정이 조용히 잘린다.
+      if (list.length >= PINNED_SESSIONS_PER_SCOPE) throw new Error(`고정은 스코프당 ${PINNED_SESSIONS_PER_SCOPE}개까지야. 먼저 다른 고정을 해제해 줘.`);
+      const row = this.summary.sessions?.find((session) => session.id === sessionId);
+      const title = row?.title ?? (typeof meta?.title === "string" && meta.title.trim() ? meta.title.trim() : undefined);
+      const preview = row?.preview ?? (typeof meta?.preview === "string" && meta.preview.trim() ? meta.preview.trim() : undefined);
+      list.push({ id: sessionId, ...(title ? { title } : {}), ...(preview ? { preview } : {}), pinnedAt: Date.now() });
+    } else if (!pinned && index !== -1) {
+      list.splice(index, 1);
+    } else {
+      return;
+    }
+    const pinnedSessions = { ...(this.settings.pinnedSessions ?? {}) };
+    if (list.length) pinnedSessions[scope] = list;
+    else delete pinnedSessions[scope];
+    this.settings = { ...this.settings, pinnedSessions: Object.keys(pinnedSessions).length ? pinnedSessions : undefined };
+    await this.settingsStore.save(this.settings);
+    this.broadcast({ type: "connection.changed", ...this.getConnectionSummary() });
   }
 
   async refreshSessions(includeHidden?: boolean): Promise<void> {
@@ -823,6 +900,9 @@ export class AgentController {
       } else {
         ({ sessions, mayHaveMore } = await this.fetchWsSessionList(gateway, limit, includeHidden));
       }
+      // 단건 조회는 REST 목록 라우트가 있는 서버에서만 시도한다 — WS 폴백 서버에서
+      // 404를 세션 삭제로 오인해 고정 항목에 missing 표시를 하지 않게 한다.
+      if (current() && this.sessionListRestUnavailable !== gateway) await this.hydratePinnedSessions(gateway, sessions);
       if (current()) this.setSummary({ ...this.summary, sessions: this.withRuntimeFlags(sessions), sessionListIncludesHidden: includeHidden,
         sessionListLimit: limit, sessionListMayHaveMore: mayHaveMore, sessionListServerCapped: serverCapped || undefined,
         sessionListLoading: false, sessionListError: undefined });
@@ -876,6 +956,57 @@ export class AgentController {
     const mayHaveMore = conv.total > conv.sessions.length || cron.total > cron.sessions.length;
     // 서버는 프로필당 500행까지만 과조회한다. 더 오래된 행은 이 경로로 얻을 수 없다.
     return { sessions, mayHaveMore, serverCapped: sliceLimit >= SESSION_LIST_REST_MAX && mayHaveMore };
+  }
+
+  /**
+   * 목록 윈도우 밖으로 밀린 고정 세션을 정확한 ID 조회로 보강한다. 조회에 실패해도
+   * 고정 항목을 지우지 않고, 404·410이면 missing 표시만 둔다. 보강 중 고정 해제된
+   * 항목은 현재 목록 기준으로 다시 만들지 않는다.
+   */
+  private async hydratePinnedSessions(gateway: GatewayConnection, sessions: SessionListItem[]): Promise<void> {
+    const resolved = this.resolvedConnection;
+    const profileId = this.summary.profileId;
+    if (!resolved || !profileId) return;
+    const scope = connectionScope(resolved);
+    const pins = this.settings.pinnedSessions?.[scope];
+    if (!pins?.length) return;
+    const listed = new Set(sessions.map((session) => session.id));
+    const offList = pins.filter((pin) => !listed.has(pin.id));
+    if (!offList.length) return;
+    const updated = await Promise.all(offList.map(async (pin): Promise<SessionPin> => {
+      try {
+        const detail = await gateway.getSessionDetail(pin.id, profileId);
+        const row = (detail && typeof detail === "object" ? detail : {}) as Record<string, unknown>;
+        // 서버가 압축 계보를 해석해 최신 tip id를 돌려줄 수 있다 — 고정을 그 id로
+        // 이전하지 않으면 목록의 새 id와 영구히 어긋나 같은 대화가 두 번 보인다.
+        const resolvedId = typeof row.id === "string" && row.id.trim() ? row.id : pin.id;
+        return { id: resolvedId, pinnedAt: pin.pinnedAt,
+          title: typeof row.title === "string" && row.title ? row.title : pin.title,
+          preview: typeof row.preview === "string" && row.preview ? row.preview : pin.preview };
+      } catch (error) {
+        if (error instanceof GatewayAuthError && (error.status === 404 || error.status === 410)) {
+          return { ...pin, missing: true };
+        }
+        return pin;
+      }
+    }));
+    // 이전된 id가 기존 고정과 겹치면 먼저 저장된 항목을 살리고 이전분을 버린다.
+    const byOriginalId = new Map<string, SessionPin>();
+    offList.forEach((pin, index) => byOriginalId.set(pin.id, updated[index]));
+    const current = this.settings.pinnedSessions?.[scope];
+    if (!current?.length) return;
+    const merged: SessionPin[] = [];
+    const seen = new Set<string>();
+    for (const pin of current) {
+      const next = byOriginalId.get(pin.id) ?? pin;
+      if (seen.has(next.id)) continue;
+      seen.add(next.id);
+      merged.push(next);
+    }
+    if (JSON.stringify(merged) === JSON.stringify(current)) return;
+    this.settings = { ...this.settings,
+      pinnedSessions: { ...this.settings.pinnedSessions, [scope]: merged } };
+    await this.settingsStore.save(this.settings);
   }
 
   async sendMessage(text: string, image?: ImageAttachment, sessionId?: string, file?: FileAttachment): Promise<{ runId: string } | void> {

@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
   validateProviderCredential: vi.fn(), listOAuthProviders: vi.fn(), startOAuthLogin: vi.fn(),
   submitOAuthCode: vi.fn(), pollOAuthSession: vi.fn(), cancelOAuthSession: vi.fn(),
   disconnectOAuthProvider: vi.fn(),
-  listCronJobs: vi.fn(), getCronJobRuns: vi.fn(), listSessionsRest: vi.fn(),
+  listCronJobs: vi.fn(), getCronJobRuns: vi.fn(), listSessionsRest: vi.fn(), getSessionDetail: vi.fn(),
   createCronJob: vi.fn(), updateCronJob: vi.fn(), pauseCronJob: vi.fn(), resumeCronJob: vi.fn(),
   triggerCronJob: vi.fn(), deleteCronJob: vi.fn(), getCronDeliveryTargets: vi.fn(),
   listProfileSkills: vi.fn(), setProfileSkillEnabled: vi.fn(), getSkillContent: vi.fn(),
@@ -82,6 +82,7 @@ vi.mock("./transport/gateway-connection", () => ({ GatewayConnection: class {
   listCronJobs = mocks.listCronJobs;
   getCronJobRuns = mocks.getCronJobRuns;
   listSessionsRest = mocks.listSessionsRest;
+  getSessionDetail = mocks.getSessionDetail;
   createCronJob = mocks.createCronJob;
   updateCronJob = mocks.updateCronJob;
   pauseCronJob = mocks.pauseCronJob;
@@ -2147,6 +2148,97 @@ it("resumes a listed session by stored ID, follows its successor, and refreshes 
   mocks.request.mockRejectedValueOnce(new Error("resume failed"));
   await expect(controller.switchSession("stored-old", controller.getConnectionSummary())).rejects.toThrow("resume failed");
   expect(controller.getConnectionSummary().sessionId).toBe("draft");
+});
+
+it("pins a session under the current connection scope and opens an off-list pin", async () => {
+  const controller = new AgentController(vi.fn());
+  await controller.initialize(); await controller.connect();
+  mocks.request.mockImplementation(async (method: string) => {
+    if (method === "session.list") return { sessions: [{ id: "s1", title: "주제 대화" }] };
+    if (method === "session.resume") return { session_id: "live-x", stored_session_id: "archived-1", messages: [], info: {} };
+    return {};
+  });
+  await controller.refreshSessions();
+  const target = controller.getConnectionSummary();
+  await expect(controller.setSessionPinned("s1", true, { ...target, profileId: "other" })).rejects.toThrow("다시 선택");
+  await controller.setSessionPinned("s1", true, target);
+  expect(controller.getConnectionSummary().pinnedSessions)
+    .toEqual([expect.objectContaining({ id: "s1", title: "주제 대화" })]);
+  const saved = mocks.save.mock.calls.at(-1)?.[0] as { pinnedSessions?: Record<string, Array<{ id: string }>> };
+  expect(Object.values(saved.pinnedSessions ?? {}).flat().map((pin) => pin.id)).toEqual(["s1"]);
+  // 목록 밖 세션은 switchSession이 거절하지만 명시적 이어가기로 열어볼 수 있다.
+  await expect(controller.switchSession("archived-1", target)).rejects.toThrow("다시 선택");
+  await controller.openStoredSession("archived-1", target);
+  expect(mocks.request).toHaveBeenCalledWith("session.resume", { session_id: "archived-1", profile: "charlotte" });
+  expect(controller.getConnectionSummary().sessionId).toBe("archived-1");
+  await controller.setSessionPinned("s1", false, target);
+  expect(controller.getConnectionSummary().pinnedSessions).toBeUndefined();
+});
+
+it("hydrates off-list pins by exact ID and marks missing ones without dropping them", async () => {
+  const scope = fixtureLocalTarget().targetId;
+  mocks.load.mockResolvedValue({ ...structuredClone(defaultSettings),
+    pinnedSessions: { [scope]: [
+      { id: "old-pin", title: "기억된 제목", pinnedAt: 1 },
+      { id: "gone-pin", title: "사라진 세션", pinnedAt: 2 },
+    ] } });
+  mocks.listSessionsRest.mockImplementation(async () => ({ sessions: [], total: 0, errors: [] }));
+  mocks.getSessionDetail.mockImplementation(async (id: string) => {
+    if (id === "old-pin") return { id: "old-pin", title: "서버 제목", preview: "최근 답변" };
+    if (id === "gone-pin") throw new GatewayAuthError(404);
+    throw new Error("unexpected id");
+  });
+  const controller = new AgentController(vi.fn());
+  await controller.initialize(); await controller.connect();
+  await controller.refreshSessions();
+  const pins = controller.getConnectionSummary().pinnedSessions;
+  expect(pins).toEqual([
+    expect.objectContaining({ id: "old-pin", title: "서버 제목", preview: "최근 답변" }),
+    expect.objectContaining({ id: "gone-pin", missing: true }),
+  ]);
+  const saved = mocks.save.mock.calls.at(-1)?.[0] as { pinnedSessions?: Record<string, Array<{ id: string; title?: string; missing?: boolean }>> };
+  const stored = saved.pinnedSessions?.[scope];
+  expect(stored).toEqual([
+    expect.objectContaining({ id: "old-pin", title: "서버 제목" }),
+    expect.objectContaining({ id: "gone-pin", missing: true }),
+  ]);
+});
+
+it("migrates a pin to the resolved tip id and merges collisions on hydrate", async () => {
+  const scope = fixtureLocalTarget().targetId;
+  mocks.load.mockResolvedValue({ ...structuredClone(defaultSettings),
+    pinnedSessions: { [scope]: [
+      { id: "stale-id", title: "압축 전 대화", pinnedAt: 1 },
+      { id: "new-tip", title: "같은 대화의 최신 행", pinnedAt: 2 },
+    ] } });
+  mocks.listSessionsRest.mockImplementation(async () => ({ sessions: [], total: 0, errors: [] }));
+  mocks.getSessionDetail.mockImplementation(async (id: string) => {
+    if (id === "stale-id") return { id: "new-tip", title: "최신 제목", preview: "최신 미리보기" };
+    if (id === "new-tip") return { id: "new-tip", title: "서버 최신 제목" };
+    throw new Error("unexpected id");
+  });
+  const controller = new AgentController(vi.fn());
+  await controller.initialize(); await controller.connect();
+  await controller.refreshSessions();
+  const pins = controller.getConnectionSummary().pinnedSessions;
+  // 이전된 id가 기존 고정과 겹치면 하나로 합쳐지고, 다음 조회에서 최종 id로 보강된다.
+  expect(pins?.map((pin) => pin.id)).toEqual(["new-tip"]);
+  expect(pins?.[0].title).toBe("서버 최신 제목");
+  expect(mocks.getSessionDetail.mock.calls.map(([id]) => id)).toContain("stale-id");
+});
+
+it("rejects a pin beyond the per-scope cap instead of losing it on next load", async () => {
+  const scope = fixtureLocalTarget().targetId;
+  const full = Array.from({ length: 50 }, (_, index) => ({ id: `pin-${index}`, pinnedAt: index }));
+  mocks.load.mockResolvedValue({ ...structuredClone(defaultSettings), pinnedSessions: { [scope]: full } });
+  const controller = new AgentController(vi.fn());
+  await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  await expect(controller.setSessionPinned("one-more", true, target)).rejects.toThrow("50개까지");
+  expect(controller.getConnectionSummary().pinnedSessions).toHaveLength(50);
+  // 해제는 상한과 무관하게 동작한다.
+  await controller.setSessionPinned("pin-0", false, target);
+  expect(controller.getConnectionSummary().pinnedSessions).toHaveLength(49);
 });
 
 it("keeps the prior identity, summary, and transcript when resume succeeds but persistence fails", async () => {
