@@ -211,7 +211,7 @@ it("shows the recent-list boundary, loads more within the app cap, and states th
     sessionListLimit: 200, sessionListMayHaveMore: true };
   const { rerender } = render(<SessionPill connection={connection} />);
   fireEvent.click(screen.getByRole("button", { name: "세션 0" }));
-  expect(screen.getByText("최근 활동순 200개만 보여주고 있어.")).toBeTruthy();
+  expect(screen.getByText("최근 활동순 200개를 보여주고 있어.")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "더 불러오기" }));
   await waitFor(() => expect(loadMoreSessions).toHaveBeenCalledWith(connection));
   rerender(<SessionPill connection={{ ...connection, sessionListLoading: true }} />);
@@ -224,7 +224,7 @@ it("shows the recent-list boundary, loads more within the app cap, and states th
   expect(screen.getByText("최근 활동순으로 최대 1000개까지만 보여줘. 그보다 오래된 세션이 있어도 이 목록에서는 열 수 없어.")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "더 불러오기" })).toBeNull();
   rerender(<SessionPill connection={{ ...connection, sessionListLimit: 500, sessionListMayHaveMore: true, sessionListServerCapped: true }} />);
-  expect(screen.getByText("이 서버는 최근 활동순으로 최대 500개까지만 보여줘. 그보다 오래된 세션이 있어도 이 목록에서는 열 수 없어.")).toBeTruthy();
+  expect(screen.getByText("이 서버는 출처별로 최근 활동순 최대 500개씩까지만 보여줘. 그보다 오래된 세션이 있어도 이 목록에서는 열 수 없어.")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "더 불러오기" })).toBeNull();
   rerender(<SessionPill connection={{ ...connection, sessionListMayHaveMore: false }} />);
   expect(screen.queryByText(/최근 활동순|서버가 돌려준|이 서버는/)).toBeNull();

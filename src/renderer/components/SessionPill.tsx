@@ -106,10 +106,12 @@ export function SessionPill({ connection, busy = false }: { connection: Connecti
           </li>)}
         </ul>
         {/* 목록이 찼는지와 앱·서버 상한만 사실대로 알린다. 서버 상한에 닿으면 더 불러오기로 해소되지 않는다. */}
+        {/* REST 경로의 sessionListLimit은 출처 슬라이스별 한도라 병합 목록의 총량이 아니다.
+            표시 개수는 실제 행 수로, 상한 문구는 슬라이스별 한도임을 밝힌다. */}
         {connection.sessionListMayHaveMore ? connection.sessionListServerCapped
-          ? <p>{`이 서버는 최근 활동순으로 최대 ${connection.sessionListLimit}개까지만 보여줘. 그보다 오래된 세션이 있어도 이 목록에서는 열 수 없어.`}</p>
+          ? <p>{`이 서버는 출처별로 최근 활동순 최대 ${connection.sessionListLimit}개씩까지만 보여줘. 그보다 오래된 세션이 있어도 이 목록에서는 열 수 없어.`}</p>
           : (connection.sessionListLimit ?? 0) < SESSION_LIST_MAX ? <>
-            <p>{`최근 활동순 ${connection.sessionListLimit}개만 보여주고 있어.`}</p>
+            <p>{`최근 활동순 ${sessions.length}개를 보여주고 있어.`}</p>
             <button type="button" disabled={switching || connection.sessionListLoading}
               onClick={() => void act(() => window.agentClient.loadMoreSessions(connection))}>더 불러오기</button>
           </> : <p>{`최근 활동순으로 최대 ${connection.sessionListLimit}개까지만 보여줘. 그보다 오래된 세션이 있어도 이 목록에서는 열 수 없어.`}</p>
