@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
   validateProviderCredential: vi.fn(), listOAuthProviders: vi.fn(), startOAuthLogin: vi.fn(),
   submitOAuthCode: vi.fn(), pollOAuthSession: vi.fn(), cancelOAuthSession: vi.fn(),
   disconnectOAuthProvider: vi.fn(),
-  listCronJobs: vi.fn(), getCronJobRuns: vi.fn(),
+  listCronJobs: vi.fn(), getCronJobRuns: vi.fn(), listSessionsRest: vi.fn(),
   createCronJob: vi.fn(), updateCronJob: vi.fn(), pauseCronJob: vi.fn(), resumeCronJob: vi.fn(),
   triggerCronJob: vi.fn(), deleteCronJob: vi.fn(), getCronDeliveryTargets: vi.fn(),
   listProfileSkills: vi.fn(), setProfileSkillEnabled: vi.fn(), getSkillContent: vi.fn(),
@@ -81,6 +81,7 @@ vi.mock("./transport/gateway-connection", () => ({ GatewayConnection: class {
   disconnectOAuthProvider = mocks.disconnectOAuthProvider;
   listCronJobs = mocks.listCronJobs;
   getCronJobRuns = mocks.getCronJobRuns;
+  listSessionsRest = mocks.listSessionsRest;
   createCronJob = mocks.createCronJob;
   updateCronJob = mocks.updateCronJob;
   pauseCronJob = mocks.pauseCronJob;
@@ -1298,6 +1299,8 @@ beforeEach(() => {
   mocks.request.mockImplementation(async (method: string) => method === "session.create"
     ? { session_id: "live-new", stored_session_id: "stored-new", messages: [], info: {} }
     : { output: "status" });
+  // REST 라우트가 없는 구버전 서버를 기본으로 해 기존 시나리오는 WS `session.list` 폴백을 유지한다.
+  mocks.listSessionsRest.mockRejectedValue(new GatewayAuthError(404));
 });
 
 it.each(["remote", "local-attach"] as const)("A07: normalizes file attachments for the actual %s connection", async (mode) => {
@@ -2004,6 +2007,96 @@ it("drops an in-flight expansion when a newer list request or a new connection r
   finish({ sessions: [{ id: "previous-connection" }] }); await replaced;
   expect(controller.getConnectionSummary()).toMatchObject({ sessionListLimit: 200, sessionListMayHaveMore: true });
   expect(controller.getConnectionSummary().sessions?.some((session) => session.id === "previous-connection")).toBe(false);
+});
+
+/** REST `/api/profiles/sessions`는 출처 슬라이스를 따로 조회하고 `total`로 더 불러오기 여부를 판단한다. */
+function syntheticRestSessions(conversations: object[], runs: object[],
+    totals?: { conversations?: number; runs?: number }) {
+  mocks.listSessionsRest.mockImplementation(async (_profile: string, options: { source?: string }) =>
+    options.source === "cron"
+      ? { sessions: runs, total: totals?.runs ?? runs.length, errors: [] }
+      : { sessions: conversations, total: totals?.conversations ?? conversations.length, errors: [] });
+}
+
+it("merges source-aware REST slices and keeps channel metadata for grouping", async () => {
+  syntheticRestSessions(
+    [{ id: "chat", title: "주제 대화", source: "desktop", last_active: 100 },
+      { id: "tg", title: "텔레그램", source: "telegram", last_active: 90,
+        origin_json: JSON.stringify({ platform: "telegram", chat_id: "42", chat_type: "group", thread_id: "7" }) }],
+    [{ id: "cron-1", title: "실행", source: "cron", last_active: 200 }]);
+  const controller = new AgentController(vi.fn());
+  await controller.initialize(); await controller.connect();
+  // REST 슬라이스로 충분하면 혼합 WS 목록을 요청하지 않는다.
+  expect(mocks.request.mock.calls.filter(([method]) => method === "session.list")).toHaveLength(0);
+  expect(mocks.listSessionsRest).toHaveBeenCalledWith("charlotte", expect.objectContaining({
+    excludeSources: expect.arrayContaining(["cron", "oneshot", "kanban", "tool"]) }));
+  expect(mocks.listSessionsRest).toHaveBeenCalledWith("charlotte", expect.objectContaining({ source: "cron" }));
+  const sessions = controller.getConnectionSummary().sessions!;
+  // 각 슬라이스가 자체 한도를 갖고 병합 목록은 최근 활동순을 유지한다.
+  expect(sessions.map((session) => session.id)).toEqual(["cron-1", "chat", "tg"]);
+  expect(sessions.find((session) => session.id === "tg")).toMatchObject({ source: "telegram",
+    origin: { platform: "telegram", chatId: "42", chatType: "group", threadId: "7" } });
+});
+
+it("falls back to the WS list only when the REST route is missing", async () => {
+  const baseRequest = mocks.request.getMockImplementation()!;
+  mocks.request.mockImplementation(async (method: string, params: Record<string, unknown>) => method === "session.list"
+    ? { sessions: [{ id: "ws-1", title: "구서버" }] } : baseRequest(method, params));
+  const controller = new AgentController(vi.fn());
+  await controller.initialize(); await controller.connect();
+  expect(mocks.request).toHaveBeenCalledWith("session.list", expect.objectContaining({ include_hidden: false }));
+  expect(controller.getConnectionSummary()).toMatchObject({ sessions: [{ id: "ws-1" }] });
+  expect(controller.getConnectionSummary().sessionListError).toBeUndefined();
+});
+
+it("surfaces REST failures instead of silently falling back to the mixed list", async () => {
+  mocks.listSessionsRest.mockRejectedValue(new GatewayAuthError(403));
+  const controller = new AgentController(vi.fn());
+  await controller.initialize(); await controller.connect();
+  expect(controller.getConnectionSummary().sessionListError).toContain("목록");
+  expect(mocks.request.mock.calls.filter(([method]) => method === "session.list")).toHaveLength(0);
+});
+
+it("reports a partial-profile REST response as a list failure", async () => {
+  mocks.listSessionsRest.mockImplementation(async (_profile: string, options: { source?: string }) =>
+    options.source === "cron" ? { sessions: [], total: 0, errors: [] }
+      : { sessions: [], total: 0, errors: [{ profile: "charlotte", error: "locked" }] });
+  const controller = new AgentController(vi.fn());
+  await controller.initialize(); await controller.connect();
+  expect(controller.getConnectionSummary().sessionListError).toContain("목록");
+});
+
+it("expands REST slices up to the server ceiling and then marks the boundary", async () => {
+  mocks.listSessionsRest.mockImplementation(async (_profile: string, options: { source?: string; limit?: number }) =>
+    options.source === "cron" ? { sessions: [], total: 0, errors: [] }
+      : { sessions: Array.from({ length: Math.min(600, options.limit ?? 200) },
+          (_, index) => ({ id: `s${index}`, last_active: 1000 - index })), total: 600, errors: [] });
+  const controller = new AgentController(vi.fn());
+  await controller.initialize(); await controller.connect();
+  expect(controller.getConnectionSummary()).toMatchObject({ sessionListLimit: 200, sessionListMayHaveMore: true });
+  await controller.loadMoreSessions(controller.getConnectionSummary());
+  expect(mocks.listSessionsRest).toHaveBeenLastCalledWith("charlotte", expect.objectContaining({ limit: 400 }));
+  await controller.loadMoreSessions(controller.getConnectionSummary());
+  expect(mocks.listSessionsRest).toHaveBeenLastCalledWith("charlotte", expect.objectContaining({ limit: 500 }));
+  expect(controller.getConnectionSummary()).toMatchObject({
+    sessionListLimit: 500, sessionListMayHaveMore: true, sessionListServerCapped: true });
+  expect(controller.getConnectionSummary().sessions).toHaveLength(500);
+  // 서버 상한에 닿으면 더 불러오기를 반복 요청하지 않는다.
+  mocks.listSessionsRest.mockClear();
+  await controller.loadMoreSessions(controller.getConnectionSummary());
+  expect(mocks.listSessionsRest).not.toHaveBeenCalled();
+});
+
+it("keeps the WS list for hidden-inclusive queries even when REST is available", async () => {
+  syntheticRestSessions([], []);
+  const controller = new AgentController(vi.fn());
+  await controller.initialize(); await controller.connect();
+  mocks.listSessionsRest.mockClear();
+  mocks.request.mockResolvedValueOnce({ sessions: [{ id: "hidden-1", hidden: true }] });
+  await controller.refreshSessions(true);
+  expect(mocks.listSessionsRest).not.toHaveBeenCalled();
+  expect(mocks.request).toHaveBeenLastCalledWith("session.list", expect.objectContaining({ include_hidden: true }));
+  expect(controller.getConnectionSummary().sessionListIncludesHidden).toBe(true);
 });
 
 it("resumes a session only visible in the expanded list and reports its resume failure", async () => {
