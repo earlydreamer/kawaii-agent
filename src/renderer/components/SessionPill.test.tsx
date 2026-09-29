@@ -211,7 +211,7 @@ it("shows the recent-list boundary, loads more within the app cap, and states th
     sessionListLimit: 200, sessionListMayHaveMore: true };
   const { rerender } = render(<SessionPill connection={connection} />);
   fireEvent.click(screen.getByRole("button", { name: "세션 0" }));
-  expect(screen.getByText("최근 활동순 200개만 보여주고 있어.")).toBeTruthy();
+  expect(screen.getByText("최근 활동순 200개를 보여주고 있어.")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "더 불러오기" }));
   await waitFor(() => expect(loadMoreSessions).toHaveBeenCalledWith(connection));
   rerender(<SessionPill connection={{ ...connection, sessionListLoading: true }} />);
@@ -223,6 +223,28 @@ it("shows the recent-list boundary, loads more within the app cap, and states th
   rerender(<SessionPill connection={{ ...connection, sessionListLimit: 1000, sessionListMayHaveMore: true }} />);
   expect(screen.getByText("최근 활동순으로 최대 1000개까지만 보여줘. 그보다 오래된 세션이 있어도 이 목록에서는 열 수 없어.")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "더 불러오기" })).toBeNull();
+  rerender(<SessionPill connection={{ ...connection, sessionListLimit: 500, sessionListMayHaveMore: true, sessionListServerCapped: true }} />);
+  expect(screen.getByText("이 서버는 출처별로 최근 활동순 최대 500개씩까지만 보여줘. 그보다 오래된 세션이 있어도 이 목록에서는 열 수 없어.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "더 불러오기" })).toBeNull();
   rerender(<SessionPill connection={{ ...connection, sessionListMayHaveMore: false }} />);
-  expect(screen.queryByText(/최근 활동순|서버가 돌려준/)).toBeNull();
+  expect(screen.queryByText(/최근 활동순|서버가 돌려준|이 서버는/)).toBeNull();
+});
+
+it("groups cron runs below conversations and keeps keyboard order over the grouped list", () => {
+  const connection = { state: "connected" as const, sessionId: "chat", sessions: [
+    { id: "run-1", title: "실행 1", source: "cron" },
+    { id: "chat", title: "주제 대화", source: "desktop" },
+    { id: "run-2", title: "실행 2", source: "cron" },
+    { id: "tg", title: "텔레그램", source: "telegram" },
+  ]};
+  render(<SessionPill connection={connection} />);
+  fireEvent.click(screen.getByRole("button", { name: "주제 대화" }));
+  const options = screen.getAllByRole("option");
+  expect(options.map((option) => option.textContent)).toEqual(["주제 대화", "텔레그램", "실행 1", "실행 2"]);
+  expect(screen.getByText("대화")).toBeTruthy();
+  expect(screen.getByText("자동 실행")).toBeTruthy();
+  fireEvent.keyDown(options[0], { key: "ArrowDown" });
+  expect(document.activeElement).toBe(options[1]);
+  fireEvent.keyDown(options[1], { key: "End" });
+  expect(document.activeElement).toBe(options[3]);
 });

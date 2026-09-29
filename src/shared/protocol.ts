@@ -837,6 +837,8 @@ export interface ConnectionSummary {
   sessionListLimit?: number;
   /** 서버가 요청한 limit만큼 돌려줘 더 오래된 세션이 있을 수 있음 */
   sessionListMayHaveMore?: boolean;
+  /** REST 목록의 프로필당 500행 상한에 닿아 더 오래된 세션을 이 경로로 조회할 수 없음 */
+  sessionListServerCapped?: boolean;
   sessionListLoading?: boolean;
   sessionListError?: string;
   sessionId?: string;

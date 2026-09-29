@@ -270,6 +270,28 @@ export class GatewayConnection {
   }
 
   /**
+   * `GET /api/profiles/sessions` — 출처별 세션 목록. `profile`을 항상 명시한다:
+   * 생략 시 `all`이 다른 프로필 스토어까지 읽는 집계라 이 앱의 프로필 격리 규칙에
+   * 어긋난다. `source`/`excludeSources`로 슬라이스를 나눠 반복 실행이 대화 목록의
+   * 조회 한도를 점유하지 않게 한다. 서버 페이지 상한(500)은 호출자가 처리한다.
+   */
+  async listSessionsRest(profileId: string, options: {
+    source?: string; excludeSources?: string[]; limit?: number; offset?: number;
+  } = {}): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    const params = [
+      `profile=${encodeURIComponent(profileId)}`,
+      `limit=${options.limit ?? 200}`,
+      options.offset ? `offset=${options.offset}` : "",
+      options.source ? `source=${encodeURIComponent(options.source)}` : "",
+      options.excludeSources?.length ? `exclude_sources=${encodeURIComponent(options.excludeSources.join(","))}` : "",
+      "archived=exclude",
+      "order=recent",
+    ].filter(Boolean);
+    return this.auth.requestJson(`/api/profiles/sessions?${params.join("&")}`, "GET", true);
+  }
+
+  /**
    * `GET /api/cron/jobs?profile=` — 예약 작업 목록. `?profile`을 항상 명시한다:
    * 생략 시 서버 기본 프로필로 해석되고 `all`은 다른 프로필 스토어까지 읽는
    * 집계라 이 앱의 프로필 격리 규칙에 어긋난다(C01 계약).

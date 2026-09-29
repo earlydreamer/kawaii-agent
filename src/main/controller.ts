@@ -15,7 +15,8 @@ import type {
 import { withConnectionCapabilities, MAX_IMAGE_BYTES, isSupportedImageType } from "../shared/protocol";
 import { parseModelChoice, parseHermesModelOptions } from "../shared/model-options";
 import { readGatewaySessionUsage, readGatewayAccountUsage } from "../shared/session-usage";
-import { parseGatewaySessionList, SESSION_LIST_MAX, SESSION_LIST_STEP, type SessionListItem } from "../shared/session-list";
+import { parseGatewaySessionList, parseProfilesSessionList, SESSION_LIST_CRON_SOURCE, SESSION_LIST_INTERNAL_SOURCES,
+  SESSION_LIST_MAX, SESSION_LIST_REST_MAX, SESSION_LIST_STEP, type SessionListItem } from "../shared/session-list";
 import type { SessionFilePreview, SessionFileSaveResult } from "../shared/session-file-links";
 import { randomUUID } from "node:crypto";
 import { chmod, open, rename, rm, stat, type FileHandle } from "node:fs/promises";
@@ -85,6 +86,8 @@ export class AgentController {
   private sessionListRequest = 0;
   /** 이번 연결에서 세션 목록에 요청할 limit. 더 불러오기로만 늘고 연결이 바뀌면 되돌린다. */
   private sessionListLimit = SESSION_LIST_STEP;
+  /** REST 세션 목록 라우트가 없다고 확인된 Gateway 연결. 이 연결에서는 WS 목록을 쓴다. */
+  private sessionListRestUnavailable?: GatewayConnection;
   private modelOptionsRequest = 0;
   private titleChanging = false;
   private visibilityChanging = false;
@@ -786,8 +789,10 @@ export class AgentController {
       throw new Error("현재 연결의 세션 목록을 다시 불러와줘.");
     }
     const shown = this.summary.sessionListLimit ?? SESSION_LIST_STEP;
-    if (!this.summary.sessionListMayHaveMore || shown >= SESSION_LIST_MAX) return;
-    this.sessionListLimit = Math.min(shown + SESSION_LIST_STEP, SESSION_LIST_MAX);
+    const cap = this.useRestSessionList(this.summary.sessionListIncludesHidden ?? false)
+      ? SESSION_LIST_REST_MAX : SESSION_LIST_MAX;
+    if (!this.summary.sessionListMayHaveMore || shown >= cap) return;
+    this.sessionListLimit = Math.min(shown + SESSION_LIST_STEP, cap);
     await this.refreshGatewaySessions();
   }
 
@@ -802,19 +807,75 @@ export class AgentController {
       && request === this.sessionListRequest && this.summary.state === "connected";
     this.setSummary({ ...this.summary, sessionListLoading: true, sessionListError: undefined });
     try {
-      const payload = await gateway.request("session.list", {
-        ...(this.summary.profileId ? { profile: this.summary.profileId } : {}), limit, include_hidden: includeHidden,
-      });
-      const sessions = parseGatewaySessionList(payload);
-      // 압축 계보가 합쳐져 중복이 빠지기 전의 행 수로 서버가 limit을 채웠는지 판단한다.
-      const returned = (payload as { sessions: unknown[] }).sessions.length;
+      let sessions: SessionListItem[];
+      let mayHaveMore: boolean;
+      let serverCapped = false;
+      if (this.useRestSessionList(includeHidden)) {
+        try {
+          ({ sessions, mayHaveMore, serverCapped } = await this.fetchRestSessionSlices(gateway, this.summary.profileId as string, limit));
+        } catch (error) {
+          // 라우트가 없는 구버전 서버만 WS 목록으로 폴백한다. 인증·일시 오류는 조용한 폴백으로
+          // 감추지 않고 그대로 오류로 표시한다.
+          if (!(error instanceof GatewayAuthError && error.status === 404)) throw error;
+          this.sessionListRestUnavailable = gateway;
+          ({ sessions, mayHaveMore } = await this.fetchWsSessionList(gateway, limit, includeHidden));
+        }
+      } else {
+        ({ sessions, mayHaveMore } = await this.fetchWsSessionList(gateway, limit, includeHidden));
+      }
       if (current()) this.setSummary({ ...this.summary, sessions: this.withRuntimeFlags(sessions), sessionListIncludesHidden: includeHidden,
-        sessionListLimit: limit, sessionListMayHaveMore: returned >= limit, sessionListLoading: false, sessionListError: undefined });
+        sessionListLimit: limit, sessionListMayHaveMore: mayHaveMore, sessionListServerCapped: serverCapped || undefined,
+        sessionListLoading: false, sessionListError: undefined });
     } catch (error) {
       if (current()) this.setSummary({ ...this.summary, sessionListLoading: false,
         sessionListError: error instanceof GatewayRpcError && error.code === -32601
           ? "이 서버는 세션 목록 조회를 지원하지 않아." : `세션 목록을 불러오지 못했어. ${toUserError(error)}` });
     }
+  }
+
+  /**
+   * REST `/api/profiles/sessions`를 쓸 수 있는지 판단한다. `profile`을 생략하면 서버가
+   * 모든 프로필을 집계해 프로필 격리를 깨므로, 명시된 프로필이 있을 때만 사용한다.
+   * 숨김 포함 조회는 REST에 대응 파라미터가 없어 WS 목록을 유지한다.
+   */
+  private useRestSessionList(includeHidden: boolean): boolean {
+    return Boolean(this.summary.profileId) && !includeHidden && this.sessionListRestUnavailable !== this.gateway;
+  }
+
+  /** WS `session.list` — 숨김 포함 조회와 REST 라우트가 없는 구버전 서버의 폴백. */
+  private async fetchWsSessionList(gateway: GatewayConnection, limit: number, includeHidden: boolean) {
+    const payload = await gateway.request("session.list", {
+      ...(this.summary.profileId ? { profile: this.summary.profileId } : {}), limit, include_hidden: includeHidden,
+    });
+    const sessions = parseGatewaySessionList(payload);
+    // 압축 계보가 합쳐져 중복이 빠지기 전의 행 수로 서버가 limit을 채웠는지 판단한다.
+    const returned = (payload as { sessions: unknown[] }).sessions.length;
+    return { sessions, mayHaveMore: returned >= limit, serverCapped: false };
+  }
+
+  /**
+   * 대화 슬라이스(cron·내부 출처 제외)와 cron 슬라이스를 따로 조회한다.
+   * 혼합 최근 목록을 받아 화면에서 접으면 조회 한도 밖으로 밀려난 주제 대화가
+   * 복구되지 않으므로, 출처 분리는 조회 경계에서 해야 한다.
+   */
+  private async fetchRestSessionSlices(gateway: GatewayConnection, profileId: string, limit: number) {
+    const sliceLimit = Math.min(limit, SESSION_LIST_REST_MAX);
+    const [conversations, runs] = await Promise.all([
+      gateway.listSessionsRest(profileId, {
+        excludeSources: [SESSION_LIST_CRON_SOURCE, ...SESSION_LIST_INTERNAL_SOURCES], limit: sliceLimit,
+      }),
+      gateway.listSessionsRest(profileId, { source: SESSION_LIST_CRON_SOURCE, limit: sliceLimit }),
+    ]);
+    const conv = parseProfilesSessionList(conversations);
+    const cron = parseProfilesSessionList(runs);
+    if (conv.errors.length || cron.errors.length) throw new Error("세션 목록의 일부를 읽지 못했어.");
+    const merged = new Map<string, SessionListItem>();
+    for (const session of [...conv.sessions, ...cron.sessions]) merged.set(session.id, session);
+    const sessions = [...merged.values()]
+      .sort((a, b) => (b.lastActive ?? b.startedAt ?? 0) - (a.lastActive ?? a.startedAt ?? 0));
+    const mayHaveMore = conv.total > conv.sessions.length || cron.total > cron.sessions.length;
+    // 서버는 프로필당 500행까지만 과조회한다. 더 오래된 행은 이 경로로 얻을 수 없다.
+    return { sessions, mayHaveMore, serverCapped: sliceLimit >= SESSION_LIST_REST_MAX && mayHaveMore };
   }
 
   async sendMessage(text: string, image?: ImageAttachment, sessionId?: string, file?: FileAttachment): Promise<{ runId: string } | void> {
