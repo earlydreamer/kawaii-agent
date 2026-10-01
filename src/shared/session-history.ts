@@ -341,7 +341,7 @@ export function buildRequestDetail(args: {
   if (sawError) status = "error";
   else if (sawInterrupted) status = "interrupted";
   else if (answer !== undefined) status = scopeConfirmed ? "answered" : "partial";
-  else if (boundary !== undefined) status = "no-answer";
+  else if (boundary !== undefined && scopeConfirmed) status = "no-answer";
   else status = "unconfirmed";
 
   return {

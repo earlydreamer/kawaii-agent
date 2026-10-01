@@ -206,12 +206,15 @@ function TelegramBotSection({ bot, flat, renderSession }: {
   flat: boolean;
   renderSession: (session: SessionListItem) => ReactNode;
 }) {
+  const needsAttention = bot.rooms.some((room) => room.threads.some((thread) =>
+    thread.sessions.some((session) => session.pendingAction || session.running || session.uncertain)));
   const rooms = bot.rooms.map((room) => <TelegramRoomSection key={room.chatId ?? "__none__"} room={room} renderSession={renderSession} />);
   if (flat) return <>{rooms}</>;
   return (
     <details className="browser-group" open>
       <summary>
         <span className="browser-group-title">{bot.transportProfile ?? "봇 미확인"}</span>
+        {needsAttention ? <span className="browser-chip attention">확인 필요</span> : null}
         <span className="browser-group-count">{bot.rooms.length}개 방</span>
       </summary>
       <div className="browser-nested">{rooms}</div>
