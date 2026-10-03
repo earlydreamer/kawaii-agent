@@ -22,13 +22,14 @@ describe("installation discovery", () => {
   it("keeps local session identity stable across routing sources but separates home, code installation and profile", () => {
     const runtimeRoot = createRuntime();
     const connection = { routing: "pinned" as const, profileId: "default" };
-    const resolver = new HermesProfileResolver({ runtimeRoot, env: {} });
+    // Empty env alone still lets Desktop preference lookup use the real user home.
+    const resolver = new HermesProfileResolver({ runtimeRoot, homeDir: runtimeRoot, env: {} });
     const original = resolveLocalGatewayTarget(connection, resolver, {});
     expect(resolveLocalGatewayTarget({ routing: "follow-active" }, resolver, {}).targetId).toBe(original.targetId);
     expect(resolveLocalGatewayTarget(connection, resolver, { API_SERVER_PORT: "9122" }).targetId).toBe(original.targetId);
     expect(resolveLocalGatewayTarget(connection, resolver, {}, join(runtimeRoot, "other-source")).targetId).not.toBe(original.targetId);
     expect(resolveLocalGatewayTarget({ ...connection, profileId: "charlotte" }, resolver, {}).targetId).not.toBe(original.targetId);
-    expect(resolveLocalGatewayTarget(connection, new HermesProfileResolver({ runtimeRoot: createRuntime(), env: {} }), {}).targetId).not.toBe(original.targetId);
+    expect(resolveLocalGatewayTarget(connection, new HermesProfileResolver({ runtimeRoot: createRuntime(), homeDir: runtimeRoot, env: {} }), {}).targetId).not.toBe(original.targetId);
     expect(original.profileHome).toBe(runtimeRoot);
   });
 
@@ -54,9 +55,9 @@ describe("installation discovery", () => {
   it("reads the current Windows user home when the launcher's environment is stale", () => {
     const runtime = createRuntime();
     const readWindowsHome = vi.fn(() => runtime);
-    expect(new HermesProfileResolver({ platform: "win32", env: {}, readWindowsHome }).findRuntimeRoot()).toBe(runtime);
+    expect(new HermesProfileResolver({ platform: "win32", homeDir: runtime, env: {}, readWindowsHome }).findRuntimeRoot()).toBe(runtime);
     const explicit = createRuntime();
-    expect(new HermesProfileResolver({ platform: "win32", env: { HERMES_HOME: explicit }, readWindowsHome }).findRuntimeRoot()).toBe(explicit);
+    expect(new HermesProfileResolver({ platform: "win32", homeDir: runtime, env: { HERMES_HOME: explicit }, readWindowsHome }).findRuntimeRoot()).toBe(explicit);
     expect(readWindowsHome).toHaveBeenCalledTimes(1);
   });
 
@@ -104,8 +105,8 @@ describe("installation discovery", () => {
 
   it("normalizes a profile-scoped HERMES_HOME without making cwd part of discovery", () => {
     const root = createRuntime();
-    expect(new HermesProfileResolver({ env: { HERMES_HOME: join(root, "profiles", "work") } }).findRuntimeRoot()).toBe(root);
-    expect(() => new HermesProfileResolver({ env: { HERMES_HOME: "relative/home" } }).findRuntimeRoot()).toThrow("절대 경로");
+    expect(new HermesProfileResolver({ homeDir: root, env: { HERMES_HOME: join(root, "profiles", "work") } }).findRuntimeRoot()).toBe(root);
+    expect(() => new HermesProfileResolver({ homeDir: root, env: { HERMES_HOME: "relative/home" } }).findRuntimeRoot()).toThrow("절대 경로");
   });
 
   it("uses the official Desktop override home before the registry/default homes", () => {
@@ -114,7 +115,7 @@ describe("installation discovery", () => {
     mkdirSync(runtime);
     writeFileSync(join(runtime, "config.yaml"), "# sandbox default");
     const readWindowsHome = vi.fn(() => "must not be used");
-    expect(new HermesProfileResolver({ platform: "win32", env: { HERMES_DESKTOP_USER_DATA_DIR: userData }, readWindowsHome }).findRuntimeRoot()).toBe(runtime);
+    expect(new HermesProfileResolver({ platform: "win32", homeDir: userData, env: { HERMES_DESKTOP_USER_DATA_DIR: userData }, readWindowsHome }).findRuntimeRoot()).toBe(runtime);
     expect(readWindowsHome).not.toHaveBeenCalled();
   });
 });
