@@ -89,6 +89,23 @@ describe("session browser", () => {
     expect(within(telegram).getByText("일반 방 대화")).toBeTruthy();
   });
 
+  it.each(["pendingAction", "running", "uncertain"] as const)(
+    "keeps %s attention on a collapsed Telegram bot summary", async (attention) => {
+      browserSetup([
+        { id: "tg-attention", source: "telegram", title: "Needs attention", [attention]: true,
+          origin: { platform: "telegram", transportProfile: "bot-attention", chatId: "-100", threadId: "9" } },
+        { id: "tg-idle", source: "telegram", title: "Idle conversation",
+          origin: { platform: "telegram", transportProfile: "bot-idle", chatId: "-200" } },
+      ]);
+      const bot = (await screen.findByText("bot-attention")).closest("details")!;
+      bot.open = false;
+      fireEvent(bot, new Event("toggle"));
+      expect(bot.open).toBe(false);
+      expect(within(bot.querySelector("summary")!).getByText("확인 필요")).toBeTruthy();
+      const idle = screen.getByText("bot-idle").closest("details")!;
+      expect(within(idle.querySelector("summary")!).queryByText("확인 필요")).toBeNull();
+    });
+
   it("opens a session only through the explicit continue action", async () => {
     const api = browserSetup([{ id: "conv-1", source: "cli", title: "주제 대화" }]);
     await screen.findByText("주제 대화");

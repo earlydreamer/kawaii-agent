@@ -183,6 +183,16 @@ describe("buildRequestDetail", () => {
     expect(detail.answerExcerpt).toBeUndefined();
   });
 
+  it("keeps an unanswered truncated range unconfirmed despite a known next request", () => {
+    const detail = buildRequestDetail({
+      sessionId: "s1", rowId: 100, nextRowId: 110,
+      messages: [request, tool], hasNewer: true,
+    });
+    expect(detail.scopeConfirmed).toBe(false);
+    expect(detail.truncated).toBe(true);
+    expect(detail.status).toBe("unconfirmed");
+  });
+
   it("reports unconfirmed without an answer or a boundary", () => {
     const detail = buildRequestDetail({
       sessionId: "s1", rowId: 100,
