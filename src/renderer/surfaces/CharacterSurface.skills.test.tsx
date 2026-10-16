@@ -232,6 +232,30 @@ describe("CharacterSurface skill autocomplete", () => {
     expect(onSend).not.toHaveBeenCalled();
   });
 
+  it("sends committed Korean text once without losing or duplicating the final syllable", async () => {
+    const { onSend, textarea } = renderSurface();
+    fireEvent.compositionStart(textarea);
+    fireEvent.change(textarea, { target: { value: "일반 한글 전송 확인 끝" } });
+    fireEvent.compositionEnd(textarea, { data: "끝" });
+    fireEvent.keyDown(textarea, { key: "Enter" });
+
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(onSend).toHaveBeenCalledWith("일반 한글 전송 확인 끝", undefined, undefined);
+    await waitFor(() => expect(textarea.value).toBe(""));
+  });
+
+  it("does not send when Enter confirms a Japanese conversion during composition", () => {
+    const { onSend, textarea } = renderSurface();
+    fireEvent.compositionStart(textarea);
+    fireEvent.change(textarea, { target: { value: "にほんご" } });
+    fireEvent.keyDown(textarea, { key: "Enter", isComposing: true });
+    fireEvent.change(textarea, { target: { value: "日本語" } });
+    fireEvent.compositionEnd(textarea, { data: "日本語" });
+
+    expect(onSend).not.toHaveBeenCalled();
+    expect(textarea.value).toBe("日本語");
+  });
+
   it("keeps sending available after a catalog error or empty result", async () => {
     const getSkills = vi.fn<AgentClientApi["getSkills"]>(async () => {
       throw new Error("스킬 목록 오류");
