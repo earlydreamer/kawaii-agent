@@ -410,6 +410,7 @@ function createTray(): void {
   tray = new Tray(pixel);
   tray.setToolTip("Agent Surface");
   tray.setContextMenu(createTrayMenu());
+  tray.on("double-click", () => windows.showCharacterWindow());
 }
 
 function createTrayMenu(): Electron.Menu {
