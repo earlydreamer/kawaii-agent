@@ -13,6 +13,13 @@ import {
   shouldSubmitComposerKey,
 } from "../lib/composer";
 
+const ATTACHMENT_LIMIT_MESSAGE = "첨부는 한 번에 10개, 합계 74MB까지 보낼 수 있어.";
+
+// path-only 로컬 첨부는 파일을 읽지 않으므로 합계 계산에서 뺀다.
+function pathOnly(item: { value?: ImageAttachment | FileAttachment }) {
+  return Boolean((item.value as FileAttachment | undefined)?.path) && !item.value?.dataUrl;
+}
+
 export type ComposerCommandBody =
   | { kind: "restore"; text: string; image?: ImageAttachment | ImageAttachment[]; file?: FileAttachment | FileAttachment[] }
   | { kind: "attach" }
@@ -154,7 +161,23 @@ export function ComposerCard({
     if (command.kind === "attach") { fileInputRef.current?.click(); return; }
     if (command.kind === "attach-attachments") {
       if (sendingRef.current) onLocalError("전송 중이라 첨부를 추가하지 못했어. 전송이 끝나면 다시 놓아줘.");
-      else setAttachments((items) => [...items, ...readyItems(command.image, command.file)]);
+      else {
+        const incoming = readyItems(command.image, command.file);
+        // 입력창 선택과 같은 개수·합계 상한을 적용한다. 넘는 항목은 오류 칩으로 남겨 제출을 막는다.
+        setAttachments((items) => {
+          let count = items.filter((item) => !item.error).length;
+          let total = items.reduce((sum, item) => sum + (item.error || pathOnly(item) ? 0 : item.size), 0);
+          const next = incoming.map((item) => {
+            if (count >= MAX_ATTACHMENTS || (!pathOnly(item) && total + item.size > MAX_ATTACHMENT_TOTAL_BYTES)) {
+              return { ...item, value: undefined, error: ATTACHMENT_LIMIT_MESSAGE };
+            }
+            count += 1;
+            if (!pathOnly(item)) total += item.size;
+            return item;
+          });
+          return [...items, ...next];
+        });
+      }
       return;
     }
     ++attachmentEpoch.current;
@@ -203,7 +226,6 @@ export function ComposerCard({
     const target = composerTarget.current;
     // 오류 칩은 제출 대상이 아니므로 개수·합계에서 뺀다. path-only 로컬 첨부는 파일을 읽지 않으므로 합계에서도 뺀다.
     // 같은 호출 안의 누적은 지역 변수로 센다.
-    const pathOnly = (item: (typeof attachments)[number]) => Boolean((item.value as FileAttachment | undefined)?.path) && !item.value?.dataUrl;
     let count = attachments.filter((item) => !item.error).length;
     let total = attachments.reduce((sum, item) => sum + (item.error || pathOnly(item) ? 0 : item.size), 0);
     for (const file of picked) {
@@ -216,7 +238,7 @@ export function ComposerCard({
       // 로컬 경로 첨부는 합계에 넣지 않고 개수 상한만 적용한다.
       const path = kind === "file" && connection.mode === "local-attach" ? window.agentClient.getFilePath(file) : undefined;
       const error = sizeError ?? (count >= MAX_ATTACHMENTS || (!path && total + file.size > MAX_ATTACHMENT_TOTAL_BYTES)
-        ? "첨부는 한 번에 10개, 합계 74MB까지 보낼 수 있어." : undefined);
+        ? ATTACHMENT_LIMIT_MESSAGE : undefined);
       setAttachments((items) => [...items, { id, kind, name: base.name, size: base.size, error }]);
       if (error) continue;
       count += 1;

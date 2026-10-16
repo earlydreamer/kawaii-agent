@@ -151,6 +151,33 @@ it("keeps pet-dropped attachments as chips while a run is active", () => {
   expect(props.onLocalError).not.toHaveBeenCalled();
 });
 
+it("applies the ten-file cap to pet-dropped attachments and blocks submission", () => {
+  const { container, rerender, props, send } = setup();
+  rerender(<ComposerCard {...props} command={{ n: 1, kind: "attach-attachments", file: Array.from({ length: 11 }, (_, index) => ({
+    name: `pet${index}.txt`, mimeType: "text/plain", size: 3, path: `C:/pet${index}.txt`,
+  })) }} />);
+  expect(container.querySelectorAll(".attach-chip-error")).toHaveLength(1);
+  expect(screen.getByText("pet10.txt")).toBeTruthy();
+  expect(screen.getByText("첨부는 한 번에 10개, 합계 74MB까지 보낼 수 있어.")).toBeTruthy();
+  fireEvent.submit(container.querySelector("form")!);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("applies the 74MB total to pet-dropped content attachments and blocks submission", () => {
+  const { container, rerender, props, send } = setup();
+  rerender(<ComposerCard {...props} command={{ n: 1, kind: "attach-attachments", file: {
+    name: "big.bin", mimeType: "application/octet-stream", size: 64 * 1024 * 1024, dataUrl: "data:application/octet-stream;base64,YQ==",
+  } }} />);
+  rerender(<ComposerCard {...props} command={{ n: 2, kind: "attach-attachments", file: {
+    name: "extra.bin", mimeType: "application/octet-stream", size: 11 * 1024 * 1024, dataUrl: "data:application/octet-stream;base64,YQ==",
+  } }} />);
+  expect(container.querySelectorAll(".attach-chip-error")).toHaveLength(1);
+  expect(screen.getByText("extra.bin")).toBeTruthy();
+  expect(screen.getByText("big.bin")).toBeTruthy();
+  fireEvent.submit(container.querySelector("form")!);
+  expect(send).not.toHaveBeenCalled();
+});
+
 it("drops folder entries from a file drop and reports them while attaching the rest", async () => {
   const { props } = setup();
   const input = screen.getByRole("textbox");
