@@ -13,7 +13,7 @@ export interface ActionReference {
 export interface PendingAction extends ActionReference {
   command?: string;
   choices: ApprovalChoice[];
-  questions?: Array<{ id: string; question: string; choices: string[]; multiSelect: boolean }>;
+  questions?: Array<{ id: string; question: string; choices: string[]; multiSelect: boolean; answer?: string | null }>;
   submission?: "sending" | "uncertain";
 }
 

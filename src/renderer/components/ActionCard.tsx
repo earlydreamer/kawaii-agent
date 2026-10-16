@@ -82,10 +82,12 @@ export function ActionCard({
       {action?.submission === "uncertain" && <p role="status">응답 접수 여부가 불확실해. 다시 연결해서 현재 요청을 확인해줘. 자동으로 재전송하지 않았어.</p>}
       {isClarify ? <form className="clarify-form" onSubmit={(event) => {
         event.preventDefault();
-        if (action) void respond(() => onClarify(action, answers));
+        if (action) void respond(() => onClarify(action, Object.fromEntries(Object.entries(answers)
+          .filter(([id]) => action.questions?.some((question) => question.id === id && question.answer === undefined)))));
       }}>
         {action.questions?.map((question) => <fieldset key={question.id} disabled={disabled}>
           <legend>{question.question}</legend>
+          {question.answer !== undefined ? <p>확정된 답변: {lockedAnswer(question.answer, question.multiSelect)}</p> : <>
           {question.choices.map((choice) => <label key={choice}>
             <input type={question.multiSelect ? "checkbox" : "radio"} name={question.id}
               checked={question.multiSelect
@@ -98,6 +100,7 @@ export function ActionCard({
           </label>)}
           <textarea aria-label={`${question.question} 직접 답변`} value={answers[question.id] ?? ""}
             onChange={(event) => setAnswers((current) => ({ ...current, [question.id]: event.target.value }))} />
+          </>}
         </fieldset>)}
         <button className="primary-button" type="submit" disabled={disabled}>답변 보내기</button>
       </form> : <>
@@ -165,4 +168,15 @@ export function ActionCard({
       </>}
     </>
   );
+}
+
+function lockedAnswer(answer: string | null, multiSelect: boolean): string {
+  if (answer === null) return "건너뜀";
+  if (multiSelect) {
+    try {
+      const choices: unknown = JSON.parse(answer);
+      if (Array.isArray(choices) && choices.every((choice) => typeof choice === "string")) return choices.join(", ");
+    } catch { /* Free-text multi-select answers are also valid. */ }
+  }
+  return answer;
 }

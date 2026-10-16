@@ -5,7 +5,7 @@ import type { DeliveryStatus, HarnessEvent } from "../../shared/events";
 import type { ApprovalChoice, HermesMessage, MessageImage } from "../../shared/protocol";
 import type { GatewayImage } from "./gateway-image";
 import type { GatewayFile } from "./gateway-file";
-import { GatewayRpcError, type GatewayEvent } from "./gateway-rpc";
+import { GatewayRpcError, serverRequestEvent, type GatewayEvent } from "./gateway-rpc";
 import { sessionFileLinks } from "../../shared/session-file-links";
 import { userMessageDisplayText } from "../../shared/user-message-text";
 
@@ -31,8 +31,10 @@ export class GatewayConversation {
   private readonly actions = new Map<string, {
     kind: "approval" | "clarify"; payload: Row; order: number; fromEvent: boolean;
     submission?: "sending" | "uncertain"; answered: Set<string>;
+    serverRequestId?: string;
   }>();
   private readonly resolvedActions = new Set<string>();
+  private readonly cancelledServerRequests = new Set<string>();
   private display?: ConversationDisplay;
   private preparingRunId?: string;
   private uploading = false;
@@ -47,7 +49,8 @@ export class GatewayConversation {
     private readonly profile?: string,
     private readonly pendingImages = new Map<string, string | undefined>(),
     private readonly isLiveIdClaimed?: (liveId: string) => boolean,
-    private readonly nextActionOrder: () => number = () => this.revision) {}
+    private readonly nextActionOrder: () => number = () => this.revision,
+    private readonly answerServerRequest?: (id: string, sessionId: string, result: Row) => Promise<void>) {}
 
   getDisplay(): ConversationDisplay | undefined { return this.display; }
 
@@ -151,17 +154,21 @@ export class GatewayConversation {
       await this.onIdentity(identity);
       this.assertCurrent(epoch);
       const sameLive = this.identity?.liveId === identity.liveId;
-      if (!sameLive) this.resolvedActions.clear();
+      if (!sameLive) { this.resolvedActions.clear(); this.cancelledServerRequests.clear(); }
       this.identity = identity;
       this.currentImage = undefined;
       this.imagePaths.clear();
       this.uncertain = false;
       const inflight = record(result.inflight);
+      const openRequests = Array.isArray(result.open_requests)
+        ? result.open_requests.map(serverRequestEvent).filter((event): event is GatewayEvent => Boolean(event && event.session_id === liveId))
+        : undefined;
       // Omitted fields do not prove that the observed requests have all ended.
       const confirmedIdle = result.running === false && info.running !== true && inflight.streaming !== true
-        && result.pending_approval === null && result.pending_clarify === null;
+        && result.pending_approval === null && result.pending_clarify === null && !openRequests?.length;
       if (!sameLive) this.actions.clear();
       const staged: string[] = [];
+      const bufferedServerActions = new Set<string>();
       // Requests received before this reply are observations, even while opening.
       // Stage them in arrival order before the snapshot closes earlier requests.
       // Events received during identity persistence belong after this boundary.
@@ -169,19 +176,28 @@ export class GatewayConversation {
         if (event.session_id !== liveId || (event.type !== "approval.request" && event.type !== "clarify.request")) continue;
         const kind = event.type === "approval.request" ? "approval" : "clarify";
         const payload = record(event.payload), id = string(payload.request_id), key = actionId(kind, id);
-        if (!id || this.actions.has(key) || this.resolvedActions.has(key)) continue;
+        // This frame may postdate the server's snapshot, even though it arrived
+        // before the resume reply. Absence in that snapshot cannot retire it.
+        if (id && event.serverRequestId) bufferedServerActions.add(key);
+        if (!id || this.actions.has(key) || this.resolvedActions.has(key)
+          || (event.serverRequestId && this.cancelledServerRequests.has(event.serverRequestId))) continue;
         ++this.revision;
-        this.actions.set(key, { kind, payload, order: this.nextActionOrder(), fromEvent: true, answered: new Set() });
+        this.actions.set(key, { kind, payload, serverRequestId: event.serverRequestId,
+          order: this.nextActionOrder(), fromEvent: true, answered: new Set() });
         staged.push(key);
       }
       if (confirmedIdle) {
-        for (const key of this.actions.keys()) this.resolvedActions.add(key);
-        this.actions.clear();
+        for (const key of this.actions.keys()) {
+          if (bufferedServerActions.has(key)) continue;
+          this.resolvedActions.add(key);
+          this.actions.delete(key);
+        }
       }
       // Each snapshot reports the oldest unresolved request of its kind. Only
       // an event-observed request has an order that can close earlier requests;
       // a request first learned from a snapshot has no proven relative order.
       for (const [kind, payload] of [["approval", result.pending_approval], ["clarify", result.pending_clarify]] as const) {
+        if (openRequests) continue; // Modern snapshots enumerate ALL requests; the legacy fields report only the oldest.
         const value = record(payload), id = string(value.request_id), key = actionId(kind, id);
         if (!id || this.resolvedActions.has(key)) continue;
         const existing = this.actions.get(key);
@@ -197,6 +213,25 @@ export class GatewayConversation {
         else {
           this.actions.set(key, { kind, payload: value, order: this.nextActionOrder(), fromEvent: false, answered: new Set() });
           staged.push(key);
+        }
+      }
+      if (openRequests) {
+        const currentKeys = new Set(openRequests.map((event) => actionId(
+          event.type === "approval.request" ? "approval" : "clarify", string(record(event.payload).request_id))));
+        for (const key of this.actions.keys()) {
+          if (!currentKeys.has(key) && !bufferedServerActions.has(key)) {
+            this.actions.delete(key);
+            this.resolvedActions.add(key);
+          }
+        }
+        for (const event of openRequests) {
+          const kind = event.type === "approval.request" ? "approval" : "clarify";
+          const value = record(event.payload), id = string(value.request_id), key = actionId(kind, id);
+          if (this.resolvedActions.has(key) || this.cancelledServerRequests.has(event.serverRequestId!)) continue;
+          const existing = this.actions.get(key);
+          this.actions.set(key, { kind, payload: value, serverRequestId: event.serverRequestId,
+            order: existing?.order ?? this.nextActionOrder(), fromEvent: existing?.fromEvent ?? false, answered: new Set() });
+          if (!staged.includes(key)) staged.push(key);
         }
       }
       const running = result.running === true || info.running === true || inflight.streaming === true || this.actions.size > 0;
@@ -415,6 +450,11 @@ export class GatewayConversation {
     const action = this.requireAction(requestId, "approval");
     if (!approvalChoices(action.payload.choices).includes(choice)) throw new Error("허용되지 않은 승인 선택이야.");
     await this.respond(requestId, "approval", async (liveId, current) => {
+      if (action.serverRequestId) {
+        if (!this.answerServerRequest) throw new Error("서버 요청 응답 경로가 없어. 다시 연결해줘.");
+        await this.answerServerRequest(action.serverRequestId, liveId, { choice, all: false });
+        return;
+      }
       const result = await this.request<Row>("approval.respond", {
         session_id: liveId, request_id: requestId, choice, all: false,
       });
@@ -427,11 +467,18 @@ export class GatewayConversation {
 
   async respondClarify(requestId: string, answers: Record<string, string>): Promise<void> {
     const action = this.requireAction(requestId, "clarify");
-    const questions = clarifyQuestions(action.payload);
+    const questions = clarifyQuestions(action.payload).filter((question) => question.answer === undefined);
     if (questions.some((q) => typeof answers[q.id] !== "string" || !answers[q.id].trim())) {
       throw new Error("각 질문의 답을 입력해줘.");
     }
     await this.respond(requestId, "clarify", async (liveId, current) => {
+      if (action.serverRequestId) {
+        if (!this.answerServerRequest) throw new Error("서버 요청 응답 경로가 없어. 다시 연결해줘.");
+        await this.answerServerRequest(action.serverRequestId, liveId, { answers: Object.fromEntries(questions.map((question) => [
+          question.id, question.multiSelect ? JSON.stringify(answers[question.id].split("\n").filter(Boolean)) : answers[question.id],
+        ])) });
+        return;
+      }
       for (const question of questions) {
         current();
         if (action.answered.has(question.id)) continue;
@@ -459,6 +506,10 @@ export class GatewayConversation {
     this.emitAction(key);
     try {
       await send(liveId, current);
+      // The server may withdraw this exact card or finish the turn before the
+      // settlement readback arrives. Do not resurrect it or resolve a new run.
+      if (!this.disposed && epoch === this.epoch && this.identity?.liveId === liveId
+        && !this.actions.has(key) && this.resolvedActions.has(key)) return;
       current();
       this.actions.delete(key);
       this.resolvedActions.add(key);
@@ -488,6 +539,19 @@ export class GatewayConversation {
       if (event.type === "session.usage") return;
     }
     ++this.revision;
+    if (event.type === "request.cancel") {
+      const wireId = string(payload.id), kind = string(payload.method);
+      if (!wireId || (kind !== "approval" && kind !== "clarify")) return;
+      this.cancelledServerRequests.add(wireId);
+      for (const [key, action] of this.actions) {
+        if (action.kind !== kind || action.serverRequestId !== wireId) continue;
+        this.actions.delete(key);
+        this.resolvedActions.add(key);
+        if (this.runId) this.emit({ type: "action.resolved", runId: this.runId,
+          actionId: string(action.payload.request_id), kind });
+      }
+      return;
+    }
     if (event.type === "session.info") {
       const storedId = string(payload.stored_session_id) || this.identity.storedId;
       this.identity = { ...this.identity, storedId, info: { ...this.identity.info, ...payload } };
@@ -501,9 +565,12 @@ export class GatewayConversation {
       if (!id) return;
       const kind = event.type === "approval.request" ? "approval" : "clarify";
       const key = actionId(kind, id);
-      if (this.resolvedActions.has(key) || this.actions.has(key)) return;
+      if (this.resolvedActions.has(key) || (event.serverRequestId && this.cancelledServerRequests.has(event.serverRequestId))) return;
+      const existing = this.actions.get(key);
+      if (existing && (!event.serverRequestId || existing.serverRequestId === event.serverRequestId)) return;
       if (!this.runId) this.beginTurn();
-      this.actions.set(key, { kind, payload, order: this.nextActionOrder(), fromEvent: true, answered: new Set() });
+      this.actions.set(key, { kind, payload, serverRequestId: event.serverRequestId,
+        order: existing?.order ?? this.nextActionOrder(), fromEvent: true, answered: new Set() });
       this.emitAction(key);
       return;
     }
@@ -661,9 +728,12 @@ function approvalChoices(value: unknown): ApprovalChoice[] {
 }
 function clarifyQuestions(payload: Row) {
   const rows = Array.isArray(payload.questions) ? payload.questions.map(record) : [{ ...payload, qid: "single" }];
+  const answers = record(payload.answers);
   return rows.map((row) => ({ id: string(row.qid), question: string(row.question),
     choices: Array.isArray(row.choices) ? row.choices.filter((choice): choice is string => typeof choice === "string") : [],
     multiSelect: row.multi_select === true,
+    ...(Object.hasOwn(answers, string(row.qid)) && (typeof answers[string(row.qid)] === "string" || answers[string(row.qid)] === null)
+      ? { answer: answers[string(row.qid)] as string | null } : {}),
   }));
 }
 

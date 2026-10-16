@@ -94,7 +94,7 @@ export type HarnessEvent =
       runId: string;
       sessionId?: string;
       actionId: string;
-      questions: Array<{ id: string; question: string; choices: string[]; multiSelect: boolean }>;
+      questions: Array<{ id: string; question: string; choices: string[]; multiSelect: boolean; answer?: string | null }>;
     }
   | {
       type: "run.completed";

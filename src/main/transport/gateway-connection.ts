@@ -76,6 +76,7 @@ export class GatewayConnection {
       await rpc.connect(url);
       if (generation !== this.generation) throw new Error("Gateway 연결이 취소됐어.");
       if (this.rpc !== rpc) throw new Error("Gateway 연결이 종료됐어.");
+      rpc.advertiseServerRequests();
       return target;
     } catch (error) {
       if (generation === this.generation) this.closeSocket();
@@ -86,6 +87,21 @@ export class GatewayConnection {
   request<T = unknown>(method: string, params?: Record<string, unknown>): Promise<T> {
     if (!this.rpc) return Promise.reject(new Error("Gateway 연결이 필요해."));
     return this.rpc.request<T>(method, params);
+  }
+
+  async respondToServerRequest(id: string, sessionId: string, result: Record<string, unknown>): Promise<void> {
+    const rpc = this.rpc;
+    if (!rpc) throw new Error("Gateway 연결이 필요해.");
+    rpc.respondToServerRequest(id, sessionId, result);
+    // JSON-RPC responses have no acknowledgement. Confirm settlement from the server,
+    // rather than treating a local socket.send() as acceptance or silently resending it.
+    const snapshot = await rpc.request<{ open_requests?: Array<{ id?: unknown }> }>("session.events.since", {
+      session_id: sessionId, last_seen: 0,
+    });
+    if (this.rpc !== rpc || !Array.isArray(snapshot.open_requests) || snapshot.open_requests.some((request) => request.id === id)) {
+      throw new Error("응답 접수 여부를 확인하지 못했어. 다시 연결해서 대기 요청을 확인해줘.");
+    }
+    rpc.forgetServerRequest(id);
   }
 
   async readImage(path: string): Promise<unknown> {

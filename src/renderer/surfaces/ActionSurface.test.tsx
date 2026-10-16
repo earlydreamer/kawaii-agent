@@ -5,6 +5,27 @@ import { ActionSurface } from "./ActionSurface";
 
 afterEach(cleanup);
 
+it("shows restored locked answers as read-only and submits only editable questions", async () => {
+  const clarify = vi.fn().mockResolvedValue(undefined);
+  const action = { generation: 1, sessionId: "s", runId: "r", actionId: "q", kind: "clarify" as const, choices: [], questions: [
+    { id: "q0", question: "기존 선택", choices: ["A", "B"], multiSelect: false },
+    { id: "q1", question: "건너뛴 질문", choices: [], multiSelect: false, answer: null },
+    { id: "q2", question: "남은 질문", choices: ["X", "Y"], multiSelect: false },
+    { id: "q3", question: "확정된 복수 선택", choices: ["M", "N"], multiSelect: true, answer: '["M","N"]' },
+  ] };
+  const view = render(<ActionSurface action={action} onResolve={vi.fn()} onClarify={clarify} />);
+  fireEvent.change(screen.getByRole("textbox", { name: "기존 선택 직접 답변" }), { target: { value: "stale" } });
+  view.rerender(<ActionSurface action={{ ...action, questions: action.questions.map(q => q.id === "q0" ? { ...q, answer: "A" } : q) }}
+    onResolve={vi.fn()} onClarify={clarify} />);
+  expect(screen.getByText("확정된 답변: A")).toBeTruthy();
+  expect(screen.getByText("확정된 답변: 건너뜀")).toBeTruthy();
+  expect(screen.getByText("확정된 답변: M, N")).toBeTruthy();
+  expect(screen.queryByRole("textbox", { name: "기존 선택 직접 답변" })).toBeNull();
+  fireEvent.click(screen.getByRole("radio", { name: "Y" }));
+  fireEvent.click(screen.getByRole("button", { name: "답변 보내기" }));
+  await waitFor(() => expect(clarify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ actionId: "q" }), { q2: "Y" }));
+});
+
 it("forwards the displayed approval ID and keeps a failed response actionable", async () => {
   const resolve = vi.fn().mockRejectedValue(new Error("expired request"));
   render(<ActionSurface action={{ generation: 1, sessionId: "stored", runId: "display-only", actionId: "server-request", kind: "approval", choices: ["deny"] }}

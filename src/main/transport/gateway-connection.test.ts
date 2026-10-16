@@ -3,6 +3,7 @@ import type { LocalGateway } from "./gateway-process";
 import type { LocalGatewayTarget } from "../profile-resolver";
 const mocks = vi.hoisted(() => ({ start: vi.fn(), stop: vi.fn(), socketUrl: vi.fn(),
   close: vi.fn(), connect: vi.fn(), event: vi.fn(), request: vi.fn(), cancel: vi.fn(), login: vi.fn(), requestJson: vi.fn(),
+  advertise: vi.fn(), respond: vi.fn(), forget: vi.fn(),
   owners: [] as Array<{ current?: LocalGateway; exit: () => void }>,
   rpcCloses: [] as Array<() => void>, auths: [] as Array<[string, string | undefined, string | undefined]>,
 }));
@@ -25,6 +26,7 @@ vi.mock("./gateway-rpc", () => ({ GatewayRpc: class {
   constructor(private options: { onClose: () => void }) { mocks.rpcCloses.push(options.onClose); }
   close = () => { mocks.close(); this.options.onClose(); };
   connect=mocks.connect; onEvent=mocks.event; request=mocks.request;
+  advertiseServerRequests=mocks.advertise; respondToServerRequest=mocks.respond; forgetServerRequest=mocks.forget;
 } }));
 import { GatewayConnection } from "./gateway-connection";
 import { GatewayAuthError } from "./gateway-auth";
@@ -56,6 +58,31 @@ it("opens login only for an explicit connect action and obtains a fresh socket t
   expect(mocks.login).toHaveBeenCalledOnce();
   expect(mocks.connect).toHaveBeenCalledWith("wss://nas.example/api/ws?ticket=fresh");
   await manual.disconnect();
+});
+
+it("advertises on every socket and confirms a server answer using the authoritative open request inventory", async () => {
+  const connection = new GatewayConnection(vi.fn(), vi.fn());
+  await connection.connect(localProfile, false, localTarget);
+  expect(mocks.advertise).toHaveBeenCalledOnce();
+  mocks.request.mockResolvedValueOnce({ open_requests: [] });
+  await connection.respondToServerRequest("srq-a", "live-a", { choice: "deny", all: false });
+  expect(mocks.respond).toHaveBeenCalledWith("srq-a", "live-a", { choice: "deny", all: false });
+  expect(mocks.request).toHaveBeenLastCalledWith("session.events.since", { session_id: "live-a", last_seen: 0 });
+  expect(mocks.forget).toHaveBeenCalledWith("srq-a");
+  connection.closeSocket();
+  await connection.connect(localProfile, false, localTarget);
+  expect(mocks.advertise).toHaveBeenCalledTimes(2);
+  await connection.disconnect();
+});
+
+it.each([{}, { open_requests: [{ id: "srq-a" }] }])("does not claim local socket writes were accepted without settlement: %j", async (snapshot) => {
+  const connection = new GatewayConnection(vi.fn(), vi.fn());
+  await connection.connect(localProfile, false, localTarget);
+  mocks.request.mockResolvedValueOnce(snapshot);
+  await expect(connection.respondToServerRequest("srq-a", "live-a", { choice: "deny" })).rejects.toThrow("접수");
+  expect(mocks.respond).toHaveBeenCalledOnce();
+  expect(mocks.forget).not.toHaveBeenCalled();
+  await connection.disconnect();
 });
 
 it("cancels an in-flight local startup and never opens its superseded socket", async () => {
