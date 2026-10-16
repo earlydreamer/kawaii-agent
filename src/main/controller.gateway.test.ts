@@ -1598,11 +1598,12 @@ it.runIf(process.platform === "win32")("preserves a Windows destination locked a
   } finally {
     try {
       lock.stdin.end();
-      const code = await Promise.race([exited, delay(2_000, "timeout", { ref: false })]);
+      // 느린 CI 러너에서는 PowerShell 종료도 시작만큼 느릴 수 있어 준비 대기와 같은 예산을 준다.
+      const code = await Promise.race([exited, delay(8_000, "timeout", { ref: false })]);
       if (code === "timeout") {
         lock.kill();
         const stopped = await Promise.race([exited, delay(1_000, "timeout", { ref: false })]);
-        throw new Error(`Windows lock fixture: exit exceeded 2s; owned child kill result: ${stopped}. ${stderr}`);
+        throw new Error(`Windows lock fixture: exit exceeded 8s; owned child kill result: ${stopped}. ${stderr}`);
       }
       if (code !== 0) throw new Error(`Windows lock fixture exited with ${code}: ${spawnError?.message ?? stderr}`);
     } finally {
@@ -1611,7 +1612,7 @@ it.runIf(process.platform === "win32")("preserves a Windows destination locked a
       await rmdir(directory);
     }
   }
-}, 15_000);
+}, 30_000);
 
 it.runIf(process.platform !== "win32").each([undefined, 0o600, 0o640])(
   "keeps temporary downloads private and preserves POSIX destination permissions (%s)", async (mode) => {
