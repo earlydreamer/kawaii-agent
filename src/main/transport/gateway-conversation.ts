@@ -460,7 +460,7 @@ export class GatewayConversation {
 
   async respondClarify(requestId: string, answers: Record<string, string>): Promise<void> {
     const action = this.requireAction(requestId, "clarify");
-    const questions = clarifyQuestions(action.payload);
+    const questions = clarifyQuestions(action.payload).filter((question) => question.answer === undefined);
     if (questions.some((q) => typeof answers[q.id] !== "string" || !answers[q.id].trim())) {
       throw new Error("각 질문의 답을 입력해줘.");
     }
@@ -721,9 +721,12 @@ function approvalChoices(value: unknown): ApprovalChoice[] {
 }
 function clarifyQuestions(payload: Row) {
   const rows = Array.isArray(payload.questions) ? payload.questions.map(record) : [{ ...payload, qid: "single" }];
+  const answers = record(payload.answers);
   return rows.map((row) => ({ id: string(row.qid), question: string(row.question),
     choices: Array.isArray(row.choices) ? row.choices.filter((choice): choice is string => typeof choice === "string") : [],
     multiSelect: row.multi_select === true,
+    ...(Object.hasOwn(answers, string(row.qid)) && (typeof answers[string(row.qid)] === "string" || answers[string(row.qid)] === null)
+      ? { answer: answers[string(row.qid)] as string | null } : {}),
   }));
 }
 

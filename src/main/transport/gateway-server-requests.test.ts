@@ -164,3 +164,21 @@ it("applies a cancellation buffered during resume after restoring the snapshot w
   await opening;expect(c.getPendingActions()).toEqual([]);
   c.event(serverRequestEvent(approval())!);expect(c.getPendingActions()).toEqual([]);
 });
+
+it("restores locked and skipped clarify answers and sends only the unanswered tail", async () => {
+  const { c, request, answer, events } = conversation();
+  request.mockResolvedValueOnce({ session_id: "live-a", stored_session_id: "stored-a", messages: [], running: true, info: {},
+    open_requests: [{ id: "srq-q", method: "clarify", params: { session_id: "live-a", questions: [
+      { qid: "q0", question: "Locked", choices: ["A", "B"] },
+      { qid: "q1", question: "Skipped" },
+      { qid: "q2", question: "Remaining", choices: ["X", "Y"], multi_select: true },
+    ], answers: { q0: "A", q1: null } } }] });
+  await c.open("stored-a");
+  expect(c.getPendingActions()[0].questions?.map(q => [q.id, q.answer])).toEqual([["q0", "A"], ["q1", null], ["q2", undefined]]);
+  expect(events.find(e => e.type === "clarify.required")).toMatchObject({ questions: [
+    { id: "q0", answer: "A" }, { id: "q1", answer: null }, { id: "q2" },
+  ] });
+  await expect(c.respondClarify("srq-q", { q0: "B" })).rejects.toThrow("각 질문");
+  await c.respondClarify("srq-q", { q0: "B", q1: "override", q2: "X\nY" });
+  expect(answer).toHaveBeenCalledExactlyOnceWith("srq-q", "live-a", { answers: { q2: '["X","Y"]' } });
+});
