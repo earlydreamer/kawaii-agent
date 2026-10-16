@@ -168,6 +168,7 @@ export class GatewayConversation {
         && result.pending_approval === null && result.pending_clarify === null && !openRequests?.length;
       if (!sameLive) this.actions.clear();
       const staged: string[] = [];
+      const bufferedServerActions = new Set<string>();
       // Requests received before this reply are observations, even while opening.
       // Stage them in arrival order before the snapshot closes earlier requests.
       // Events received during identity persistence belong after this boundary.
@@ -175,6 +176,9 @@ export class GatewayConversation {
         if (event.session_id !== liveId || (event.type !== "approval.request" && event.type !== "clarify.request")) continue;
         const kind = event.type === "approval.request" ? "approval" : "clarify";
         const payload = record(event.payload), id = string(payload.request_id), key = actionId(kind, id);
+        // This frame may postdate the server's snapshot, even though it arrived
+        // before the resume reply. Absence in that snapshot cannot retire it.
+        if (id && event.serverRequestId) bufferedServerActions.add(key);
         if (!id || this.actions.has(key) || this.resolvedActions.has(key)
           || (event.serverRequestId && this.cancelledServerRequests.has(event.serverRequestId))) continue;
         ++this.revision;
@@ -183,8 +187,11 @@ export class GatewayConversation {
         staged.push(key);
       }
       if (confirmedIdle) {
-        for (const key of this.actions.keys()) this.resolvedActions.add(key);
-        this.actions.clear();
+        for (const key of this.actions.keys()) {
+          if (bufferedServerActions.has(key)) continue;
+          this.resolvedActions.add(key);
+          this.actions.delete(key);
+        }
       }
       // Each snapshot reports the oldest unresolved request of its kind. Only
       // an event-observed request has an order that can close earlier requests;
@@ -212,7 +219,7 @@ export class GatewayConversation {
         const currentKeys = new Set(openRequests.map((event) => actionId(
           event.type === "approval.request" ? "approval" : "clarify", string(record(event.payload).request_id))));
         for (const key of this.actions.keys()) {
-          if (!currentKeys.has(key)) {
+          if (!currentKeys.has(key) && !bufferedServerActions.has(key)) {
             this.actions.delete(key);
             this.resolvedActions.add(key);
           }

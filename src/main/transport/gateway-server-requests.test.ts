@@ -182,3 +182,23 @@ it("restores locked and skipped clarify answers and sends only the unanswered ta
   await c.respondClarify("srq-q", { q0: "B", q1: "override", q2: "X\nY" });
   expect(answer).toHaveBeenCalledExactlyOnceWith("srq-q", "live-a", { answers: { q2: '["X","Y"]' } });
 });
+
+it.each([true, false])("preserves new server requests buffered after a running=%s resume snapshot", async (running) => {
+  const { c, request, answer } = conversation();
+  await c.open();
+  c.event(serverRequestEvent(approval("old-wire", "old-queue"))!);
+  let release!: (value: Record<string, unknown>) => void;
+  request.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+  const opening = c.open("stored-a");
+  c.event(serverRequestEvent(approval("new-wire", "new-queue"))!);
+  c.event(serverRequestEvent({ id: "new-question", method: "clarify", params: { session_id: "live-a",
+    questions: [{ qid: "q0", question: "New question" }] } })!);
+  release({ session_id: "live-a", stored_session_id: "stored-a", messages: [], running, info: {},
+    pending_approval: null, pending_clarify: null, open_requests: [] });
+  await opening;
+  expect(c.getPendingActions().map(p => p.actionId)).toEqual(["new-queue", "new-question"]);
+  expect(answer).not.toHaveBeenCalled();
+  await c.respondApproval("new-queue", "deny");
+  expect(answer).toHaveBeenCalledExactlyOnceWith("new-wire", "live-a", { choice: "deny", all: false });
+  expect(c.getPendingActions().map(p => p.actionId)).toEqual(["new-question"]);
+});
