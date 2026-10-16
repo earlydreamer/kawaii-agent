@@ -6,7 +6,7 @@ import { GatewayRpcError } from "./gateway-rpc";
 function setup() {
   const events: HarnessEvent[] = [];
   const identity = vi.fn(async () => undefined);
-  const request = vi.fn(async (method: string): Promise<Record<string, unknown>> => {
+  const request = vi.fn(async (method: string, _params?: Record<string, unknown>): Promise<Record<string, unknown>> => {
     if (method === "session.create") return { session_id: "live-1", stored_session_id: "stored-1", messages: [], info: {} };
     if (method === "session.resume") return { session_id: "live-2", session_key: "stored-tip", messages: [{ role: "user", text: "previous" }], running: false, info: {} };
     if (method === "session.history") return { messages: [{ role: "user", text: "hello" }, { role: "assistant", text: "done" }] };
@@ -17,6 +17,33 @@ function setup() {
 }
 
 const image = { contentBase64: "c2Vuc2l0aXZl", filename: "attachment.png", name: "example.png", previewUrl: "data:image/jpeg;base64,dGlueQ==" };
+
+it("uploads every mixed attachment before exactly one submit and retains every image preview", async () => {
+  const { conversation, request, events } = setup(); await conversation.open(); request.mockClear();
+  request.mockResolvedValueOnce({ attached: true, path: "/server/a.png" })
+    .mockResolvedValueOnce({ attached: true, path: "/server/b.png" })
+    .mockResolvedValueOnce({ attached: true, ref_text: "@file:/server/a.txt" })
+    .mockResolvedValueOnce({ attached: true, ref_text: "@file:/server/b.txt" });
+  await conversation.submit("read all", undefined, [image, { ...image, name: "second.png" }], [{ name: "a.txt", dataUrl: "data:text/plain;base64,YQ==" }, { name: "b.txt", dataUrl: "data:text/plain;base64,Yg==" }]);
+  expect(request.mock.calls.map(([method]) => method)).toEqual(["image.attach_bytes", "image.attach_bytes", "file.attach", "file.attach", "prompt.submit"]);
+  expect(request).toHaveBeenLastCalledWith("prompt.submit", { session_id: "live-1", text: "@file:/server/a.txt\n\n@file:/server/b.txt\n\nread all" });
+  expect(events).toContainEqual(expect.objectContaining({ type: "conversation.delivery", images: [expect.objectContaining({ path: "/server/a.png" }), expect.objectContaining({ path: "/server/b.png" })] }));
+});
+
+it.each(["second image", "file", "prompt"])("cleans every staged image when %s is explicitly rejected", async (stage) => {
+  const { conversation, request } = setup(); await conversation.open(); request.mockClear();
+  request.mockResolvedValueOnce({ attached: true, path: "/server/a.png" });
+  if (stage !== "second image") request.mockResolvedValueOnce({ attached: true, path: "/server/b.png" });
+  if (stage === "prompt") request.mockResolvedValueOnce({ attached: true, ref_text: "@file:/server/a.txt" });
+  request.mockRejectedValueOnce(new GatewayRpcError(4008));
+  request.mockImplementation(async (method) => method === "image.detach" ? { detached: true } : { status: "streaming" });
+  await expect(conversation.submit("read", undefined, [image, image], { name: "a.txt", path: "C:/a.txt" })).rejects.toThrow();
+  expect(request.mock.calls.filter(([method]) => method === "image.detach").map(([, params]) => params)).toEqual(
+    (stage === "second image" ? ["/server/a.png"] : ["/server/a.png", "/server/b.png"]).map((path) => ({ session_id: "live-1", path })),
+  );
+  expect(conversation.busy).toBe(false);
+  expect(request.mock.calls.filter(([method]) => method === "prompt.submit")).toHaveLength(stage === "prompt" ? 1 : 0);
+});
 
 it("tracks completed and resumed assistant files, clearing them with new history or session", async () => {
   const { conversation, request } = setup();

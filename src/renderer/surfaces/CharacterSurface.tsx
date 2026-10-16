@@ -41,7 +41,7 @@ export function CharacterSurface({
   settings?: StoredSettings;
   error?: string;
   pendingActions?: PendingAction[];
-  onSend: (text: string, image?: ImageAttachment, file?: FileAttachment) => Promise<{ runId: string } | void>;
+  onSend: (text: string, image?: ImageAttachment | ImageAttachment[], file?: FileAttachment | FileAttachment[]) => Promise<{ runId: string } | void>;
   onStop: () => void;
   onSteer: (text: string) => Promise<void>;
   onResolveAction?: (choice: ApprovalChoice, action: ActionReference) => Promise<void>;
@@ -54,7 +54,7 @@ export function CharacterSurface({
   const [plusOpen, setPlusOpen] = useState(false);
   const [composerCommand, setComposerCommand] = useState<ComposerCommand>();
   const [composerState, setComposerState] = useState({ hasDraft: false, sending: false });
-  const [lastSubmitted, setLastSubmitted] = useState<{ runId: string; text: string; image?: ImageAttachment; file?: FileAttachment }>();
+  const [lastSubmitted, setLastSubmitted] = useState<{ runId: string; text: string; image?: ImageAttachment | ImageAttachment[]; file?: FileAttachment | FileAttachment[] }>();
   const [activityWindowState, setActivityWindowState] = useState<ActivityWindowState>("closed");
   const composerCommandNonce = useRef(0);
 
