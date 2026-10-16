@@ -9,7 +9,10 @@ export function resolveWindowRole(): WindowRole {
 }
 
 export function toErrorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  const message = error instanceof Error ? error.message : String(error);
+  // Electron wraps rejected ipcRenderer.invoke calls with the internal channel.
+  // Remove only that leading wrapper; preserve the original user-facing message.
+  return message.replace(/^Error invoking remote method '[^'\r\n]+': (?:Error: )?/, "");
 }
 
 export function profileDisplayName(profileId?: string, model?: string): string {

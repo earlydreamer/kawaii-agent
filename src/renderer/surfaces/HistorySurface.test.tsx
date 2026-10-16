@@ -204,6 +204,53 @@ describe("session browser", () => {
     expect(screen.queryByText("다음 요청 불러오기")).toBeNull();
   });
 
+  it("keeps the timeline and cursor after a next-page failure and retries without an IPC prefix", async () => {
+    const api = browserSetup([{ id: "conv-1", source: "cli", title: "주제 대화" }]);
+    await screen.findByText("주제 대화");
+    const message = "서버에서 작업 이력을 불러오지 못했어. 다시 시도해줘.";
+    api.getSessionTimeline
+      .mockResolvedValueOnce({ sessionId: "conv-1", supported: true,
+        entries: [{ rowId: 10, preview: "첫 요청" }], hasMore: true, nextCursor: 10 })
+      .mockRejectedValueOnce(new Error(`Error invoking remote method 'session:timeline': Error: ${message}`))
+      .mockResolvedValueOnce({ sessionId: "conv-1", supported: true,
+        entries: [{ rowId: 20, preview: "다음 요청" }], hasMore: false });
+    fireEvent.click(screen.getByRole("button", { name: "주제 대화 작업 이력" }));
+    fireEvent.click(await screen.findByRole("button", { name: "다음 요청 불러오기" }));
+    expect(await screen.findByRole("alert")).toHaveProperty("textContent", message);
+    expect(screen.getByText("첫 요청")).toBeTruthy();
+    expect(screen.queryByText(/Error invoking remote method/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "다음 요청 불러오기" }));
+    await screen.findByText("다음 요청");
+    expect(api.getSessionTimeline.mock.calls.slice(1)).toEqual([
+      ["conv-1", 10, { baseUrl: "https://nas.example", profileId: "alice" }],
+      ["conv-1", 10, { baseUrl: "https://nas.example", profileId: "alice" }],
+    ]);
+    expect(screen.getByText("첫 요청")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps the unsupported notice and retries a failed fallback read without an IPC prefix", async () => {
+    const api = browserSetup([{ id: "conv-1", source: "cli", title: "주제 대화" }]);
+    await screen.findByText("주제 대화");
+    const message = "서버에서 대화 내용을 불러오지 못했어. 다시 시도해줘.";
+    api.getSessionTimeline.mockResolvedValue({ sessionId: "conv-1", supported: false, entries: [], hasMore: false });
+    api.getSessionMessages
+      .mockRejectedValueOnce(new Error(`Error invoking remote method 'session:messages': Error: ${message}`))
+      .mockResolvedValueOnce({ sessionId: "conv-1", hasMore: false,
+        messages: [{ id: 1, role: "user", text: "저장된 요청" }] });
+    fireEvent.click(screen.getByRole("button", { name: "주제 대화 작업 이력" }));
+    fireEvent.click(await screen.findByRole("button", { name: "저장된 메시지 읽기" }));
+    expect(await screen.findByRole("alert")).toHaveProperty("textContent", message);
+    expect(screen.getByText("이 서버는 요청 목차를 지원하지 않아. 저장된 대화 메시지를 대신 읽을 수 있어.")).toBeTruthy();
+    expect(screen.queryByText(/Error invoking remote method/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "저장된 메시지 읽기" }));
+    await screen.findByText("저장된 요청");
+    expect(api.getSessionMessages).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("button", { name: "메시지 다시 읽기" })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(api.openStoredSession).not.toHaveBeenCalled();
+  });
+
   it("offers stored-message reading with a clear notice when the timeline is unsupported", async () => {
     const api = browserSetup([{ id: "conv-1", source: "cli", title: "주제 대화" }]);
     await screen.findByText("주제 대화");
