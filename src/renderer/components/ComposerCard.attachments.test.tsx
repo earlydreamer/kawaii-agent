@@ -4,10 +4,10 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ComposerCard } from "./ComposerCard";
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
-function setup() {
+function setup(mode: "remote" | "local-attach" = "remote") {
   Object.defineProperty(window, "agentClient", { configurable: true, value: { getFilePath: vi.fn() } });
   const send = vi.fn(async () => ({ runId: "multi" }));
-  const props = { connection: { state: "connected" as const, mode: "remote" as const }, connectionEpoch: 0,
+  const props = { connection: { state: "connected" as const, mode }, connectionEpoch: 0,
     targetKey: "one", conversationUnavailable: false, plusOpen: false, onPlusOpenChange: vi.fn(),
     onLocalError: vi.fn(), onSend: send, onSteer: vi.fn(), onStop: vi.fn() };
   return { ...render(<ComposerCard {...props} />), send, props };
@@ -98,9 +98,49 @@ it("leaves a paste that carries plain text to the default text insertion", () =>
   const { send } = setup();
   const input = screen.getByRole("textbox");
   const pasted = new File(["pixels"], "clipboard.png", { type: "image/png" });
-  expect(fireEvent.paste(input, { clipboardData: { files: [pasted], types: ["text/plain", "image/png"] } })).toBe(true);
+  expect(fireEvent.paste(input, { clipboardData: { files: [pasted], types: ["text/plain", "image/png"], getData: () => "plain text" } })).toBe(true);
   expect(screen.queryByAltText("clipboard.png")).toBeNull();
   expect(send).not.toHaveBeenCalled();
+});
+
+it("attaches a pasted image when the clipboard carries only blank plain text", async () => {
+  const { container, send } = setup();
+  const input = screen.getByRole("textbox");
+  const pasted = new File(["pixels"], "blank-text.png", { type: "image/png" });
+  expect(fireEvent.paste(input, { clipboardData: { files: [pasted], types: ["text/plain", "image/png"], getData: () => "  " } })).toBe(false);
+  await waitFor(() => expect(screen.getByRole("button", { name: "보내기" })).toHaveProperty("disabled", false));
+  expect(screen.getByAltText("blank-text.png")).toBeTruthy();
+  fireEvent.submit(container.querySelector("form")!);
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+  expect(send).toHaveBeenCalledWith("", expect.objectContaining({ name: "blank-text.png" }), undefined);
+});
+
+it("keeps local-attach path files out of the 74MB total while still applying the ten-file cap", async () => {
+  const { container } = setup("local-attach");
+  const getFilePath = vi.fn((file: File) => `C:/local/${file.name}`);
+  Object.defineProperty(window, "agentClient", { configurable: true, value: { getFilePath } });
+  const big = (name: string) => {
+    const file = new File(["x"], name, { type: "application/pdf" });
+    Object.defineProperty(file, "size", { value: 40 * 1024 * 1024 });
+    return file;
+  };
+  fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [big("a.pdf"), big("b.pdf")] } });
+  expect(getFilePath).toHaveBeenCalledTimes(2);
+  expect(screen.getByText("a.pdf")).toBeTruthy();
+  expect(screen.getByText("b.pdf")).toBeTruthy();
+  expect(container.querySelectorAll(".attach-chip-error")).toHaveLength(0);
+});
+
+it("aligns drop items to files so a leading string item does not shift the folder filter", () => {
+  const { props } = setup();
+  const input = screen.getByRole("textbox");
+  fireEvent.drop(input, { dataTransfer: { types: ["Files"], files: [new File(["x"], "folder"), new File(["note"], "note.txt", { type: "text/plain" })], items: [
+    { kind: "string", webkitGetAsEntry: () => null },
+    { kind: "file", webkitGetAsEntry: () => ({ isDirectory: true }) }, { kind: "file", webkitGetAsEntry: () => ({ isDirectory: false }) },
+  ] } });
+  expect(props.onLocalError).toHaveBeenCalledWith("폴더는 첨부할 수 없어. 파일을 골라줘.");
+  expect(screen.queryByText("folder")).toBeNull();
+  expect(screen.getByText("note.txt")).toBeTruthy();
 });
 
 it("keeps pet-dropped attachments as chips while a run is active", () => {
@@ -115,7 +155,7 @@ it("drops folder entries from a file drop and reports them while attaching the r
   const { props } = setup();
   const input = screen.getByRole("textbox");
   fireEvent.drop(input, { dataTransfer: { types: ["Files"], files: [new File(["x"], "folder"), new File(["note"], "note.txt", { type: "text/plain" })], items: [
-    { webkitGetAsEntry: () => ({ isDirectory: true }) }, { webkitGetAsEntry: () => ({ isDirectory: false }) },
+    { kind: "file", webkitGetAsEntry: () => ({ isDirectory: true }) }, { kind: "file", webkitGetAsEntry: () => ({ isDirectory: false }) },
   ] } });
   expect(props.onLocalError).toHaveBeenCalledWith("폴더는 첨부할 수 없어. 파일을 골라줘.");
   expect(screen.queryByText("folder")).toBeNull();

@@ -1352,6 +1352,18 @@ it("rejects more than ten attachments or an over-limit total before any upload",
   expect(mocks.request.mock.calls.some(([method]) => method === "file.attach")).toBe(false);
 });
 
+it("counts only base64 payload bytes so a 64MB file plus a 10MB image at exactly 74MB is not rejected as over-limit", async () => {
+  const controller = new AgentController(vi.fn());
+  await controller.initialize(); await controller.connect();
+  // 64MB(67108864B)와 10MB(10485760B)는 모두 3으로 나눈 나머지가 1이라 패딩 "=="로 끝난다. payload 길이는 ceil(bytes/3)*4다.
+  const dataUrl = (type: string, payloadChars: number) => `data:${type};base64,${"A".repeat(payloadChars - 2)}==`;
+  const file = { name: "big.bin", mimeType: "application/octet-stream", size: 67108864, dataUrl: dataUrl("application/octet-stream", 89478488) };
+  const image = { name: "big.png", mimeType: "image/png" as const, size: 10485760, dataUrl: dataUrl("image/png", 13981016) };
+  const error = await controller.sendMessage("exact limit", image, undefined, file).then(() => "", (reason: unknown) =>
+    reason instanceof Error ? reason.message : String(reason));
+  expect(error).not.toContain("첨부 합계");
+});
+
 it("does not send prepared attachments to a changed active profile", async () => {
   const controller = new AgentController(vi.fn());
   await controller.initialize(); await controller.connect();

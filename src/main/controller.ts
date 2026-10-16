@@ -1017,9 +1017,13 @@ export class AgentController {
     const files = file ? Array.isArray(file) ? file : [file] : [];
     if (typeof text !== "string" || (!text.trim() && !images.length && !files.length)) return;
     if (images.length + files.length > MAX_ATTACHMENTS) throw new Error("첨부는 한 번에 10개까지 보낼 수 있어.");
-    // base64 dataUrl 길이로 원본 크기를 추정한다. path-only 로컬 첨부는 파일을 읽지 않으므로 제외한다.
-    const encodedLength = [...images, ...files].reduce((sum, item) => sum + (typeof item.dataUrl === "string" ? item.dataUrl.length : 0), 0);
-    if (encodedLength * 3 / 4 > MAX_ATTACHMENT_TOTAL_BYTES) throw new Error("첨부 합계는 74MB까지 보낼 수 있어.");
+    // base64 payload 길이로 원본 크기를 추정한다(헤더와 패딩 제외). path-only 로컬 첨부는 파일을 읽지 않으므로 제외한다.
+    const payloadBytes = (dataUrl: string) => {
+      const payload = dataUrl.length - dataUrl.indexOf(",") - 1;
+      return Math.floor(payload * 3 / 4) - (dataUrl.endsWith("==") ? 2 : dataUrl.endsWith("=") ? 1 : 0);
+    };
+    const totalBytes = [...images, ...files].reduce((sum, item) => sum + (item && typeof item.dataUrl === "string" ? payloadBytes(item.dataUrl) : 0), 0);
+    if (totalBytes > MAX_ATTACHMENT_TOTAL_BYTES) throw new Error("첨부 합계는 74MB까지 보낼 수 있어.");
     const attachments = images.map(prepareGatewayImage);
     const gatewayBefore = this.gateway;
     const generation = this.connectionGeneration;

@@ -201,9 +201,11 @@ export function ComposerCard({
     if (sendingRef.current || activeRunId || conversationUnavailable) return;
     const epoch = attachmentEpoch.current;
     const target = composerTarget.current;
-    // 오류 칩은 제출 대상이 아니므로 개수·합계에서 뺀다. 같은 호출 안의 누적은 지역 변수로 센다.
+    // 오류 칩은 제출 대상이 아니므로 개수·합계에서 뺀다. path-only 로컬 첨부는 파일을 읽지 않으므로 합계에서도 뺀다.
+    // 같은 호출 안의 누적은 지역 변수로 센다.
+    const pathOnly = (item: (typeof attachments)[number]) => Boolean((item.value as FileAttachment | undefined)?.path) && !item.value?.dataUrl;
     let count = attachments.filter((item) => !item.error).length;
-    let total = attachments.reduce((sum, item) => sum + (item.error ? 0 : item.size), 0);
+    let total = attachments.reduce((sum, item) => sum + (item.error || pathOnly(item) ? 0 : item.size), 0);
     for (const file of picked) {
       const id = ++attachmentSequence.current;
       const kind = isSupportedImageType(file.type) ? "image" : "file";
@@ -211,17 +213,18 @@ export function ComposerCard({
       const sizeError = kind === "image" && (!file.size || file.size > MAX_IMAGE_BYTES)
         ? "PNG, JPEG, WebP, GIF 이미지만 10MB까지 첨부할 수 있어."
         : !file.size || file.size > MAX_FILE_BYTES ? "비어 있지 않은 파일만 64MB까지 첨부할 수 있어." : undefined;
-      const error = sizeError ?? (count >= MAX_ATTACHMENTS || total + file.size > MAX_ATTACHMENT_TOTAL_BYTES
+      // 로컬 경로 첨부는 합계에 넣지 않고 개수 상한만 적용한다.
+      const path = kind === "file" && connection.mode === "local-attach" ? window.agentClient.getFilePath(file) : undefined;
+      const error = sizeError ?? (count >= MAX_ATTACHMENTS || (!path && total + file.size > MAX_ATTACHMENT_TOTAL_BYTES)
         ? "첨부는 한 번에 10개, 합계 74MB까지 보낼 수 있어." : undefined);
       setAttachments((items) => [...items, { id, kind, name: base.name, size: base.size, error }]);
       if (error) continue;
       count += 1;
-      total += file.size;
+      if (!path) total += file.size;
       const update = (value?: ImageAttachment | FileAttachment, error?: string) => {
         if (epoch !== attachmentEpoch.current || target !== composerTarget.current) return;
         setAttachments((items) => items.map((item) => item.id === id ? { ...item, value, error } : item));
       };
-      const path = kind === "file" && connection.mode === "local-attach" ? window.agentClient.getFilePath(file) : undefined;
       if (path) { update({ ...base, path }); continue; }
       const reader = new FileReader();
       reader.onerror = () => update(undefined, "첨부 파일을 읽지 못했어.");
@@ -438,8 +441,10 @@ export function ComposerCard({
         event.preventDefault();
         event.stopPropagation();
         const dropped = Array.from(event.dataTransfer.files);
-        const entries = Array.from(event.dataTransfer.items ?? []);
-        const picked = dropped.filter((_, index) => !entries[index]?.webkitGetAsEntry?.()?.isDirectory);
+        // files와 같은 인덱스로 맞추려고 file 항목만 남긴다. 개수가 다르면 폴더 거르기 없이 모두 넘긴다.
+        const entries = Array.from(event.dataTransfer.items ?? []).filter((item) => item.kind === "file");
+        const aligned = entries.length === dropped.length;
+        const picked = dropped.filter((_, index) => !(aligned && entries[index]?.webkitGetAsEntry?.()?.isDirectory));
         if (picked.length < dropped.length) onLocalError("폴더는 첨부할 수 없어. 파일을 골라줘.");
         selectAttachments(picked);
       }}
@@ -461,7 +466,7 @@ export function ComposerCard({
           ref={composerRef}
           onPaste={(event) => {
             // 텍스트가 함께 든 클립보드는 기본 붙여넣기를 유지한다.
-            if (event.clipboardData.types?.includes("text/plain")) return;
+            if ((event.clipboardData.getData?.("text/plain") ?? "").trim()) return;
             const images = Array.from(event.clipboardData.files).filter((file) => isSupportedImageType(file.type));
             if (!images.length) return;
             if (sendingRef.current || activeRunId || conversationUnavailable) return;
