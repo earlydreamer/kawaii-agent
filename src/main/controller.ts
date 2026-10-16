@@ -1483,6 +1483,7 @@ export class AgentController {
         return false;
       },
       () => ++this.actionSequence,
+      (id, sessionId, result) => gateway.respondToServerRequest(id, sessionId, result),
     );
     this.ownedConversations.add(conversation);
     return conversation;

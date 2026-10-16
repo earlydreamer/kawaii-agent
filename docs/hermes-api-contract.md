@@ -104,7 +104,13 @@
 
 `prompt.submit`에는 실행 세션 ID와 `text`만 전송한다. 화면 `runId`는 임시 표시 ID이며 RPC idempotency 키나 영구 turn ID가 아니다. `streaming/queued` 응답은 접수다. `message.delta/interim/complete`와 `tool.start/complete`를 표시하고, `message.complete.status`의 `complete/interrupted/error`를 구분한다. 서버 요청 거절과 timeout/단절의 접수 불확실 상태도 구분하고 자동 재전송하지 않는다. 재접속은 저장 ID로 상태를 다시 조회한다.
 
-승인은 `approval.respond(session_id, request_id, choice, all:false)`의 실제 resolved 결과를 확인한다. 질문은 `clarify.respond`에 원래 request ID와 필요 시 question ID를 전송하며 expired 응답을 성공으로 숨기지 않는다. 승인·질문은 기존 별도 창을 사용한다. `session.interrupt`와 `session.steer`의 접수 응답은 실제 취소·모델 반영을 뜻하지 않는다. [대화 검증 기록](validation/2026-09-08-gateway-conversation.md)에 각 효과 증거를 남긴다.
+[REVISE] 2026-10-17 실제 NAS에서 기존 앱 계약과 live consumer의 차이를 확인했다. 기존 계약은 `approval.request` 이벤트 → `approval.respond(session_id, request_id, choice, all:false)` RPC의 `resolved` 결과이며, 질문은 `clarify.request` → `clarify.respond`였다. 이 기록과 이전 검증 결과는 구형 Gateway에 대한 호환 경로로 보존한다.
+
+현재 NAS의 `tui_gateway/server_requests.py`·`contracts/server_requests.py`에 맞춰 각 소켓에서 세션을 열기 전에 `client.capabilities {server_requests:true}`를 선언한다. 서버→클라이언트 `approval`·`clarify` 요청의 JSON-RPC 문자열 `id`는 승인 queue의 `request_id`와 별개다. 승인·질문은 기존 별도 창에 표시하며, 응답은 서버 요청의 `id`로 `{choice, all:false}` 또는 `{answers}` JSON-RPC result를 보낸다. 지원하지 않는 요청은 고정된 오류로 거절하며 비밀 입력·GUI 제어 같은 새 기능을 지원한다고 해석하지 않는다.
+
+서버 응답 프레임에는 별도 ACK가 없으므로 로컬 전송만으로 완료 처리하지 않는다. `session.events.since`의 `open_requests`에서 해당 요청이 끝났는지 확인하고, 단절·확인 실패는 접수 불확실로 유지하며 자동 재전송하지 않는다. `request.cancel`은 같은 세션의 같은 서버 요청 ID만 제거하고 실행 완료로 바꾸지 않는다. 재연결 시 지원을 다시 선언하고 `session.resume.open_requests`의 모든 승인·질문을 복원한다. 이 배열은 최신 서버의 권위 있는 대기 목록이며, 배열이 없는 구형 서버에서만 기존 `pending_approval`·`pending_clarify` 복원을 사용한다. 지원 선언을 모르는 구형 서버의 오류는 기존 흐름을 막지 않는다.
+
+`session.interrupt`와 `session.steer`의 접수 응답은 실제 취소·모델 반영을 뜻하지 않는다. source·회귀 테스트와 실제 NAS 인수를 구분하며, [이전 대화 검증 기록](validation/2026-09-08-gateway-conversation.md)을 새 계약의 실측 결과로 재사용하지 않는다.
 
 ## 역사 기록: 기존 HTTP prototype 계약
 

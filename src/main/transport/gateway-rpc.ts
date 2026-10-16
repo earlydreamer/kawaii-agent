@@ -2,6 +2,23 @@ export interface GatewayEvent {
   type: string;
   session_id?: string;
   payload?: unknown;
+  /** Transport request identity, distinct from an approval queue's request_id. */
+  serverRequestId?: string;
+}
+
+/** The only server-request surfaces this app implements. Unknown methods fail closed. */
+export function serverRequestEvent(value: unknown): GatewayEvent | undefined {
+  if (!value || typeof value !== "object") return;
+  const frame = value as Record<string, unknown>;
+  const params = frame.params && typeof frame.params === "object" ? frame.params as Record<string, unknown> : {};
+  if (typeof frame.id !== "string" || !frame.id || typeof params.session_id !== "string" || !params.session_id) return;
+  if (frame.method !== "approval" && frame.method !== "clarify") return;
+  if (frame.method === "approval" && (typeof params.request_id !== "string" || !params.request_id)) return;
+  if (frame.method === "approval" && (!Array.isArray(params.choices)
+    || !params.choices.some((choice) => ["once", "session", "always", "deny"].includes(choice)))) return;
+  if (frame.method === "clarify" && !Array.isArray(params.questions)) return;
+  return { type: `${frame.method}.request`, session_id: params.session_id, serverRequestId: frame.id,
+    payload: { ...params, request_id: frame.method === "approval" ? params.request_id : frame.id } };
 }
 
 export class GatewayRpcError extends Error {
@@ -29,6 +46,8 @@ export class GatewayRpc {
   private nextId = 0;
   private readonly pending = new Map<number, Pending>();
   private readonly listeners = new Set<(event: GatewayEvent) => void>();
+  private readonly serverRequests = new Map<string, { sessionId: string; sent: boolean }>();
+  private readonly cancelledRequests = new Set<string>();
   private rejectConnect?: (error: Error) => void;
   private heartbeat?: ReturnType<typeof setInterval>;
   private closed = false;
@@ -65,6 +84,16 @@ export class GatewayRpc {
         if (!frame || typeof frame !== "object") { this.close(); return; }
         if (frame.method === "event" && typeof frame.params?.type === "string") {
           const event = frame.params as GatewayEvent;
+          if (event.type === "request.cancel") {
+            const cancel = event.payload as { id?: unknown; method?: unknown } | undefined;
+            const id = cancel?.id;
+            if (typeof id === "string" && typeof event.session_id === "string"
+              && ["approval", "clarify"].includes(String(cancel?.method))
+              && (!this.serverRequests.has(id) || this.serverRequests.get(id)?.sessionId === event.session_id)) {
+              this.serverRequests.delete(id);
+              this.cancelledRequests.add(id);
+            }
+          }
           if (event.type === "gateway.ready" && !this.ready) {
             this.ready = true;
             clearTimeout(timer);
@@ -81,6 +110,19 @@ export class GatewayRpc {
           for (const listener of this.listeners) listener(event);
           return;
         }
+        if (typeof frame.method === "string" && Object.hasOwn(frame, "id")) {
+          const event = serverRequestEvent(frame);
+          if (!event) {
+            try { socket.send(JSON.stringify({ jsonrpc: "2.0", id: frame.id,
+              error: { code: ["approval", "clarify"].includes(frame.method) ? -32602 : -32601,
+                message: "Unsupported or invalid server request" } })); } catch { this.close(); }
+            return;
+          }
+          if (this.cancelledRequests.has(event.serverRequestId!) || this.serverRequests.has(event.serverRequestId!)) return;
+          this.serverRequests.set(event.serverRequestId!, { sessionId: event.session_id!, sent: false });
+          for (const listener of this.listeners) listener(event);
+          return;
+        }
         if (typeof frame.id !== "number") return;
         const pending = this.pending.get(frame.id);
         if (!pending) return;
@@ -92,6 +134,21 @@ export class GatewayRpc {
             && typeof frame.error.message === "string" ? frame.error.message.slice(0, 300) : undefined;
           pending.reject(new GatewayRpcError(code, message));
         } else if (Object.hasOwn(frame, "result")) {
+          // A reconnect snapshot restores reply identities on this new socket. It does not
+          // replay requests or publish cards; the conversation reconciles the snapshot.
+          if (Array.isArray(frame.result?.open_requests)) {
+            for (const value of frame.result.open_requests) {
+              const event = serverRequestEvent(value);
+              if (event && !this.cancelledRequests.has(event.serverRequestId!)) {
+                this.serverRequests.set(event.serverRequestId!, { sessionId: event.session_id!, sent: false });
+              } else if (!event && value && typeof value.id === "string") {
+                // Unsupported prompts may have been created while disconnected. Do not
+                // advertise support then strand those requests after a resume either.
+                try { socket.send(JSON.stringify({ jsonrpc: "2.0", id: value.id,
+                  error: { code: -32601, message: "Unsupported server request" } })); } catch { this.close(); }
+              }
+            }
+          }
           pending.resolve(frame.result);
         } else {
           pending.reject(new Error("Gateway 응답 형식이 올바르지 않아."));
@@ -99,6 +156,28 @@ export class GatewayRpc {
       });
     });
     if (this.closed || !this.ready) throw new Error("Gateway가 준비 직후 연결을 종료했어.");
+  }
+
+  advertiseServerRequests(): void {
+    if (!this.ready || this.closed) throw new Error("Gateway 연결이 필요해.");
+    // Separate from numeric client RPC IDs. Older servers may reject this declaration;
+    // they retain their existing approval.request / approval.respond contract.
+    this.socket!.send(JSON.stringify({ jsonrpc: "2.0", id: "client-capabilities",
+      method: "client.capabilities", params: { server_requests: true } }));
+  }
+
+  respondToServerRequest(id: string, sessionId: string, result: Record<string, unknown>): void {
+    const pending = this.serverRequests.get(id);
+    if (!this.ready || this.closed || this.socket?.readyState !== 1 || !pending || pending.sessionId !== sessionId || pending.sent) {
+      throw new Error("현재 연결의 대기 요청이 아니거나 이미 응답했어. 다시 연결해서 확인해줘.");
+    }
+    pending.sent = true; // Never replay an answer whose delivery is uncertain.
+    this.socket.send(JSON.stringify({ jsonrpc: "2.0", id, result }));
+  }
+
+  forgetServerRequest(id: string): void {
+    this.serverRequests.delete(id);
+    this.cancelledRequests.add(id);
   }
 
   request<T = unknown>(method: string, params: Record<string, unknown> = {}, timeoutMs = this.options.timeoutMs ?? 120_000): Promise<T> {
@@ -135,6 +214,8 @@ export class GatewayRpc {
       pending.reject(error);
     }
     this.pending.clear();
+    this.serverRequests.clear();
+    this.cancelledRequests.clear();
     this.socket?.close();
     this.options.onClose?.();
   }
