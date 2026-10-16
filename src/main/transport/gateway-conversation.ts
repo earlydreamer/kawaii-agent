@@ -326,7 +326,10 @@ export class GatewayConversation {
     const liveId = this.identity!.liveId;
     const attachedPaths: string[] = [];
     this.currentImages = [];
-    for (const item of image ? Array.isArray(image) ? image : [image] : []) {
+    const list = image ? Array.isArray(image) ? image : [image] : [];
+    // 아직 업로드하지 않은 이미지도 말풍선에 남기려고 전체 미리보기를 먼저 만든다.
+    const previews = list.map((item) => ({ path: "", name: item.name, previewUrl: item.previewUrl }));
+    for (const item of list) {
       const image = item;
       this.uploading = true;
       this.pendingImages.set(liveId, undefined);
@@ -339,7 +342,7 @@ export class GatewayConversation {
         this.pendingImages.set(liveId, [...attachedPaths]);
         this.currentImages.push({ path: attachedPath, name: image.name, previewUrl: image.previewUrl });
         this.imagePaths.add(attachedPath);
-        this.reportDelivery(runId, "sending", [...this.currentImages]);
+        this.reportDelivery(runId, "sending", [...this.currentImages, ...previews.slice(this.currentImages.length)]);
       } catch (error) {
         if (this.disposed || epoch !== this.epoch) throw new Error("이미지 업로드 중 연결이 바뀌었어. 서버 기록을 확인해줘.");
         const message = error instanceof GatewayRpcError

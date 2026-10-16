@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { ConnectionSummary, FileAttachment, HermesSkill, ImageAttachment, SupportedImageType } from "../../shared/protocol";
-import { MAX_FILE_BYTES, MAX_IMAGE_BYTES, isSupportedImageType } from "../../shared/protocol";
+import { MAX_ATTACHMENTS, MAX_ATTACHMENT_TOTAL_BYTES, MAX_FILE_BYTES, MAX_IMAGE_BYTES, isSupportedImageType } from "../../shared/protocol";
 import { formatAttachmentSize, profileDisplayName, toErrorMessage } from "../lib/format";
 import { CapabilityGate } from "./CapabilityGate";
 import { ModelChip } from "./ModelChip";
@@ -153,7 +153,8 @@ export function ComposerCard({
     if (!command) return;
     if (command.kind === "attach") { fileInputRef.current?.click(); return; }
     if (command.kind === "attach-attachments") {
-      if (!sendingRef.current && !activeRunId) setAttachments((items) => [...items, ...readyItems(command.image, command.file)]);
+      if (sendingRef.current) onLocalError("전송 중이라 첨부를 추가하지 못했어. 전송이 끝나면 다시 놓아줘.");
+      else setAttachments((items) => [...items, ...readyItems(command.image, command.file)]);
       return;
     }
     ++attachmentEpoch.current;
@@ -200,15 +201,22 @@ export function ComposerCard({
     if (sendingRef.current || activeRunId || conversationUnavailable) return;
     const epoch = attachmentEpoch.current;
     const target = composerTarget.current;
+    // 오류 칩은 제출 대상이 아니므로 개수·합계에서 뺀다. 같은 호출 안의 누적은 지역 변수로 센다.
+    let count = attachments.filter((item) => !item.error).length;
+    let total = attachments.reduce((sum, item) => sum + (item.error ? 0 : item.size), 0);
     for (const file of picked) {
       const id = ++attachmentSequence.current;
       const kind = isSupportedImageType(file.type) ? "image" : "file";
       const base = { name: file.name || (kind === "image" ? "clipboard.png" : "첨부 파일"), mimeType: file.type || "application/octet-stream", size: file.size };
-      const error = kind === "image" && (!file.size || file.size > MAX_IMAGE_BYTES)
+      const sizeError = kind === "image" && (!file.size || file.size > MAX_IMAGE_BYTES)
         ? "PNG, JPEG, WebP, GIF 이미지만 10MB까지 첨부할 수 있어."
         : !file.size || file.size > MAX_FILE_BYTES ? "비어 있지 않은 파일만 64MB까지 첨부할 수 있어." : undefined;
+      const error = sizeError ?? (count >= MAX_ATTACHMENTS || total + file.size > MAX_ATTACHMENT_TOTAL_BYTES
+        ? "첨부는 한 번에 10개, 합계 74MB까지 보낼 수 있어." : undefined);
       setAttachments((items) => [...items, { id, kind, name: base.name, size: base.size, error }]);
       if (error) continue;
+      count += 1;
+      total += file.size;
       const update = (value?: ImageAttachment | FileAttachment, error?: string) => {
         if (epoch !== attachmentEpoch.current || target !== composerTarget.current) return;
         setAttachments((items) => items.map((item) => item.id === id ? { ...item, value, error } : item));
@@ -429,7 +437,11 @@ export function ComposerCard({
         if (!event.dataTransfer.types.includes("Files") && !event.dataTransfer.files.length) return;
         event.preventDefault();
         event.stopPropagation();
-        selectAttachments(Array.from(event.dataTransfer.files));
+        const dropped = Array.from(event.dataTransfer.files);
+        const entries = Array.from(event.dataTransfer.items ?? []);
+        const picked = dropped.filter((_, index) => !entries[index]?.webkitGetAsEntry?.()?.isDirectory);
+        if (picked.length < dropped.length) onLocalError("폴더는 첨부할 수 없어. 파일을 골라줘.");
+        selectAttachments(picked);
       }}
     >
       {hasAttachments ? <div className="attach-chips" aria-label="첨부 미리보기">
@@ -448,8 +460,11 @@ export function ComposerCard({
         <textarea
           ref={composerRef}
           onPaste={(event) => {
+            // 텍스트가 함께 든 클립보드는 기본 붙여넣기를 유지한다.
+            if (event.clipboardData.types?.includes("text/plain")) return;
             const images = Array.from(event.clipboardData.files).filter((file) => isSupportedImageType(file.type));
             if (!images.length) return;
+            if (sendingRef.current || activeRunId || conversationUnavailable) return;
             event.preventDefault();
             selectAttachments(images);
           }}

@@ -13,7 +13,7 @@ import type {
   StoredSettings,
   WindowBounds,
 } from "../shared/protocol";
-import { withConnectionCapabilities, MAX_IMAGE_BYTES, isSupportedImageType } from "../shared/protocol";
+import { withConnectionCapabilities, MAX_ATTACHMENTS, MAX_ATTACHMENT_TOTAL_BYTES, MAX_IMAGE_BYTES, isSupportedImageType } from "../shared/protocol";
 import { parseModelChoice, parseHermesModelOptions } from "../shared/model-options";
 import { readGatewaySessionUsage, readGatewayAccountUsage } from "../shared/session-usage";
 import { parseGatewaySessionList, parseProfilesSessionList, SESSION_LIST_CRON_SOURCE, SESSION_LIST_INTERNAL_SOURCES,
@@ -1016,6 +1016,10 @@ export class AgentController {
     const images = image ? Array.isArray(image) ? image : [image] : [];
     const files = file ? Array.isArray(file) ? file : [file] : [];
     if (typeof text !== "string" || (!text.trim() && !images.length && !files.length)) return;
+    if (images.length + files.length > MAX_ATTACHMENTS) throw new Error("첨부는 한 번에 10개까지 보낼 수 있어.");
+    // base64 dataUrl 길이로 원본 크기를 추정한다. path-only 로컬 첨부는 파일을 읽지 않으므로 제외한다.
+    const encodedLength = [...images, ...files].reduce((sum, item) => sum + (typeof item.dataUrl === "string" ? item.dataUrl.length : 0), 0);
+    if (encodedLength * 3 / 4 > MAX_ATTACHMENT_TOTAL_BYTES) throw new Error("첨부 합계는 74MB까지 보낼 수 있어.");
     const attachments = images.map(prepareGatewayImage);
     const gatewayBefore = this.gateway;
     const generation = this.connectionGeneration;

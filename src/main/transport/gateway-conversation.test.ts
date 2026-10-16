@@ -30,6 +30,19 @@ it("uploads every mixed attachment before exactly one submit and retains every i
   expect(events).toContainEqual(expect.objectContaining({ type: "conversation.delivery", images: [expect.objectContaining({ path: "/server/a.png" }), expect.objectContaining({ path: "/server/b.png" })] }));
 });
 
+it("keeps a not-yet-uploaded image preview in the bubble while an earlier image has been attached", async () => {
+  const { conversation, request, events } = setup(); await conversation.open(); request.mockClear();
+  let releaseSecond!: (value: Record<string, unknown>) => void;
+  request.mockResolvedValueOnce({ attached: true, path: "/server/a.png" })
+    .mockImplementationOnce(() => new Promise((resolve) => { releaseSecond = resolve; }));
+  const submitted = conversation.submit("read both", undefined, [image, { ...image, name: "second.png" }]);
+  await vi.waitFor(() => expect(events).toContainEqual(expect.objectContaining({ type: "conversation.delivery", images: [
+    expect.objectContaining({ path: "/server/a.png" }), expect.objectContaining({ path: "", name: "second.png" }),
+  ] })));
+  releaseSecond({ attached: true, path: "/server/b.png" });
+  await submitted;
+});
+
 it.each(["second image", "file", "prompt"])("cleans every staged image when %s is explicitly rejected", async (stage) => {
   const { conversation, request } = setup(); await conversation.open(); request.mockClear();
   request.mockResolvedValueOnce({ attached: true, path: "/server/a.png" });
