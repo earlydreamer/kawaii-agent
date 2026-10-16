@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { randomUUID } from "node:crypto";
 import { GatewayRpc, serverRequestEvent } from "./gateway-rpc";
 import { GatewayConversation, type GatewayRequest } from "./gateway-conversation";
 import type { HarnessEvent } from "../../shared/events";
@@ -51,14 +52,15 @@ it("declares support, keeps wire IDs separate from client RPCs, and answers only
 });
 
 it("rejects unsupported and malformed requests without exposing params or treating them as client replies", async () => {
+  const privateMarker = randomUUID();
   const { rpc, socket } = await connected(), event = vi.fn(); rpc.onEvent(event);
   const pending = rpc.request("session.list"), id = socket.sent[0].id;
-  socket.receive({ id, method: "secret", params: { session_id: "live-a", secret: "must-not-echo" } });
+  socket.receive({ id, method: "secret", params: { session_id: "live-a", secret: privateMarker } });
   socket.receive({ id: "bad", method: "approval", params: { session_id: "live-a" } });
   expect(event).not.toHaveBeenCalled();
   expect(socket.sent.at(-2)).toMatchObject({ error: { code: -32601 } });
   expect(socket.sent.at(-1)).toMatchObject({ error: { code: -32602 } });
-  expect(JSON.stringify(socket.sent)).not.toContain("must-not-echo");
+  expect(JSON.stringify(socket.sent)).not.toContain(privateMarker);
   socket.receive({ id, result: {} }); await pending;
 });
 
