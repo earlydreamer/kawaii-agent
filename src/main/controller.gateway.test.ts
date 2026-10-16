@@ -1,6 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { Readable } from "node:stream";
 import { defaultSettings } from "./settings";
+import { MAX_ATTACHMENT_TOTAL_BYTES } from "../shared/protocol";
 import { GatewayRpcError } from "./transport/gateway-rpc";
 import { GatewayAuthError, GatewayLoginError } from "./transport/gateway-auth";
 
@@ -1335,6 +1336,32 @@ it.each(["remote", "local-attach"] as const)("A07: normalizes file attachments f
     session_id: "live-new", name: file.name,
     ...(mode === "remote" ? { data_url: file.dataUrl } : { path: file.path }),
   });
+});
+
+it("rejects more than ten attachments or an over-limit total before any upload", async () => {
+  const controller = new AgentController(vi.fn());
+  await controller.initialize(); await controller.connect();
+  const path = (index: number) => ({ name: `f${index}.txt`, mimeType: "text/plain", size: 1, path: `C:/f${index}.txt` });
+  await expect(controller.sendMessage("too many", undefined, undefined, Array.from({ length: 11 }, (_, index) => path(index))))
+    .rejects.toThrow("첨부는 한 번에 10개까지");
+  // 원본 74MB를 넘는 base64 길이(약 1.2배)를 두 파일로 나눠 보낸다. 상한 검사는 디코딩 전에 끝난다.
+  const encoded = "A".repeat(Math.ceil(MAX_ATTACHMENT_TOTAL_BYTES * 4 / 3 * 0.6));
+  const big = (name: string) => ({ name, mimeType: "text/plain", size: 1, dataUrl: `data:text/plain;base64,${encoded}` });
+  await expect(controller.sendMessage("too large", undefined, undefined, [big("a.txt"), big("b.txt")]))
+    .rejects.toThrow("첨부 합계는 74MB까지");
+  expect(mocks.request.mock.calls.some(([method]) => method === "file.attach")).toBe(false);
+});
+
+it("counts only base64 payload bytes so a 64MB file plus a 10MB image at exactly 74MB is not rejected as over-limit", async () => {
+  const controller = new AgentController(vi.fn());
+  await controller.initialize(); await controller.connect();
+  // 64MB(67108864B)와 10MB(10485760B)는 모두 3으로 나눈 나머지가 1이라 패딩 "=="로 끝난다. payload 길이는 ceil(bytes/3)*4다.
+  const dataUrl = (type: string, payloadChars: number) => `data:${type};base64,${"A".repeat(payloadChars - 2)}==`;
+  const file = { name: "big.bin", mimeType: "application/octet-stream", size: 67108864, dataUrl: dataUrl("application/octet-stream", 89478488) };
+  const image = { name: "big.png", mimeType: "image/png" as const, size: 10485760, dataUrl: dataUrl("image/png", 13981016) };
+  const error = await controller.sendMessage("exact limit", image, undefined, file).then(() => "", (reason: unknown) =>
+    reason instanceof Error ? reason.message : String(reason));
+  expect(error).not.toContain("첨부 합계");
 });
 
 it("does not send prepared attachments to a changed active profile", async () => {

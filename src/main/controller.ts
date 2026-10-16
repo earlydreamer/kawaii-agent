@@ -13,7 +13,7 @@ import type {
   StoredSettings,
   WindowBounds,
 } from "../shared/protocol";
-import { withConnectionCapabilities, MAX_IMAGE_BYTES, isSupportedImageType } from "../shared/protocol";
+import { withConnectionCapabilities, MAX_ATTACHMENTS, MAX_ATTACHMENT_TOTAL_BYTES, MAX_IMAGE_BYTES, isSupportedImageType } from "../shared/protocol";
 import { parseModelChoice, parseHermesModelOptions } from "../shared/model-options";
 import { readGatewaySessionUsage, readGatewayAccountUsage } from "../shared/session-usage";
 import { parseGatewaySessionList, parseProfilesSessionList, SESSION_LIST_CRON_SOURCE, SESSION_LIST_INTERNAL_SOURCES,
@@ -70,7 +70,7 @@ export class AgentController {
   /** 서버 active_list에는 있으나 이 프로세스가 소유하지 않는 세션의 storedId. */
   private readonly externalActiveStoredIds = new Set<string>();
   private activeSessionsUnsupported = false;
-  private currentPendingImages?: Map<string, string | undefined>;
+  private currentPendingImages?: Map<string, string[] | undefined>;
   private connectionTask?: Promise<void>;
   private connectionGeneration = 0;
   private reconnectTimer?: ReturnType<typeof setTimeout>;
@@ -101,7 +101,7 @@ export class AgentController {
   private autoConnect = false;
   /** 자동 표시된 로그인 창이 결과 없이 닫힌 뒤 재연결 루프에서 다시 띄우지 않는다. 사용자 연결·대상 변경·로그인 성공 시 해제. */
   private autoLoginSuppressed = false;
-  private readonly pendingImages = new Map<string, Map<string, string | undefined>>();
+  private readonly pendingImages = new Map<string, Map<string, string[] | undefined>>();
   /** `<userData>/avatars`의 사용자 소유 팩 저장소 — A01 ①안(A02). */
   private readonly avatarPacks = new AvatarPackStore(join(app.getPath("userData"), "avatars"));
 
@@ -371,7 +371,7 @@ export class AgentController {
         message: "대화 기록을 불러오는 중이야.",
       }, { features: { run_submission: false } }));
       const imageScope = JSON.stringify([target.baseUrl, target.profileId]);
-      const pendingImages = this.pendingImages.get(imageScope) ?? new Map<string, string | undefined>();
+      const pendingImages = this.pendingImages.get(imageScope) ?? new Map<string, string[] | undefined>();
       this.pendingImages.set(imageScope, pendingImages);
       this.currentPendingImages = pendingImages;
       this.activeSessionsUnsupported = false;
@@ -795,7 +795,7 @@ export class AgentController {
 
   /** 세션 전환 공통 본체. 실행 중 세션도 전환할 수 있다 — 백그라운드 run은 두고 포커스만 바꾼다. */
   private async openStoredConversation(sessionId: string, gateway: GatewayConnection, generation: number,
-    resolved: ResolvedConnection, pendingImages: Map<string, string | undefined>): Promise<void> {
+    resolved: ResolvedConnection, pendingImages: Map<string, string[] | undefined>): Promise<void> {
     const previous = this.selected;
     const conversation = this.findByStoredId(sessionId) ?? this.createConversation(gateway, generation, resolved, pendingImages);
     if (conversation === previous) {
@@ -1011,14 +1011,24 @@ export class AgentController {
     await this.settingsStore.save(this.settings);
   }
 
-  async sendMessage(text: string, image?: ImageAttachment, sessionId?: string, file?: FileAttachment): Promise<{ runId: string } | void> {
+  async sendMessage(text: string, image?: ImageAttachment | ImageAttachment[], sessionId?: string, file?: FileAttachment | FileAttachment[]): Promise<{ runId: string } | void> {
     this.requireModelChangeComplete();
-    if (typeof text !== "string" || (!text.trim() && !image && !file)) return;
-    const attachment = image ? prepareGatewayImage(image) : undefined;
+    const images = image ? Array.isArray(image) ? image : [image] : [];
+    const files = file ? Array.isArray(file) ? file : [file] : [];
+    if (typeof text !== "string" || (!text.trim() && !images.length && !files.length)) return;
+    if (images.length + files.length > MAX_ATTACHMENTS) throw new Error("첨부는 한 번에 10개까지 보낼 수 있어.");
+    // base64 payload 길이로 원본 크기를 추정한다(헤더와 패딩 제외). path-only 로컬 첨부는 파일을 읽지 않으므로 제외한다.
+    const payloadBytes = (dataUrl: string) => {
+      const payload = dataUrl.length - dataUrl.indexOf(",") - 1;
+      return Math.floor(payload * 3 / 4) - (dataUrl.endsWith("==") ? 2 : dataUrl.endsWith("=") ? 1 : 0);
+    };
+    const totalBytes = [...images, ...files].reduce((sum, item) => sum + (item && typeof item.dataUrl === "string" ? payloadBytes(item.dataUrl) : 0), 0);
+    if (totalBytes > MAX_ATTACHMENT_TOTAL_BYTES) throw new Error("첨부 합계는 74MB까지 보낼 수 있어.");
+    const attachments = images.map(prepareGatewayImage);
     const gatewayBefore = this.gateway;
     const generation = this.connectionGeneration;
     const selectedBefore = this.selected;
-    text = text.trim() || (attachment ? "이 이미지에 무엇이 보이는지 알려줘." : "이 파일을 확인해줘.");
+    text = text.trim() || (attachments.length ? "이 이미지에 무엇이 보이는지 알려줘." : "이 파일을 확인해줘.");
     await this.ensureConnectionCurrent();
     this.requireModelChangeComplete();
     if (gatewayBefore && (gatewayBefore !== this.gateway || generation !== this.connectionGeneration
@@ -1026,7 +1036,7 @@ export class AgentController {
     const conversation = sessionId !== undefined ? this.findByStoredId(sessionId) : this.selected;
     if (sessionId !== undefined && conversation !== this.selected) throw new Error("선택한 세션이 바뀌었어. 다시 보내줘.");
     if (!conversation || this.summary.state !== "connected") throw new Error("Hermes 세션에 연결되지 않았어.");
-    const filePayload = file ? prepareGatewayFile(file, this.summary.mode) : undefined;
+    const filePayload = files.map((item) => prepareGatewayFile(item, this.summary.mode));
     // 실행 차단은 세션 단위다 — 대상 세션이 idle이면 다른 세션의 실행과 무관하게 제출한다.
     // 같은 세션의 중복 제출은 conversation.start()의 busy 가드가 막는다.
     const invocation = skillInvocation(text.trim());
@@ -1041,7 +1051,7 @@ export class AgentController {
       if (conversation.runId !== runId) throw new Error("스킬 전송 준비를 중단했어.");
       if (!skills.some((skill) => skill.name === invocation.name)) throw new Error("현재 서버 목록에 없는 스킬이야. 목록에서 다시 선택해줘.");
       return dispatchSkill((method, params) => gateway.request(method, params), identity.liveId, invocation);
-    } : undefined, attachment, filePayload);
+    } : undefined, attachments.length ? attachments : undefined, filePayload.length ? filePayload : undefined);
   }
 
   async readSessionImage(path: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<string> {
@@ -1465,7 +1475,7 @@ export class AgentController {
     gateway: GatewayConnection,
     generation: number,
     target: ResolvedConnection,
-    pendingImages: Map<string, string | undefined>,
+    pendingImages: Map<string, string[] | undefined>,
   ): GatewayConversation {
     const conversation = new GatewayConversation(
       (method, params) => gateway.request(method, params),

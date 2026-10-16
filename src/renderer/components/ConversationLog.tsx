@@ -26,7 +26,7 @@ export function ConversationLog({
   connectionEpoch: number;
   targetKey: string;
   busy: boolean;
-  lastSubmitted?: { runId: string; text: string; image?: ImageAttachment; file?: FileAttachment };
+  lastSubmitted?: { runId: string; text: string; image?: ImageAttachment | ImageAttachment[]; file?: FileAttachment | FileAttachment[] };
   restoreDisabled: boolean;
   activities?: ActivityItem[];
   activeRunId?: string;
@@ -80,8 +80,8 @@ export function ConversationLog({
               {message.role === "assistant" ? sessionFileLinks(message.text).map((file) => (
                 <MessageFile key={`${targetKey}:${connectionEpoch}:${file.path}`} file={file} target={connection} busy={busy} />
               )) : null}
-              {message.images?.map((attachment) => (
-                <MessageImage key={`${targetKey}:${connectionEpoch}:${attachment.path}`} image={attachment} target={connection} />
+              {message.images?.map((attachment, index) => (
+                <MessageImage key={`${targetKey}:${connectionEpoch}:${attachment.path}:${index}`} image={attachment} target={connection} />
               ))}
             </article>
             {message.delivery ? <div className="message-delivery" role="status" data-delivery={message.delivery}>

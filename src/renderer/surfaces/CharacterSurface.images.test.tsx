@@ -80,6 +80,7 @@ it.each(["remote", undefined] as const)("sends only the selected file bytes and 
     target: { files: [new File(["CLIENT"], "selected.txt", { type: "text/plain" })] },
   });
   await screen.findByText("selected.txt");
+  await waitFor(() => expect(screen.getByRole("button", { name: "보내기" })).toHaveProperty("disabled", false));
   fireEvent.submit(view.container.querySelector("form")!);
   await waitFor(() => expect(screen.queryByText("selected.txt")).toBeNull());
   expect(send).toHaveBeenCalledWith("", undefined, {
@@ -138,7 +139,7 @@ it.each(["file", "image"] as const)("keeps the other pending attachment when rem
   expect(send).toHaveBeenCalledWith("", removed === "file" ? attachment : undefined, removed === "image" ? attachment : undefined);
 });
 
-it.each(["file", "image"] as const)("replaces an earlier %s read without cancelling the other attachment kind", async (replaced) => {
+it.each(["file", "image"] as const)("keeps every %s read and the other attachment kind when reads finish out of order", async (replaced) => {
   const readers: FileReader[] = [];
   vi.spyOn(FileReader.prototype, "readAsDataURL").mockImplementation(function (this: FileReader) { readers.push(this); });
   Object.defineProperty(window, "agentClient", { configurable: true, value: {
@@ -157,9 +158,8 @@ it.each(["file", "image"] as const)("replaces an earlier %s read without cancell
       Object.defineProperty(readers[index], "result", { value: `data:${files[index].type};base64,Q0xJRU5U` });
       readers[index].dispatchEvent(new ProgressEvent("load"));
     }
-    readers[0].dispatchEvent(new ProgressEvent("error"));
   });
-  expect(screen.queryByText(files[0].name)).toBeNull();
+  expect(screen.getByText(files[0].name)).toBeTruthy();
   expect(screen.getByText(files[1].name)).toBeTruthy();
   expect(screen.getByText(files[2].name)).toBeTruthy();
   expect(screen.queryByRole("alert")).toBeNull();
@@ -217,6 +217,7 @@ it.each(["파일 내용이 없어. 원격 첨부할 파일을 다시 선택해�
       target: { files: [new File(["CLIENT"], "selected.txt", { type: "text/plain" })] },
     });
     await screen.findByText("selected.txt");
+    await waitFor(() => expect(screen.getByRole("button", { name: "보내기" })).toHaveProperty("disabled", false));
     fireEvent.submit(view.container.querySelector("form")!);
     await screen.findByText(message);
     expect(input.value).toBe("  draft to keep  ");

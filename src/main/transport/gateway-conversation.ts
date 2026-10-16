@@ -38,7 +38,7 @@ export class GatewayConversation {
   private display?: ConversationDisplay;
   private preparingRunId?: string;
   private uploading = false;
-  private currentImage?: MessageImage;
+  private currentImages: MessageImage[] = [];
   private delivery?: { runId: string; status: DeliveryStatus };
   private readonly imagePaths = new Set<string>();
   private readonly filePaths = new Set<string>();
@@ -47,7 +47,7 @@ export class GatewayConversation {
     private readonly publish: (event: HarnessEvent) => void,
     private readonly onIdentity: (identity: ConversationIdentity) => Promise<void>,
     private readonly profile?: string,
-    private readonly pendingImages = new Map<string, string | undefined>(),
+    private readonly pendingImages = new Map<string, string[] | undefined>(),
     private readonly isLiveIdClaimed?: (liveId: string) => boolean,
     private readonly nextActionOrder: () => number = () => this.revision,
     private readonly answerServerRequest?: (id: string, sessionId: string, result: Row) => Promise<void>) {}
@@ -131,7 +131,7 @@ export class GatewayConversation {
       // Upload queues owned by another live conversation are left untouched.
       for (const [liveId, path] of this.pendingImages) {
         if (liveId !== this.identity?.liveId && this.isLiveIdClaimed?.(liveId)) continue;
-        if (path) await this.detachImage(liveId, path);
+        if (path) { for (const item of path) await this.detachImage(liveId, item); }
         else {
           const closed = await this.request<Row>("session.close", { session_id: liveId });
           if (typeof closed.closed !== "boolean") throw new Error("이전 이미지 업로드 상태를 정리하지 못했어. 다시 연결해줘.");
@@ -156,7 +156,7 @@ export class GatewayConversation {
       const sameLive = this.identity?.liveId === identity.liveId;
       if (!sameLive) { this.resolvedActions.clear(); this.cancelledServerRequests.clear(); }
       this.identity = identity;
-      this.currentImage = undefined;
+      this.currentImages = [];
       this.imagePaths.clear();
       this.uncertain = false;
       const inflight = record(result.inflight);
@@ -273,18 +273,18 @@ export class GatewayConversation {
     }
   }
 
-  async submit(text: string, prepare?: (identity: ConversationIdentity) => Promise<string>, image?: GatewayImage, file?: GatewayFile): Promise<void> {
+  async submit(text: string, prepare?: (identity: ConversationIdentity) => Promise<string>, image?: GatewayImage | GatewayImage[], file?: GatewayFile | GatewayFile[]): Promise<void> {
     await this.start(text, prepare, image, file).completion;
   }
 
-  startSubmission(text: string, prepare?: (identity: ConversationIdentity) => Promise<string>, image?: GatewayImage, file?: GatewayFile): { runId: string } {
+  startSubmission(text: string, prepare?: (identity: ConversationIdentity) => Promise<string>, image?: GatewayImage | GatewayImage[], file?: GatewayFile | GatewayFile[]): { runId: string } {
     const { runId, completion } = this.start(text, prepare, image, file);
     // Local IPC receipt; subsequent server acceptance/failure is delivered by events.
     void completion.catch(() => undefined);
     return { runId };
   }
 
-  private start(text: string, prepare?: (identity: ConversationIdentity) => Promise<string>, image?: GatewayImage, file?: GatewayFile) {
+  private start(text: string, prepare?: (identity: ConversationIdentity) => Promise<string>, image?: GatewayImage | GatewayImage[], file?: GatewayFile | GatewayFile[]) {
     if (!this.identity || this.disposed) throw new Error("Hermes 세션에 연결되지 않았어.");
     if (this.busy) throw new Error("현재 실행 상태를 확인한 뒤 새 메시지를 보내줘.");
     this.beginTurn();
@@ -292,11 +292,11 @@ export class GatewayConversation {
     this.preparingRunId = runId;
     this.delivery = { runId, status: "sending" };
     this.emit({ type: "conversation.user", runId, text, delivery: "sending",
-      ...(image ? { images: [{ path: "", name: image.name, previewUrl: image.previewUrl }] } : {}) });
+      ...(image ? { images: (Array.isArray(image) ? image : [image]).map((item) => ({ path: "", name: item.name, previewUrl: item.previewUrl })) } : {}) });
     return { runId, completion: this.send(runId, this.epoch, text, prepare, image, file) };
   }
 
-  private async send(runId: string, epoch: number, text: string, prepare?: (identity: ConversationIdentity) => Promise<string>, image?: GatewayImage, file?: GatewayFile): Promise<void> {
+  private async send(runId: string, epoch: number, text: string, prepare?: (identity: ConversationIdentity) => Promise<string>, image?: GatewayImage | GatewayImage[], file?: GatewayFile | GatewayFile[]): Promise<void> {
     try {
       this.identity!.retain = true;
       await this.onIdentity(this.identity!);
@@ -324,30 +324,39 @@ export class GatewayConversation {
       }
     }
     const liveId = this.identity!.liveId;
-    let attachedPath: string | undefined;
-    if (image) {
+    const attachedPaths: string[] = [];
+    this.currentImages = [];
+    const list = image ? Array.isArray(image) ? image : [image] : [];
+    // 아직 업로드하지 않은 이미지도 말풍선에 남기려고 전체 미리보기를 먼저 만든다.
+    const previews = list.map((item) => ({ path: "", name: item.name, previewUrl: item.previewUrl }));
+    for (const item of list) {
+      const image = item;
       this.uploading = true;
       this.pendingImages.set(liveId, undefined);
       try {
         const result = await this.request<Row>("image.attach_bytes", { session_id: liveId, content_base64: image.contentBase64, filename: image.filename });
         this.assertCurrent(epoch);
         if (result.attached !== true || !string(result.path)) throw new Error("첨부 접수 상태를 확인하지 못했어.");
-        attachedPath = string(result.path);
-        this.pendingImages.set(liveId, attachedPath);
-        this.currentImage = { path: attachedPath, name: image.name, previewUrl: image.previewUrl };
+        const attachedPath = string(result.path);
+        attachedPaths.push(attachedPath);
+        this.pendingImages.set(liveId, [...attachedPaths]);
+        this.currentImages.push({ path: attachedPath, name: image.name, previewUrl: image.previewUrl });
         this.imagePaths.add(attachedPath);
-        this.reportDelivery(runId, "sending", [this.currentImage]);
+        this.reportDelivery(runId, "sending", [...this.currentImages, ...previews.slice(this.currentImages.length)]);
       } catch (error) {
         if (this.disposed || epoch !== this.epoch) throw new Error("이미지 업로드 중 연결이 바뀌었어. 서버 기록을 확인해줘.");
         const message = error instanceof GatewayRpcError
           ? error.code === -32601 ? "이 서버는 이미지 업로드를 지원하지 않아." : "Hermes가 이미지 업로드를 거부했어. 이미지와 서버 상태를 확인해줘."
           : "이미지 첨부 여부가 불확실해. 다시 연결해서 서버 상태를 확인해. 자동으로 재전송하지 않았어.";
-        if (error instanceof GatewayRpcError) { this.pendingImages.delete(liveId); this.reportDelivery(runId, "failed"); this.finish("error", { error: message }); }
+        if (error instanceof GatewayRpcError) { await this.clearStagedImages(liveId, attachedPaths, epoch, runId); this.reportDelivery(runId, "failed"); this.finish("error", { error: message }); }
         else { this.uncertain = true; this.reportDelivery(runId, "uncertain"); this.emit({ type: "run.connection-gap", runId, message }); }
         throw new Error(message);
       } finally { this.uploading = false; }
     }
-    if (file) {
+    const fileRefs: string[] = [];
+    const originalPrompt = prompt;
+    for (const item of file ? Array.isArray(file) ? file : [file] : []) {
+      const file = item;
       this.uploading = true;
       try {
         const result = await this.request<Row>("file.attach", {
@@ -359,14 +368,15 @@ export class GatewayConversation {
         // file.detach는 없다 — 스테이징된 파일은 서버 attachments/에 남고,
         // 제출되지 않은 ref는 아무 영향이 없다(F01 §2.4).
         if (result.attached !== true || !refText) throw new Error("첨부 참조를 확인하지 못했어.");
-        prompt = prompt ? `${refText}\n\n${prompt}` : refText;
+        fileRefs.push(refText);
+        prompt = [...fileRefs, originalPrompt].filter(Boolean).join("\n\n");
         this.reportDelivery(runId, "sending", undefined, prompt);
       } catch (error) {
         if (this.disposed || epoch !== this.epoch) throw new Error("파일 업로드 중 연결이 바뀌었어. 서버 기록을 확인해줘.");
         const message = error instanceof GatewayRpcError
           ? error.code === -32601 ? "이 서버는 파일 첨부를 지원하지 않아." : "Hermes가 파일 첨부를 거부했어. 파일과 서버 상태를 확인해줘."
           : "파일 첨부 여부가 불확실해. 다시 연결해서 서버 상태를 확인해. 자동으로 재전송하지 않았어.";
-        if (error instanceof GatewayRpcError) { this.reportDelivery(runId, "failed"); this.finish("error", { error: message }); }
+        if (error instanceof GatewayRpcError) { await this.clearStagedImages(liveId, attachedPaths, epoch, runId); this.reportDelivery(runId, "failed"); this.finish("error", { error: message }); }
         else { this.uncertain = true; this.reportDelivery(runId, "uncertain"); this.emit({ type: "run.connection-gap", runId, message }); }
         throw new Error(message);
       } finally { this.uploading = false; }
@@ -385,20 +395,7 @@ export class GatewayConversation {
       if (this.disposed || epoch !== this.epoch || this.runId !== runId) return;
       if (this.delivery?.runId === runId && this.delivery.status === "accepted") return;
       if (error instanceof GatewayRpcError) {
-        if (attachedPath) {
-          try {
-            await this.detachImage(liveId, attachedPath);
-            this.assertCurrent(epoch);
-            this.pendingImages.delete(liveId);
-          } catch {
-            if (!this.disposed && epoch === this.epoch && this.runId === runId) {
-              this.uncertain = true;
-              this.reportDelivery(runId, "uncertain");
-              this.emit({ type: "run.connection-gap", runId, message: "전송은 거부됐지만 이미지 첨부 해제를 확인하지 못했어. 다시 연결해서 확인해줘." });
-            }
-            throw new Error("전송 실패 후 이미지 첨부 해제를 확인하지 못했어. 다시 연결해줘.");
-          }
-        }
+        await this.clearStagedImages(liveId, attachedPaths, epoch, runId);
         this.reportDelivery(runId, "failed");
         // 4090은 동시 실행 상한 — 서버의 안내 문구를 그대로 표면화한다.
         this.finish("error", { error: error.code === 4090
@@ -425,6 +422,23 @@ export class GatewayConversation {
     }
     await this.request("session.interrupt", { session_id: identity.liveId });
     if (this.runId === runId && !this.disposed) this.emit({ type: "run.connection-gap", runId, message: "중단 요청을 접수했어. 실제 종료를 기다리는 중이야." });
+  }
+
+  private async clearStagedImages(liveId: string, paths: string[], epoch: number, runId: string): Promise<void> {
+    try {
+      for (const path of paths) {
+        await this.detachImage(liveId, path);
+        this.assertCurrent(epoch);
+      }
+      this.pendingImages.delete(liveId);
+    } catch {
+      if (!this.disposed && epoch === this.epoch && this.runId === runId) {
+        this.uncertain = true;
+        this.reportDelivery(runId, "uncertain");
+        this.emit({ type: "run.connection-gap", runId, message: "전송 실패 후 이미지 첨부 해제를 확인하지 못했어. 다시 연결해서 확인해줘." });
+      }
+      throw new Error("전송 실패 후 이미지 첨부 해제를 확인하지 못했어. 다시 연결해줘.");
+    }
   }
 
   private async detachImage(liveId: string, path: string): Promise<void> {
@@ -669,7 +683,7 @@ export class GatewayConversation {
       const content = userMessageDisplayText(message.content).replace(/(?:^|\n)@image:(?:"([^"\n]+)"|'([^'\n]+)'|([^\n]+))|\[Image attached at: ([^\]\n]+)\](?:\s*\[screenshot\])?/g, (_match, double, single, plain, legacy) => {
         const path = String(double || single || plain || legacy).trim();
         this.imagePaths.add(path);
-        images.push(this.currentImage?.path === path ? this.currentImage : { path, name: path.split(/[\\/]/).at(-1) || "이미지" });
+        images.push(this.currentImages.find((image) => image.path === path) ?? { path, name: path.split(/[\\/]/).at(-1) || "이미지" });
         return "";
       }).trim();
       return { ...message, content, ...(images.length ? { images } : {}) };

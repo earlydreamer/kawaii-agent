@@ -18,7 +18,7 @@
 
 [CONFIRMED source] 앱 연결·대화·실행 제어·세션 관리·모델 선택·사용량·스킬·이미지 업로드는 Gateway를 소비한다. 과거 이미지 원본은 공식 인증 파일 조회를 사용한다. #151에서 이전 Runs/Session Chat/SSE 실행 모듈과 controller의 복구·pagination·API 모델 잠금 분기, profile API endpoint/key 해석과 전용 매핑을 제거했다. 기존 설정의 모델 선호/잠금 데이터 타입은 파일 보존용이며 실행에 소비하지 않는다. source·로컬/NAS live·사용자 화면 증거는 각 검증 문서에서 구분한다.
 
-이미지는 기존 PNG/JPEG/WebP/GIF 10MB 입력을 유지하며 `image.attach_bytes({session_id, content_base64, filename})`의 attached/path를 확인한 뒤 같은 runtime ID의 `prompt.submit`으로 보낸다. client 경로를 서버 경로로 사용하지 않는다. main에서 형식·크기를 검증하고 GIF/WebP 미리보기는 Chromium에서 생성해 main에서 검증한다. 현재 턴과 canonical history의 `@image:` 또는 실제 NAS `[Image attached at: ...]` 참조를 작은 썸네일에 연결한다. 서버 이미지 data URL/base64 source가 도구 결과에 반복돼도 활동 로그와 history 표시 이벤트에서는 생략한다.
+이미지는 기존 PNG/JPEG/WebP/GIF 각 10MB 입력을 유지하며 `image.attach_bytes({session_id, content_base64, filename})`의 attached/path를 확인한 뒤 같은 runtime ID의 `prompt.submit`으로 보낸다. 파일 선택·이미지 붙여넣기·입력칸 파일 드롭은 여러 첨부를 누적하며 개별 제거한다. IPC는 단일 첨부 또는 배열을 받고 main에서 모든 항목을 검증한다. 각 이미지 업로드·일반 파일 `file.attach`의 ref_text를 모두 준비한 뒤 prompt는 한 번만 제출한다. 한 이미지의 명시적 거절 또는 파일/제출 거절 시 앞서 스테이징한 모든 이미지를 해제하며, 해제 여부가 불확실하면 재전송을 막는다. client 경로를 서버 경로로 사용하지 않는다. main에서 형식·크기를 검증하고 GIF/WebP 미리보기는 Chromium에서 생성해 main에서 검증한다. 현재 턴과 canonical history의 `@image:` 또는 실제 NAS `[Image attached at: ...]` 참조를 작은 썸네일에 연결한다. 서버 이미지 data URL/base64 source가 도구 결과에 반복돼도 활동 로그와 history 표시 이벤트에서는 생략한다.
 
 명시적 전송 거절 뒤 `image.detach`로 미소비 첨부를 해제한다. 접수가 불확실하면 재전송을 막고, 동일 앱 수명 내 재연결은 endpoint/profile별 미확인 큐를 정리한 뒤 resume한다. 업로드 응답을 잃어 path가 없으면 해당 runtime만 공식 close하며, path가 있으면 detach한다. 이 상태는 메모리이므로 비정상 종료 중 미완료 업로드의 정확히 한 번 전송/재생은 보장하지 않는다. 자체 media DB/원본 파일 보존 계층은 없다. [이미지 업로드 검증](validation/2026-09-08-gateway-image-upload.md).
 

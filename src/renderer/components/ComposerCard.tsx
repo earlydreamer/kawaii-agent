@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { ConnectionSummary, FileAttachment, HermesSkill, ImageAttachment, SupportedImageType } from "../../shared/protocol";
-import { MAX_FILE_BYTES, MAX_IMAGE_BYTES, isSupportedImageType } from "../../shared/protocol";
+import { MAX_ATTACHMENTS, MAX_ATTACHMENT_TOTAL_BYTES, MAX_FILE_BYTES, MAX_IMAGE_BYTES, isSupportedImageType } from "../../shared/protocol";
 import { formatAttachmentSize, profileDisplayName, toErrorMessage } from "../lib/format";
 import { CapabilityGate } from "./CapabilityGate";
 import { ModelChip } from "./ModelChip";
@@ -13,11 +13,18 @@ import {
   shouldSubmitComposerKey,
 } from "../lib/composer";
 
+const ATTACHMENT_LIMIT_MESSAGE = "첨부는 한 번에 10개, 합계 74MB까지 보낼 수 있어.";
+
+// path-only 로컬 첨부는 파일을 읽지 않으므로 합계 계산에서 뺀다.
+function pathOnly(item: { value?: ImageAttachment | FileAttachment }) {
+  return Boolean((item.value as FileAttachment | undefined)?.path) && !item.value?.dataUrl;
+}
+
 export type ComposerCommandBody =
-  | { kind: "restore"; text: string; image?: ImageAttachment; file?: FileAttachment }
+  | { kind: "restore"; text: string; image?: ImageAttachment | ImageAttachment[]; file?: FileAttachment | FileAttachment[] }
   | { kind: "attach" }
   /** 펫 창에 놓인 파일 등 — 입력 중인 텍스트를 덮지 않고 첨부 슬롯만 채운다. */
-  | { kind: "attach-attachments"; image?: ImageAttachment; file?: FileAttachment };
+  | { kind: "attach-attachments"; image?: ImageAttachment | ImageAttachment[]; file?: FileAttachment | FileAttachment[] };
 
 export type ComposerCommand = { n: number } & ComposerCommandBody;
 
@@ -46,17 +53,22 @@ export function ComposerCard({
   plusOpen: boolean;
   onPlusOpenChange: (open: boolean) => void;
   onDraftState?: (state: { hasDraft: boolean; sending: boolean }) => void;
-  onSubmitted?: (receipt: { runId: string; text: string; image?: ImageAttachment; file?: FileAttachment }) => void;
+  onSubmitted?: (receipt: { runId: string; text: string; image?: ImageAttachment | ImageAttachment[]; file?: FileAttachment | FileAttachment[] }) => void;
   onLocalError: (message?: string) => void;
-  onSend: (text: string, image?: ImageAttachment, file?: FileAttachment) => Promise<{ runId: string } | void>;
+  onSend: (text: string, image?: ImageAttachment | ImageAttachment[], file?: FileAttachment | FileAttachment[]) => Promise<{ runId: string } | void>;
   onSteer: (text: string) => Promise<void>;
   onStop: () => void;
 }) {
   const [input, setInput] = useState("");
-  const [image, setImage] = useState<ImageAttachment>();
-  const [imageError, setImageError] = useState<string>();
-  const [file, setFile] = useState<FileAttachment>();
-  const [fileError, setFileError] = useState<string>();
+  const [attachments, setAttachments] = useState<Array<{
+    id: number; kind: "image" | "file"; name: string; size: number;
+    value?: ImageAttachment | FileAttachment; error?: string;
+  }>>([]);
+  const attachmentSequence = useRef(0);
+  const attachmentEpoch = useRef(0);
+  const readingAttachments = attachments.some((item) => !item.value && !item.error);
+  const invalidAttachments = attachments.some((item) => item.error);
+  const hasAttachments = attachments.length > 0;
   const [sending, setSending] = useState(false);
   const [skills, setSkills] = useState<HermesSkill[]>([]);
   const [skillsLoading, setSkillsLoading] = useState(false);
@@ -67,8 +79,6 @@ export function ComposerCard({
   const [caretPosition, setCaretPosition] = useState(0);
   const [skillQuery, setSkillQuery] = useState("");
   const sendingRef = useRef(false);
-  const imageReadVersion = useRef(0);
-  const fileReadVersion = useRef(0);
   const composerTarget = useRef("");
   const fileInputRef = useRef<HTMLInputElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
@@ -113,47 +123,80 @@ export function ComposerCard({
   composerTarget.current = targetKey;
 
   useEffect(() => {
-    ++imageReadVersion.current;
-    ++fileReadVersion.current;
-    setImage(undefined);
-    setImageError(undefined);
-    setFile(undefined);
-    setFileError(undefined);
+    ++attachmentEpoch.current;
+    setAttachments([]);
+    return () => { ++attachmentEpoch.current; };
   }, [targetKey]);
 
+  // Chromium must not navigate/open a local file when it lands outside the input.
   useEffect(() => {
-    onDraftState?.({ hasDraft: Boolean(input || image || file), sending });
-  }, [input, image, file, sending, onDraftState]);
+    const preventFileNavigation = (event: DragEvent) => {
+      if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
+    };
+    window.addEventListener("dragover", preventFileNavigation);
+    window.addEventListener("drop", preventFileNavigation);
+    return () => {
+      window.removeEventListener("dragover", preventFileNavigation);
+      window.removeEventListener("drop", preventFileNavigation);
+    };
+  }, []);
+
+  useEffect(() => {
+    onDraftState?.({ hasDraft: Boolean(input || hasAttachments), sending });
+  }, [input, hasAttachments, sending, onDraftState]);
+
+  function readyItems(image?: ImageAttachment | ImageAttachment[], file?: FileAttachment | FileAttachment[]) {
+    return [
+      ...(image ? Array.isArray(image) ? image : [image] : []).map((value) => ({
+        id: ++attachmentSequence.current, kind: "image" as const, name: value.name, size: value.size, value,
+      })),
+      ...(file ? Array.isArray(file) ? file : [file] : []).map((value) => ({
+        id: ++attachmentSequence.current, kind: "file" as const, name: value.name, size: value.size, value,
+      })),
+    ];
+  }
 
   useEffect(() => {
     if (!command) return;
-    if (command.kind === "attach") {
-      fileInputRef.current?.click();
-      return;
-    }
+    if (command.kind === "attach") { fileInputRef.current?.click(); return; }
     if (command.kind === "attach-attachments") {
-      if (command.image) { setImage(command.image); setImageError(undefined); }
-      if (command.file) { setFile(command.file); setFileError(undefined); }
+      if (sendingRef.current) onLocalError("전송 중이라 첨부를 추가하지 못했어. 전송이 끝나면 다시 놓아줘.");
+      else {
+        const incoming = readyItems(command.image, command.file);
+        // 입력창 선택과 같은 개수·합계 상한을 적용한다. 넘는 항목은 오류 칩으로 남겨 제출을 막는다.
+        setAttachments((items) => {
+          let count = items.filter((item) => !item.error).length;
+          let total = items.reduce((sum, item) => sum + (item.error || pathOnly(item) ? 0 : item.size), 0);
+          const next = incoming.map((item) => {
+            if (count >= MAX_ATTACHMENTS || (!pathOnly(item) && total + item.size > MAX_ATTACHMENT_TOTAL_BYTES)) {
+              return { ...item, value: undefined, error: ATTACHMENT_LIMIT_MESSAGE };
+            }
+            count += 1;
+            if (!pathOnly(item)) total += item.size;
+            return item;
+          });
+          return [...items, ...next];
+        });
+      }
       return;
     }
+    ++attachmentEpoch.current;
     pendingCaretRef.current = command.text.length;
     setInput(command.text);
     setCaretPosition(command.text.length);
-    setImage(command.image);
-    setImageError(undefined);
-    setFile(command.file);
-    setFileError(undefined);
+    setAttachments(readyItems(command.image, command.file));
   }, [command]);
 
   async function submitMessage(event: React.FormEvent) {
     event.preventDefault();
-    if (isComposingRef.current) return;
-    if (conversationUnavailable) return;
-    if (sendingRef.current || (!input.trim() && !image && !file)) return;
-    if (activeRunId && (image || file)) { onLocalError("첨부는 실행이 끝나면 새 메시지로 보내줘."); return; }
-    if (skillsSelectionPendingRef.current) {
-      skillsSelectionValidationKeyRef.current = undefined;
-    }
+    if (isComposingRef.current || conversationUnavailable || readingAttachments || invalidAttachments) return;
+    if (sendingRef.current || (!input.trim() && !hasAttachments)) return;
+    if (activeRunId && hasAttachments) { onLocalError("첨부는 실행이 끝나면 새 메시지로 보내줘."); return; }
+    if (skillsSelectionPendingRef.current) skillsSelectionValidationKeyRef.current = undefined;
+    const images = attachments.filter((item) => item.kind === "image").map((item) => item.value as ImageAttachment);
+    const files = attachments.filter((item) => item.kind === "file").map((item) => item.value as FileAttachment);
+    const image = images.length > 1 ? images : images[0];
+    const file = files.length > 1 ? files : files[0];
     const value = input;
     const target = composerTarget.current;
     sendingRef.current = true;
@@ -170,96 +213,64 @@ export function ComposerCard({
       }
       if (target === composerTarget.current) {
         setInput("");
-        if (!activeRunId) { setImage(undefined); setFile(undefined); }
+        if (!activeRunId) { ++attachmentEpoch.current; setAttachments([]); }
       }
     } catch (reason) {
       if (target === composerTarget.current) onLocalError(toErrorMessage(reason));
     } finally { sendingRef.current = false; setSending(false); }
   }
 
-  function selectImage(picked: File | undefined) {
-    if (sendingRef.current || activeRunId) return;
-    const readVersion = ++imageReadVersion.current;
-    setImageError(undefined);
-    if (!picked) return;
-    if (!isSupportedImageType(picked.type) || picked.size > MAX_IMAGE_BYTES) {
-      setImage(undefined);
-      setImageError("PNG, JPEG, WebP, GIF 이미지만 10MB까지 첨부할 수 있어.");
-      return;
-    }
-    const mimeType: SupportedImageType = picked.type;
-    const reader = new FileReader();
-    reader.onerror = () => {
-      if (readVersion !== imageReadVersion.current) return;
-      setImage(undefined);
-      setImageError("이미지 미리보기를 읽지 못했어.");
-    };
-    reader.onload = () => {
-      if (readVersion !== imageReadVersion.current) return;
-      if (typeof reader.result !== "string" || !reader.result.startsWith(`data:${mimeType};base64,`)) {
-        setImage(undefined);
-        setImageError("이미지 미리보기를 만들지 못했어.");
-        return;
-      }
-      const attachment = { name: picked.name, mimeType, dataUrl: reader.result, size: picked.size };
-      if (mimeType === "image/gif" || mimeType === "image/webp") {
-        const decoded = new Image();
-        decoded.onerror = () => { if (readVersion === imageReadVersion.current) { setImage(undefined); setImageError("이미지를 읽지 못했어."); } };
-        decoded.onload = () => {
-          if (readVersion !== imageReadVersion.current) return;
-          const scale = Math.min(1, 320 / Math.max(decoded.naturalWidth, decoded.naturalHeight));
-          const canvas = document.createElement("canvas");
-          canvas.width = Math.max(1, Math.round(decoded.naturalWidth * scale));
-          canvas.height = Math.max(1, Math.round(decoded.naturalHeight * scale));
-          canvas.getContext("2d")?.drawImage(decoded, 0, 0, canvas.width, canvas.height);
-          setImage({ ...attachment, previewDataUrl: canvas.toDataURL("image/jpeg", 0.75) });
-        };
-        decoded.src = attachment.dataUrl;
-      } else setImage(attachment);
-    };
-    reader.readAsDataURL(picked);
-  }
-
-  function selectAttachment(picked: File | undefined) {
-    if (!picked) return;
-    if (isSupportedImageType(picked.type)) { selectImage(picked); return; }
-    selectFile(picked);
-  }
-
-  function selectFile(picked: File) {
-    if (sendingRef.current || activeRunId) return;
-    const readVersion = ++fileReadVersion.current;
+  function selectAttachments(picked: readonly File[]) {
+    if (sendingRef.current || activeRunId || conversationUnavailable) return;
+    const epoch = attachmentEpoch.current;
     const target = composerTarget.current;
-    setFileError(undefined);
-    if (!picked.size || picked.size > MAX_FILE_BYTES) {
-      setFile(undefined);
-      setFileError("비어 있지 않은 파일만 64MB까지 첨부할 수 있어.");
-      return;
+    // 오류 칩은 제출 대상이 아니므로 개수·합계에서 뺀다. path-only 로컬 첨부는 파일을 읽지 않으므로 합계에서도 뺀다.
+    // 같은 호출 안의 누적은 지역 변수로 센다.
+    let count = attachments.filter((item) => !item.error).length;
+    let total = attachments.reduce((sum, item) => sum + (item.error || pathOnly(item) ? 0 : item.size), 0);
+    for (const file of picked) {
+      const id = ++attachmentSequence.current;
+      const kind = isSupportedImageType(file.type) ? "image" : "file";
+      const base = { name: file.name || (kind === "image" ? "clipboard.png" : "첨부 파일"), mimeType: file.type || "application/octet-stream", size: file.size };
+      const sizeError = kind === "image" && (!file.size || file.size > MAX_IMAGE_BYTES)
+        ? "PNG, JPEG, WebP, GIF 이미지만 10MB까지 첨부할 수 있어."
+        : !file.size || file.size > MAX_FILE_BYTES ? "비어 있지 않은 파일만 64MB까지 첨부할 수 있어." : undefined;
+      // 로컬 경로 첨부는 합계에 넣지 않고 개수 상한만 적용한다.
+      const path = kind === "file" && connection.mode === "local-attach" ? window.agentClient.getFilePath(file) : undefined;
+      const error = sizeError ?? (count >= MAX_ATTACHMENTS || (!path && total + file.size > MAX_ATTACHMENT_TOTAL_BYTES)
+        ? ATTACHMENT_LIMIT_MESSAGE : undefined);
+      setAttachments((items) => [...items, { id, kind, name: base.name, size: base.size, error }]);
+      if (error) continue;
+      count += 1;
+      if (!path) total += file.size;
+      const update = (value?: ImageAttachment | FileAttachment, error?: string) => {
+        if (epoch !== attachmentEpoch.current || target !== composerTarget.current) return;
+        setAttachments((items) => items.map((item) => item.id === id ? { ...item, value, error } : item));
+      };
+      if (path) { update({ ...base, path }); continue; }
+      const reader = new FileReader();
+      reader.onerror = () => update(undefined, "첨부 파일을 읽지 못했어.");
+      reader.onload = () => {
+        const dataUrl = reader.result;
+        if (typeof dataUrl !== "string" || !dataUrl.includes(";base64,")) { update(undefined, "첨부 파일을 읽지 못했어."); return; }
+        if (kind === "file") { update({ ...base, dataUrl }); return; }
+        const image: ImageAttachment = { ...base, mimeType: file.type as SupportedImageType, dataUrl };
+        if (image.mimeType === "image/gif" || image.mimeType === "image/webp") {
+          const decoded = new Image();
+          decoded.onerror = () => update(undefined, "이미지를 읽지 못했어.");
+          decoded.onload = () => {
+            const scale = Math.min(1, 320 / Math.max(decoded.naturalWidth, decoded.naturalHeight));
+            const canvas = document.createElement("canvas");
+            canvas.width = Math.max(1, Math.round(decoded.naturalWidth * scale));
+            canvas.height = Math.max(1, Math.round(decoded.naturalHeight * scale));
+            canvas.getContext("2d")?.drawImage(decoded, 0, 0, canvas.width, canvas.height);
+            update({ ...image, previewDataUrl: canvas.toDataURL("image/jpeg", 0.75) });
+          };
+          decoded.src = dataUrl;
+        } else update(image);
+      };
+      reader.readAsDataURL(file);
     }
-    const attachment: FileAttachment = {
-      name: picked.name,
-      mimeType: picked.type || "application/octet-stream",
-      size: picked.size,
-    };
-    // 로컬 연결이 확인된 경우에만 경로를 사용한다. 원격·초기 상태는 선택한 파일의 bytes를 읽는다.
-    const path = connection.mode === "local-attach" ? window.agentClient.getFilePath(picked) : undefined;
-    if (path) { setFile({ ...attachment, path }); return; }
-    const reader = new FileReader();
-    reader.onerror = () => {
-      if (readVersion !== fileReadVersion.current || target !== composerTarget.current) return;
-      setFile(undefined);
-      setFileError("파일을 읽지 못했어.");
-    };
-    reader.onload = () => {
-      if (readVersion !== fileReadVersion.current || target !== composerTarget.current) return;
-      if (typeof reader.result !== "string" || !reader.result.includes(";base64,")) {
-        setFile(undefined);
-        setFileError("파일을 읽지 못했어.");
-        return;
-      }
-      setFile({ ...attachment, dataUrl: reader.result });
-    };
-    reader.readAsDataURL(picked);
   }
 
   async function loadSkills(selectionValidationKey?: string): Promise<HermesSkill[] | undefined> {
@@ -445,45 +456,45 @@ export function ComposerCard({
   const attachDisabled = Boolean(activeRunId) || sending;
 
   return (
-    <form className="composer-card" onSubmit={submitMessage} aria-label="메시지 작성">
-      {image || imageError || file || fileError ? (
-        <div className="attach-chips" aria-label="첨부 미리보기">
-          {image ? (
-            <span className="attach-chip">
-              <span className="attach-chip-thumb"><img src={image.dataUrl} alt={image.name} /></span>
-              <span className="attach-chip-name"><b>{image.name}</b><small>{formatAttachmentSize(image.size)}</small></span>
-              <button type="button" className="icon-button attach-chip-remove" disabled={sending}
-                aria-label={`첨부 제거 ${image.name}`} onClick={() => { ++imageReadVersion.current; setImage(undefined); }}>
-                <svg width="12" height="12" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-                  <path d="M2 2l10 10M12 2L2 12" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-                </svg>
-              </button>
-            </span>
-          ) : null}
-          {imageError ? <span className="attach-chip attach-chip-error" role="alert"><small>{imageError}</small></span> : null}
-          {file ? (
-            <span className="attach-chip">
-              <span className="attach-chip-thumb" aria-hidden="true">
-                <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-                  <path d="M4 1.5h5L12.5 5v9.5h-8.5v-13z" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
-                  <path d="M9 1.5V5h3.5" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
-                </svg>
-              </span>
-              <span className="attach-chip-name"><b>{file.name}</b><small>{formatAttachmentSize(file.size)}</small></span>
-              <button type="button" className="icon-button attach-chip-remove" disabled={sending}
-                aria-label={`첨부 제거 ${file.name}`} onClick={() => { ++fileReadVersion.current; setFile(undefined); }}>
-                <svg width="12" height="12" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-                  <path d="M2 2l10 10M12 2L2 12" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-                </svg>
-              </button>
-            </span>
-          ) : null}
-          {fileError ? <span className="attach-chip attach-chip-error" role="alert"><small>{fileError}</small></span> : null}
-        </div>
-      ) : null}
+    <form className="composer-card" onSubmit={submitMessage} aria-label="메시지 작성"
+      onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }}
+      onDrop={(event) => {
+        if (!event.dataTransfer.types.includes("Files") && !event.dataTransfer.files.length) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const dropped = Array.from(event.dataTransfer.files);
+        // files와 같은 인덱스로 맞추려고 file 항목만 남긴다. 개수가 다르면 폴더 거르기 없이 모두 넘긴다.
+        const entries = Array.from(event.dataTransfer.items ?? []).filter((item) => item.kind === "file");
+        const aligned = entries.length === dropped.length;
+        const picked = dropped.filter((_, index) => !(aligned && entries[index]?.webkitGetAsEntry?.()?.isDirectory));
+        if (picked.length < dropped.length) onLocalError("폴더는 첨부할 수 없어. 파일을 골라줘.");
+        selectAttachments(picked);
+      }}
+    >
+      {hasAttachments ? <div className="attach-chips" aria-label="첨부 미리보기">
+        {attachments.map((item) => <span className={`attach-chip${item.error ? " attach-chip-error" : ""}`} key={item.id}>
+          {item.kind === "image" && item.value ? <span className="attach-chip-thumb">
+            <img src={(item.value as ImageAttachment).dataUrl} alt={item.name} />
+          </span> : null}
+          <span className="attach-chip-name"><b>{item.name}</b><small role={item.error ? "alert" : undefined}>{item.error || (!item.value ? "읽는 중…" : formatAttachmentSize(item.size))}</small></span>
+          <button type="button" className="icon-button attach-chip-remove" disabled={sending}
+            aria-label={`첨부 제거 ${item.name}`} onClick={() => setAttachments((items) => items.filter((next) => next.id !== item.id))}>
+            <svg width="12" height="12" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>
+          </button>
+        </span>)}
+      </div> : null}
       <div className="composer-input-wrap">
         <textarea
           ref={composerRef}
+          onPaste={(event) => {
+            // 텍스트가 함께 든 클립보드는 기본 붙여넣기를 유지한다.
+            if ((event.clipboardData.getData?.("text/plain") ?? "").trim()) return;
+            const images = Array.from(event.clipboardData.files).filter((file) => isSupportedImageType(file.type));
+            if (!images.length) return;
+            if (sendingRef.current || activeRunId || conversationUnavailable) return;
+            event.preventDefault();
+            selectAttachments(images);
+          }}
           value={input}
           onChange={(event) => {
             setInput(event.currentTarget.value);
@@ -576,8 +587,9 @@ export function ComposerCard({
             ref={fileInputRef}
             className="image-file-input"
             type="file"
+            multiple
             onChange={(event) => {
-              selectAttachment(event.target.files?.[0]);
+              selectAttachments(Array.from(event.target.files ?? []));
               event.currentTarget.value = "";
             }}
             aria-label="파일 첨부"
@@ -680,7 +692,7 @@ export function ComposerCard({
             </button>
           </>
         ) : (
-          <button className="send-button" type="submit" disabled={sending || (!input.trim() && !image && !file) || conversationUnavailable}
+          <button className="send-button" type="submit" disabled={sending || readingAttachments || invalidAttachments || (!input.trim() && !hasAttachments) || conversationUnavailable}
             aria-label={sending ? "보내는 중" : "보내기"}>
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
               <path d="M8 13V3.5M4.2 7.3L8 3.5l3.8 3.8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />

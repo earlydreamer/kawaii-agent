@@ -29,7 +29,7 @@ function renderSurface(
   connection: ConnectionSummary = defaultConnection,
   options: {
     activeRunId?: string;
-    onSend?: (text: string, image?: ImageAttachment, file?: FileAttachment) => Promise<{ runId: string } | void>;
+    onSend?: (text: string, image?: ImageAttachment | ImageAttachment[], file?: FileAttachment | FileAttachment[]) => Promise<{ runId: string } | void>;
     onSteer?: (text: string) => Promise<void>;
   } = {},
 ) {
