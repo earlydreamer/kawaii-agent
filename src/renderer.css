@@ -2191,6 +2191,8 @@ button { cursor: pointer; }
 .history-entry .activity-detail { max-height: none; overflow-wrap: anywhere; }
 
 /* 세션 탐색 표면 — 대화 찾아보기 창의 출처별 트리 */
+/* 긴 서버 목록과 펼친 요청 상세를 이 창 안에서 끝까지 읽을 수 있게 한다. */
+.history-surface { overflow-y: auto; }
 .browser-section { margin-top: var(--space-4); }
 .browser-heading {
   margin: 0 0 var(--space-2);
