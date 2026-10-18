@@ -1,0 +1,138 @@
+import { expect, it, vi } from "vitest";
+import { GatewayConversation, SESSION_COMPRESS_TIMEOUT_MS, type GatewayRequest } from "./gateway-conversation";
+import { GatewayRpcError } from "./gateway-rpc";
+
+type Row = Record<string, unknown>;
+function fixture(before?: () => Promise<void>) {
+  const identity = vi.fn(async () => undefined);
+  const state = { result: { status: "compressed", messages: [{ role: "assistant", row_id: 50, text: "official summary" }],
+    info: { stored_session_id: "new-stored", usage: { total_tokens: 20 } }, summary: { headline: "compressed", token_line: "100 → 20", note: "official note" } } as Row };
+  const request = vi.fn(async (method: string, _params?: Row, _timeout?: number): Promise<Row> => {
+    if (method === "session.create" || method === "session.resume") return { session_id: "live", stored_session_id: "stored", messages: [], info: {} };
+    if (method === "session.compress") return state.result;
+    if (method === "session.history") return { messages: [{ role: "assistant", row_id: 60, text: "late official summary" }] };
+    return {};
+  });
+  const conversation = new GatewayConversation(request as GatewayRequest, vi.fn(), identity, undefined, undefined, undefined, undefined, undefined, before);
+  const frame = (type: string, payload: Row, session_id = "live") => conversation.event({ type, session_id, payload });
+  return { conversation, request, identity, state, frame };
+}
+
+it("uses only session.compress's 660s timeout, authoritative messages/info and the new stored target", async () => {
+  const { conversation, request, identity } = fixture(); await conversation.open();
+  await conversation.compressSession(" important context ");
+  expect(request).toHaveBeenCalledWith("session.compress", { session_id: "live", focus_topic: "important context" }, SESSION_COMPRESS_TIMEOUT_MS);
+  expect(request.mock.calls.some(([method]) => method === "prompt.submit" || method === "command.dispatch")).toBe(false);
+  expect(conversation.identity?.storedId).toBe("new-stored");
+  expect(identity).toHaveBeenLastCalledWith(expect.objectContaining({ storedId: "new-stored" }), "stored");
+  expect(conversation.getDisplay()?.messages[0]).toMatchObject({ rowId: 50, text: "official summary" });
+  expect(conversation.getProgress().compression).toMatchObject({ phase: "completed", text: "compressed\n100 → 20\nofficial note" });
+  expect(conversation.busy).toBe(false);
+});
+
+it("coalesces simultaneous mutations and checks fresh write authority before issuing compression", async () => {
+  let release!: () => void;
+  const { conversation, request } = fixture(() => new Promise(done => { release = done; })); await conversation.open();
+  const pending = conversation.compressSession("");
+  await expect(conversation.compressSession("")).rejects.toThrow("실행과 연결");
+  await expect(conversation.undoLastTurn()).rejects.toThrow("실행과 연결");
+  expect(() => conversation.startSubmission("new")).toThrow();
+  expect(request.mock.calls.some(([method]) => method === "session.compress")).toBe(false);
+  release(); await pending;
+  expect(request.mock.calls.filter(([method]) => method === "session.compress")).toHaveLength(1);
+  const denied = fixture(async () => { throw new Error("read only"); }); await denied.conversation.open();
+  await expect(denied.conversation.compressSession("")).rejects.toThrow("제출하지 않았어");
+  expect(denied.request.mock.calls.some(([method]) => method === "session.compress")).toBe(false);
+});
+
+it.each([
+  [{ status: "aborted", summary: { aborted: true, headline: "aborted" }, messages: [] }, "aborted"],
+  [{ status: "compressed", summary: { refused_would_grow: true, headline: "refused would grow" }, messages: [] }, "aborted"],
+  [{ compressed: false, lock_held: true, message: "locked elsewhere" }, "locked"],
+] as const)("preserves a server abort/lock without inventing success", async (result, phase) => {
+  const { conversation, state } = fixture(); state.result = result; await conversation.open();
+  await conversation.compressSession("");
+  expect(conversation.getProgress().compression?.phase).toBe(phase);
+  expect(conversation.busy).toBe(false); expect(conversation.uncertain).toBe(false);
+});
+
+it.each([false, true])("keeps pending distinct and hydrates a terminal edge arriving before/after its receipt (%s)", async early => {
+  const { conversation, request, state, frame } = fixture(); state.result = { status: "pending" }; await conversation.open();
+  if (early) {
+    const base = request.getMockImplementation()!;
+    request.mockImplementation(async (method, params, timeout) => {
+      if (method === "session.compress") frame("status.update", { kind: "status", text: "ready" });
+      return base(method, params, timeout);
+    });
+  }
+  await conversation.compressSession("");
+  if (!early) {
+    expect(conversation.getProgress().compression?.phase).toBe("pending"); expect(conversation.busy).toBe(true);
+    frame("status.update", { kind: "compacted", text: "done" }, "other");
+    expect(conversation.getProgress().compression?.phase).toBe("pending");
+    frame("session.info", { stored_session_id: "rotated", running: false });
+    frame("status.update", { kind: "status", text: "ready" });
+  }
+  await vi.waitFor(() => expect(conversation.getProgress().compression?.phase).toBe("settled"));
+  expect(conversation.getProgress().compression?.text).toContain("상세 압축 결과는 서버가 제공하지 않았어");
+  expect(conversation.getDisplay()?.messages[0].text).toBe("late official summary");
+  expect(conversation.busy).toBe(false);
+  expect(request.mock.calls.filter(([method]) => method === "session.compress")).toHaveLength(1);
+});
+
+it("does not roll newer realtime info back from the RPC receipt", async () => {
+  const { conversation, request, frame } = fixture(); await conversation.open(); const base = request.getMockImplementation()!;
+  request.mockImplementation(async (method, params, timeout) => {
+    if (method === "session.compress") frame("session.info", { stored_session_id: "newest", running: false, model: "reported" });
+    return base(method, params, timeout);
+  });
+  await conversation.compressSession("");
+  expect(conversation.identity).toMatchObject({ storedId: "newest", info: { model: "reported", running: false } });
+});
+
+it("finishes deferred hydration after a new turn races its terminal history read", async () => {
+  const { conversation, request, state, frame } = fixture(); state.result = { status: "pending" }; await conversation.open();
+  await conversation.compressSession("");
+  let finish!: (value: Row) => void; request.mockImplementationOnce(() => new Promise(done => { finish = done; }));
+  frame("status.update", { kind: "ready", text: "done" });
+  frame("message.start", {});
+  finish({ messages: [{ role: "assistant", text: "old snapshot" }] });
+  await vi.waitFor(() => expect(conversation.getProgress().compression?.phase).toBe("pending"));
+  frame("message.complete", { status: "complete", text: "new turn" });
+  await vi.waitFor(() => expect(conversation.getProgress().compression?.phase).toBe("settled"));
+  expect(conversation.getDisplay()?.messages[0].text).toBe("late official summary"); expect(conversation.busy).toBe(false);
+});
+
+it("does not overwrite a queued turn that starts before compression's receipt", async () => {
+  const { conversation, request, frame } = fixture(); await conversation.open(); const base = request.getMockImplementation()!;
+  request.mockImplementation(async (method, params, timeout) => {
+    if (method === "session.compress") { frame("message.start", {}); frame("message.delta", { text: "queued answer" }); }
+    return base(method, params, timeout);
+  });
+  await conversation.compressSession("");
+  expect(conversation.getDisplay()?.messages.at(-1)?.text).toBe("queued answer"); expect(conversation.runId).toBeTruthy();
+});
+
+it("never resends a timed-out compression and can reconcile a later terminal via official history", async () => {
+  const { conversation, request, frame } = fixture(); await conversation.open(); request.mockRejectedValueOnce(new Error("timeout"));
+  await expect(conversation.compressSession("")).rejects.toThrow("자동으로 다시 요청하지 않았어");
+  expect(conversation.uncertain).toBe(true); expect(conversation.getProgress().compression?.phase).toBe("unknown");
+  expect(() => conversation.startSubmission("new")).toThrow();
+  frame("status.update", { kind: "compacted", text: "done" });
+  await vi.waitFor(() => expect(conversation.getProgress().compression?.phase).toBe("settled"));
+  expect(conversation.uncertain).toBe(false);
+  expect(request.mock.calls.filter(([method]) => method === "session.compress")).toHaveLength(1);
+});
+
+it("does not apply a late result after reconnect or an unsupported-RPC fallback", async () => {
+  const { conversation, request, state } = fixture(); await conversation.open();
+  let finish!: (value: Row) => void; request.mockImplementationOnce(() => new Promise(done => { finish = done; }));
+  const pending = conversation.compressSession(""); await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+  await conversation.open("stored"); finish(state.result);
+  await expect(pending).rejects.toThrow("자동으로 다시 요청하지 않았어");
+  expect(conversation.getProgress().compression).toBeUndefined(); expect(conversation.getDisplay()?.messages).toEqual([]);
+  request.mockRejectedValueOnce(new GatewayRpcError(-32601));
+  await expect(conversation.compressSession("")).rejects.toThrow();
+  expect(conversation.getProgress().compression).toMatchObject({ phase: "failed", text: "이 서버는 수동 압축을 지원하지 않아." });
+  expect(request.mock.calls.some(([method]) => method === "command.dispatch" || method === "prompt.submit")).toBe(false);
+});

@@ -1399,6 +1399,13 @@ export class AgentController {
     } finally { this.historyChanging = false; this.publishManagementState(); }
   }
 
+  async compressSession(focusTopic: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId" | "generation">): Promise<void> {
+    this.requireModelChangeComplete();
+    const { conversation, gateway } = this.captureModelSession(target);
+    await conversation.compressSession(focusTopic);
+    if (gateway === this.gateway && this.summary.state === "connected") await this.refreshGatewaySessions();
+  }
+
   async regenerateLastReply(rowId: number, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId" | "generation">): Promise<{ runId: string } | void> {
     this.requireModelChangeComplete();
     const capture = this.captureModelSession(target);
@@ -1729,7 +1736,7 @@ export class AgentController {
     pendingImages: Map<string, string[] | undefined>,
   ): GatewayConversation {
     const conversation = new GatewayConversation(
-      (method, params) => gateway.request(method, params),
+      (method, params, timeoutMs) => timeoutMs === undefined ? gateway.request(method, params) : gateway.request(method, params, timeoutMs),
       (event) => {
         if (generation !== this.connectionGeneration) return;
         this.handleConversationEvent(conversation, event);

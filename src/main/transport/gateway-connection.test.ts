@@ -44,6 +44,16 @@ beforeEach(() => {
   mocks.owners.length = 0; mocks.rpcCloses.length = 0; mocks.auths.length = 0;
 });
 
+it("forwards a dedicated RPC deadline without changing other request defaults", async () => {
+  mocks.socketUrl.mockResolvedValue("ws://example/ws");
+  const connection = new GatewayConnection(vi.fn(), vi.fn());
+  await connection.connect({ mode: "remote", routing: "pinned", baseUrl: "http://example" });
+  await connection.request("session.compress", { session_id: "live" }, 660_000);
+  expect(mocks.request).toHaveBeenLastCalledWith("session.compress", { session_id: "live" }, 660_000);
+  await connection.request("session.history", { session_id: "live" });
+  expect(mocks.request).toHaveBeenLastCalledWith("session.history", { session_id: "live" }, undefined);
+});
+
 it("opens login only for an explicit connect action and obtains a fresh socket ticket", async () => {
   const profile = { mode: "remote" as const, routing: "pinned" as const, baseUrl: "https://nas.example" };
   mocks.socketUrl.mockRejectedValueOnce(new GatewayAuthError(401));

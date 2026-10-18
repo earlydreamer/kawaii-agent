@@ -1789,6 +1789,26 @@ it("H22-04 rejects a stale target before undo and reads only the selected live h
   await controller.disconnect();
 });
 
+it("H22-05 scopes compression to the current live identity and preserves its returned stored target", async () => {
+  h22RewriteGateway();
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  await controller.sendMessage("retain the current conversation");
+  mocks.event({ type: "message.complete", session_id: "live-1", payload: { status: "complete", text: "answer" } });
+  await vi.waitFor(() => expect(controller.getSurfaceState().activeRuns).toHaveLength(0));
+  const target = controller.getConnectionSummary(), base = mocks.request.getMockImplementation()!; mocks.request.mockClear();
+  await expect(controller.compressSession("topic", { ...target, generation: target.generation! - 1 })).rejects.toThrow("현재 연결과 세션");
+  expect(mocks.request).not.toHaveBeenCalled();
+  mocks.request.mockImplementation(async (method, params) => method === "session.compress" ? {
+    status: "compressed", info: { stored_session_id: "compressed-tip", model: "a" }, messages: [{ role: "assistant", text: "official summary" }],
+  } : base(method, params));
+  await controller.compressSession("topic", target);
+  expect(mocks.request).toHaveBeenCalledWith("session.compress", { session_id: "live-1", focus_topic: "topic" }, 660_000);
+  expect(controller.getConnectionSummary().sessionId).toBe("compressed-tip");
+  expect(controller.getSurfaceState().display?.messages[0].text).toBe("official summary");
+  expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({ connection: expect.objectContaining({ sessionId: "compressed-tip" }) }));
+  await controller.disconnect();
+});
+
 it("H22-02 separates configured defaults, runtime effort, wire effort and pending pins", async () => {
   h22ModelGateway();
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();

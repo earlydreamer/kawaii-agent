@@ -84,9 +84,9 @@ export class GatewayConnection {
     } finally { this.connecting = false; }
   }
 
-  request<T = unknown>(method: string, params?: Record<string, unknown>): Promise<T> {
+  request<T = unknown>(method: string, params?: Record<string, unknown>, timeoutMs?: number): Promise<T> {
     if (!this.rpc) return Promise.reject(new Error("Gateway 연결이 필요해."));
-    return this.rpc.request<T>(method, params);
+    return this.rpc.request<T>(method, params, timeoutMs);
   }
 
   async respondToServerRequest(id: string, sessionId: string, result: Record<string, unknown>): Promise<void> {

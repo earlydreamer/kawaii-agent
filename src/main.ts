@@ -261,6 +261,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle("model:settings-refresh", (_event, target) => controller.refreshSessionModelSettings(target));
   ipcMain.handle("session:progress-refresh", (_event, target) => controller.refreshSessionProgress(target));
   ipcMain.handle("session:undo", (_event, target) => controller.undoLastTurn(target));
+  ipcMain.handle("session:compress", (_event, focusTopic: string, target) => controller.compressSession(focusTopic, target));
   ipcMain.handle("session:regenerate-last", (_event, rowId: number, target) => controller.regenerateLastReply(rowId, target));
   ipcMain.handle("model:option", (_event, key, value, target) => controller.setSessionModelOption(key, value, target));
   ipcMain.handle("model:refresh", (_event, target) => controller.refreshModels(target));

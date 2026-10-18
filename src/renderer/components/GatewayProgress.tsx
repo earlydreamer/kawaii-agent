@@ -30,8 +30,10 @@ export function GatewayProgress({ progress, notices = NO_NOTICES, onRefresh }: {
   }, [progress?.notices, notices]);
   useEffect(() => { void onRefresh?.().catch(() => undefined); }, [onRefresh]);
   const visible = allNotices.filter(notice => notice.expiresAt === undefined || notice.expiresAt > now);
-  if (!progress?.status && !progress?.subagents.length && !progress?.untrackedSubagent && !progress?.subagentError && !visible.length) return null;
+  if (!progress?.compression && !progress?.status && !progress?.subagents.length && !progress?.untrackedSubagent && !progress?.subagentError && !visible.length) return null;
   return <section className="gateway-progress" aria-label="Hermes 진행 상태">
+    {progress?.compression ? <p role={progress.compression.phase === "failed" || progress.compression.phase === "unknown" || progress.compression.phase === "aborted" ? "alert" : "status"}
+      className="compression-result" data-compression-phase={progress.compression.phase}>{progress.compression.text}</p> : null}
     {progress?.status ? <p role="status" data-status-kind={progress.status.kind}>
       {progress.status.text || ({ compacting: "자동 압축 중…", compressing: "수동 압축 중…" }[progress.status.kind] ?? progress.status.kind)}
     </p> : null}
