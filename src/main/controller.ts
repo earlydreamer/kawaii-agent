@@ -1719,7 +1719,7 @@ export class AgentController {
         if (state.reasoningPending && state.requestedReasoning && payload.reasoning_effort === state.requestedReasoning) state.reasoningPending = false;
         if (state.speedPending && state.requestedFast && typeof payload.service_tier === "string" && typeof payload.fast === "boolean") {
           const tier = state.requestedFast === "normal" ? "" : state.requestedFast === "fast" ? "priority" : "ultrafast";
-          if (payload.service_tier === tier) state.speedPending = false;
+          if (payload.service_tier === tier && payload.fast === (state.requestedFast !== "normal")) state.speedPending = false;
         }
       }
       if (event.type === "message.start" && state.modelPending && direct.identity.info.model === state.modelPending.id

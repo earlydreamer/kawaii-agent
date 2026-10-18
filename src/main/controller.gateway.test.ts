@@ -1735,11 +1735,18 @@ it("H22-02 hides old speed reports until the requested tier and eligibility are 
   mocks.event({ type: "session.info", session_id: "live-1", payload: { service_tier: "priority" } });
   await Promise.resolve();
   expect(controller.getConnectionSummary().modelSettings?.speedPending).toBe(true);
+  mocks.event({ type: "session.info", session_id: "live-1", payload: { service_tier: "priority", fast: false } });
+  await Promise.resolve();
+  expect(controller.getConnectionSummary().modelSettings?.speedPending).toBe(true);
+  expect(controller.getConnectionSummary().modelSettings?.fast).toBeUndefined();
   mocks.event({ type: "session.info", session_id: "live-1", payload: { service_tier: "priority", fast: true } });
   await vi.waitFor(() => expect(controller.getConnectionSummary().modelSettings).toMatchObject({ serviceTier: "priority", fast: true, speedPending: false }));
   await controller.setSessionModelOption("fast", "normal", target);
   expect(controller.getConnectionSummary().modelSettings?.speedPending).toBe(true);
   expect(controller.getConnectionSummary().modelSettings?.serviceTier).toBeUndefined();
+  mocks.event({ type: "session.info", session_id: "live-1", payload: { service_tier: "", fast: true } });
+  await Promise.resolve();
+  expect(controller.getConnectionSummary().modelSettings?.speedPending).toBe(true);
   mocks.event({ type: "session.info", session_id: "live-1", payload: { service_tier: "", fast: false } });
   await vi.waitFor(() => expect(controller.getConnectionSummary().modelSettings).toMatchObject({ serviceTier: "", fast: false, speedPending: false }));
   mocks.request.mockRejectedValueOnce(new GatewayRpcError(4002));
