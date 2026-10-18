@@ -1776,6 +1776,34 @@ it.each(["reasoning", "fast"] as const)("H22-02 does not restore %s pending afte
   await controller.disconnect();
 });
 
+it.each(["reasoning", "fast"] as const)("H22-02 preserves %s boundaries for rejection, timeout and failed readback", async key => {
+  for (const failure of ["rejected", "timeout", "readback"] as const) {
+    h22ModelGateway();
+    const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+    const target = controller.getConnectionSummary();
+    await controller.refreshSessionModelSettings(target);
+    mocks.event({ type: "session.info", session_id: "live-1", payload: {
+      reasoning_effort: "medium", reasoning_effort_wire: "medium", service_tier: "", fast: false,
+    } });
+    const base = mocks.request.getMockImplementation()!;
+    mocks.request.mockImplementation(async (method, params) => {
+      if ((failure === "readback" && method === "config.get") || (failure !== "readback" && method === "config.set")) {
+        throw failure === "timeout" ? new Error("timeout") : new GatewayRpcError(4002);
+      }
+      return base(method, params);
+    });
+    mocks.request.mockClear();
+    await expect(controller.setSessionModelOption(key, key === "reasoning" ? "high" : "fast", target)).rejects.toThrow();
+    const settings = controller.getConnectionSummary().modelSettings!;
+    expect(key === "reasoning" ? settings.configuredFast : settings.configuredReasoning).toBe(key === "reasoning" ? "normal" : "medium");
+    expect(key === "reasoning" ? settings.configuredReasoning : settings.configuredFast).toBe(failure === "rejected" ? (key === "reasoning" ? "medium" : "normal") : undefined);
+    expect(Boolean(key === "reasoning" ? settings.reasoningPending : settings.speedPending)).toBe(failure !== "rejected");
+    expect(key === "reasoning" ? settings.reasoningWire : settings.serviceTier).toBe(failure === "rejected" ? (key === "reasoning" ? "medium" : "") : undefined);
+    expect(mocks.request.mock.calls.filter(([method]) => method === "config.set")).toHaveLength(1);
+    await controller.disconnect();
+  }
+});
+
 it("H22-02 requires official capabilities, allowlisted session words and a current generation", async () => {
   h22ModelGateway({ reasoning: true, fast: false, ultrafast: false, can_disable_reasoning: false });
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();

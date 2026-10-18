@@ -1397,20 +1397,25 @@ export class AgentController {
     if (key === "reasoning") { state.reasoningPending = true; state.requestedReasoning = value as ReasoningEffort; }
     else { state.speedPending = true; state.requestedFast = value as FastMode; }
     state.error = undefined; this.publishIdentity(conversation, identity);
+    let setAcknowledged = false;
     try {
       const result = await gateway.request<{ key?: string; value?: string }>("config.set", {
         session_id: identity.liveId, key, value, scope: "session",
       });
+      setAcknowledged = true;
       if (!current()) throw new Error("옵션 변경 중 연결이나 선택이 바뀌었어. 현재 세션에서 다시 확인해줘.");
       if (result.key !== key || result.value !== value) throw new Error("서버의 세션 옵션 변경 결과를 확인하지 못했어.");
       await this.readSessionModelSettings(capture);
     } catch (error) {
       if (current()) {
-        if (error instanceof GatewayRpcError && typeof error.code === "number" && [-32601, -32602, 4001, 4002, 4009].includes(error.code)) {
+        const rejected = !setAcknowledged && error instanceof GatewayRpcError && typeof error.code === "number"
+          && [-32601, -32602, 4001, 4002, 4009].includes(error.code);
+        if (rejected) {
           if (key === "reasoning") { state.reasoningPending = previous.reasoningPending; state.requestedReasoning = previous.requestedReasoning; }
           else { state.speedPending = previous.speedPending; state.requestedFast = previous.requestedFast; }
         }
-        state.configuredReasoning = undefined; state.configuredFast = undefined;
+        state.configuredReasoning = key === "reasoning" && !rejected ? undefined : previous.configuredReasoning;
+        state.configuredFast = key === "fast" && !rejected ? undefined : previous.configuredFast;
         state.error = "변경 결과를 확인하지 못했어. 자동으로 재전송하지 않았어. 세션 설정을 새로고침해줘.";
         this.publishIdentity(conversation, conversation.identity!);
       }
