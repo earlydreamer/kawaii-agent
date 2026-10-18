@@ -11,7 +11,7 @@ export interface LastReplyTarget {
 }
 
 export function durableRowId(message: HermesMessage): number | undefined {
-  const value = message.row_id ?? (typeof message.id === "number" ? message.id : undefined);
+  const value = message.row_id ?? message._row_id ?? (typeof message.id === "number" ? message.id : undefined);
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
 }
 
@@ -46,13 +46,13 @@ export function lastReplyTarget(messages: HermesMessage[], expectedRowId?: numbe
 
 /** 같은 버전 Desktop처럼 공식 old→new map에 없는 계보 row는 유지하고 null만 지운다. */
 export function rebindSurvivors(messages: HermesMessage[], raw: unknown): HermesMessage[] {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return messages.map(message => ({ ...message, row_id: undefined, id: typeof message.id === "number" ? undefined : message.id }));
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return messages.map(message => ({ ...message, row_id: undefined, _row_id: undefined, id: typeof message.id === "number" ? undefined : message.id }));
   const map = raw as Record<string, unknown>;
   return messages.map(message => {
     const id = durableRowId(message);
     if (id === undefined || !Object.hasOwn(map, String(id))) return message;
     const next = map[String(id)];
     const valid = typeof next === "number" && Number.isSafeInteger(next) && next > 0 ? next : undefined;
-    return { ...message, row_id: valid, ...(typeof message.id === "number" ? { id: valid } : {}) };
+    return { ...message, row_id: valid, ...(Object.hasOwn(message, "_row_id") ? { _row_id: valid } : {}), ...(typeof message.id === "number" ? { id: valid } : {}) };
   });
 }

@@ -209,7 +209,7 @@ export class GatewayConversation {
       if (this.runId === runId && this.identity?.liveId === liveId) {
         const prefix = rebindSurvivors(rows.slice(0, target.userIndex), result.survivor_row_id_map);
         const userId = typeof result.user_row_id === "number" && Number.isSafeInteger(result.user_row_id) && result.user_row_id > 0 ? result.user_row_id : undefined;
-        const user = { ...rows[target.userIndex], row_id: userId, id: undefined };
+        const user = { ...rows[target.userIndex], row_id: userId, _row_id: undefined, id: undefined };
         this.emit({ type: "conversation.rewound", runId, messages: this.displayHistoryRows([...prefix, user]) });
       }
       return { runId };

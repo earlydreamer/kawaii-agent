@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { lastReplyTarget, rebindSurvivors } from "./session-rewrite";
+import { durableRowId, lastReplyTarget, rebindSurvivors } from "./session-rewrite";
 import { applyDisplayEvent, toChatMessages } from "./display-messages";
 import type { HermesMessage } from "./protocol";
 
@@ -31,6 +31,21 @@ it("preserves server row remaps and withdraws unproven IDs when no map exists", 
   expect(rebindSurvivors(rows.slice(0, 2), { "10": 40 })[1].row_id).toBe(11);
   expect(rebindSurvivors(rows.slice(0, 2), undefined).every(row => row.row_id === undefined)).toBe(true);
   expect(toChatMessages(rows.map(row => ({ ...row, content: row.text })))[2]).toMatchObject({ rowId: 20, id: "row-20" });
+});
+
+it("preserves raw Hermes _row_id targets and clears or rebinds every durable representation", () => {
+  const raw: HermesMessage[] = rows.map(row => ({ ...row, _row_id: row.row_id, row_id: undefined }));
+  expect(lastReplyTarget(raw, 20)).toMatchObject({ rowId: 20, survivors: [10, 11] });
+  expect(toChatMessages(raw.map(row => ({ ...row, content: row.text })))[2]).toMatchObject({ rowId: 20, id: "row-20" });
+  const remapped = rebindSurvivors(raw, { "10": 40, "11": null, "20": "invalid" });
+  expect(remapped[0]).toMatchObject({ row_id: 40, _row_id: 40 });
+  expect(durableRowId(remapped[1])).toBeUndefined();
+  expect(remapped[1]._row_id).toBeUndefined();
+  expect(durableRowId(remapped[2])).toBeUndefined();
+  expect(durableRowId(remapped[3])).toBe(21);
+  expect(rebindSurvivors(raw, undefined).every(row => durableRowId(row) === undefined && row._row_id === undefined)).toBe(true);
+  expect(rebindSurvivors([{ role: "user", row_id: 10, _row_id: 10, id: 10 }], { "10": 40 })[0])
+    .toMatchObject({ row_id: 40, _row_id: 40, id: 40 });
 });
 
 it("replaces accepted rewind history while preserving output that arrived before the acceptance reply", () => {
