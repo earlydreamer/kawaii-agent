@@ -338,6 +338,7 @@ button { cursor: pointer; }
   flex: 1;
   min-height: 0;
 }
+/* 아바타 링·궤도의 z-index가 대화 시트 위로 새지 않게 무대 안에 쌓임 맥락을 가둔다. */
 .backstage {
   position: absolute;
   inset: 0;
@@ -348,6 +349,7 @@ button { cursor: pointer; }
   gap: var(--space-3);
   padding: 0 var(--space-3) var(--space-3);
   overflow: hidden;
+  isolation: isolate;
 }
 .character-surface[data-snap="peek"] .backstage { padding-bottom: 208px; }
 /* 빈 무대(좁은 폭): 자동 높이 시트(핸들+컴포저)를 피해 콘텐츠를 위로 올린다. 짧은 창에서는 칩이 잘리지 않게 스크롤을 둔다. */
@@ -1021,7 +1023,7 @@ button { cursor: pointer; }
   border-radius: var(--radius-md);
   background: var(--surface-3);
   box-shadow: var(--shadow-card);
-  overflow: hidden;
+  overflow: clip; /* clip은 스크롤 컨테이너를 만들지 않아 버튼 줄 sticky가 .docked-actions 기준으로 동작한다. */
   container-type: inline-size;
 }
 .docked-action-head {
@@ -1060,8 +1062,11 @@ button { cursor: pointer; }
   scrollbar-color: var(--scroll-thumb) transparent;
 }
 .docked-action .action-buttons { margin-top: 0; padding: 10px 12px 12px; }
-.docked-action .clarify-form { flex: 0 1 auto; max-height: 240px; padding: 0 12px; }
+.docked-action .clarify-form { flex: 0 0 auto; overflow: visible; padding: 0 12px; }
 .docked-action .clarify-form > button { align-self: flex-end; margin-bottom: var(--space-3); }
+/* 좁은 창에서도 주 동작 버튼이 도킹 영역 아래에 보이게 고정한다. */
+.docked-action .clarify-form > button, .docked-action .action-buttons { position: sticky; bottom: 0; z-index: 1; }
+.docked-action .action-buttons { background: var(--surface-3); }
 @container (max-width: 330px) {
   .docked-action .action-menu-label { display: none; }
   .docked-action .action-menu-trigger { width: 36px; padding: 0; justify-content: center; }
