@@ -7,6 +7,7 @@ import type {
   CronJobSummary,
 } from "../../shared/protocol";
 import { toErrorMessage } from "../lib/format";
+import { isResumableCronRun, isSyntheticCronOutput } from "../../shared/cron-run";
 
 type RunsState = {
   loading?: boolean;
@@ -533,8 +534,7 @@ export function ScheduledJobsPanel({ target, disabled }: {
             {rs?.list ? (
               rs.list.runs.length === 0 ? (
                 <p className="muted">
-                  기록된 실행 세션이 없어요. 스크립트만 실행하는 작업은 세션 이력을 남기지 않아요
-                  — 마지막 실행 시각과 상태를 위에서 확인해줘요.
+                  서버가 반환한 실행 이력이 없어.
                 </p>
               ) : (
                 <ul className="credential-list">
@@ -542,7 +542,8 @@ export function ScheduledJobsPanel({ target, disabled }: {
                     <li key={run.id} className="credential-row cron-run-row">
                       <div className="credential-head">
                         <span>{formatEpoch(run.startedAt)}</span>
-                        {run.isActive ? <span className="cron-live-badge">진행 중</span> : null}
+                        {!isSyntheticCronOutput(run.id, run.source) && run.endedAt == null && isResumableCronRun(run)
+                          ? <span className="cron-live-badge">진행 중</span> : null}
                         {run.archived ? <span className="muted">보관됨</span> : null}
                       </div>
                       <p className="muted">

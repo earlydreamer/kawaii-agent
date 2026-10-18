@@ -15,6 +15,7 @@ import type {
 } from "../shared/protocol";
 import { withConnectionCapabilities, MAX_ATTACHMENTS, MAX_ATTACHMENT_TOTAL_BYTES, MAX_IMAGE_BYTES, isSupportedImageType } from "../shared/protocol";
 import { parseModelChoice, parseHermesModelOptions } from "../shared/model-options";
+import { isCronRunSessionId, isResumableCronRun, isSyntheticCronOutput } from "../shared/cron-run";
 import { readGatewaySessionUsage, readGatewayAccountUsage } from "../shared/session-usage";
 import { parseGatewaySessionList, parseProfilesSessionList, SESSION_LIST_CRON_SOURCE, SESSION_LIST_INTERNAL_SOURCES,
   SESSION_LIST_MAX, SESSION_LIST_REST_MAX, SESSION_LIST_STEP, type SessionListItem } from "../shared/session-list";
@@ -64,11 +65,19 @@ export class AgentController {
   /** 현재 포커스된 세션. 선택만 바뀌고 백그라운드 세션의 실행은 그대로 둔다. */
   private selected?: GatewayConversation;
   /** 직전 연결 세대의 세션 스냅샷 — 같은 대상 재접속 때 병렬 resume에 쓴다. */
-  private resumeSnapshot?: { scope: string; sessions: Array<{ storedId: string; running: boolean }> };
+  private resumeSnapshot?: { scope: string; sessions: Array<{ storedId: string; running: boolean; source?: "cron" }> };
   /** 이번 연결 세대에서 재개에 실패한 storedId — 목록 행의 상태 배지로 표시한다. */
   private readonly resumeFailures = new Set<string>();
   /** 서버 active_list에는 있으나 이 프로세스가 소유하지 않는 세션의 storedId. */
   private readonly externalActiveStoredIds = new Set<string>();
+  /** 같은 연결 세대에서 공식 row로 확인한 cron 읽기 전용 판정. */
+  private readonly cronReadOnly = new Map<string, boolean>();
+  /** 목록에서 처음 본 압축 후 ID도 출처만 보존하고 쓰기 허용은 추정하지 않는다. */
+  private readonly cronProvenance = new Set<string>();
+  /** 클라이언트 조회 순서이며 서버 revision을 대신하지 않는다. */
+  private cronAuthorityRequest = 0;
+  private readonly cronAuthorityRevision = new Map<string, number>();
+  private sessionOpenRequest = 0;
   private activeSessionsUnsupported = false;
   private currentPendingImages?: Map<string, string[] | undefined>;
   private connectionTask?: Promise<void>;
@@ -118,7 +127,17 @@ export class AgentController {
   readonly profiles = new ProfileManagement(this.management);
   readonly toolsets = new ToolsetManagement(this.management);
   readonly credentials = new CredentialManagement(this.management);
-  readonly cron = new CronManagement(this.management);
+  readonly cron = new CronManagement(this.management, (runs, request) => {
+    // 공식 Desktop의 reconcileCronRunVerdicts: 새 목록은 이미 확인한 판정만 갱신한다.
+    for (const run of runs) {
+      if (run.source === "cron") this.cronProvenance.add(run.id);
+      if ((this.cronReadOnly.has(run.id) || this.cronAuthorityRevision.has(run.id))
+        && request >= (this.cronAuthorityRevision.get(run.id) ?? 0)) {
+        this.cronAuthorityRevision.set(run.id, request);
+        this.cronReadOnly.set(run.id, isSyntheticCronOutput(run.id, run.source) || !isResumableCronRun(run));
+      }
+    }
+  }, () => ++this.cronAuthorityRequest);
   readonly history = new SessionHistoryManagement(this.management);
   readonly skills = new SkillManagement(this.management);
   readonly mcp = new McpManagement(this.management);
@@ -132,7 +151,8 @@ export class AgentController {
   async initialize(): Promise<void> {
     this.settings = await this.settingsStore.load();
     this.persistedSessionIdentity = JSON.stringify([this.settings.connection.sessionId,
-      this.settings.connection.sessionProfileId, this.settings.connection.sessionBaseUrl, this.settings.connection.sessionTargetId]);
+      this.settings.connection.sessionProfileId, this.settings.connection.sessionBaseUrl, this.settings.connection.sessionTargetId,
+      this.settings.connection.sessionSource]);
 
     try {
       this.resolvedConnection = this.resolveConnection();
@@ -290,6 +310,7 @@ export class AgentController {
     next.closeBehavior = draft.closeBehavior === undefined ? next.closeBehavior : normalizeCloseBehavior(draft.closeBehavior);
     if (connectionChanged) {
       delete next.connection.sessionId;
+      delete next.connection.sessionSource;
       delete next.connection.sessionProfileId;
       delete next.connection.sessionBaseUrl;
       delete next.connection.sessionTargetId;
@@ -376,6 +397,9 @@ export class AgentController {
       this.currentPendingImages = pendingImages;
       this.activeSessionsUnsupported = false;
       this.externalActiveStoredIds.clear();
+      this.cronReadOnly.clear();
+      this.cronProvenance.clear();
+      this.cronAuthorityRevision.clear();
       this.resumeFailures.clear();
 
       // 같은 대상 재접속이면 직전 세대의 세션을 모두 재개한다. orphan reap의
@@ -388,6 +412,8 @@ export class AgentController {
         : stored.sessionBaseUrl === target.baseUrl;
       const preferred = sameProfile && sameEndpoint ? stored.sessionId : undefined;
       const tracked = this.resumeSnapshot?.scope === connectionScope(target) ? this.resumeSnapshot.sessions : [];
+      if (preferred && stored.sessionSource === "cron") this.cronProvenance.add(preferred);
+      for (const entry of tracked) if (entry.source === "cron") this.cronProvenance.add(entry.storedId);
       this.resumeSnapshot = undefined;
       const ordered: Array<{ storedId?: string; running: boolean }> = [
         ...(preferred ? [{ storedId: preferred, running: tracked.some((s) => s.storedId === preferred && s.running) }] : []),
@@ -466,6 +492,9 @@ export class AgentController {
     this.currentPendingImages = undefined;
     this.resumeFailures.clear();
     this.externalActiveStoredIds.clear();
+    this.cronReadOnly.clear();
+    this.cronProvenance.clear();
+    this.cronAuthorityRevision.clear();
     this.activeSessionsUnsupported = false;
     this.capabilities = undefined;
     // 연결이 바뀌면 이전 대상의 진행 중 OAuth 흐름을 서버 측에서 정리한다.
@@ -589,6 +618,7 @@ export class AgentController {
     }
     if (this.selected !== conversation || this.summary.state !== "connected") throw new Error("연결이 바뀌었어. 다시 시도해줘.");
     this.settings.connection.sessionId = undefined;
+    this.settings.connection.sessionSource = undefined;
     await this.settingsStore.save(this.settings);
     await this.refreshGatewayModels();
     await this.refreshGatewaySessions();
@@ -675,6 +705,7 @@ export class AgentController {
           await conversation.open();
           if (conversation !== this.selected || this.summary.state !== "connected") throw new Error("연결이 바뀌었어.");
           this.settings.connection.sessionId = undefined;
+          this.settings.connection.sessionSource = undefined;
           await this.settingsStore.save(this.settings);
           await this.refreshGatewayModels();
         } catch (error) {
@@ -796,6 +827,14 @@ export class AgentController {
   /** 세션 전환 공통 본체. 실행 중 세션도 전환할 수 있다 — 백그라운드 run은 두고 포커스만 바꾼다. */
   private async openStoredConversation(sessionId: string, gateway: GatewayConnection, generation: number,
     resolved: ResolvedConnection, pendingImages: Map<string, string[] | undefined>): Promise<void> {
+    const request = ++this.sessionOpenRequest;
+    const selectedBefore = this.selected;
+    await this.requireCronWritable(sessionId, gateway, generation);
+    this.requireModelChangeComplete();
+    if (request !== this.sessionOpenRequest || selectedBefore !== this.selected
+      || gateway !== this.gateway || generation !== this.connectionGeneration || this.summary.state !== "connected") {
+      throw new Error("대화를 여는 동안 연결이나 선택이 바뀌었어. 다시 선택해줘.");
+    }
     const previous = this.selected;
     const conversation = this.findByStoredId(sessionId) ?? this.createConversation(gateway, generation, resolved, pendingImages);
     if (conversation === previous) {
@@ -822,6 +861,7 @@ export class AgentController {
   async setSessionPinned(sessionId: string, pinned: boolean, target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
     meta?: { title?: string; preview?: string }): Promise<void> {
     if (typeof sessionId !== "string" || !sessionId.trim()) throw new Error("선택한 세션이 없어.");
+    if (pinned) this.requireSessionRecord(sessionId);
     const resolved = this.resolvedConnection;
     if (!resolved || this.summary.state !== "connected"
       || !target || target.baseUrl !== this.summary.baseUrl || target.profileId !== this.summary.profileId) {
@@ -837,7 +877,8 @@ export class AgentController {
       const row = this.summary.sessions?.find((session) => session.id === sessionId);
       const title = row?.title ?? (typeof meta?.title === "string" && meta.title.trim() ? meta.title.trim() : undefined);
       const preview = row?.preview ?? (typeof meta?.preview === "string" && meta.preview.trim() ? meta.preview.trim() : undefined);
-      list.push({ id: sessionId, ...(title ? { title } : {}), ...(preview ? { preview } : {}), pinnedAt: Date.now() });
+      list.push({ id: sessionId, ...(this.isKnownCron(sessionId) ? { source: "cron" as const } : {}),
+        ...(title ? { title } : {}), ...(preview ? { preview } : {}), pinnedAt: Date.now() });
     } else if (!pinned && index !== -1) {
       list.splice(index, 1);
     } else {
@@ -966,6 +1007,7 @@ export class AgentController {
    * 항목은 현재 목록 기준으로 다시 만들지 않는다.
    */
   private async hydratePinnedSessions(gateway: GatewayConnection, sessions: SessionListItem[]): Promise<void> {
+    const generation = this.connectionGeneration;
     const resolved = this.resolvedConnection;
     const profileId = this.summary.profileId;
     if (!resolved || !profileId) return;
@@ -974,15 +1016,16 @@ export class AgentController {
     if (!pins?.length) return;
     const listed = new Set(sessions.map((session) => session.id));
     const offList = pins.filter((pin) => !listed.has(pin.id));
-    if (!offList.length) return;
     const updated = await Promise.all(offList.map(async (pin): Promise<SessionPin> => {
       try {
         const detail = await gateway.getSessionDetail(pin.id, profileId);
         const row = (detail && typeof detail === "object" ? detail : {}) as Record<string, unknown>;
+        if (typeof row.profile === "string" && row.profile !== profileId) throw new Error("wrong pin profile");
         // 서버가 압축 계보를 해석해 최신 tip id를 돌려줄 수 있다 — 고정을 그 id로
         // 이전하지 않으면 목록의 새 id와 영구히 어긋나 같은 대화가 두 번 보인다.
         const resolvedId = typeof row.id === "string" && row.id.trim() ? row.id : pin.id;
         return { id: resolvedId, pinnedAt: pin.pinnedAt,
+          ...(row.source === "cron" || pin.source === "cron" ? { source: "cron" as const } : {}),
           title: typeof row.title === "string" && row.title ? row.title : pin.title,
           preview: typeof row.preview === "string" && row.preview ? row.preview : pin.preview };
       } catch (error) {
@@ -992,6 +1035,7 @@ export class AgentController {
         return pin;
       }
     }));
+    if (gateway !== this.gateway || generation !== this.connectionGeneration || this.summary.profileId !== profileId) return;
     // 이전된 id가 기존 고정과 겹치면 먼저 저장된 항목을 살리고 이전분을 버린다.
     const byOriginalId = new Map<string, SessionPin>();
     offList.forEach((pin, index) => byOriginalId.set(pin.id, updated[index]));
@@ -1000,7 +1044,10 @@ export class AgentController {
     const merged: SessionPin[] = [];
     const seen = new Set<string>();
     for (const pin of current) {
-      const next = byOriginalId.get(pin.id) ?? pin;
+      const hydrated = byOriginalId.get(pin.id) ?? pin;
+      const next = sessions.some(row => row.id === hydrated.id && row.source === "cron")
+        ? { ...hydrated, source: "cron" as const } : hydrated;
+      if (next.source === "cron") this.cronProvenance.add(next.id);
       if (seen.has(next.id)) continue;
       seen.add(next.id);
       merged.push(next);
@@ -1036,6 +1083,11 @@ export class AgentController {
     const conversation = sessionId !== undefined ? this.findByStoredId(sessionId) : this.selected;
     if (sessionId !== undefined && conversation !== this.selected) throw new Error("선택한 세션이 바뀌었어. 다시 보내줘.");
     if (!conversation || this.summary.state !== "connected") throw new Error("Hermes 세션에 연결되지 않았어.");
+    if (conversation.identity?.storedId) {
+      await this.requireCronWritable(conversation.identity.storedId, this.gateway!, this.connectionGeneration);
+      this.requireModelChangeComplete();
+      if (this.selected !== conversation) throw new Error("전송 준비 중 세션이 바뀌었어. 입력을 확인하고 다시 보내줘.");
+    }
     const filePayload = files.map((item) => prepareGatewayFile(item, this.summary.mode));
     // 실행 차단은 세션 단위다 — 대상 세션이 idle이면 다른 세션의 실행과 무관하게 제출한다.
     // 같은 세션의 중복 제출은 conversation.start()의 busy 가드가 막는다.
@@ -1192,6 +1244,10 @@ export class AgentController {
   async steerActiveRun(input: string, sessionId?: string): Promise<void> {
     const conversation = sessionId !== undefined ? this.findByStoredId(sessionId) : this.selected;
     if (!conversation) throw new Error("현재 실행이 없어.");
+    if (conversation.identity?.storedId) {
+      await this.requireCronWritable(conversation.identity.storedId, this.gateway!, this.connectionGeneration);
+      if (this.findByStoredId(conversation.identity.storedId) !== conversation) throw new Error("연결이나 세션이 바뀌었어. 다시 확인해줘.");
+    }
     if (skillInvocation(input.trim())) throw new Error("스킬은 현재 실행이 끝난 뒤 보내줘. 입력은 그대로 남겨 뒀어.");
     await conversation.steer(input);
   }
@@ -1222,12 +1278,13 @@ export class AgentController {
     if (conversation === this.selected && identity.retain) {
       const connection = this.settings.connection;
       const target = this.resolvedConnection!;
-      const persistenceKey = JSON.stringify([identity.storedId, target.profileId, target.baseUrl, target.localTargetId]);
+      const sessionSource = this.isKnownCron(identity.storedId) ? "cron" as const : undefined;
+      const persistenceKey = JSON.stringify([identity.storedId, target.profileId, target.baseUrl, target.localTargetId, sessionSource]);
       if (connection.sessionId !== identity.storedId || connection.sessionProfileId !== target.profileId
-        || connection.sessionBaseUrl !== target.baseUrl || connection.sessionTargetId !== target.localTargetId
+        || connection.sessionBaseUrl !== target.baseUrl || connection.sessionTargetId !== target.localTargetId || connection.sessionSource !== sessionSource
         || this.persistedSessionIdentity !== persistenceKey) {
         const savedIdentity = { sessionId: identity.storedId, sessionProfileId: target.profileId,
-          sessionBaseUrl: target.baseUrl, sessionTargetId: target.localTargetId };
+          sessionBaseUrl: target.baseUrl, sessionTargetId: target.localTargetId, sessionSource };
         await this.settingsStore.save({ ...this.settings, connection: { ...connection, ...savedIdentity } });
         if (generation !== this.connectionGeneration || this.quitting || this.deletingLiveId === identity.liveId) return;
         this.settings.connection = { ...this.settings.connection, ...savedIdentity };
@@ -1483,7 +1540,18 @@ export class AgentController {
         if (generation !== this.connectionGeneration) return;
         this.handleConversationEvent(conversation, event);
       },
-      (identity) => this.updateGatewayIdentity(conversation, identity, generation),
+      (identity, predecessor) => {
+        // Carry provenance synchronously, before identity persistence can await.
+        if (generation === this.connectionGeneration && predecessor && predecessor !== identity.storedId
+          && this.isKnownCron(predecessor)) {
+          const revision = ++this.cronAuthorityRequest;
+          this.cronProvenance.add(identity.storedId);
+          this.cronAuthorityRevision.set(predecessor, revision);
+          this.cronAuthorityRevision.set(identity.storedId, revision);
+          this.cronReadOnly.set(identity.storedId, this.cronReadOnly.get(predecessor) ?? true);
+        }
+        return this.updateGatewayIdentity(conversation, identity, generation);
+      },
       target.profileId,
       pendingImages,
       (liveId) => {
@@ -1494,6 +1562,13 @@ export class AgentController {
       },
       () => ++this.actionSequence,
       (id, sessionId, result) => gateway.respondToServerRequest(id, sessionId, result),
+      async (identity) => {
+        const { liveId, storedId } = identity;
+        await this.requireCronWritable(storedId, gateway, generation);
+        if (gateway !== this.gateway || generation !== this.connectionGeneration
+          || this.summary.state !== "connected" || conversation.identity?.liveId !== liveId
+          || conversation.identity?.storedId !== storedId) throw new Error("전송 준비 중 연결이나 세션이 바뀌었어.");
+      },
     );
     this.ownedConversations.add(conversation);
     return conversation;
@@ -1528,6 +1603,7 @@ export class AgentController {
     storedId: string | undefined,
     generation: number,
   ): Promise<void> {
+    if (storedId) this.requireSessionRecord(storedId);
     for (let attempt = 1; ; attempt++) {
       if (generation !== this.connectionGeneration || this.quitting) return;
       try {
@@ -1543,6 +1619,61 @@ export class AgentController {
         await new Promise((resolve) => setTimeout(resolve, 1000));
       }
     }
+  }
+
+  private requireSessionRecord(sessionId: string): void {
+    const source = this.summary.sessions?.find(session => session.id === sessionId)?.source;
+    if (isSyntheticCronOutput(sessionId, source)) throw new Error("이 항목은 대화 세션이 아닌 예약 실행 출력이야. 실행 이력의 미리보기에서 확인해줘.");
+  }
+
+  /** 공식 Desktop처럼 매 전송의 권위 있는 row를 다시 읽는다. 미확인 cron은 fail closed. */
+  private isKnownCron(sessionId: string): boolean {
+    return isCronRunSessionId(sessionId) || this.cronProvenance.has(sessionId) || this.cronReadOnly.has(sessionId)
+      || this.cronAuthorityRevision.has(sessionId)
+      || Boolean(this.summary.sessions?.some(session => session.id === sessionId && session.source === "cron"))
+      || Boolean(this.pinnedForCurrentScope()?.some(pin => pin.id === sessionId && pin.source === "cron"));
+  }
+
+  private async requireCronWritable(sessionId: string, gateway: GatewayConnection, generation: number): Promise<void> {
+    this.requireSessionRecord(sessionId);
+    if (!this.isKnownCron(sessionId)) return;
+    const profileId = this.summary.profileId;
+    const request = ++this.cronAuthorityRequest;
+    this.cronAuthorityRevision.set(sessionId, request);
+    const latest = () => this.cronAuthorityRevision.get(sessionId) === request;
+    const current = () => gateway === this.gateway && generation === this.connectionGeneration
+      && this.summary.state === "connected" && profileId === this.summary.profileId;
+    let readOnly = this.cronReadOnly.get(sessionId) ?? true;
+    let invalidResponse = false;
+    try {
+      if (!profileId) throw new Error("unknown cron profile");
+      const value = await gateway.getSessionDetail(sessionId, profileId);
+      if (!current()) throw new Error("stale cron row");
+      if (!latest()) throw new Error("superseded cron row");
+      if (!value || typeof value !== "object" || Array.isArray(value)) { invalidResponse = true; throw new Error("invalid cron row"); }
+      const row = value as Record<string, unknown>;
+      if (typeof row.profile === "string" && row.profile !== profileId) { invalidResponse = true; throw new Error("wrong cron profile"); }
+      const number = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : undefined;
+      readOnly = row.source === "cron_output" || (!(typeof row.source === "string" && row.source && row.source !== "cron")
+        && !isResumableCronRun({ endedAt: number(row.ended_at), lastActive: number(row.last_active),
+          schedulerOwned: typeof row.scheduler_owned === "boolean" ? row.scheduler_owned : undefined,
+          isActive: typeof row.is_active === "boolean" ? row.is_active : undefined }));
+      if (row.source === "cron") this.cronProvenance.add(sessionId);
+      this.cronReadOnly.set(sessionId, readOnly);
+    } catch (error) {
+      if (!current()) throw new Error("예약 실행 상태를 확인하는 동안 연결이 바뀌었어. 다시 확인해줘.");
+      if (!latest()) throw new Error("더 최근 예약 실행 상태가 확인됐어. 입력을 확인하고 다시 보내줘.");
+      if (invalidResponse) {
+        this.cronReadOnly.delete(sessionId);
+        throw new Error("예약 실행 응답의 대상과 형식을 확인하지 못했어. 다시 불러와줘.");
+      }
+      if (error instanceof GatewayAuthError && [401, 403].includes(error.status)) {
+        this.cronReadOnly.delete(sessionId);
+        throw new Error("예약 실행 상태를 읽을 권한이 없어. Gateway 로그인을 확인해줘.");
+      }
+      // 공식 consumer처럼 읽기 실패 시 같은 세대의 기존 판정만 유지한다.
+    }
+    if (readOnly) throw new Error("이 예약 실행은 읽기 전용이야. 스케줄러 소유나 정상 종료를 확인하지 못했어. 작업 이력에서 내용을 확인해줘.");
   }
 
   /** 서버의 live 세션 목록과 이 프로세스의 레지스트리를 대조해 외부 활성 세션을 표시한다. */
@@ -1664,13 +1795,15 @@ export class AgentController {
    */
   private detachAllConversations(): void {
     if (this.ownedConversations.size) {
-      const sessions: Array<{ storedId: string; running: boolean }> = [];
+      const sessions: Array<{ storedId: string; running: boolean; source?: "cron" }> = [];
       for (const conversation of this.ownedConversations) {
-        if (conversation.identity) sessions.push({ storedId: conversation.identity.storedId, running: Boolean(conversation.runId) });
+        if (conversation.identity) sessions.push({ storedId: conversation.identity.storedId, running: Boolean(conversation.runId),
+          ...(this.isKnownCron(conversation.identity.storedId) ? { source: "cron" as const } : {}) });
         conversation.detach();
       }
       for (const storedId of this.resumeFailures) {
-        if (!sessions.some((s) => s.storedId === storedId)) sessions.push({ storedId, running: false });
+        if (!sessions.some((s) => s.storedId === storedId)) sessions.push({ storedId, running: false,
+          ...(this.isKnownCron(storedId) ? { source: "cron" as const } : {}) });
       }
       const resolved = this.resolvedConnection;
       this.resumeSnapshot = resolved

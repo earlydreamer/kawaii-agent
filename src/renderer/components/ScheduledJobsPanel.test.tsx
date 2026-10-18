@@ -102,10 +102,10 @@ describe("ScheduledJobsPanel", () => {
     fireEvent.click(Array.from(row.querySelectorAll("button")).find((b) => /실행 이력/.test(b.textContent ?? ""))!);
     await waitFor(() => expect(client.getCronJobRuns).toHaveBeenCalledWith("job-1", target));
     expect(client.getCronJobRuns).toHaveBeenCalledTimes(1);
-    expect(await screen.findByText(/기록된 실행 세션이 없어요/)).toBeTruthy();
+    expect(await screen.findByText(/서버가 반환한 실행 이력이 없어/)).toBeTruthy();
   });
 
-  it("renders session runs with ended time and marks only is_active rows as in-progress", async () => {
+  it("renders ended runs and uses activity only when ownership is unavailable", async () => {
     const client = mockClient({
       getCronJobs: vi.fn().mockResolvedValue([scheduledJob]),
       getCronJobRuns: vi.fn().mockResolvedValue({
@@ -121,10 +121,26 @@ describe("ScheduledJobsPanel", () => {
     fireEvent.click(Array.from(row.querySelectorAll("button")).find((b) => /실행 이력/.test(b.textContent ?? ""))!);
     expect(await screen.findByText("요약")).toBeTruthy();
     expect(screen.getByText(/메시지 4/)).toBeTruthy();
-    // 과거 완료 실행은 "진행 중"이 아니다 — is_active인 행만.
+    // 소유 필드가 없는 이전 서버는 공식 activity fallback을 사용한다.
     expect(screen.getAllByText("진행 중").length).toBe(1);
     expect(screen.getByText("보관됨")).toBeTruthy();
     expect(screen.getByText(/종료 기록 없음/)).toBeTruthy();
+  });
+
+  it("prioritizes ended time and scheduler ownership over activity in the run list", async () => {
+    mockClient({ getCronJobs: vi.fn().mockResolvedValue([scheduledJob]), getCronJobRuns: vi.fn().mockResolvedValue({ runs: [
+      { id: "zombie", startedAt: 1, schedulerOwned: false, isActive: true, preview: "orphan" },
+      { id: "owned", startedAt: 1, schedulerOwned: true, isActive: false, preview: "long-running" },
+      { id: "closed", startedAt: 1, endedAt: 2, schedulerOwned: true, isActive: true, preview: "closed" },
+      { id: "cron_output:j:latest", source: "cron_output", startedAt: 1, isActive: true, preview: "output" },
+    ], limit: 50 }) });
+    render(<ScheduledJobsPanel target={target} disabled={false} />);
+    const row = (await screen.findByText("아침 브리핑")).closest("li")!;
+    fireEvent.click(Array.from(row.querySelectorAll("button")).find(b => /실행 이력/.test(b.textContent ?? ""))!);
+    await screen.findByText("long-running");
+    expect(screen.getAllByText("진행 중")).toHaveLength(1);
+    expect(screen.getByText("진행 중").closest("li")?.textContent).toContain("long-running");
+    for (const preview of ["orphan", "closed", "output"]) expect(screen.getByText(preview).closest("li")?.textContent).not.toContain("진행 중");
   });
 
   it("does not show a finished or unknown execution as currently running", async () => {

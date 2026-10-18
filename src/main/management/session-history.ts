@@ -14,6 +14,7 @@ import {
   SESSION_TIMELINE_PAGE_SIZE,
 } from "../../shared/session-history";
 import { GatewayAuthError } from "../transport/gateway-auth";
+import { isSyntheticCronOutput } from "../../shared/cron-run";
 import type { ManagementContext } from "./context";
 
 /**
@@ -23,6 +24,12 @@ import type { ManagementContext } from "./context";
  */
 export class SessionHistoryManagement {
   constructor(private readonly ctx: ManagementContext) {}
+
+  private requireSessionRecord(id: string): void {
+    if (isSyntheticCronOutput(id, this.ctx.summary.sessions?.find(session => session.id === id)?.source)) {
+      throw new Error("이 항목은 예약 실행 출력이야. 실행 이력의 미리보기에서 확인해줘.");
+    }
+  }
 
   private requireProfile(): string {
     const profile = this.ctx.summary.profileId;
@@ -42,6 +49,7 @@ export class SessionHistoryManagement {
   ): Promise<SessionTimelinePage> {
     const profileId = this.requireProfile();
     if (typeof sessionId !== "string" || !sessionId.trim()) throw new Error("대화를 확인해줘.");
+    this.requireSessionRecord(sessionId);
     if (afterRowId !== undefined && (!Number.isFinite(afterRowId) || afterRowId <= 0)) {
       throw new Error("목차 위치를 확인하지 못했어.");
     }
@@ -80,6 +88,7 @@ export class SessionHistoryManagement {
   ): Promise<SessionRequestDetail> {
     const profileId = this.requireProfile();
     if (typeof sessionId !== "string" || !sessionId.trim()) throw new Error("대화를 확인해줘.");
+    this.requireSessionRecord(sessionId);
     if (!Number.isFinite(rowId) || rowId <= 0) throw new Error("요청 위치를 확인하지 못했어.");
     const next = nextRowId !== undefined && Number.isFinite(nextRowId) && nextRowId > rowId
       ? nextRowId
@@ -123,6 +132,7 @@ export class SessionHistoryManagement {
   ): Promise<SessionMessagePage> {
     const profileId = this.requireProfile();
     if (typeof sessionId !== "string" || !sessionId.trim()) throw new Error("대화를 확인해줘.");
+    this.requireSessionRecord(sessionId);
     const { gateway, current } = this.ctx.capture(target);
     if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 대화 내용을 다시 불러와줘.");
     let value: unknown;

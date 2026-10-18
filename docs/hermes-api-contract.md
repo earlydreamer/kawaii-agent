@@ -13,6 +13,10 @@
 
 이 절은 새 wire API나 fallback을 정의하지 않는다. 서버가 history·에이전트 실행·권한·설정 의미를 소유하고 앱은 공식 응답을 투영한다. 합성 모델을 사용한 실제 Gateway/IPC 실행, 소스 대조, unit test와 사용자가 보는 UI 인수의 증거는 구분한다.
 
+### 예약 실행 이력과 쓰기 경계 (H22-01)
+
+`GET /api/cron/jobs/{id}/runs?profile=`의 `source=cron_output`은 출력 기록이며 backing session이 없다. 앱은 preview·시각을 표시하고 대화 재개·목차·일반 고정을 연결하지 않는다. 일반 cron 세션은 공식 Desktop처럼 `ended_at`과 `scheduler_owned`를 우선하며, 소유 필드가 없는 이전 서버에서만 activity fallback을 사용한다. 이어가기와 저장 세션의 전송·조향 직전에 같은 프로필의 `GET /api/sessions/{id}?profile=`로 다시 판단한다. 처음 보는 읽기 실패는 차단하고, 같은 연결 세대의 기존 판정만 제한적으로 유지한다. 새 runs 응답은 이미 확인한 판정을 갱신하며 인증 거절·대상 오류·연결 변경은 허용으로 대신하지 않는다. 읽기 전용 실행은 기존 작업 이력으로 조회하며, 조회 자체는 resume·submit을 만들지 않는다. [공식 source 대조와 격리 실행 근거](validation/2026-10-19-h22-01-cron-history.md).
+
 ## 현재 전환 결정과 증거 경계
 
 #164 도구 구성은 공식 Desktop `apps/desktop/src/api/toolsets.ts`의 `getToolsets`와 설치 source `057dcdf`의 `hermes_cli/web_routers/tools.py`를 따른다. 현재 연결의 인증으로 `GET /api/tools/toolsets?profile=<현재 프로필>`을 읽으며, 프로필이 명시되지 않은 연결만 query 없이 서버 기본 범위를 사용한다. 요청 전후 Gateway·주소·프로필을 확인하고 `name`, `label`, `description`, `enabled`, `configured`, `tools`, 선택적 `platform`만 renderer로 전달한다. `enabled`와 `configured`는 서버 설정 상태이며 실행 성공이나 현재 세션의 도구 주입을 뜻하지 않는다. 설정 초안의 서버·프로필이 다르면 패널을 폐기하고 재연결 뒤 다시 조회한다. [실제 조회 검증](validation/2026-09-08-gateway-toolsets.md).
