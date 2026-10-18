@@ -1605,8 +1605,14 @@ export class AgentController {
       this.cronReadOnly.set(sessionId, readOnly);
     } catch (error) {
       if (!current()) throw new Error("예약 실행 상태를 확인하는 동안 연결이 바뀌었어. 다시 확인해줘.");
-      if (invalidResponse) throw new Error("예약 실행 응답의 대상과 형식을 확인하지 못했어. 다시 불러와줘.");
-      if (error instanceof GatewayAuthError && [401, 403].includes(error.status)) throw new Error("예약 실행 상태를 읽을 권한이 없어. Gateway 로그인을 확인해줘.");
+      if (invalidResponse) {
+        this.cronReadOnly.delete(sessionId);
+        throw new Error("예약 실행 응답의 대상과 형식을 확인하지 못했어. 다시 불러와줘.");
+      }
+      if (error instanceof GatewayAuthError && [401, 403].includes(error.status)) {
+        this.cronReadOnly.delete(sessionId);
+        throw new Error("예약 실행 상태를 읽을 권한이 없어. Gateway 로그인을 확인해줘.");
+      }
       // 공식 consumer처럼 읽기 실패 시 같은 세대의 기존 판정만 유지한다.
     }
     if (readOnly) throw new Error("이 예약 실행은 읽기 전용이야. 스케줄러 소유나 정상 종료를 확인하지 못했어. 작업 이력에서 내용을 확인해줘.");

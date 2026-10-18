@@ -4025,6 +4025,8 @@ it("H22-01 rejects stale or wrong-profile authority and keeps explicit auth fail
   await controller.openStoredSession(id, target);
   mocks.getSessionDetail.mockResolvedValue({ id, source: "cron", profile: "other", ended_at: 100 });
   await expect(controller.sendMessage("wrong profile")).rejects.toThrow("대상과 형식");
+  mocks.getSessionDetail.mockRejectedValueOnce(new Error("unreachable"));
+  await expect(controller.sendMessage("invalid authority must not leave a writable cache")).rejects.toThrow("읽기 전용");
   mocks.getSessionDetail.mockRejectedValue(new GatewayAuthError(403));
   await expect(controller.sendMessage("denied")).rejects.toThrow("권한");
   let resolve!: (value: unknown) => void;
