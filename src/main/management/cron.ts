@@ -13,7 +13,9 @@ import type { ManagementContext } from "./context";
 
 /** 예약 작업 목록·이력·등록·변경·수동 실행. 모든 요청은 확인된 관리 profileId를 명시한다. */
 export class CronManagement {
-  constructor(private readonly ctx: ManagementContext, private readonly onRuns?: (runs: CronJobRun[]) => void) {}
+  constructor(private readonly ctx: ManagementContext,
+    private readonly onRuns?: (runs: CronJobRun[], request: number) => void,
+    private readonly beginRunsRead?: () => number) {}
 
   /** 프로필을 생략하면 서버 프로세스 기본값으로 해석되므로 확인된 관리 profileId만 쓴다(C01 계약). */
   private requireProfile(): string {
@@ -108,6 +110,7 @@ export class CronManagement {
     if (typeof jobId !== "string" || !jobId.trim()) throw new Error("작업을 확인해줘.");
     const { gateway, current } = this.ctx.capture(target);
     if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 실행 이력을 다시 불러와줘.");
+    const request = this.beginRunsRead?.() ?? 0;
     let value: unknown;
     try { value = await gateway!.getCronJobRuns(jobId.trim(), profileId); } catch (error) {
       if (error instanceof GatewayAuthError) {
@@ -142,7 +145,7 @@ export class CronManagement {
         profile: optStr(s.profile),
       };
     });
-    this.onRuns?.(runs);
+    this.onRuns?.(runs, request);
     return {
       runs,
       limit: typeof item.limit === "number" && Number.isFinite(item.limit) ? item.limit : runs.length,

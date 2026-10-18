@@ -72,6 +72,9 @@ export class AgentController {
   private readonly externalActiveStoredIds = new Set<string>();
   /** 같은 연결 세대에서 공식 row로 확인한 cron 읽기 전용 판정. */
   private readonly cronReadOnly = new Map<string, boolean>();
+  /** 클라이언트 조회 순서이며 서버 revision을 대신하지 않는다. */
+  private cronAuthorityRequest = 0;
+  private readonly cronAuthorityRevision = new Map<string, number>();
   private sessionOpenRequest = 0;
   private activeSessionsUnsupported = false;
   private currentPendingImages?: Map<string, string[] | undefined>;
@@ -122,12 +125,14 @@ export class AgentController {
   readonly profiles = new ProfileManagement(this.management);
   readonly toolsets = new ToolsetManagement(this.management);
   readonly credentials = new CredentialManagement(this.management);
-  readonly cron = new CronManagement(this.management, runs => {
+  readonly cron = new CronManagement(this.management, (runs, request) => {
     // 공식 Desktop의 reconcileCronRunVerdicts: 새 목록은 이미 확인한 판정만 갱신한다.
-    for (const run of runs) if (this.cronReadOnly.has(run.id)) {
+    for (const run of runs) if ((this.cronReadOnly.has(run.id) || this.cronAuthorityRevision.has(run.id))
+      && request >= (this.cronAuthorityRevision.get(run.id) ?? 0)) {
+      this.cronAuthorityRevision.set(run.id, request);
       this.cronReadOnly.set(run.id, isSyntheticCronOutput(run.id, run.source) || !isResumableCronRun(run));
     }
-  });
+  }, () => ++this.cronAuthorityRequest);
   readonly history = new SessionHistoryManagement(this.management);
   readonly skills = new SkillManagement(this.management);
   readonly mcp = new McpManagement(this.management);
@@ -386,6 +391,7 @@ export class AgentController {
       this.activeSessionsUnsupported = false;
       this.externalActiveStoredIds.clear();
       this.cronReadOnly.clear();
+      this.cronAuthorityRevision.clear();
       this.resumeFailures.clear();
 
       // 같은 대상 재접속이면 직전 세대의 세션을 모두 재개한다. orphan reap의
@@ -477,6 +483,7 @@ export class AgentController {
     this.resumeFailures.clear();
     this.externalActiveStoredIds.clear();
     this.cronReadOnly.clear();
+    this.cronAuthorityRevision.clear();
     this.activeSessionsUnsupported = false;
     this.capabilities = undefined;
     // 연결이 바뀌면 이전 대상의 진행 중 OAuth 흐름을 서버 측에서 정리한다.
@@ -1583,9 +1590,12 @@ export class AgentController {
   /** 공식 Desktop처럼 매 전송의 권위 있는 row를 다시 읽는다. 미확인 cron은 fail closed. */
   private async requireCronWritable(sessionId: string, gateway: GatewayConnection, generation: number): Promise<void> {
     this.requireSessionRecord(sessionId);
-    if (!isCronRunSessionId(sessionId) && !this.cronReadOnly.has(sessionId)
+    if (!isCronRunSessionId(sessionId) && !this.cronReadOnly.has(sessionId) && !this.cronAuthorityRevision.has(sessionId)
       && !this.summary.sessions?.some(session => session.id === sessionId && session.source === "cron")) return;
     const profileId = this.summary.profileId;
+    const request = ++this.cronAuthorityRequest;
+    this.cronAuthorityRevision.set(sessionId, request);
+    const latest = () => this.cronAuthorityRevision.get(sessionId) === request;
     const current = () => gateway === this.gateway && generation === this.connectionGeneration
       && this.summary.state === "connected" && profileId === this.summary.profileId;
     let readOnly = this.cronReadOnly.get(sessionId) ?? true;
@@ -1594,6 +1604,7 @@ export class AgentController {
       if (!profileId) throw new Error("unknown cron profile");
       const value = await gateway.getSessionDetail(sessionId, profileId);
       if (!current()) throw new Error("stale cron row");
+      if (!latest()) throw new Error("superseded cron row");
       if (!value || typeof value !== "object" || Array.isArray(value)) { invalidResponse = true; throw new Error("invalid cron row"); }
       const row = value as Record<string, unknown>;
       if (typeof row.profile === "string" && row.profile !== profileId) { invalidResponse = true; throw new Error("wrong cron profile"); }
@@ -1605,6 +1616,7 @@ export class AgentController {
       this.cronReadOnly.set(sessionId, readOnly);
     } catch (error) {
       if (!current()) throw new Error("예약 실행 상태를 확인하는 동안 연결이 바뀌었어. 다시 확인해줘.");
+      if (!latest()) throw new Error("더 최근 예약 실행 상태가 확인됐어. 입력을 확인하고 다시 보내줘.");
       if (invalidResponse) {
         this.cronReadOnly.delete(sessionId);
         throw new Error("예약 실행 응답의 대상과 형식을 확인하지 못했어. 다시 불러와줘.");

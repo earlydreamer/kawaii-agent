@@ -4062,3 +4062,58 @@ it("H22-01 never selects a late cron row over a newer conversation choice", asyn
   await rejected;
   expect(controller.getConnectionSummary().sessionId).toBe("newer");
 });
+
+it("H22-01 refuses a delayed writable detail after a newer runs verdict", async () => {
+  h22ResumeRequests();
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const id = "cron_j_20261019_120000", target = controller.getConnectionSummary();
+  mocks.getSessionDetail.mockResolvedValue({ id, source: "cron", scheduler_owned: true });
+  await controller.openStoredSession(id, target);
+  let resolve!: (value: unknown) => void;
+  mocks.getSessionDetail.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+  mocks.request.mockClear();
+  const sending = controller.sendMessage("old writable response"), rejected = expect(sending).rejects.toThrow("더 최근");
+  await vi.waitFor(() => expect(resolve).toBeTypeOf("function"));
+  mocks.getCronJobRuns.mockResolvedValueOnce({ runs: [{ id, source: "cron", started_at: 1, scheduler_owned: false }] });
+  await controller.cron.getCronJobRuns("j", target);
+  resolve({ id, source: "cron", scheduler_owned: true }); await rejected;
+  mocks.getSessionDetail.mockRejectedValueOnce(new Error("unreachable"));
+  await expect(controller.sendMessage("must remain read-only")).rejects.toThrow("읽기 전용");
+  expect(mocks.request).not.toHaveBeenCalled();
+});
+
+it("H22-01 ignores an older runs completion after a newer detail verdict", async () => {
+  h22ResumeRequests();
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const id = "cron_j_20261019_120000", target = controller.getConnectionSummary();
+  mocks.getSessionDetail.mockResolvedValue({ id, source: "cron", scheduler_owned: true });
+  await controller.openStoredSession(id, target);
+  let resolve!: (value: unknown) => void;
+  mocks.getCronJobRuns.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+  const listing = controller.cron.getCronJobRuns("j", target);
+  await vi.waitFor(() => expect(resolve).toBeTypeOf("function"));
+  mocks.getSessionDetail.mockResolvedValueOnce({ id, source: "cron", scheduler_owned: false });
+  mocks.request.mockClear();
+  await expect(controller.sendMessage("new read-only response")).rejects.toThrow("읽기 전용");
+  resolve({ runs: [{ id, source: "cron", started_at: 1, scheduler_owned: true }] }); await listing;
+  mocks.getSessionDetail.mockRejectedValueOnce(new Error("unreachable"));
+  await expect(controller.sendMessage("old list must not restore write access")).rejects.toThrow("읽기 전용");
+  expect(mocks.request).not.toHaveBeenCalled();
+});
+
+it("H22-01 only accepts the latest overlapping detail and preserves its read-only verdict", async () => {
+  h22ResumeRequests();
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const id = "cron_j_20261019_120000", target = controller.getConnectionSummary();
+  mocks.getSessionDetail.mockResolvedValue({ id, source: "cron", scheduler_owned: true });
+  await controller.openStoredSession(id, target);
+  let resolve!: (value: unknown) => void;
+  mocks.getSessionDetail.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+  mocks.request.mockClear();
+  const older = controller.sendMessage("older"), rejected = expect(older).rejects.toThrow("더 최근");
+  await vi.waitFor(() => expect(resolve).toBeTypeOf("function"));
+  mocks.getSessionDetail.mockResolvedValueOnce({ id, source: "cron", scheduler_owned: false });
+  await expect(controller.sendMessage("newer")).rejects.toThrow("읽기 전용");
+  resolve({ id, source: "cron", scheduler_owned: true }); await rejected;
+  expect(mocks.request).not.toHaveBeenCalled();
+});
