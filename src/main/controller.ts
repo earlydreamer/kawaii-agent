@@ -49,7 +49,8 @@ import { SkillManagement } from "./management/skills";
 import { McpManagement } from "./management/mcp";
 
 type Broadcast = (event: HarnessEvent) => void;
-type SessionModelState = Pick<HermesSessionModelSettings, "configuredReasoning" | "configuredFast" | "reasoningPending" | "modelPending" | "error"> & { liveId: string };
+type SessionModelState = Pick<HermesSessionModelSettings, "configuredReasoning" | "configuredFast" | "reasoningPending" | "speedPending" | "modelPending" | "error">
+  & { liveId: string; requestedReasoning?: ReasoningEffort; requestedFast?: FastMode };
 
 interface ActiveRun {
   runId: string;
@@ -1329,10 +1330,11 @@ export class AgentController {
     const info = conversation.identity!.info, state = this.modelState(conversation);
     const word = (value: unknown) => typeof value === "string" && value.trim() ? value.trim().slice(0, 64) : undefined;
     return { configuredReasoning: state.configuredReasoning, configuredFast: state.configuredFast,
-      reasoningPending: state.reasoningPending, modelPending: state.modelPending, error: state.error,
+      reasoningPending: state.reasoningPending, speedPending: state.speedPending, modelPending: state.modelPending, error: state.error,
       reasoningEffort: state.reasoningPending || state.modelPending ? undefined : word(info.reasoning_effort),
       reasoningWire: state.reasoningPending || state.modelPending ? undefined : word(info.reasoning_effort_wire),
-      serviceTier: word(info.service_tier), fast: typeof info.fast === "boolean" ? info.fast : undefined };
+      serviceTier: state.speedPending || state.modelPending ? undefined : typeof info.service_tier === "string" ? info.service_tier.slice(0, 64) : undefined,
+      fast: state.speedPending || state.modelPending ? undefined : typeof info.fast === "boolean" ? info.fast : undefined };
   }
 
   private captureModelSession(target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId" | "generation">) {
@@ -1390,8 +1392,10 @@ export class AgentController {
     } else throw new Error("이 세션에서는 추론 강도와 속도만 바꿀 수 있어.");
     ++this.sessionOptionRequest;
     const state = this.modelState(conversation);
+    const previous = { ...state };
     this.modelChanging = true; this.publishManagementState();
-    if (key === "reasoning") state.reasoningPending = true;
+    if (key === "reasoning") { state.reasoningPending = true; state.requestedReasoning = value as ReasoningEffort; }
+    else { state.speedPending = true; state.requestedFast = value as FastMode; }
     state.error = undefined; this.publishIdentity(conversation, identity);
     try {
       const result = await gateway.request<{ key?: string; value?: string }>("config.set", {
@@ -1402,6 +1406,10 @@ export class AgentController {
       await this.readSessionModelSettings(capture);
     } catch (error) {
       if (current()) {
+        if (error instanceof GatewayRpcError && typeof error.code === "number" && [-32601, -32602, 4001, 4002, 4009].includes(error.code)) {
+          state.reasoningPending = previous.reasoningPending; state.requestedReasoning = previous.requestedReasoning;
+          state.speedPending = previous.speedPending; state.requestedFast = previous.requestedFast;
+        }
         state.configuredReasoning = undefined; state.configuredFast = undefined;
         state.error = "변경 결과를 확인하지 못했어. 자동으로 재전송하지 않았어. 세션 설정을 새로고침해줘.";
         this.publishIdentity(conversation, conversation.identity!);
@@ -1516,6 +1524,8 @@ export class AgentController {
       if (!result.value || result.scope !== "session") throw new Error("세션 모델 변경 결과를 확인하지 못했어.");
       const state = this.modelState(conversation);
       state.error = undefined;
+      state.reasoningPending = false; state.requestedReasoning = undefined;
+      state.speedPending = false; state.requestedFast = undefined;
       state.configuredReasoning = undefined; state.configuredFast = undefined;
       if (result.deferred) {
         state.modelPending = { id: result.value, provider: choice.provider };
@@ -1705,8 +1715,17 @@ export class AgentController {
     const state = direct && this.sessionModelState.get(direct);
     if (state && direct.identity?.liveId === state.liveId) {
       const payload = event.payload as Record<string, unknown> | undefined;
-      if (event.type === "session.info" && payload && REASONING_EFFORTS.includes(payload.reasoning_effort as ReasoningEffort)) state.reasoningPending = false;
-      if (event.type === "message.start" && state.modelPending && direct.identity.info.model === state.modelPending.id) state.modelPending = undefined;
+      if (event.type === "session.info" && payload) {
+        if (state.reasoningPending && state.requestedReasoning && payload.reasoning_effort === state.requestedReasoning) state.reasoningPending = false;
+        if (state.speedPending && state.requestedFast && typeof payload.service_tier === "string" && typeof payload.fast === "boolean") {
+          const tier = state.requestedFast === "normal" ? "" : state.requestedFast === "fast" ? "priority" : "ultrafast";
+          if (payload.service_tier === tier) state.speedPending = false;
+        }
+      }
+      if (event.type === "message.start" && state.modelPending && direct.identity.info.model === state.modelPending.id
+        && currentModelOption(this.summary.modelOptions, state.modelPending.id, String(direct.identity.info.provider ?? ""))?.provider === state.modelPending.provider) {
+        state.modelPending = undefined;
+      }
     }
     direct?.event(event);
     if (direct?.identity && event.type === "message.start") this.publishIdentity(direct, direct.identity);

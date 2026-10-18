@@ -13,6 +13,7 @@ export function SessionModelOptions({ connection, disabled, onRefresh, onSet, on
   const caps = row?.capabilities, settings = connection.modelSettings;
   const variant = fastVariant(connection.modelOptions, row);
   const pending = settings?.reasoningPending || Boolean(settings?.modelPending);
+  const speedPending = settings?.speedPending || Boolean(settings?.modelPending);
   const blocked = disabled || Boolean(settings?.modelPending);
   const canResetSpeed = settings?.fast === true || (settings?.configuredFast !== undefined && settings.configuredFast !== "normal");
   return <section aria-label="세션 모델 옵션" className="session-model-options">
@@ -20,7 +21,8 @@ export function SessionModelOptions({ connection, disabled, onRefresh, onSet, on
     {settings?.modelPending ? <p className="popover-note" role="status">{settings.modelPending.id} · 다음 턴 적용 예약</p> : null}
     <p className="popover-note">실행 보고: 추론 {pending ? "적용 확인 대기" : settings?.reasoningEffort ?? "아직 보고 없음"}
       {settings?.reasoningWire && !pending ? ` · 전달 ${settings.reasoningWire}` : ""}
-      {settings?.serviceTier ? ` · 속도 ${settings.serviceTier}${settings.fast === false && ["priority", "ultrafast"].includes(settings.serviceTier) ? " (이 경로에서 비활성)" : ""}` : ""}</p>
+      {` · 속도 ${speedPending ? "적용 확인 대기" : settings?.serviceTier !== undefined
+        ? `${settings.serviceTier || "normal"}${settings.fast === false && ["priority", "ultrafast"].includes(settings.serviceTier) ? " (이 경로에서 비활성)" : ""}` : "아직 보고 없음"}`}</p>
     <p className="popover-note">설정 조회: 추론 {settings?.configuredReasoning ?? "아직 조회 안 함"} · 속도 {settings?.configuredFast ?? "아직 조회 안 함"}</p>
     {caps?.reasoning === true ? <label className="menu-item">추론 강도
       <select aria-label="추론 강도" disabled={blocked} value={settings?.configuredReasoning ?? ""}

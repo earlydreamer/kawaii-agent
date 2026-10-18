@@ -101,6 +101,7 @@ export interface HermesSessionModelSettings {
   serviceTier?: string;
   fast?: boolean;
   reasoningPending?: boolean;
+  speedPending?: boolean;
   modelPending?: { id: string; provider: string };
   error?: string;
 }

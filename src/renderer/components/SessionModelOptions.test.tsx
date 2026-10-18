@@ -46,6 +46,15 @@ it("keeps pending runtime values unknown and blocks options while the model is d
   expect(screen.getByRole("status").textContent).toContain("다음 턴 적용 예약");
 });
 
+it("does not paint a previous runtime speed while a new speed is awaiting confirmation", () => {
+  render(<SessionModelOptions connection={{ ...connection, modelSettings: { ...connection.modelSettings,
+    configuredFast: "ultrafast", speedPending: true, serviceTier: "priority", fast: true } }} disabled={false}
+    onRefresh={vi.fn()} onSet={vi.fn()} onSelect={vi.fn()} />);
+  expect(screen.getByText(/속도 적용 확인 대기/)).toBeTruthy();
+  expect(screen.queryByText(/priority/)).toBeNull();
+  expect(screen.getByText(/설정 조회: 추론 high · 속도 ultrafast/)).toBeTruthy();
+});
+
 it("does not infer reasoning from names and routes a catalog fast sibling through model selection", () => {
   const onSelect = vi.fn();
   render(<SessionModelOptions connection={{ state: "connected", model: "reasoning-ultra", modelOptions: { provider: "p", models: [

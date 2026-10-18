@@ -1704,6 +1704,10 @@ it("H22-02 separates configured defaults, runtime effort, wire effort and pendin
   expect(mocks.request).toHaveBeenCalledWith("config.set", { session_id: "live-1", key: "reasoning", value: "low", scope: "session" });
   expect(controller.getConnectionSummary().modelSettings).toMatchObject({ configuredReasoning: "low", reasoningPending: true });
   expect(controller.getConnectionSummary().modelSettings?.reasoningWire).toBeUndefined();
+  mocks.event({ type: "session.info", session_id: "live-1", payload: { reasoning_effort: "ultra", reasoning_effort_wire: "max" } });
+  await Promise.resolve();
+  expect(controller.getConnectionSummary().modelSettings?.reasoningPending).toBe(true);
+  expect(controller.getConnectionSummary().modelSettings?.reasoningWire).toBeUndefined();
   mocks.event({ type: "session.info", session_id: "live-1", payload: { reasoning_effort: "low", reasoning_effort_wire: "low" } });
   await vi.waitFor(() => expect(controller.getConnectionSummary().modelSettings).toMatchObject({ reasoningEffort: "low", reasoningWire: "low", reasoningPending: false }));
   await controller.setSessionModelOption("fast", "ultrafast", target);
@@ -1714,6 +1718,34 @@ it("H22-02 separates configured defaults, runtime effort, wire effort and pendin
   expect(controller.getConnectionSummary().modelSettings?.reasoningWire).toBeUndefined();
   await controller.disconnect();
   expect(controller.getConnectionSummary().modelSettings).toBeUndefined();
+});
+
+it("H22-02 hides old speed reports until the requested tier and eligibility are confirmed", async () => {
+  h22ModelGateway();
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  mocks.event({ type: "session.info", session_id: "live-1", payload: { service_tier: "", fast: false } });
+  await controller.setSessionModelOption("fast", "fast", target);
+  expect(controller.getConnectionSummary().modelSettings).toMatchObject({ configuredFast: "fast", speedPending: true });
+  expect(controller.getConnectionSummary().modelSettings?.serviceTier).toBeUndefined();
+  expect(controller.getConnectionSummary().modelSettings?.fast).toBeUndefined();
+  mocks.event({ type: "session.info", session_id: "live-1", payload: { service_tier: "", fast: false } });
+  await Promise.resolve();
+  expect(controller.getConnectionSummary().modelSettings?.speedPending).toBe(true);
+  mocks.event({ type: "session.info", session_id: "live-1", payload: { service_tier: "priority" } });
+  await Promise.resolve();
+  expect(controller.getConnectionSummary().modelSettings?.speedPending).toBe(true);
+  mocks.event({ type: "session.info", session_id: "live-1", payload: { service_tier: "priority", fast: true } });
+  await vi.waitFor(() => expect(controller.getConnectionSummary().modelSettings).toMatchObject({ serviceTier: "priority", fast: true, speedPending: false }));
+  await controller.setSessionModelOption("fast", "normal", target);
+  expect(controller.getConnectionSummary().modelSettings?.speedPending).toBe(true);
+  expect(controller.getConnectionSummary().modelSettings?.serviceTier).toBeUndefined();
+  mocks.event({ type: "session.info", session_id: "live-1", payload: { service_tier: "", fast: false } });
+  await vi.waitFor(() => expect(controller.getConnectionSummary().modelSettings).toMatchObject({ serviceTier: "", fast: false, speedPending: false }));
+  mocks.request.mockRejectedValueOnce(new GatewayRpcError(4002));
+  await expect(controller.setSessionModelOption("fast", "fast", target)).rejects.toThrow();
+  expect(controller.getConnectionSummary().modelSettings).toMatchObject({ serviceTier: "", fast: false, speedPending: false });
+  await controller.disconnect();
 });
 
 it("H22-02 requires official capabilities, allowlisted session words and a current generation", async () => {
@@ -1779,6 +1811,9 @@ it("H22-02 keeps deferred model selection pending until a matching official turn
   await controller.selectModel("p::b", controller.getConnectionSummary());
   expect(controller.getConnectionSummary().modelSettings?.modelPending).toEqual({ id: "b", provider: "p" });
   await expect(controller.setSessionModelOption("reasoning", "high", controller.getConnectionSummary())).rejects.toThrow("예약한 모델");
+  mocks.event({ type: "session.info", session_id: "live-1", payload: { model: "b", provider: "other" } });
+  mocks.event({ type: "message.start", session_id: "live-1" });
+  expect(controller.getConnectionSummary().modelSettings?.modelPending).toEqual({ id: "b", provider: "p" });
   mocks.event({ type: "session.info", session_id: "live-1", payload: { model: "b", provider: "p", reasoning_effort: "ultra", reasoning_effort_wire: "max" } });
   await vi.waitFor(() => expect(controller.getConnectionSummary().model).toBe("b"));
   expect(controller.getConnectionSummary().modelSettings?.reasoningWire).toBeUndefined();
