@@ -33,11 +33,12 @@ export function lastReplyTarget(messages: HermesMessage[], expectedRowId?: numbe
     throw new Error("첨부의 원래 참조를 재구성할 수 없어. 원본 기록을 유지했어.");
   }
   const imagePaths: string[] = [];
-  const text = projected.replace(/^@image:(?:"([^"\r\n]+)"|'([^'\r\n]+)'|`([^`\r\n]+)`|([^\r\n]+))\r?$/gm, (_match, double, single, code, plain) => {
-    const path = String(double || single || code || plain).trim();
+  const text = projected.replace(/^@image:(?:"([^"\r\n]+)"|'([^'\r\n]+)'|`([^`\r\n]+)`|([^\r\n]+))\r?$|^\[Image attached at: ([^\]\r\n]+)\]\r?$/gm, (_match, double, single, code, plain, legacy) => {
+    const path = String(double || single || code || plain || legacy).trim();
     if (path) imagePaths.push(path);
     return "";
   }).trim();
+  if (/\[Image attached(?: at)?:/i.test(text)) throw new Error("이미지의 원래 참조를 재구성할 수 없어. 원본 기록을 유지했어.");
   if (!text && !imagePaths.length) throw new Error("원래 질문을 재구성할 수 없어. 원본 기록을 유지했어.");
   return { rowId, text, imagePaths, userIndex, survivors: [...new Set(messages.slice(0, userIndex).flatMap(message => {
     const id = durableRowId(message); return id === undefined ? [] : [id];

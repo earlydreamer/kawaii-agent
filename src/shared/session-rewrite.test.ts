@@ -26,6 +26,13 @@ it("refuses missing answers, opaque media and non-replayable user projections wi
   expect(() => lastReplyTarget([{ role: "user", row_id: 1, text: "correction", display_kind: "steer" }, rows[3]])).toThrow("종류의 입력");
 });
 
+it("stages recognized legacy image hints and refuses ambiguous embedded or remote-only hints", () => {
+  const target = (text: string) => lastReplyTarget([{ role: "user", row_id: 1, text }, rows[3]]);
+  expect(target("look\n\n[Image attached at: /server/old image.png]")).toMatchObject({ text: "look", imagePaths: ["/server/old image.png"] });
+  expect(() => target("look [Image attached at: /server/old.png]")).toThrow("이미지의 원래 참조");
+  expect(() => target("look\n[Image attached: https://example.invalid/image.png]")).toThrow("이미지의 원래 참조");
+});
+
 it("preserves server row remaps and withdraws unproven IDs when no map exists", () => {
   expect(rebindSurvivors(rows.slice(0, 2), { "10": 40, "11": null })).toMatchObject([{ row_id: 40 }, { row_id: undefined }]);
   expect(rebindSurvivors(rows.slice(0, 2), { "10": 40 })[1].row_id).toBe(11);

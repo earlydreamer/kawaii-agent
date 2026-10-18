@@ -141,7 +141,7 @@ export class GatewayConversation {
 
   async undoLastTurn(): Promise<void> {
     if (this.busy || this.uncertain || this.disposed || !this.identity) throw new Error("현재 실행과 연결 상태를 먼저 확인해줘.");
-    const epoch = this.epoch, startRevision = this.revision, { liveId, storedId } = this.identity;
+    const epoch = this.epoch, startRevision = ++this.revision, { liveId, storedId } = this.identity;
     this.rewriting = true;
     let issued = false, acknowledged = false;
     const current = () => !this.disposed && epoch === this.epoch && this.identity?.liveId === liveId && this.identity.storedId === storedId;
@@ -842,10 +842,10 @@ export class GatewayConversation {
   }
 
   async refreshHistory(): Promise<void> {
-    if (!this.identity || this.runId || this.disposed) return;
+    if (!this.identity || this.runId || this.rewriting || this.disposed) return;
     const epoch = this.epoch, revision = this.revision;
     const result = await this.request<Row>("session.history", { session_id: this.identity.liveId });
-    if (this.disposed || epoch !== this.epoch || revision !== this.revision || this.runId) return;
+    if (this.disposed || epoch !== this.epoch || revision !== this.revision || this.runId || this.rewriting) return;
     this.emitHistory(result.messages);
   }
 

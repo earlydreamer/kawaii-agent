@@ -118,6 +118,31 @@ it("H22-04 does not repeat an accepted undo when its history readback fails", as
   expect(conversation.getDisplay()?.messages.some(message => message.text === "old answer")).toBe(true);
 });
 
+it("H22-04 fences a pre-undo history reply even after the undo readback has finished", async () => {
+  const { conversation, request, state } = rewriteSetup(); await conversation.open(); await conversation.refreshHistory();
+  const previous = [...state.history], base = request.getMockImplementation()!;
+  let resolve!: (value: Record<string, unknown>) => void;
+  request.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+  const reading = conversation.refreshHistory();
+  request.mockImplementation(async (method, params) => {
+    if (method === "session.undo") { state.history = state.history.slice(0, 2); return { removed: 2 }; }
+    return base(method, params);
+  });
+  await conversation.undoLastTurn();
+  resolve({ messages: previous }); await reading;
+  expect(conversation.getDisplay()?.messages.map(message => message.text)).toEqual(["first", "first answer"]);
+});
+
+it("H22-04 does not equate a non-truncating queued receipt with a confirmed stable rewind", async () => {
+  const { conversation, request } = rewriteSetup(); await conversation.open(); await conversation.refreshHistory();
+  const prepared = await conversation.prepareLastReply(20), base = request.getMockImplementation()!;
+  request.mockImplementation(async (method, params) => method === "prompt.submit" ? { status: "queued" } : base(method, params));
+  await expect(conversation.regenerateLastReply(prepared)).rejects.toThrow("재생성 요청 결과");
+  expect(conversation.uncertain).toBe(true);
+  expect(request.mock.calls.filter(([method]) => method === "prompt.submit")).toHaveLength(1);
+  expect(conversation.getDisplay()?.messages.some(message => message.text === "old answer")).toBe(true);
+});
+
 it("H22-04 does not discard a durable history reply after a title-only frame", async () => {
   const { conversation, request } = setup(); await conversation.open();
   let resolve!: (value: Record<string, unknown>) => void;
