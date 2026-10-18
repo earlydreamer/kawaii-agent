@@ -50,7 +50,8 @@ import { McpManagement } from "./management/mcp";
 
 type Broadcast = (event: HarnessEvent) => void;
 type SessionModelState = Pick<HermesSessionModelSettings, "configuredReasoning" | "configuredFast" | "reasoningPending" | "speedPending" | "modelPending" | "error">
-  & { liveId: string; requestedReasoning?: ReasoningEffort; requestedFast?: FastMode };
+  & { liveId: string; requestedReasoning?: ReasoningEffort; requestedFast?: FastMode;
+    reasoningReport?: { effort: string }; speedReport?: { tier: string; fast: boolean } };
 
 interface ActiveRun {
   runId: string;
@@ -1411,8 +1412,16 @@ export class AgentController {
         const rejected = !setAcknowledged && error instanceof GatewayRpcError && typeof error.code === "number"
           && [-32601, -32602, 4001, 4002, 4009].includes(error.code);
         if (rejected) {
-          if (key === "reasoning") { state.reasoningPending = previous.reasoningPending; state.requestedReasoning = previous.requestedReasoning; }
-          else { state.speedPending = previous.speedPending; state.requestedFast = previous.requestedFast; }
+          if (key === "reasoning") {
+            state.requestedReasoning = previous.requestedReasoning;
+            state.reasoningPending = previous.reasoningPending && !(state.reasoningReport !== previous.reasoningReport
+              && state.reasoningReport?.effort === previous.requestedReasoning);
+          } else {
+            state.requestedFast = previous.requestedFast;
+            const tier = previous.requestedFast === "normal" ? "" : previous.requestedFast === "fast" ? "priority" : "ultrafast";
+            state.speedPending = previous.speedPending && !(state.speedReport !== previous.speedReport
+              && state.speedReport?.tier === tier && state.speedReport.fast === (previous.requestedFast !== "normal"));
+          }
         }
         state.configuredReasoning = key === "reasoning" && !rejected ? undefined : previous.configuredReasoning;
         state.configuredFast = key === "fast" && !rejected ? undefined : previous.configuredFast;
@@ -1721,6 +1730,8 @@ export class AgentController {
     if (state && direct.identity?.liveId === state.liveId) {
       const payload = event.payload as Record<string, unknown> | undefined;
       if (event.type === "session.info" && payload) {
+        if (typeof payload.reasoning_effort === "string") state.reasoningReport = { effort: payload.reasoning_effort };
+        if (typeof payload.service_tier === "string" && typeof payload.fast === "boolean") state.speedReport = { tier: payload.service_tier, fast: payload.fast };
         if (state.reasoningPending && state.requestedReasoning && payload.reasoning_effort === state.requestedReasoning) state.reasoningPending = false;
         if (state.speedPending && state.requestedFast && typeof payload.service_tier === "string" && typeof payload.fast === "boolean") {
           const tier = state.requestedFast === "normal" ? "" : state.requestedFast === "fast" ? "priority" : "ultrafast";

@@ -1776,6 +1776,32 @@ it.each(["reasoning", "fast"] as const)("H22-02 does not restore %s pending afte
   await controller.disconnect();
 });
 
+it.each(["reasoning", "fast"] as const)("H22-02 reconciles a previous %s confirmation during a rejected replacement", async key => {
+  for (const report of ["matching", "other-key", "wrong-value"] as const) {
+    h22ModelGateway();
+    const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+    const target = controller.getConnectionSummary();
+    const matching = key === "reasoning" ? { reasoning_effort: "high", reasoning_effort_wire: "high" } : { service_tier: "priority", fast: true };
+    // A report from before the uncertain change cannot confirm it after rollback.
+    mocks.event({ type: "session.info", session_id: "live-1", payload: matching });
+    mocks.request.mockRejectedValueOnce(new Error("timeout"));
+    await expect(controller.setSessionModelOption(key, key === "reasoning" ? "high" : "fast", target)).rejects.toThrow("timeout");
+    let rejectRpc!: (error: unknown) => void;
+    mocks.request.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectRpc = reject; }));
+    const changing = controller.setSessionModelOption(key, key === "reasoning" ? "low" : "ultrafast", target);
+    const rejected = expect(changing).rejects.toThrow();
+    await vi.waitFor(() => expect(rejectRpc).toBeTypeOf("function"));
+    mocks.event({ type: "session.info", session_id: "live-1", payload: report === "matching" ? matching
+      : report === "other-key" ? (key === "reasoning" ? { service_tier: "", fast: false } : { reasoning_effort: "medium" })
+      : key === "reasoning" ? { reasoning_effort: "medium", reasoning_effort_wire: "medium" } : { service_tier: "priority", fast: false } });
+    rejectRpc(new GatewayRpcError(4002)); await rejected;
+    const settings = controller.getConnectionSummary().modelSettings!;
+    expect(Boolean(key === "reasoning" ? settings.reasoningPending : settings.speedPending)).toBe(report !== "matching");
+    expect(key === "reasoning" ? settings.reasoningWire : settings.serviceTier).toBe(report === "matching" ? (key === "reasoning" ? "high" : "priority") : undefined);
+    await controller.disconnect();
+  }
+});
+
 it.each(["reasoning", "fast"] as const)("H22-02 preserves %s boundaries for rejection, timeout and failed readback", async key => {
   for (const failure of ["rejected", "timeout", "readback"] as const) {
     h22ModelGateway();
