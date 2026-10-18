@@ -1,5 +1,18 @@
 # Agent Surface의 Hermes Gateway 계약
 
+## v0.22.2 기준 확인 (H22-00)
+
+현재 안정판 비교 기준은 공식 `v0.22.2`의 `d923a5eb487a17c0a68801bba9ef0f56c81040a8`이다. 아래의 `057dcdf` 등 과거 설치 source와 과거 live 기록은 당시 증거로 보존하며, 모든 설명이 이번 안정판에서 다시 인수됐다는 뜻은 아니다. [이번 격리 검증과 미확인 경계](validation/2026-10-19-h22-00-stable-gateway.md), [기능별 후속 작업](plans/2026-10-19-hermes-stable-wrapper-update-plan.md)을 함께 읽는다.
+
+| 경계 | 같은 안정판의 공식 producer·consumer | 앱의 소비 원칙 |
+|---|---|---|
+| 시작·인증 | [web_server.py](https://github.com/NousResearch/hermes-agent/blob/d923a5eb487a17c0a68801bba9ef0f56c81040a8/hermes_cli/web_server.py), [공식 auth routes](https://github.com/NousResearch/hermes-agent/blob/d923a5eb487a17c0a68801bba9ef0f56c81040a8/hermes_cli/dashboard_auth/routes.py) | local은 앱 소유 serve의 준비 endpoint와 메모리 token, remote는 `/api/status`의 gate·공식 로그인 cookie·새 WS ticket을 사용한다. API 키를 Gateway 로그인으로 바꾸지 않는다. |
+| 세션·실행 | [methods_session.py](https://github.com/NousResearch/hermes-agent/blob/d923a5eb487a17c0a68801bba9ef0f56c81040a8/tui_gateway/methods_session.py), [methods_prompt.py](https://github.com/NousResearch/hermes-agent/blob/d923a5eb487a17c0a68801bba9ef0f56c81040a8/tui_gateway/methods_prompt.py) | 기존 create/resume/history·prompt.submit·interrupt를 유지한다. 저장 ID, live session ID와 앱 run ID를 구분하고 재접속에서는 복원된 action reference를 사용한다. |
+| 첨부 | 같은 `methods_prompt.py`, [prompt_attachments.py](https://github.com/NousResearch/hermes-agent/blob/d923a5eb487a17c0a68801bba9ef0f56c81040a8/tui_gateway/prompt_attachments.py) | `image.attach_bytes`, `file.attach`의 응답과 ref를 확인한 뒤 제출한다. 로컬 파일 path는 서버에서 실제 해석 가능해야 하며 환경·파일 거절을 RPC 미지원으로 저장하지 않는다. |
+| 모델·표시·명령 | [동일 버전 Desktop](https://github.com/NousResearch/hermes-agent/tree/d923a5eb487a17c0a68801bba9ef0f56c81040a8/apps/desktop/src)과 위 backend | 현재 소비되는 기본 모델 선택과 대화 경로의 호환성을 먼저 확인한다. capability·reasoning/fast·전용 undo/compress·내장 명령 등 계획의 빈 부분은 공식 경로별로 채운다. 개발판의 canonical protocol/session.mutate를 안정판 계약으로 끌어오지 않는다. |
+
+이 절은 새 wire API나 fallback을 정의하지 않는다. 서버가 history·에이전트 실행·권한·설정 의미를 소유하고 앱은 공식 응답을 투영한다. 합성 모델을 사용한 실제 Gateway/IPC 실행, 소스 대조, unit test와 사용자가 보는 UI 인수의 증거는 구분한다.
+
 ## 현재 전환 결정과 증거 경계
 
 #164 도구 구성은 공식 Desktop `apps/desktop/src/api/toolsets.ts`의 `getToolsets`와 설치 source `057dcdf`의 `hermes_cli/web_routers/tools.py`를 따른다. 현재 연결의 인증으로 `GET /api/tools/toolsets?profile=<현재 프로필>`을 읽으며, 프로필이 명시되지 않은 연결만 query 없이 서버 기본 범위를 사용한다. 요청 전후 Gateway·주소·프로필을 확인하고 `name`, `label`, `description`, `enabled`, `configured`, `tools`, 선택적 `platform`만 renderer로 전달한다. `enabled`와 `configured`는 서버 설정 상태이며 실행 성공이나 현재 세션의 도구 주입을 뜻하지 않는다. 설정 초안의 서버·프로필이 다르면 패널을 폐기하고 재연결 뒤 다시 조회한다. [실제 조회 검증](validation/2026-09-08-gateway-toolsets.md).
