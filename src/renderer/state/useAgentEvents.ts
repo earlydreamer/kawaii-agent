@@ -3,10 +3,13 @@ import type { HarnessEvent } from "../../shared/events";
 import type { ConnectionSummary, StoredSettings } from "../../shared/protocol";
 import { actionKey, type SurfaceEvent, type SurfaceRuntime } from "../../shared/surface-state";
 import { applyDisplayEvent } from "../../shared/display-messages";
+import type { GatewayNotice, SessionProgress } from "../../shared/session-progress";
 import type { ActivityItem, ActivityLogStatus, ChatMessage, PendingAction, WindowRole } from "../types";
 import { sanitizePreview } from "../lib/format";
 
 export interface AgentSurfaceState {
+  progress?: SessionProgress;
+  notices?: GatewayNotice[];
   messages: ChatMessage[];
   activities: ActivityItem[];
   /** 활동 창의 저장 기록 읽기 상태. 읽기 전이면 undefined다. */
@@ -255,6 +258,7 @@ function applyRuntime(
   const pendingAction = (selected && !selected.submission ? selected : runtime.pendingActions.find((action) => !action.submission))
     ?? selected ?? runtime.pendingActions[0];
   const next = { ...current, connection, activeRunId, activeRuns: runtime.activeRuns, pendingActions: runtime.pendingActions, pendingAction,
+    progress: connected ? runtime.progress : undefined, notices: connected ? runtime.notices : undefined,
     connectionEpoch: current.connectionEpoch + (changedGeneration || (current.connection.state === "connected") !== connected ? 1 : 0),
     messages: changedSession || changedGeneration ? [] : current.messages,
     characterState: changedSession || changedGeneration || !connected

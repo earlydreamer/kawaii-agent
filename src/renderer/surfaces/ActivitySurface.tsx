@@ -3,6 +3,8 @@ import type { ConnectionSummary } from "../../shared/protocol";
 import { connectionStateLabel, serverProfileSuffix } from "../lib/format";
 import { formatRunSeconds, groupCalls, runTotalSeconds, toolLabel, type CallRow } from "../lib/activity-groups";
 import type { ActivityItem, ActivityLogStatus } from "../types";
+import type { GatewayNotice, SessionProgress } from "../../shared/session-progress";
+import { GatewayProgress } from "../components/GatewayProgress";
 
 type FilterMode = "current" | "all" | "failed";
 
@@ -87,10 +89,16 @@ export function ActivitySurface({
   activities,
   connection,
   activityLog,
+  progress,
+  notices,
+  onRefreshProgress,
 }: {
   activities: ActivityItem[];
   connection: ConnectionSummary;
   activityLog?: ActivityLogStatus;
+  progress?: SessionProgress;
+  notices?: GatewayNotice[];
+  onRefreshProgress?: () => Promise<void>;
 }) {
   const [selectedId, setSelectedId] = useState<string>();
   const [filter, setFilter] = useState<FilterMode>("current");
@@ -183,6 +191,7 @@ export function ActivitySurface({
       </div>
       {activityLog?.failed ? <p className="history-note" role="alert">저장된 활동 기록을 읽지 못했어. 지금 받은 활동만 보여 줄게.</p> : null}
       {activityLogNotices(activityLog).map((notice) => <p className="history-note" key={notice}>{notice}</p>)}
+      <GatewayProgress progress={progress} notices={notices} onRefresh={onRefreshProgress} />
       <section className="activity-list" aria-label="활동 목록">
         {groups.length === 0 && !activityLog?.failed ? (
           <p className="empty-state">{effectiveFilter === "failed" ? "실패한 활동이 없어." : "아직 받은 작업 활동이 없어."}</p>

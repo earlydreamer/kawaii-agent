@@ -15,6 +15,15 @@ export function applyDisplayEvent(messages: DisplayMessage[], event: HarnessEven
       ? { ...message, delivery: event.status, ...(event.images ? { images: event.images } : {}),
           ...(event.text !== undefined ? { text: event.text } : {}) } : message);
     case "conversation.delta": return appendAssistantDelta(messages, event.runId, event.text);
+    case "conversation.reasoning": {
+      if (!event.text) return messages;
+      const index = messages.findIndex(message => message.role === "assistant" && message.runId === event.runId);
+      if (index < 0) return [...messages, { id: `assistant-${event.runId}`, role: "assistant", text: "", reasoning: event.text, runId: event.runId }];
+      // 같은 버전 Desktop: 완성 블록은 답변 텍스트가 시작되기 전에만 추론을 대체한다.
+      if (event.replace && messages[index].text.trim()) return messages;
+      return messages.map((message, i) => i === index ? { ...message,
+        reasoning: event.replace ? event.text : `${message.reasoning ?? ""}${event.text}` } : message);
+    }
     case "conversation.interim": return replaceAssistantFinal(messages, event.runId, event.text).map((message, index) =>
       message.role === "assistant" && message.runId === event.runId
         ? { ...message, id: `interim-${event.runId}-${index}`, runId: undefined } : message);
@@ -64,13 +73,44 @@ export function toChatMessages(messages: HermesMessage[], keyPrefix = "history")
   return messages
     .map((message, index) => {
       const text = contentToText(message.content);
+      const reasoning = storedReasoningText(message);
       const role = message.role === "user" || message.role === "assistant" ? message.role : undefined;
       const hermesId = typeof message.id === "string" && message.id.trim() ? message.id.trim() : undefined;
-      return role && (text || message.images?.length)
-        ? { id: hermesId ?? `${keyPrefix}-${index}`, role, text, ...(message.images ? { images: message.images } : {}) }
+      return role && (text || message.images?.length || (role === "assistant" && reasoning))
+        ? { id: hermesId ?? `${keyPrefix}-${index}`, role, text, ...(role === "assistant" && reasoning ? { reasoning } : {}), ...(message.images ? { images: message.images } : {}) }
         : undefined;
     })
     .filter((message): message is DisplayMessage => Boolean(message));
+}
+
+/** Desktop chat-messages/{hydration,parts}.ts처럼 표시용 override를 우선하고 opaque replay 필드는 읽지 않는다. */
+export function storedReasoningText(message: HermesMessage): string | undefined {
+  if (message.display_reasoning !== undefined) return typeof message.display_reasoning === "string" ? message.display_reasoning : undefined;
+  for (const value of [message.reasoning, message.reasoning_content]) if (typeof value === "string" && value) return value;
+  let details = message.reasoning_details;
+  if (typeof details === "string") {
+    if (!details.trim().startsWith("[") && !details.trim().startsWith("{")) return details;
+    try { details = JSON.parse(details); } catch { return undefined; }
+  }
+  const parts: string[] = [];
+  const add = (value: unknown) => { if (typeof value === "string" && value.trim() && !parts.includes(value.trim())) parts.push(value.trim()); };
+  function nested(value: unknown): void {
+    if (Array.isArray(value)) { value.forEach(nested); return; }
+    if (!value || typeof value !== "object") return;
+    const row = value as Record<string, unknown>;
+    if (row.type === "reasoning.summary") add(row.summary);
+    else if (row.type === "reasoning.text") add(row.text);
+    else add(row.thinking);
+    for (const [key, child] of Object.entries(row)) if (!["signature", "projection", "data", "type"].includes(key) && child && typeof child === "object") nested(child);
+  }
+  for (const value of Array.isArray(details) ? details : [details]) {
+    if (typeof value === "string") { add(value); continue; }
+    if (!value || typeof value !== "object") continue;
+    const row = value as Record<string, unknown>;
+    add([row.summary, row.thinking, row.content, row.text].find(item => typeof item === "string" && item.trim()));
+    nested(row);
+  }
+  return parts.join("\n\n") || undefined;
 }
 
 export function contentToText(content: unknown): string {

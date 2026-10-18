@@ -2631,3 +2631,11 @@ button { cursor: pointer; }
     border-radius: 0;
   }
 }
+
+/* 공식 Gateway 보고를 기존 대화·활동 표면 안에서만 표시한다. */
+.gateway-progress { max-height: 32vh; overflow: auto; flex-shrink: 0; padding: 6px 12px; font-size: 12px; overflow-wrap: anywhere; }
+.gateway-progress p { margin: 4px 0; }
+.gateway-progress ul { padding-left: 18px; }
+.gateway-progress details > summary, .message-reasoning > summary { cursor: pointer; }
+.message-reasoning { margin-bottom: 8px; font-size: 12px; color: var(--ink-3); }
+.message-reasoning[open] { color: inherit; }

@@ -254,6 +254,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle("usage:refresh", () => controller.refreshAccountUsage());
   ipcMain.handle("model:select", (_event, value: string, target) => controller.selectModel(value, target));
   ipcMain.handle("model:settings-refresh", (_event, target) => controller.refreshSessionModelSettings(target));
+  ipcMain.handle("session:progress-refresh", (_event, target) => controller.refreshSessionProgress(target));
   ipcMain.handle("model:option", (_event, key, value, target) => controller.setSessionModelOption(key, value, target));
   ipcMain.handle("model:refresh", (_event, target) => controller.refreshModels(target));
   ipcMain.handle("session:create", () => controller.createSession());

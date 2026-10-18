@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useCallback, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import "pretendard/dist/web/variable/pretendardvariable.css";
 import { useAgentEvents } from "./state/useAgentEvents";
@@ -26,6 +26,10 @@ function App() {
 
 function AgentApp({ role }: { role: WindowRole }) {
   const state = useAgentEvents(role);
+  const { sessionId, baseUrl, profileId, generation } = state.connection;
+  const refreshProgress = useCallback(() => window.agentClient.refreshSessionProgress({ sessionId, baseUrl, profileId, generation }),
+    [sessionId, baseUrl, profileId, generation]);
+  const onRefreshProgress = state.connection.state === "connected" && sessionId ? refreshProgress : undefined;
 
   if (role === "management") {
     return (
@@ -48,6 +52,9 @@ function AgentApp({ role }: { role: WindowRole }) {
         activities={state.activities}
         connection={state.connection}
         activityLog={state.activityLog}
+        progress={state.progress}
+        notices={state.notices}
+        onRefreshProgress={onRefreshProgress}
       />
     );
   }
@@ -88,6 +95,9 @@ function AgentApp({ role }: { role: WindowRole }) {
       settings={state.settings}
       error={state.error}
       pendingActions={state.pendingActions}
+      progress={state.progress}
+      notices={state.notices}
+      onRefreshProgress={onRefreshProgress}
       onSend={(text, image, file) => window.agentClient.sendMessage(text, image, state.connection.sessionId, file)}
       onSteer={(text) => window.agentClient.steerActiveRun(text, state.connection.sessionId)}
       onStop={() => void window.agentClient.stopActiveRun(state.connection.sessionId)}
