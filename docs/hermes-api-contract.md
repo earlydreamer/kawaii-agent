@@ -593,3 +593,11 @@ v0.22.2의 reasoning.delta/available는 답변과 분리된 기본 접힘 추론
 [REVISE] 이 안정판의 _status_update(sid, "ready") 실제 출력은 kind=status/text=ready다. Desktop consumer의 kind=ready 기대와 다르므로 앱은 정확한 실제 조합과 명시적 ready/compacted를 종료로 소비한다. 세부 근거와 격리 검증은 docs/validation/2026-10-19-h22-03-event-projection.md를 따른다.
 
 subagent 이벤트는 공식 ID·부모·위임·terminal 상태를 기존 surface snapshot에 투영한다. 부모 턴 종료는 자식 성공으로 바꾸지 않으며 뒤늦은 자식 완료를 수신한다. session:progress-refresh IPC는 현재 저장 ID/주소/프로필/연결 세대에 묶인 subagent.list 읽기 전용 조회다. 변경된 자식을 오래된 roster로 덮지 않으며 새 자식 제어·지속 event store는 만들지 않는다. notification.show/clear는 key 교체·수명·서버/세션 범위를 보존한다.
+
+## H22-04 공식 되돌리기·마지막 답변 재생성
+
+`session:undo`는 현재 선택 대상과 세대에 묶인 `session.undo(intent:undo)`를 호출하고 공식 history를 다시 읽는다. 접수 뒤 readback 실패는 결과 불확실이며 자동 undo 재전송을 하지 않는다. 실행된 외부 작업의 취소가 아니다.
+
+`session:regenerate-last`는 fresh history의 마지막 user durable row ID와 원문을 확인하고 native 확인 후 재대조한다. 확인 가능한 이미지 참조는 공식 image.attach로 준비하고 파일·skill_invocation 참조는 공식 원문 경로를 따른다. prompt.submit에 truncate_before_row_id·명시적 확인·survivor row IDs를 한 번 보내고 반환 user_row_id/remap 및 후속 history로 표시를 맞춘다. 자체 ordinal·excerpt로 대상을 추정하지 않는다. 접수 전에 도착한 stream을 보존한다.
+
+4018은 history 조회 복구 후 새 확인을 요구하며 자동 재제출하지 않는다. opaque 첨부·steer·대상이 확인되지 않는 이력은 원본 유지로 거절한다. 연결 세대/선택/소유권 변경과 불확실 접수는 재전송을 막는다. 깊은 이력 편집과 CLI retry는 이 경로의 의미가 아니다. 공식 source 차이와 실행 증거는 [H22-04 검증](validation/2026-10-19-h22-04-session-rewrite.md)을 따른다.
