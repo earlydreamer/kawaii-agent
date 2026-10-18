@@ -136,7 +136,34 @@ describe("session browser", () => {
     job.open = true;
     fireEvent(job, new Event("toggle"));
     await waitFor(() => expect(api.getCronJobRuns).toHaveBeenCalledWith("job-1", { baseUrl: "https://nas.example", profileId: "alice" }));
-    await screen.findByText("대화로 남은 실행이 없어.");
+    await screen.findByText("서버가 반환한 실행 이력이 없어.");
+  });
+
+  it("keeps output previews out of session actions and leaves zombie transcripts readable", async () => {
+    const api = browserSetup([{ id: "cron_j_20261019_120000", source: "cron", title: "고아 실행" }]);
+    api.getCronJobs.mockResolvedValue([{ id: "j", name: "예약", enabled: false, profile: "alice", prompt: "", noAgent: false }]);
+    api.getCronJobRuns.mockResolvedValue({ runs: [
+      { id: "cron_output:j:latest", source: "cron_output", title: "스크립트 기록", preview: "기록된 출력", startedAt: 1 },
+      { id: "cron_j_20261019_120000", source: "cron", title: "고아 실행", startedAt: 2, isActive: true, schedulerOwned: false },
+      { id: "cron_j_20261019_130000", source: "cron", title: "장기 실행", startedAt: 3, isActive: false, schedulerOwned: true },
+      { id: "cron_j_20261019_140000", source: "cron", title: "종료 실행", startedAt: 4, endedAt: 5, schedulerOwned: false },
+    ], limit: 20 });
+    cleanup(); render(<HistorySurface connection={connection({ state: "connected", baseUrl: "https://nas.example", profileId: "alice", sessions: [
+      { id: "cron_j_20261019_120000", source: "cron", title: "고아 실행" },
+    ] })} />);
+    const job = (await screen.findByText("예약")).closest("details")!;
+    job.open = true; fireEvent(job, new Event("toggle"));
+    const output = (await screen.findByText("스크립트 기록")).closest("li")!;
+    expect(within(output).getByText("기록된 출력")).toBeTruthy();
+    expect(within(output).queryByRole("button")).toBeNull();
+    expect(screen.getAllByText("고아 실행")).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "고아 실행 이어가기" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "고아 실행 작업 이력" }));
+    await waitFor(() => expect(api.getSessionTimeline).toHaveBeenCalledWith("cron_j_20261019_120000", undefined, expect.anything()));
+    expect(api.openStoredSession).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "장기 실행 이어가기" }));
+    await waitFor(() => expect(api.openStoredSession).toHaveBeenCalledWith("cron_j_20261019_130000", expect.anything()));
+    expect(screen.getByRole("button", { name: "종료 실행 이어가기" })).toBeTruthy();
   });
 
   it("loads the request timeline only when a session's history is expanded", async () => {

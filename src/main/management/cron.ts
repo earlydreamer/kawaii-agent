@@ -13,7 +13,7 @@ import type { ManagementContext } from "./context";
 
 /** 예약 작업 목록·이력·등록·변경·수동 실행. 모든 요청은 확인된 관리 profileId를 명시한다. */
 export class CronManagement {
-  constructor(private readonly ctx: ManagementContext) {}
+  constructor(private readonly ctx: ManagementContext, private readonly onRuns?: (runs: CronJobRun[]) => void) {}
 
   /** 프로필을 생략하면 서버 프로세스 기본값으로 해석되므로 확인된 관리 profileId만 쓴다(C01 계약). */
   private requireProfile(): string {
@@ -97,9 +97,8 @@ export class CronManagement {
   }
 
   /**
-   * `GET /api/cron/jobs/{id}/runs?profile=` — 잡의 agent 실행 세션 이력.
-   * `no_agent` 실행은 session row를 남기지 않으므로 빈 목록이 "실행된 적 없음"을
-   * 뜻하지 않는다 — UI는 잡의 `lastRunAt`/`latestExecution`을 함께 보여준다.
+   * `GET /api/cron/jobs/{id}/runs?profile=` — agent 세션과 cron_output 출력 이력.
+   * source와 스케줄러 소유 판정을 보존해 출력 행을 대화로 재개하지 않는다.
    */
   async getCronJobRuns(
     jobId: string,
@@ -126,19 +125,24 @@ export class CronManagement {
       if (typeof s.id !== "string" || !s.id.trim() || typeof s.started_at !== "number" || !Number.isFinite(s.started_at)) {
         throw new Error("실행 이력 응답 형식을 확인하지 못했어.");
       }
+      if (typeof s.profile === "string" && s.profile !== profileId) throw new Error("다른 프로필의 실행 이력이 반환됐어. 다시 불러와줘.");
       return {
         id: s.id,
         title: optStr(s.title),
         preview: optStr(s.preview),
         model: optStr(s.model),
+        source: optStr(s.source),
         startedAt: s.started_at,
+        lastActive: typeof s.last_active === "number" && Number.isFinite(s.last_active) ? s.last_active : undefined,
         endedAt: typeof s.ended_at === "number" && Number.isFinite(s.ended_at) ? s.ended_at : undefined,
-        isActive: s.is_active === true,
+        schedulerOwned: typeof s.scheduler_owned === "boolean" ? s.scheduler_owned : undefined,
+        isActive: typeof s.is_active === "boolean" ? s.is_active : undefined,
         archived: s.archived === true,
         messageCount: typeof s.message_count === "number" && Number.isFinite(s.message_count) ? s.message_count : undefined,
         profile: optStr(s.profile),
       };
     });
+    this.onRuns?.(runs);
     return {
       runs,
       limit: typeof item.limit === "number" && Number.isFinite(item.limit) ? item.limit : runs.length,

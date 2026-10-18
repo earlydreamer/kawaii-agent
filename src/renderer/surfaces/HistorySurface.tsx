@@ -3,6 +3,7 @@ import type { ActivityLogSnapshot } from "../../shared/activity-log";
 import type { ConnectionSummary, CronJobRunList, CronJobSummary, SessionPin } from "../../shared/protocol";
 import type { SessionMessagePage, SessionRequestDetail, SessionRequestStatus, SessionTimelinePage } from "../../shared/session-history";
 import { groupStoredActivities } from "../../shared/session-history";
+import { isResumableCronRun, isSyntheticCronOutput } from "../../shared/cron-run";
 import type { SessionListItem } from "../../shared/session-list";
 import { groupTelegramSessions, sessionSourceLabel, splitSessionsByArea, type TelegramRoomGroup, type TelegramThreadGroup } from "../../shared/session-groups";
 import { activityLogNotices, formatActivityValue, storedConnectionText } from "./ActivitySurface";
@@ -84,6 +85,7 @@ export function HistorySurface({ connection }: {
   function pinRow(pin: SessionPin) {
     // 목록에 있는 고정 세션은 최신 시각·런타임 배지를 그 행에서 이어받는다.
     const match = sessions.find((session) => session.id === pin.id);
+    const output = isSyntheticCronOutput(pin.id, match?.source);
     return (
       <SessionRow
         key={pin.id}
@@ -97,11 +99,11 @@ export function HistorySurface({ connection }: {
         badges={match ? sessionBadges(match) : []}
         busy={busyId === pin.id || actionBusyId === pin.id}
         historyOpen={historyId === pin.id}
-        onToggleHistory={pin.missing ? undefined
+        onToggleHistory={pin.missing || output ? undefined
           : () => setHistoryId((value) => value === pin.id ? undefined : pin.id)}
-        onOpen={() => void openSession(pin.id)}
+        onOpen={output ? undefined : () => void openSession(pin.id)}
         onPin={() => void togglePin(pin.id, true)}
-      >{pin.missing ? undefined : historyPanel(pin.id)}</SessionRow>
+      >{output ? <p className="history-note">예약 실행 출력이야. 자동 실행의 출력 미리보기에서 확인해줘.</p> : pin.missing ? undefined : historyPanel(pin.id)}</SessionRow>
     );
   }
 
@@ -158,7 +160,16 @@ export function HistorySurface({ connection }: {
           <CronSection target={target} connected={connected} excludeIds={pinnedIds}
             orphanRuns={areas.cron.filter((session) => !pinnedIds.has(session.id))}
             renderOrphan={(session) => sessionRow(session)}
-            renderRun={(run) => (
+            renderRun={(run) => isSyntheticCronOutput(run.id, run.source) ? (
+              <li key={run.id} className="browser-row">
+                <div className="browser-row-main">
+                  <strong>{run.title || "예약 실행 출력"}</strong>
+                  <span className="browser-row-meta"><span className="browser-chip">출력 미리보기 · 읽기 전용</span>
+                    <time>{formatTime((run.lastActive ?? run.startedAt) * 1000)}</time></span>
+                  <p>{run.preview || "출력 미리보기가 없어."}</p>
+                </div>
+              </li>
+            ) : (
               <SessionRow
                 key={run.id}
                 id={run.id}
@@ -167,11 +178,11 @@ export function HistorySurface({ connection }: {
                 time={(run.endedAt ?? run.startedAt) * 1000}
                 current={run.id === connection.sessionId}
                 pinned={pinnedIds.has(run.id)}
-                badges={run.isActive ? ["실행 중"] : []}
+                badges={run.schedulerOwned === true ? ["스케줄러 실행 중"] : !isResumableCronRun(run) ? ["읽기 전용"] : []}
                 busy={busyId === run.id || actionBusyId === run.id}
                 historyOpen={historyId === run.id}
                 onToggleHistory={() => setHistoryId((value) => value === run.id ? undefined : run.id)}
-                onOpen={() => void openSession(run.id)}
+                onOpen={isResumableCronRun(run) ? () => void openSession(run.id) : undefined}
                 onPin={() => void togglePin(run.id, pinnedIds.has(run.id), { title: run.title, preview: run.preview })}
               >{historyPanel(run.id)}</SessionRow>
             )} />
@@ -285,6 +296,10 @@ function CronSection({ target, connected, excludeIds, orphanRuns, renderOrphan, 
   const [jobs, setJobs] = useState<CronJobSummary[]>();
   const [error, setError] = useState<string>();
   const [runs, setRuns] = useState<Record<string, RunsState>>({});
+  // 잡에서 확인한 실행은 그 잡 아래에만 표시한다. 일반 orphan 행의 이어가기가
+  // 같은 실행의 읽기 전용 판정을 가리지 않게 한다.
+  const mappedRunIds = new Set(Object.values(runs).flatMap(state => state.list?.runs.map(run => run.id) ?? []));
+  const unmappedRuns = orphanRuns.filter(run => !mappedRunIds.has(run.id));
   const epoch = useRef(0);
   const mounted = useRef(true);
 
@@ -323,7 +338,7 @@ function CronSection({ target, connected, excludeIds, orphanRuns, renderOrphan, 
       <section className="browser-section" aria-label="자동 실행">
         <h2 className="browser-heading">자동 실행</h2>
         <p className="history-note" role="alert">예약 작업 목록을 불러오지 못했어. {error}</p>
-        <OrphanRuns runs={orphanRuns} render={renderOrphan} />
+        <OrphanRuns runs={unmappedRuns} render={renderOrphan} />
       </section>
     );
   }
@@ -349,14 +364,14 @@ function CronSection({ target, connected, excludeIds, orphanRuns, renderOrphan, 
                 state.list.runs.filter((run) => !excludeIds?.has(run.id)).length ? (
                   <ul className="browser-list">{state.list.runs.filter((run) => !excludeIds?.has(run.id)).map((run) => renderRun(run))}</ul>
                 ) : (
-                  <p className="history-note">대화로 남은 실행이 없어.</p>
+                  <p className="history-note">서버가 반환한 실행 이력이 없어.</p>
                 )
               ) : null}
             </div>
           </details>
         );
       })}
-      <OrphanRuns runs={orphanRuns} render={renderOrphan} />
+      <OrphanRuns runs={unmappedRuns} render={renderOrphan} />
     </section>
   );
 }
@@ -388,7 +403,7 @@ function SessionRow({ id, title, preview, time, current, pinned, missing, badges
   busy: boolean;
   historyOpen?: boolean;
   onToggleHistory?: () => void;
-  onOpen: () => void;
+  onOpen?: () => void;
   onPin: () => void;
   children?: ReactNode;
 }) {
@@ -418,9 +433,9 @@ function SessionRow({ id, title, preview, time, current, pinned, missing, badges
           <button className="quiet-button" disabled={busy} onClick={onPin} aria-label={pinned ? `${title} 고정 해제` : `${title} 고정`}>
             {pinned ? "고정 해제" : "고정"}
           </button>
-          <button className="quiet-button" disabled={busy || current} onClick={onOpen} aria-label={`${title} 이어가기`}>
+          {onOpen ? <button className="quiet-button" disabled={busy || current} onClick={onOpen} aria-label={`${title} 이어가기`}>
             {busy ? "여는 중…" : current ? "현재 대화" : "이어가기"}
-          </button>
+          </button> : null}
         </div>
       </div>
       {children}

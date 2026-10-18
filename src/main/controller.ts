@@ -15,6 +15,7 @@ import type {
 } from "../shared/protocol";
 import { withConnectionCapabilities, MAX_ATTACHMENTS, MAX_ATTACHMENT_TOTAL_BYTES, MAX_IMAGE_BYTES, isSupportedImageType } from "../shared/protocol";
 import { parseModelChoice, parseHermesModelOptions } from "../shared/model-options";
+import { isCronRunSessionId, isResumableCronRun, isSyntheticCronOutput } from "../shared/cron-run";
 import { readGatewaySessionUsage, readGatewayAccountUsage } from "../shared/session-usage";
 import { parseGatewaySessionList, parseProfilesSessionList, SESSION_LIST_CRON_SOURCE, SESSION_LIST_INTERNAL_SOURCES,
   SESSION_LIST_MAX, SESSION_LIST_REST_MAX, SESSION_LIST_STEP, type SessionListItem } from "../shared/session-list";
@@ -69,6 +70,9 @@ export class AgentController {
   private readonly resumeFailures = new Set<string>();
   /** 서버 active_list에는 있으나 이 프로세스가 소유하지 않는 세션의 storedId. */
   private readonly externalActiveStoredIds = new Set<string>();
+  /** 같은 연결 세대에서 공식 row로 확인한 cron 읽기 전용 판정. */
+  private readonly cronReadOnly = new Map<string, boolean>();
+  private sessionOpenRequest = 0;
   private activeSessionsUnsupported = false;
   private currentPendingImages?: Map<string, string[] | undefined>;
   private connectionTask?: Promise<void>;
@@ -118,7 +122,12 @@ export class AgentController {
   readonly profiles = new ProfileManagement(this.management);
   readonly toolsets = new ToolsetManagement(this.management);
   readonly credentials = new CredentialManagement(this.management);
-  readonly cron = new CronManagement(this.management);
+  readonly cron = new CronManagement(this.management, runs => {
+    // 공식 Desktop의 reconcileCronRunVerdicts: 새 목록은 이미 확인한 판정만 갱신한다.
+    for (const run of runs) if (this.cronReadOnly.has(run.id)) {
+      this.cronReadOnly.set(run.id, isSyntheticCronOutput(run.id, run.source) || !isResumableCronRun(run));
+    }
+  });
   readonly history = new SessionHistoryManagement(this.management);
   readonly skills = new SkillManagement(this.management);
   readonly mcp = new McpManagement(this.management);
@@ -376,6 +385,7 @@ export class AgentController {
       this.currentPendingImages = pendingImages;
       this.activeSessionsUnsupported = false;
       this.externalActiveStoredIds.clear();
+      this.cronReadOnly.clear();
       this.resumeFailures.clear();
 
       // 같은 대상 재접속이면 직전 세대의 세션을 모두 재개한다. orphan reap의
@@ -466,6 +476,7 @@ export class AgentController {
     this.currentPendingImages = undefined;
     this.resumeFailures.clear();
     this.externalActiveStoredIds.clear();
+    this.cronReadOnly.clear();
     this.activeSessionsUnsupported = false;
     this.capabilities = undefined;
     // 연결이 바뀌면 이전 대상의 진행 중 OAuth 흐름을 서버 측에서 정리한다.
@@ -796,6 +807,14 @@ export class AgentController {
   /** 세션 전환 공통 본체. 실행 중 세션도 전환할 수 있다 — 백그라운드 run은 두고 포커스만 바꾼다. */
   private async openStoredConversation(sessionId: string, gateway: GatewayConnection, generation: number,
     resolved: ResolvedConnection, pendingImages: Map<string, string[] | undefined>): Promise<void> {
+    const request = ++this.sessionOpenRequest;
+    const selectedBefore = this.selected;
+    await this.requireCronWritable(sessionId, gateway, generation);
+    this.requireModelChangeComplete();
+    if (request !== this.sessionOpenRequest || selectedBefore !== this.selected
+      || gateway !== this.gateway || generation !== this.connectionGeneration || this.summary.state !== "connected") {
+      throw new Error("대화를 여는 동안 연결이나 선택이 바뀌었어. 다시 선택해줘.");
+    }
     const previous = this.selected;
     const conversation = this.findByStoredId(sessionId) ?? this.createConversation(gateway, generation, resolved, pendingImages);
     if (conversation === previous) {
@@ -822,6 +841,7 @@ export class AgentController {
   async setSessionPinned(sessionId: string, pinned: boolean, target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
     meta?: { title?: string; preview?: string }): Promise<void> {
     if (typeof sessionId !== "string" || !sessionId.trim()) throw new Error("선택한 세션이 없어.");
+    if (pinned) this.requireSessionRecord(sessionId);
     const resolved = this.resolvedConnection;
     if (!resolved || this.summary.state !== "connected"
       || !target || target.baseUrl !== this.summary.baseUrl || target.profileId !== this.summary.profileId) {
@@ -1036,6 +1056,11 @@ export class AgentController {
     const conversation = sessionId !== undefined ? this.findByStoredId(sessionId) : this.selected;
     if (sessionId !== undefined && conversation !== this.selected) throw new Error("선택한 세션이 바뀌었어. 다시 보내줘.");
     if (!conversation || this.summary.state !== "connected") throw new Error("Hermes 세션에 연결되지 않았어.");
+    if (conversation.identity?.storedId) {
+      await this.requireCronWritable(conversation.identity.storedId, this.gateway!, this.connectionGeneration);
+      this.requireModelChangeComplete();
+      if (this.selected !== conversation) throw new Error("전송 준비 중 세션이 바뀌었어. 입력을 확인하고 다시 보내줘.");
+    }
     const filePayload = files.map((item) => prepareGatewayFile(item, this.summary.mode));
     // 실행 차단은 세션 단위다 — 대상 세션이 idle이면 다른 세션의 실행과 무관하게 제출한다.
     // 같은 세션의 중복 제출은 conversation.start()의 busy 가드가 막는다.
@@ -1192,6 +1217,10 @@ export class AgentController {
   async steerActiveRun(input: string, sessionId?: string): Promise<void> {
     const conversation = sessionId !== undefined ? this.findByStoredId(sessionId) : this.selected;
     if (!conversation) throw new Error("현재 실행이 없어.");
+    if (conversation.identity?.storedId) {
+      await this.requireCronWritable(conversation.identity.storedId, this.gateway!, this.connectionGeneration);
+      if (this.findByStoredId(conversation.identity.storedId) !== conversation) throw new Error("연결이나 세션이 바뀌었어. 다시 확인해줘.");
+    }
     if (skillInvocation(input.trim())) throw new Error("스킬은 현재 실행이 끝난 뒤 보내줘. 입력은 그대로 남겨 뒀어.");
     await conversation.steer(input);
   }
@@ -1528,6 +1557,7 @@ export class AgentController {
     storedId: string | undefined,
     generation: number,
   ): Promise<void> {
+    if (storedId) this.requireSessionRecord(storedId);
     for (let attempt = 1; ; attempt++) {
       if (generation !== this.connectionGeneration || this.quitting) return;
       try {
@@ -1543,6 +1573,43 @@ export class AgentController {
         await new Promise((resolve) => setTimeout(resolve, 1000));
       }
     }
+  }
+
+  private requireSessionRecord(sessionId: string): void {
+    const source = this.summary.sessions?.find(session => session.id === sessionId)?.source;
+    if (isSyntheticCronOutput(sessionId, source)) throw new Error("이 항목은 대화 세션이 아닌 예약 실행 출력이야. 실행 이력의 미리보기에서 확인해줘.");
+  }
+
+  /** 공식 Desktop처럼 매 전송의 권위 있는 row를 다시 읽는다. 미확인 cron은 fail closed. */
+  private async requireCronWritable(sessionId: string, gateway: GatewayConnection, generation: number): Promise<void> {
+    this.requireSessionRecord(sessionId);
+    if (!isCronRunSessionId(sessionId) && !this.cronReadOnly.has(sessionId)
+      && !this.summary.sessions?.some(session => session.id === sessionId && session.source === "cron")) return;
+    const profileId = this.summary.profileId;
+    const current = () => gateway === this.gateway && generation === this.connectionGeneration
+      && this.summary.state === "connected" && profileId === this.summary.profileId;
+    let readOnly = this.cronReadOnly.get(sessionId) ?? true;
+    let invalidResponse = false;
+    try {
+      if (!profileId) throw new Error("unknown cron profile");
+      const value = await gateway.getSessionDetail(sessionId, profileId);
+      if (!current()) throw new Error("stale cron row");
+      if (!value || typeof value !== "object" || Array.isArray(value)) { invalidResponse = true; throw new Error("invalid cron row"); }
+      const row = value as Record<string, unknown>;
+      if (typeof row.profile === "string" && row.profile !== profileId) { invalidResponse = true; throw new Error("wrong cron profile"); }
+      const number = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : undefined;
+      readOnly = row.source === "cron_output" || (!(typeof row.source === "string" && row.source && row.source !== "cron")
+        && !isResumableCronRun({ endedAt: number(row.ended_at), lastActive: number(row.last_active),
+          schedulerOwned: typeof row.scheduler_owned === "boolean" ? row.scheduler_owned : undefined,
+          isActive: typeof row.is_active === "boolean" ? row.is_active : undefined }));
+      this.cronReadOnly.set(sessionId, readOnly);
+    } catch (error) {
+      if (!current()) throw new Error("예약 실행 상태를 확인하는 동안 연결이 바뀌었어. 다시 확인해줘.");
+      if (invalidResponse) throw new Error("예약 실행 응답의 대상과 형식을 확인하지 못했어. 다시 불러와줘.");
+      if (error instanceof GatewayAuthError && [401, 403].includes(error.status)) throw new Error("예약 실행 상태를 읽을 권한이 없어. Gateway 로그인을 확인해줘.");
+      // 공식 consumer처럼 읽기 실패 시 같은 세대의 기존 판정만 유지한다.
+    }
+    if (readOnly) throw new Error("이 예약 실행은 읽기 전용이야. 스케줄러 소유나 정상 종료를 확인하지 못했어. 작업 이력에서 내용을 확인해줘.");
   }
 
   /** 서버의 live 세션 목록과 이 프로세스의 레지스트리를 대조해 외부 활성 세션을 표시한다. */

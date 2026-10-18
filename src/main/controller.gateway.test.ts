@@ -3945,3 +3945,104 @@ it("R4: refuses cron access when the management profile is unknown", async () =>
   expect(mocks.listCronJobs).not.toHaveBeenCalled(); expect(mocks.triggerCronJob).not.toHaveBeenCalled();
   await controller.disconnect();
 });
+
+function h22ResumeRequests() {
+  const baseRequest = mocks.request.getMockImplementation()!;
+  mocks.request.mockImplementation(async (method, params) => method === "session.resume"
+    ? { session_id: `live-${params.session_id}`, stored_session_id: params.session_id, messages: [], info: {} }
+    : method === "prompt.submit" ? { status: "streaming" } : baseRequest(method, params));
+}
+
+it("H22-01 preserves output provenance and scheduler ownership without inventing liveness", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  mocks.getCronJobRuns.mockResolvedValueOnce({ runs: [
+    { id: "cron_output:j:latest", source: "cron_output", started_at: 100, last_active: 110, preview: "p", profile: target.profileId },
+    { id: "cron_j_20261019_120000", source: "cron", started_at: 200, scheduler_owned: true, is_active: false, ended_at: null },
+  ] });
+  const { runs } = await controller.cron.getCronJobRuns("j", target);
+  expect(runs[0]).toMatchObject({ source: "cron_output", lastActive: 110, profile: target.profileId, preview: "p" });
+  expect(runs[0].isActive).toBeUndefined();
+  expect(runs[1]).toMatchObject({ schedulerOwned: true, isActive: false });
+  mocks.getCronJobRuns.mockResolvedValueOnce({ runs: [{ id: "wrong", started_at: 1, profile: "other" }] });
+  await expect(controller.cron.getCronJobRuns("j", target)).rejects.toThrow("다른 프로필");
+});
+
+it("H22-01 rejects synthetic records before resume, pin or transcript requests", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary(), id = "cron_output:j:latest";
+  mocks.request.mockClear(); mocks.getSessionTimeline.mockClear(); mocks.getSessionMessages.mockClear(); mocks.getSessionMessagesAround.mockClear();
+  await expect(controller.openStoredSession(id, target)).rejects.toThrow("대화 세션이 아닌");
+  await expect(controller.setSessionPinned(id, true, target)).rejects.toThrow("대화 세션이 아닌");
+  await expect(controller.history.getSessionTimeline(id, undefined, target)).rejects.toThrow("예약 실행 출력");
+  await expect(controller.history.getRequestDetail(id, 1, undefined, target)).rejects.toThrow("예약 실행 출력");
+  await expect(controller.history.getSessionMessages(id, target)).rejects.toThrow("예약 실행 출력");
+  expect(mocks.request).not.toHaveBeenCalled();
+  expect(mocks.getSessionTimeline).not.toHaveBeenCalled(); expect(mocks.getSessionMessages).not.toHaveBeenCalled(); expect(mocks.getSessionMessagesAround).not.toHaveBeenCalled();
+});
+
+it("H22-01 refreshes cron ownership before every open, submission and steering", async () => {
+  h22ResumeRequests();
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary(), id = "cron_j_20261019_120000";
+  mocks.getSessionDetail.mockResolvedValue({ id, source: "cron", scheduler_owned: false, is_active: true });
+  mocks.request.mockClear();
+  await expect(controller.openStoredSession(id, target)).rejects.toThrow("읽기 전용");
+  expect(mocks.request).not.toHaveBeenCalled();
+  mocks.getSessionDetail.mockResolvedValue({ id, source: "cron", scheduler_owned: true, is_active: false });
+  await controller.openStoredSession(id, target);
+  expect(mocks.getSessionDetail).toHaveBeenLastCalledWith(id, target.profileId);
+  mocks.getSessionDetail.mockResolvedValue({ id, source: "cron", scheduler_owned: false, is_active: true });
+  mocks.request.mockClear();
+  await expect(controller.sendMessage("do not restart")).rejects.toThrow("읽기 전용");
+  await expect(controller.steerActiveRun("do not restart")).rejects.toThrow("읽기 전용");
+  expect(mocks.request).not.toHaveBeenCalled();
+  mocks.getSessionDetail.mockResolvedValue({ id, source: "cron", ended_at: 100, scheduler_owned: false });
+  await controller.sendMessage("closed run continuation");
+  await vi.waitFor(() => expect(mocks.request).toHaveBeenCalledWith("prompt.submit", expect.anything()));
+});
+
+it("H22-01 rechecks restored cron sessions and does not carry writable verdicts across connections", async () => {
+  h22ResumeRequests();
+  const first = new AgentController(vi.fn()); await first.initialize(); await first.connect();
+  const id = "cron_j_20261019_120000";
+  mocks.getSessionDetail.mockResolvedValue({ id, source: "cron", scheduler_owned: true });
+  await first.openStoredSession(id, first.getConnectionSummary());
+  const settings = structuredClone(first.getSettings());
+  await first.disconnect(); mocks.load.mockResolvedValue(settings);
+  const restored = new AgentController(vi.fn()); await restored.initialize(); await restored.connect();
+  expect(restored.getConnectionSummary().sessionId).toBe(id);
+  mocks.getSessionDetail.mockRejectedValue(new GatewayAuthError(404)); mocks.request.mockClear();
+  await expect(restored.sendMessage("unknown owner")).rejects.toThrow("읽기 전용");
+  expect(mocks.request).not.toHaveBeenCalled();
+});
+
+it("H22-01 rejects stale or wrong-profile authority and keeps explicit auth failures", async () => {
+  h22ResumeRequests();
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const id = "cron_j_20261019_120000", target = controller.getConnectionSummary();
+  mocks.getSessionDetail.mockResolvedValue({ id, source: "cron", scheduler_owned: true });
+  await controller.openStoredSession(id, target);
+  mocks.getSessionDetail.mockResolvedValue({ id, source: "cron", profile: "other", ended_at: 100 });
+  await expect(controller.sendMessage("wrong profile")).rejects.toThrow("대상과 형식");
+  mocks.getSessionDetail.mockRejectedValue(new GatewayAuthError(403));
+  await expect(controller.sendMessage("denied")).rejects.toThrow("권한");
+  let resolve!: (value: unknown) => void;
+  mocks.getSessionDetail.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+  const opening = controller.openStoredSession(id, target), rejected = expect(opening).rejects.toThrow("연결이 바뀌었어");
+  await vi.waitFor(() => expect(resolve).toBeTypeOf("function"));
+  await controller.disconnect(); resolve({ id, source: "cron", ended_at: 100 }); await rejected;
+});
+
+it("H22-01 reconciles a known cron verdict from a fresh runs response before a failed detail read", async () => {
+  h22ResumeRequests();
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const id = "cron_j_20261019_120000", target = controller.getConnectionSummary();
+  mocks.getSessionDetail.mockResolvedValue({ id, source: "cron", scheduler_owned: true });
+  await controller.openStoredSession(id, target);
+  mocks.getCronJobRuns.mockResolvedValueOnce({ runs: [{ id, source: "cron", started_at: 1, scheduler_owned: false, is_active: true }] });
+  await controller.cron.getCronJobRuns("j", target);
+  mocks.getSessionDetail.mockRejectedValueOnce(new Error("unreachable")); mocks.request.mockClear();
+  await expect(controller.sendMessage("must stay read-only")).rejects.toThrow("읽기 전용");
+  expect(mocks.request).not.toHaveBeenCalled();
+});

@@ -712,18 +712,21 @@ export interface CronJobSummary {
 }
 
 /**
- * `GET /api/cron/jobs/{id}/runs`의 한 행 — agent 실행이 만든 session row다.
- * `no_agent` 실행은 session을 남기지 않으므로 runs가 비어도 실행된 적이 있을 수 있다
- * (그 경우는 잡의 `lastRunAt`·`latestExecution`으로 표시한다). 시각은 epoch 초다.
+ * `GET /api/cron/jobs/{id}/runs`의 한 행. source=cron_output은 backing session이
+ * 없는 출력 미리보기다. 일반 실행의 쓰기는 schedulerOwned/endedAt을 우선한다.
+ * 빈 이력만으로 실행된 적 없다고 판단하지 않는다. 시각은 epoch 초다.
  */
 export interface CronJobRun {
   id: string;
   title?: string;
   preview?: string;
   model?: string;
+  source?: string;
   startedAt: number;
+  lastActive?: number;
   endedAt?: number;
-  isActive: boolean;
+  schedulerOwned?: boolean;
+  isActive?: boolean;
   archived: boolean;
   messageCount?: number;
   profile?: string;
