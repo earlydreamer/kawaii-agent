@@ -50,7 +50,8 @@ export class GatewayConversation {
     private readonly pendingImages = new Map<string, string[] | undefined>(),
     private readonly isLiveIdClaimed?: (liveId: string) => boolean,
     private readonly nextActionOrder: () => number = () => this.revision,
-    private readonly answerServerRequest?: (id: string, sessionId: string, result: Row) => Promise<void>) {}
+    private readonly answerServerRequest?: (id: string, sessionId: string, result: Row) => Promise<void>,
+    private readonly beforeSubmit?: (identity: ConversationIdentity) => Promise<void>) {}
 
   getDisplay(): ConversationDisplay | undefined { return this.display; }
 
@@ -380,6 +381,20 @@ export class GatewayConversation {
         else { this.uncertain = true; this.reportDelivery(runId, "uncertain"); this.emit({ type: "run.connection-gap", runId, message }); }
         throw new Error(message);
       } finally { this.uploading = false; }
+    }
+    try {
+      await this.beforeSubmit?.(this.identity!);
+      this.assertCurrent(epoch);
+      if (this.runId !== runId || this.identity?.liveId !== liveId) throw new Error("전송 준비 중 세션이 바뀌었어.");
+    } catch (error) {
+      // No submit was issued: an authority refusal is a known local failure.
+      if (!this.disposed && epoch === this.epoch && this.runId === runId) {
+        await this.clearStagedImages(liveId, attachedPaths, epoch, runId);
+        if (this.disposed || epoch !== this.epoch || this.runId !== runId) throw error;
+        this.reportDelivery(runId, "failed");
+        this.finish("error", { error: error instanceof Error ? error.message : "전송 권한을 확인하지 못했어." });
+      }
+      throw error;
     }
     this.preparingRunId = undefined;
     try {

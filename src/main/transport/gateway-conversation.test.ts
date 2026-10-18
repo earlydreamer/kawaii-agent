@@ -3,7 +3,7 @@ import type { HarnessEvent } from "../../shared/events";
 import { GatewayConversation, type GatewayRequest } from "./gateway-conversation";
 import { GatewayRpcError } from "./gateway-rpc";
 
-function setup() {
+function setup(beforeSubmit?: () => Promise<void>) {
   const events: HarnessEvent[] = [];
   const identity = vi.fn(async () => undefined);
   const request = vi.fn(async (method: string, _params?: Record<string, unknown>): Promise<Record<string, unknown>> => {
@@ -12,11 +12,31 @@ function setup() {
     if (method === "session.history") return { messages: [{ role: "user", text: "hello" }, { role: "assistant", text: "done" }] };
     return { status: "streaming" };
   });
-  const conversation = new GatewayConversation(request as GatewayRequest, (event) => events.push(event), identity, "charlotte");
+  const conversation = new GatewayConversation(request as GatewayRequest, (event) => events.push(event), identity, "charlotte",
+    undefined, undefined, undefined, undefined, beforeSubmit);
   return { conversation, request, identity, events };
 }
 
 const image = { contentBase64: "c2Vuc2l0aXZl", filename: "attachment.png", name: "example.png", previewUrl: "data:image/jpeg;base64,dGlueQ==" };
+
+it("does not end a newer turn when refused-submission image cleanup completes late", async () => {
+  const beforeSubmit = vi.fn().mockRejectedValueOnce(new Error("read-only")).mockResolvedValue(undefined);
+  const { conversation, request, events } = setup(beforeSubmit); await conversation.open();
+  const base = request.getMockImplementation()!;
+  let detach!: (value: Record<string, unknown>) => void;
+  request.mockImplementation(async (method, params) => method === "image.attach_bytes" ? { attached: true, path: "/server/a.png" }
+    : method === "image.detach" ? new Promise(resolve => { detach = resolve; }) : base(method, params));
+  const old = conversation.submit("refused", undefined, image), rejected = expect(old).rejects.toThrow("read-only");
+  await vi.waitFor(() => expect(detach).toBeTypeOf("function"));
+  await conversation.interrupt();
+  await conversation.submit("next turn");
+  const nextRun = conversation.runId;
+  expect(nextRun).toBeTruthy();
+  detach({ detached: true }); await rejected;
+  expect(conversation.runId).toBe(nextRun);
+  expect(events).not.toContainEqual(expect.objectContaining({ type: "run.failed", runId: nextRun }));
+  expect(request.mock.calls.filter(([method]) => method === "prompt.submit")).toHaveLength(1);
+});
 
 it("uploads every mixed attachment before exactly one submit and retains every image preview", async () => {
   const { conversation, request, events } = setup(); await conversation.open(); request.mockClear();

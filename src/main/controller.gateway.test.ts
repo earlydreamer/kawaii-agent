@@ -3870,6 +3870,7 @@ it("R4: exposes the same mutation block for a background run while reads and sel
   mocks.request.mockResolvedValueOnce({ status: "streaming" });
   await controller.sendMessage("background");
   await vi.waitFor(() => expect(controller.getActiveRuns()).toHaveLength(1));
+  await vi.waitFor(() => expect(mocks.request).toHaveBeenCalledWith("prompt.submit", { session_id: "live-new", text: "background" }));
   mocks.request.mockImplementation(async (method) => {
     if (method === "session.list") return { sessions: [{ id: "stored-new" }, { id: "stored-two" }] };
     if (method === "session.resume") return { session_id: "live-two", stored_session_id: "stored-two", messages: [], info: {} };
@@ -3952,6 +3953,39 @@ function h22ResumeRequests() {
     ? { session_id: `live-${params.session_id}`, stored_session_id: params.session_id, messages: [], info: {} }
     : method === "prompt.submit" ? { status: "streaming" } : baseRequest(method, params));
 }
+
+it.each(["image", "file", "skill"])("H22-01 rechecks ownership after delayed %s preparation and never submits an orphan", async (kind) => {
+  h22ResumeRequests();
+  const emit = vi.fn(), controller = new AgentController(emit); await controller.initialize(); await controller.connect();
+  const id = "cron_j_20261019_120000";
+  mocks.getSessionDetail.mockResolvedValue({ id, source: "cron", scheduler_owned: true });
+  await controller.openStoredSession(id, controller.getConnectionSummary());
+  const base = mocks.request.getMockImplementation()!;
+  let release!: (value: unknown) => void;
+  const delayedMethod = { image: "image.attach_bytes", file: "file.attach", skill: "commands.catalog" }[kind];
+  mocks.request.mockImplementation(async (method, params) => {
+    if (method === delayedMethod) return new Promise(resolve => { release = resolve; });
+    if (method === "image.detach") return { detached: true };
+    if (method === "command.dispatch") return { type: "skill", message: "expanded", display: "/review task" };
+    return base(method, params);
+  });
+  const image = { name: "pixel.png", mimeType: "image/png" as const, size: 3, dataUrl: "data:image/png;base64,YWJj" };
+  const file = { name: "text.txt", mimeType: "text/plain", size: 3, path: "C:/fixture/text.txt", dataUrl: "data:text/plain;base64,YWJj" };
+  const receipt = await controller.sendMessage(kind === "skill" ? "/review task" : "inspect", kind === "image" ? image : undefined,
+    undefined, kind === "file" ? file : undefined);
+  if (!receipt) throw new Error("missing local submission receipt");
+  await vi.waitFor(() => expect(release).toBeTypeOf("function"));
+  mocks.getSessionDetail.mockResolvedValue({ id, source: "cron", scheduler_owned: false, is_active: true });
+  release(kind === "image" ? { attached: true, path: "/fixture/pixel.png" }
+    : kind === "file" ? { attached: true, ref_text: "@file:attachments/text.txt" }
+      : { skills: { "/review": {} }, canon: {}, pairs: [["/review", "Review"]] });
+  await vi.waitFor(() => expect(emit).toHaveBeenCalledWith(expect.objectContaining({ type: "run.failed", runId: receipt.runId, message: expect.stringContaining("읽기 전용") })));
+  expect(mocks.request.mock.calls.some(([method]) => method === "prompt.submit")).toBe(false);
+  expect(emit).toHaveBeenCalledWith(expect.objectContaining({ type: "conversation.delivery", runId: receipt.runId, status: "failed" }));
+  expect(emit.mock.calls.some(([event]) => event.type === "conversation.delivery" && event.status === "uncertain")).toBe(false);
+  if (kind === "image") expect(mocks.request).toHaveBeenCalledWith("image.detach", { session_id: `live-${id}`, path: "/fixture/pixel.png" });
+  await controller.disconnect();
+});
 
 it.each(["resume", "info", "restored"])("H22-01 retains cron provenance when %s rotates the stored ID", async (rotation) => {
   h22ResumeRequests();

@@ -1542,6 +1542,13 @@ export class AgentController {
       },
       () => ++this.actionSequence,
       (id, sessionId, result) => gateway.respondToServerRequest(id, sessionId, result),
+      async (identity) => {
+        const { liveId, storedId } = identity;
+        await this.requireCronWritable(storedId, gateway, generation);
+        if (gateway !== this.gateway || generation !== this.connectionGeneration
+          || this.summary.state !== "connected" || conversation.identity?.liveId !== liveId
+          || conversation.identity?.storedId !== storedId) throw new Error("전송 준비 중 연결이나 세션이 바뀌었어.");
+      },
     );
     this.ownedConversations.add(conversation);
     return conversation;
