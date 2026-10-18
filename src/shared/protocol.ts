@@ -834,6 +834,7 @@ export interface ConnectionSummary {
   capabilities?: HermesCapabilities;
   modelOptions?: HermesModelCatalog;
   modelOptionsError?: string;
+  modelSettings?: import("./model-options").HermesSessionModelSettings;
   /** main이 관리 설정 변경에 적용하는 실행 상태 가드. 조회에는 적용하지 않는다. */
   managementBlockReason?: string;
   usage?: SessionUsage;
@@ -921,6 +922,7 @@ export function withConnectionCapabilities(
   delete next.capabilities;
   delete next.modelOptions;
   delete next.modelOptionsError;
+  delete next.modelSettings;
   delete next.managementBlockReason;
   delete next.usage;
   delete next.accountUsage;

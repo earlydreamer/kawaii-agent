@@ -23,6 +23,23 @@ function openPopover() {
 }
 
 describe("ModelChip", () => {
+  it("does not let an old option request unlock a newer session's pending option", async () => {
+    const settle: Array<() => void> = [];
+    const setSessionModelOption = vi.fn(() => new Promise<void>(resolve => { settle.push(resolve); }));
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { setSessionModelOption } });
+    const target: ConnectionSummary = { ...connection, generation: 1, modelOptions: { ...connection.modelOptions!, models: [
+      { id: "a", provider: "p", capabilities: { reasoning: true } },
+    ] }, modelSettings: { configuredReasoning: "medium" } };
+    const { rerender } = render(<ModelChip connection={target} />);
+    openPopover(); fireEvent.change(screen.getByLabelText("추론 강도"), { target: { value: "high" } });
+    rerender(<ModelChip connection={{ ...target, sessionId: "next", generation: 2 }} />);
+    openPopover(); fireEvent.change(screen.getByLabelText("추론 강도"), { target: { value: "low" } });
+    expect(setSessionModelOption).toHaveBeenLastCalledWith("reasoning", "low", expect.objectContaining({ sessionId: "next", generation: 2 }));
+    await act(async () => settle[0]());
+    expect(screen.getByLabelText("추론 강도")).toHaveProperty("disabled", true);
+    await act(async () => settle[1]());
+    expect(screen.getByLabelText("추론 강도")).toHaveProperty("disabled", false);
+  });
   it("shows catalog rows and marks the current session model", () => {
     render(<ModelChip connection={connection} />);
 
@@ -33,7 +50,7 @@ describe("ModelChip", () => {
     expect(options[0].textContent).toContain("a");
     expect(options[0].getAttribute("aria-selected")).toBe("true");
     expect(options[1].textContent).toContain("b");
-    expect(screen.getByText("이 세션에 바로 적용돼.")).toBeTruthy();
+    expect(screen.getByText("이 세션의 모델과 옵션이야.")).toBeTruthy();
   });
 
   it("keeps the server selection on failure and follows confirmed session updates", async () => {
