@@ -16,6 +16,17 @@ vi.mock("node:fs/promises", () => fsMock);
 
 import { defaultSettings, normalizeSettings, SettingsStore } from "./settings";
 
+it("preserves only cron provenance for scoped selected sessions and pins, never a writable verdict", () => {
+  const result = normalizeSettings({ connection: { ...defaultSettings.connection, routing: "pinned", sessionId: "opaque", sessionSource: "cron" },
+    pinnedSessions: { scope: [{ id: "opaque", source: "cron", pinnedAt: 1 }] } });
+  expect(result.settings.connection.sessionSource).toBe("cron");
+  expect(result.settings.pinnedSessions?.scope[0]).toEqual({ id: "opaque", source: "cron", pinnedAt: 1 });
+  const invalid = normalizeSettings({ connection: { ...defaultSettings.connection, routing: "pinned", sessionSource: "cron" },
+    pinnedSessions: { scope: [{ id: "normal", source: "other" as never, pinnedAt: 1 }] } });
+  expect(invalid.settings.connection.sessionSource).toBeUndefined();
+  expect(invalid.settings.pinnedSessions?.scope[0].source).toBeUndefined();
+});
+
 const connection = {
   baseUrl: "http://127.0.0.1:9122",
   mode: "local-attach" as const,

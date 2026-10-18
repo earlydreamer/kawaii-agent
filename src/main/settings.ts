@@ -155,6 +155,7 @@ export function normalizeSettings(value: PartialStoredSettings): {
           ...(typeof rawConnection.sessionId === "string" && rawConnection.sessionId
             ? { sessionId: rawConnection.sessionId }
             : {}),
+          ...(rawConnection.sessionId && rawConnection.sessionSource === "cron" ? { sessionSource: "cron" as const } : {}),
           ...(typeof rawConnection.sessionProfileId === "string" && rawConnection.sessionProfileId
             ? { sessionProfileId: rawConnection.sessionProfileId }
             : {}),
@@ -212,6 +213,7 @@ function normalizePinnedSessions(value: unknown): Record<string, SessionPin[]> |
       const pinnedAt = (entry as SessionPin).pinnedAt;
       pins.push({
         id: id.trim(),
+        ...((entry as SessionPin).source === "cron" ? { source: "cron" as const } : {}),
         ...(typeof title === "string" && title ? { title } : {}),
         ...(typeof preview === "string" && preview ? { preview } : {}),
         pinnedAt: typeof pinnedAt === "number" && Number.isFinite(pinnedAt) ? pinnedAt : 0,

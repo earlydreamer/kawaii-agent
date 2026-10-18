@@ -3954,6 +3954,38 @@ function h22ResumeRequests() {
     : method === "prompt.submit" ? { status: "streaming" } : baseRequest(method, params));
 }
 
+it.each(["pin", "legacy-pin", "selected", "reconnect"])("H22-01 preserves opaque cron provenance through %s restoration", async (mode) => {
+  h22ResumeRequests();
+  mocks.listSessionsRest.mockResolvedValue({ sessions: [], total: 0, errors: [] });
+  const first = new AgentController(vi.fn()); await first.initialize(); await first.connect();
+  const id = "opaque-successor";
+  mocks.getCronJobRuns.mockResolvedValue({ runs: [{ id, source: "cron", scheduler_owned: true, started_at: 1 }] });
+  await first.cron.getCronJobRuns("j", first.getConnectionSummary());
+  mocks.getSessionDetail.mockResolvedValue({ id, source: "cron", scheduler_owned: true });
+  if (mode === "pin" || mode === "legacy-pin") await first.setSessionPinned(id, true, first.getConnectionSummary());
+  else await first.openStoredSession(id, first.getConnectionSummary());
+  const saved = structuredClone(first.getSettings());
+  if (mode === "selected") expect(saved.connection.sessionSource).toBe("cron");
+  if (mode === "pin") expect(Object.values(saved.pinnedSessions!)[0][0].source).toBe("cron");
+  if (mode === "legacy-pin") for (const pins of Object.values(saved.pinnedSessions!)) for (const pin of pins) delete pin.source;
+  let restored: AgentController;
+  if (mode === "reconnect") {
+    await first.openStoredSession("normal-session", first.getConnectionSummary());
+    mocks.close(); await first.connect(); restored = first;
+  } else {
+    await first.disconnect(); mocks.load.mockResolvedValue(saved);
+    restored = new AgentController(vi.fn()); await restored.initialize(); await restored.connect();
+  }
+  if (mode === "legacy-pin") expect(restored.getConnectionSummary().pinnedSessions?.[0].source).toBe("cron");
+  mocks.getSessionDetail.mockResolvedValue({ id, source: "cron", scheduler_owned: false, is_active: true });
+  mocks.request.mockClear();
+  if (mode === "selected") await expect(restored.sendMessage("no orphan submission")).rejects.toThrow("읽기 전용");
+  else await expect(restored.openStoredSession(id, restored.getConnectionSummary())).rejects.toThrow("읽기 전용");
+  expect(mocks.getSessionDetail).toHaveBeenLastCalledWith(id, restored.getConnectionSummary().profileId);
+  expect(mocks.request).not.toHaveBeenCalled();
+  await restored.disconnect();
+});
+
 it.each(["unreadable", "ownership-lost"])("H22-01 retains unseen opaque cron provenance and refuses %s detail", async (verdict) => {
   h22ResumeRequests();
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();

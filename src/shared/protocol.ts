@@ -42,6 +42,8 @@ export interface ConnectionProfile {
   sessionProfileId?: string;
   sessionBaseUrl?: string;
   sessionTargetId?: string;
+  /** 공식 cron 출처만 보존한다. 쓰기 허용 판정은 저장하지 않는다. */
+  sessionSource?: "cron";
 }
 
 export interface ConnectionDraft {
@@ -858,6 +860,7 @@ export interface ConnectionSummary {
 /** 연결 스코프(baseUrl+profileId 또는 로컬 대상)에 저장되는 로컬 고정 항목. 서버 pinned와 별개다. */
 export interface SessionPin {
   id: string;
+  source?: "cron";
   title?: string;
   preview?: string;
   /** 고정한 시각 epoch ms */
