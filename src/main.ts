@@ -64,6 +64,11 @@ void app.whenReady().then(async () => {
     const result = await dialog.showMessageBox({ type: "warning", title: "모델 변경 확인", message: `${model} 모델로 바꿀까?`, detail: message,
       buttons: ["현재 모델 유지", "모델 변경"], defaultId: 0, cancelId: 0, noLink: true });
     return result.response === 1;
+  }, async () => {
+    const result = await dialog.showMessageBox({ type: "warning", title: "마지막 답변 재생성 확인", message: "마지막 질문의 답변을 다시 생성할까?",
+      detail: "마지막 질문부터 이어지는 대화 기록을 교체해. 첫 질문이면 기록을 비운 뒤 같은 질문과 첨부 참조를 다시 보내. 이미 실행한 외부 작업은 되돌리지 않아.",
+      buttons: ["원본 유지", "다시 생성"], defaultId: 0, cancelId: 0, noLink: true });
+    return result.response === 1;
   });
   surfaceEvents = new SurfaceEvents(controller);
   await controller.initialize();
@@ -255,6 +260,8 @@ function registerIpcHandlers(): void {
   ipcMain.handle("model:select", (_event, value: string, target) => controller.selectModel(value, target));
   ipcMain.handle("model:settings-refresh", (_event, target) => controller.refreshSessionModelSettings(target));
   ipcMain.handle("session:progress-refresh", (_event, target) => controller.refreshSessionProgress(target));
+  ipcMain.handle("session:undo", (_event, target) => controller.undoLastTurn(target));
+  ipcMain.handle("session:regenerate-last", (_event, rowId: number, target) => controller.regenerateLastReply(rowId, target));
   ipcMain.handle("model:option", (_event, key, value, target) => controller.setSessionModelOption(key, value, target));
   ipcMain.handle("model:refresh", (_event, target) => controller.refreshModels(target));
   ipcMain.handle("session:create", () => controller.createSession());

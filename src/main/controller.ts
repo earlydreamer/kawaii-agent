@@ -98,6 +98,7 @@ export class AgentController {
   private settings: StoredSettings = structuredClone(defaultSettings);
   private persistedSessionIdentity?: string;
   private modelChanging = false;
+  private historyChanging = false;
   private settingsSaving = false;
   private settingsSaveTask?: Promise<void>;
   private sessionListRequest = 0;
@@ -155,6 +156,7 @@ export class AgentController {
     /** OS 저장 대화상자 — 사용자가 고른 로컬 경로만 반환하고 취소면 undefined. main.ts가 주입한다. */
     private readonly pickSavePath?: (suggestedName: string) => Promise<string | undefined>,
     private readonly confirmModelSwitch?: (message: string, model: string) => Promise<boolean>,
+    private readonly confirmRegenerate?: () => Promise<boolean>,
   ) {}
 
   async initialize(): Promise<void> {
@@ -1386,6 +1388,39 @@ export class AgentController {
     await conversation.refreshProgress();
   }
 
+  async undoLastTurn(target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId" | "generation">): Promise<void> {
+    this.requireModelChangeComplete();
+    const capture = this.captureModelSession(target);
+    this.historyChanging = true; this.publishManagementState();
+    try {
+      await capture.conversation.undoLastTurn();
+      if (!capture.current()) throw new Error("되돌리기 중 선택이 바뀌었어. 원래 세션의 기록을 확인해줘.");
+      await this.refreshGatewaySessions();
+    } finally { this.historyChanging = false; this.publishManagementState(); }
+  }
+
+  async regenerateLastReply(rowId: number, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId" | "generation">): Promise<{ runId: string } | void> {
+    this.requireModelChangeComplete();
+    const capture = this.captureModelSession(target);
+    if (!Number.isSafeInteger(rowId) || rowId <= 0) throw new Error("서버 기록의 마지막 답변을 다시 선택해줘.");
+    this.historyChanging = true; this.publishManagementState();
+    try {
+      const prepared = await capture.conversation.prepareLastReply(rowId);
+      if (!capture.current()) throw new Error("마지막 답변을 확인하는 동안 세션이 바뀌었어.");
+      if (!this.confirmRegenerate) throw new Error("재생성 확인 창을 열지 못했어. 원본 기록을 유지했어.");
+      if (!await this.confirmRegenerate()) return;
+      if (!capture.current()) throw new Error("확인하는 동안 연결이나 세션이 바뀌었어. 원본 기록을 유지했어.");
+      return await capture.conversation.regenerateLastReply(prepared);
+    } catch (error) {
+      if (error instanceof GatewayRpcError && error.code === 4018 && capture.current()) {
+        // Desktop의 명시적 stale 거절만 resync한다. 바뀐 대상은 새 확인을 받아야 하므로 자동 재제출하지 않는다.
+        await capture.conversation.refreshHistory().catch(() => undefined);
+        throw new Error("서버에서 재생성 대상이 바뀌었어. 최신 기록을 확인하고 마지막 답변을 다시 선택해줘. 자동으로 재전송하지 않았어.");
+      }
+      throw error;
+    } finally { this.historyChanging = false; this.publishManagementState(); }
+  }
+
   async setSessionModelOption(key: SessionOptionKey, value: string,
     target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId" | "generation">): Promise<void> {
     this.requireModelChangeComplete();
@@ -1446,6 +1481,7 @@ export class AgentController {
   }
 
   private coreOperationBlockReason(): string | undefined {
+    if (this.historyChanging) return "대화 기록 변경이 끝난 뒤 다시 시도해줘.";
     if (this.settingsSaving) return "설정 저장이 끝난 뒤 다시 시도해줘.";
     if (this.sessionDeleting) return "세션 삭제가 끝난 뒤 다시 시도해줘.";
     if (this.visibilityChanging) return "숨김 상태 변경이 끝난 뒤 다시 시도해줘.";

@@ -19,6 +19,9 @@ export function ConversationLog({
   activities = [],
   activeRunId,
   onRestoreDraft,
+  onUndo,
+  onRegenerate,
+  historyPending = false,
 }: {
   messages: ChatMessage[];
   companionName: string;
@@ -31,6 +34,9 @@ export function ConversationLog({
   activities?: ActivityItem[];
   activeRunId?: string;
   onRestoreDraft: () => void;
+  onUndo?: () => Promise<void>;
+  onRegenerate?: (rowId: number) => Promise<void>;
+  historyPending?: boolean;
 }) {
   const conversationRef = useRef<HTMLElement>(null);
 
@@ -55,6 +61,11 @@ export function ConversationLog({
   }, [messages]);
 
   const summarizedRuns = new Set<string>();
+  const lastUser = [...messages].reverse().find(message => message.role === "user");
+  const lastAssistant = [...messages].reverse().find(message => message.role === "assistant" && message.text.trim());
+  const canRegenerate = lastUser?.rowId !== undefined && lastAssistant !== undefined
+    && messages.indexOf(lastAssistant) > messages.indexOf(lastUser)
+    && (!lastUser.displayKind || lastUser.displayKind === "skill_invocation");
   return (
     <section
       className="conversation-panel"
@@ -95,6 +106,13 @@ export function ConversationLog({
           </Fragment>
         );
       })}
+      {onUndo || onRegenerate ? <footer className="history-actions" aria-label="대화 기록 변경">
+        {onUndo ? <button type="button" className="quiet-button" disabled={busy || historyPending || lastUser?.rowId === undefined}
+          onClick={() => void onUndo()}>마지막 턴 되돌리기</button> : null}
+        {onRegenerate ? <button type="button" className="quiet-button" disabled={busy || historyPending || !canRegenerate}
+          onClick={() => { if (lastUser?.rowId !== undefined) void onRegenerate(lastUser.rowId); }}>마지막 답변 다시 생성</button> : null}
+        <p>대화 기록만 바뀌며 실행된 외부 작업은 되돌리지 않아.</p>
+      </footer> : null}
     </section>
   );
 }

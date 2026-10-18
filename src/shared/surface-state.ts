@@ -25,6 +25,8 @@ export function actionKey(action: ActionReference): string {
 export interface DisplayMessage {
   id: string;
   role: "user" | "assistant" | "system";
+  rowId?: number;
+  displayKind?: string;
   text: string;
   reasoning?: string;
   runId?: string;

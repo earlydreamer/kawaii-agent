@@ -19,6 +19,183 @@ function setup(beforeSubmit?: () => Promise<void>) {
 
 const image = { contentBase64: "c2Vuc2l0aXZl", filename: "attachment.png", name: "example.png", previewUrl: "data:image/jpeg;base64,dGlueQ==" };
 
+function rewriteSetup(beforeSubmit?: () => Promise<void>) {
+  const fixture = setup(beforeSubmit), base = fixture.request.getMockImplementation()!;
+  const state = { history: [
+    { role: "user", row_id: 10, text: "first" }, { role: "assistant", row_id: 11, text: "first answer" },
+    { role: "user", row_id: 20, text: '@image:"/server/a b.png"\n@file:/server/a.txt\nlast question' },
+    { role: "assistant", row_id: 21, text: "old answer" },
+  ] };
+  fixture.request.mockImplementation(async (method, params) => method === "session.history" ? { messages: state.history }
+    : method === "image.attach" ? { attached: true, path: params?.path }
+    : method === "image.detach" ? { detached: true }
+    : method === "session.undo" ? { removed: 2 }
+    : method === "prompt.submit" ? { status: "streaming", user_row_id: 50, survivor_row_id_map: { "10": 40, "11": 41 } }
+    : base(method, params));
+  return { ...fixture, state };
+}
+
+it("H22-04 sends one official truncating replay and keeps pre-reply output with remapped IDs", async () => {
+  const { conversation, request, state } = rewriteSetup(); await conversation.open(); await conversation.refreshHistory();
+  const prepared = await conversation.prepareLastReply(20), base = request.getMockImplementation()!;
+  request.mockImplementation(async (method, params) => {
+    if (method === "prompt.submit") {
+      conversation.event({ type: "message.start", session_id: "live-1" });
+      conversation.event({ type: "reasoning.delta", session_id: "live-1", payload: { text: "new thought" } });
+      conversation.event({ type: "message.delta", session_id: "live-1", payload: { text: "new answer" } });
+    }
+    return base(method, params);
+  });
+  const { runId } = await conversation.regenerateLastReply(prepared);
+  expect(request.mock.calls.filter(([method]) => method === "prompt.submit")).toEqual([["prompt.submit", {
+    session_id: "live-1", text: "@file:/server/a.txt\nlast question", truncate_before_row_id: 20, confirm_truncate: true,
+    confirm_empty_truncate: true, rebind_survivor_row_ids: [10, 11],
+  }]]);
+  expect(conversation.getDisplay()?.messages).toEqual(expect.arrayContaining([
+    expect.objectContaining({ rowId: 40, text: "first" }), expect.objectContaining({ rowId: 50, role: "user" }),
+    expect.objectContaining({ runId, text: "new answer", reasoning: "new thought" }),
+  ]));
+  expect(conversation.getDisplay()?.messages.some(message => message.text === "old answer")).toBe(false);
+});
+
+it("H22-04 hydrates the new canonical history when regeneration finishes before its submit receipt", async () => {
+  const { conversation, request, state } = rewriteSetup(); await conversation.open(); await conversation.refreshHistory();
+  const prepared = await conversation.prepareLastReply(20), base = request.getMockImplementation()!;
+  request.mockImplementation(async (method, params) => {
+    if (method === "prompt.submit") {
+      state.history = [...state.history.slice(0, 2), { role: "user", row_id: 50, text: "last question" }, { role: "assistant", row_id: 51, text: "new answer" }];
+      conversation.event({ type: "message.start", session_id: "live-1" });
+      conversation.event({ type: "message.complete", session_id: "live-1", payload: { status: "complete", text: "new answer" } });
+    }
+    return base(method, params);
+  });
+  await conversation.regenerateLastReply(prepared);
+  await vi.waitFor(() => expect(conversation.getDisplay()?.messages.at(-1)).toMatchObject({ rowId: 51, text: "new answer" }));
+  expect(conversation.getDisplay()?.messages.some(message => message.text === "old answer")).toBe(false);
+});
+
+it("H22-04 keeps original history when confirmation became stale or authority refuses submission", async () => {
+  const { conversation, request, state } = rewriteSetup(); await conversation.open(); await conversation.refreshHistory();
+  const prepared = await conversation.prepareLastReply(20);
+  state.history = state.history.map(row => row.row_id === 21 ? { ...row, text: "changed answer" } : row);
+  await expect(conversation.regenerateLastReply(prepared)).rejects.toThrow("마지막 답변이 바뀌었어");
+  expect(request.mock.calls.some(([method]) => method === "prompt.submit")).toBe(false);
+  const refused = rewriteSetup(async () => { throw new Error("cron ownership refused"); });
+  await refused.conversation.open(); await refused.conversation.refreshHistory();
+  const current = await refused.conversation.prepareLastReply(20);
+  await expect(refused.conversation.regenerateLastReply(current)).rejects.toThrow("cron ownership refused");
+  expect(refused.request.mock.calls.some(([method]) => method === "prompt.submit")).toBe(false);
+  expect(refused.conversation.getDisplay()?.messages.at(-1)?.text).toBe("old answer");
+});
+
+it("H22-04 never retries an uncertain rewrite and blocks another send until reconciliation", async () => {
+  const { conversation, request } = rewriteSetup(); await conversation.open(); await conversation.refreshHistory();
+  const prepared = await conversation.prepareLastReply(20), base = request.getMockImplementation()!;
+  request.mockImplementation(async (method, params) => { if (method === "prompt.submit") throw new Error("response lost"); return base(method, params); });
+  await expect(conversation.regenerateLastReply(prepared)).rejects.toThrow("자동으로 재전송하지 않았어");
+  expect(conversation.uncertain).toBe(true);
+  expect(() => conversation.startSubmission("new prompt")).toThrow("불확실");
+  expect(request.mock.calls.filter(([method]) => method === "prompt.submit")).toHaveLength(1);
+  expect(conversation.getDisplay()?.messages.some(message => message.text === "old answer")).toBe(true);
+});
+
+it("H22-04 preserves an independently started turn when the truncation is definitely refused", async () => {
+  const { conversation, request, events } = rewriteSetup(); await conversation.open();
+  const prepared = await conversation.prepareLastReply(20), base = request.getMockImplementation()!;
+  request.mockImplementation(async (method, params) => {
+    if (method === "prompt.submit") { conversation.event({ type: "message.start", session_id: "live-1" }); throw new GatewayRpcError(4009); }
+    return base(method, params);
+  });
+  await expect(conversation.regenerateLastReply(prepared)).rejects.toMatchObject({ code: 4009 });
+  expect(conversation.runId).toBeTruthy();
+  expect(events.some(event => event.type === "run.failed")).toBe(false);
+});
+
+it("H22-04 uses session.undo and refreshes authoritative history after its acknowledged result", async () => {
+  const { conversation, request, state } = rewriteSetup(); await conversation.open(); await conversation.refreshHistory();
+  const base = request.getMockImplementation()!;
+  request.mockImplementation(async (method, params) => {
+    if (method === "session.undo") { state.history = state.history.slice(0, 2); return { removed: 2 }; }
+    return base(method, params);
+  });
+  await conversation.undoLastTurn();
+  expect(request).toHaveBeenCalledWith("session.undo", { session_id: "live-1", intent: "undo" });
+  expect(conversation.getDisplay()?.messages.map(message => message.text)).toEqual(["first", "first answer"]);
+  expect(request.mock.calls.some(([method]) => method === "prompt.submit")).toBe(false);
+});
+
+it("H22-04 does not repeat an accepted undo when its history readback fails", async () => {
+  const { conversation, request } = rewriteSetup(); await conversation.open(); await conversation.refreshHistory();
+  request.mockResolvedValueOnce({ removed: 2 }).mockRejectedValueOnce(new GatewayRpcError(4002));
+  await expect(conversation.undoLastTurn()).rejects.toThrow("서버가 되돌리기를 접수했지만");
+  expect(conversation.uncertain).toBe(true);
+  expect(() => conversation.startSubmission("new prompt")).toThrow("불확실");
+  expect(request.mock.calls.filter(([method]) => method === "session.undo")).toHaveLength(1);
+  expect(conversation.getDisplay()?.messages.some(message => message.text === "old answer")).toBe(true);
+});
+
+it("H22-04 fences a pre-undo history reply even after the undo readback has finished", async () => {
+  const { conversation, request, state } = rewriteSetup(); await conversation.open(); await conversation.refreshHistory();
+  const previous = [...state.history], base = request.getMockImplementation()!;
+  let resolve!: (value: Record<string, unknown>) => void;
+  request.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+  const reading = conversation.refreshHistory();
+  request.mockImplementation(async (method, params) => {
+    if (method === "session.undo") { state.history = state.history.slice(0, 2); return { removed: 2 }; }
+    return base(method, params);
+  });
+  await conversation.undoLastTurn();
+  resolve({ messages: previous }); await reading;
+  expect(conversation.getDisplay()?.messages.map(message => message.text)).toEqual(["first", "first answer"]);
+});
+
+it("H22-04 does not equate a non-truncating queued receipt with a confirmed stable rewind", async () => {
+  const { conversation, request } = rewriteSetup(); await conversation.open(); await conversation.refreshHistory();
+  const prepared = await conversation.prepareLastReply(20), base = request.getMockImplementation()!;
+  request.mockImplementation(async (method, params) => method === "prompt.submit" ? { status: "queued" } : base(method, params));
+  await expect(conversation.regenerateLastReply(prepared)).rejects.toThrow("재생성 요청 결과");
+  expect(conversation.uncertain).toBe(true);
+  expect(request.mock.calls.filter(([method]) => method === "prompt.submit")).toHaveLength(1);
+  expect(conversation.getDisplay()?.messages.some(message => message.text === "old answer")).toBe(true);
+});
+
+it("H22-04 does not discard a durable history reply after a title-only frame", async () => {
+  const { conversation, request } = setup(); await conversation.open();
+  let resolve!: (value: Record<string, unknown>) => void;
+  request.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+  const reading = conversation.refreshHistory();
+  conversation.event({ type: "session.title", session_id: "live-1", payload: { title: "late title" } });
+  resolve({ messages: [{ role: "user", row_id: 10, text: "question" }, { role: "assistant", row_id: 11, text: "answer" }] });
+  await reading;
+  expect(conversation.getDisplay()?.messages).toMatchObject([{ rowId: 10 }, { rowId: 11 }]);
+});
+
+it("H22-04 detaches replay images on a definite preparation refusal and never truncates", async () => {
+  const { conversation, request, state } = rewriteSetup();
+  state.history[2].text = '@image:"/server/a.png"\n@image:"/server/b.png"\nquestion';
+  await conversation.open(); await conversation.refreshHistory();
+  const prepared = await conversation.prepareLastReply(20), base = request.getMockImplementation()!;
+  request.mockImplementation(async (method, params) => {
+    if (method === "image.attach" && params?.path === "/server/b.png") throw new GatewayRpcError(4016);
+    return base(method, params);
+  });
+  await expect(conversation.regenerateLastReply(prepared)).rejects.toMatchObject({ code: 4016 });
+  expect(request).toHaveBeenCalledWith("image.detach", { session_id: "live-1", path: "/server/a.png" });
+  expect(request.mock.calls.some(([method]) => method === "prompt.submit")).toBe(false);
+  expect(conversation.uncertain).toBe(false);
+  expect(conversation.getDisplay()?.messages.some(message => message.text === "old answer")).toBe(true);
+});
+
+it("H22-04 blocks replay and subsequent sends when image staging is uncertain", async () => {
+  const { conversation, request } = rewriteSetup(); await conversation.open();
+  const prepared = await conversation.prepareLastReply(20), base = request.getMockImplementation()!;
+  request.mockImplementation(async (method, params) => { if (method === "image.attach") throw new Error("timeout"); return base(method, params); });
+  await expect(conversation.regenerateLastReply(prepared)).rejects.toThrow("이미지 참조 준비 결과가 불확실");
+  expect(conversation.uncertain).toBe(true);
+  expect(request.mock.calls.some(([method]) => method === "prompt.submit")).toBe(false);
+  expect(() => conversation.startSubmission("another prompt")).toThrow("불확실");
+});
+
 it("H22-03 projects scoped reasoning and idle compression without spinner transcript", async () => {
   const { conversation, events } = setup(); await conversation.open();
   const frame = (type: string, payload: Record<string, unknown>, session_id = "live-1") => conversation.event({ type, payload, session_id });

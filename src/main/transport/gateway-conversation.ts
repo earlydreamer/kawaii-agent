@@ -8,6 +8,7 @@ import type { GatewayFile } from "./gateway-file";
 import { GatewayRpcError, serverRequestEvent, type GatewayEvent } from "./gateway-rpc";
 import { sessionFileLinks } from "../../shared/session-file-links";
 import { userMessageDisplayText } from "../../shared/user-message-text";
+import { lastReplyTarget, rebindSurvivors, type LastReplyTarget } from "../../shared/session-rewrite";
 import { emptySessionProgress, isCompressionTerminalStatus, SUBAGENT_EVENTS, updateNotices, updateSubagents, reconcileSubagents, type SessionProgress } from "../../shared/session-progress";
 
 type Row = Record<string, unknown>;
@@ -17,6 +18,15 @@ export interface ConversationIdentity {
   storedId: string;
   info: Row;
   retain: boolean;
+}
+export interface PreparedLastReply {
+  epoch: number;
+  revision: number;
+  liveId: string;
+  storedId: string;
+  signature: string;
+  rows: HermesMessage[];
+  target: LastReplyTarget;
 }
 
 /** One selected Gateway session. History and execution state belong to Hermes. */
@@ -38,6 +48,9 @@ export class GatewayConversation {
   private readonly cancelledServerRequests = new Set<string>();
   private display?: ConversationDisplay;
   private progress: SessionProgress = emptySessionProgress();
+  private rewriting = false;
+  private rewriteRunId?: string;
+  private rewriteTurnObserved = false;
   private subagentRead = 0;
   private preparingRunId?: string;
   private uploading = false;
@@ -107,11 +120,122 @@ export class GatewayConversation {
     this.publish(event);
   }
 
-  get busy(): boolean { return this.opening || Boolean(this.runId); }
+  get busy(): boolean { return this.opening || this.rewriting || Boolean(this.runId); }
   get isOpening(): boolean { return this.opening; }
   get hasPendingAction(): boolean { return this.actions.size > 0; }
   hasImage(path: string): boolean { return !this.disposed && !this.opening && this.imagePaths.has(path); }
   hasFile(path: string): boolean { return !this.disposed && !this.opening && Boolean(this.identity) && this.filePaths.has(path); }
+
+  async prepareLastReply(rowId: number): Promise<PreparedLastReply> {
+    if (this.busy || this.uncertain || this.disposed || !this.identity) throw new Error("현재 실행과 연결 상태를 먼저 확인해줘.");
+    const epoch = this.epoch, { liveId, storedId } = this.identity, revision = this.revision;
+    const result = await this.request<Row>("session.history", { session_id: liveId });
+    this.assertCurrent(epoch);
+    if (this.busy || this.uncertain || this.revision !== revision || this.identity?.liveId !== liveId || this.identity.storedId !== storedId) {
+      throw new Error("기록을 읽는 동안 세션 상태가 바뀌었어. 마지막 답변을 다시 확인해줘.");
+    }
+    if (!Array.isArray(result.messages)) throw new Error("서버의 원래 기록을 읽지 못했어.");
+    const rows = messages(result.messages), target = lastReplyTarget(rows, rowId);
+    return { epoch, revision, liveId, storedId, rows, target, signature: JSON.stringify(rows) };
+  }
+
+  async undoLastTurn(): Promise<void> {
+    if (this.busy || this.uncertain || this.disposed || !this.identity) throw new Error("현재 실행과 연결 상태를 먼저 확인해줘.");
+    const epoch = this.epoch, startRevision = ++this.revision, { liveId, storedId } = this.identity;
+    this.rewriting = true;
+    let issued = false, acknowledged = false;
+    const current = () => !this.disposed && epoch === this.epoch && this.identity?.liveId === liveId && this.identity.storedId === storedId;
+    try {
+      await this.beforeSubmit?.(this.identity);
+      if (!current() || this.runId || this.revision !== startRevision) throw new Error("되돌리기 전에 세션 상태가 바뀌었어.");
+      issued = true;
+      const result = await this.request<Row>("session.undo", { session_id: liveId, intent: "undo" });
+      if (!current()) throw new Error("되돌리기 중 연결이나 세션이 바뀌었어. 다시 연결해서 기록을 확인해줘.");
+      if (typeof result.removed !== "number" || !Number.isSafeInteger(result.removed) || result.removed < 0) throw new Error("서버의 되돌리기 결과를 확인하지 못했어.");
+      acknowledged = true;
+      const revision = this.revision;
+      const history = await this.request<Row>("session.history", { session_id: liveId });
+      if (!current() || this.runId || revision !== this.revision || !Array.isArray(history.messages)) throw new Error("되돌리기 이후 기록을 확인하지 못했어.");
+      this.emitHistory(history.messages);
+    } catch (error) {
+      if (current() && issued && (acknowledged || !isRewriteRefusal(error))) {
+        this.uncertain = true;
+        this.emit({ type: "conversation.progress" });
+      }
+      throw new Error(acknowledged ? "서버가 되돌리기를 접수했지만 최신 기록을 확인하지 못했어. 다시 연결해 확인해줘. 자동으로 다시 되돌리지 않았어."
+        : issued && !isRewriteRefusal(error) ? "되돌리기 결과가 불확실해. 다시 연결해 기록을 확인해줘. 자동으로 재전송하지 않았어."
+          : error instanceof Error ? error.message : "되돌리기를 진행하지 못했어.");
+    } finally { this.rewriting = false; }
+  }
+
+  async regenerateLastReply(prepared: PreparedLastReply): Promise<{ runId: string }> {
+    const fresh = await this.prepareLastReply(prepared.target.rowId);
+    if (fresh.epoch !== prepared.epoch || fresh.revision !== prepared.revision || fresh.liveId !== prepared.liveId || fresh.storedId !== prepared.storedId || fresh.signature !== prepared.signature) {
+      throw new Error("확인하는 동안 마지막 답변이 바뀌었어. 원본 기록을 유지했어.");
+    }
+    const { epoch, liveId, storedId, target, rows } = fresh;
+    this.rewriting = true;
+    let issued = false;
+    let attachmentUncertain = false;
+    const attachedPaths: string[] = [];
+    let runId: string | undefined;
+    try {
+      await this.beforeSubmit?.(this.identity!);
+      this.assertCurrent(epoch);
+      if (this.runId || this.revision !== fresh.revision || this.identity?.liveId !== liveId || this.identity.storedId !== storedId) throw new Error("재생성 전에 실행이나 세션이 바뀌었어.");
+      this.beginTurn(); runId = this.runId!;
+      this.rewriteRunId = runId; this.rewriteTurnObserved = false;
+      for (const path of target.imagePaths) {
+        this.pendingImages.set(liveId, undefined);
+        let attachment: Row;
+        try { attachment = await this.request<Row>("image.attach", { session_id: liveId, path }); }
+        catch (error) { attachmentUncertain = !(error instanceof GatewayRpcError); throw error; }
+        this.assertCurrent(epoch);
+        if (attachment.attached !== true || !string(attachment.path)) { attachmentUncertain = true; throw new Error("이미지 참조 접수를 확인하지 못했어."); }
+        attachedPaths.push(string(attachment.path));
+        this.pendingImages.set(liveId, [...attachedPaths]);
+        if (string(attachment.path) !== path) throw new Error("서버가 다른 이미지 참조를 반환해 재생성하지 않았어.");
+      }
+      await this.beforeSubmit?.(this.identity!);
+      this.assertCurrent(epoch);
+      if (this.runId !== runId || this.rewriteTurnObserved || this.identity?.liveId !== liveId || this.identity.storedId !== storedId) throw new Error("첨부 준비 중 실행이나 세션이 바뀌었어.");
+      issued = true;
+      const result = await this.request<Row>("prompt.submit", { session_id: liveId, text: target.text,
+        truncate_before_row_id: target.rowId, confirm_truncate: true, confirm_empty_truncate: true,
+        rebind_survivor_row_ids: target.survivors });
+      this.assertCurrent(epoch);
+      if (result.status !== "streaming") throw new Error("서버의 재생성 접수를 확인하지 못했어.");
+      this.pendingImages.delete(liveId);
+      if (this.runId === runId && this.identity?.liveId === liveId) {
+        const prefix = rebindSurvivors(rows.slice(0, target.userIndex), result.survivor_row_id_map);
+        const userId = typeof result.user_row_id === "number" && Number.isSafeInteger(result.user_row_id) && result.user_row_id > 0 ? result.user_row_id : undefined;
+        const user = { ...rows[target.userIndex], row_id: userId, _row_id: undefined, id: undefined };
+        this.emit({ type: "conversation.rewound", runId, messages: this.displayHistoryRows([...prefix, user]) });
+      }
+      return { runId };
+    } catch (error) {
+      if (!this.disposed && epoch === this.epoch && runId && this.runId === runId) {
+        if (!attachmentUncertain && (!issued || isRewriteRefusal(error))) {
+          await this.clearStagedImages(liveId, attachedPaths, epoch, runId);
+          if (this.disposed || epoch !== this.epoch || this.runId !== runId) throw error;
+        }
+        if (!issued && !attachmentUncertain) {
+          if (!this.rewriteTurnObserved) this.finish("error", { error: "준비를 마치지 못해서 재생성을 제출하지 않았어. 원본 기록을 유지했어." });
+          throw error;
+        }
+        if (isRewriteRefusal(error)) {
+          if (!this.rewriteTurnObserved) this.finish("error", { error: "Hermes가 재생성을 거절했어. 원본 기록을 유지했어." });
+        } else {
+          this.uncertain = true;
+          this.emit({ type: "run.connection-gap", runId, message: "재생성 결과가 불확실해. 다시 연결해 공식 기록을 확인해줘. 자동으로 재전송하지 않았어." });
+        }
+      }
+      if (!issued && attachmentUncertain) throw new Error("이미지 참조 준비 결과가 불확실해. 재생성은 제출하지 않았어. 다시 연결해 첨부 상태를 확인해줘.");
+      if (!issued) throw error;
+      if (isRewriteRefusal(error)) throw error;
+      throw new Error("재생성 요청 결과를 확인하지 못했어. 다시 연결해 공식 기록을 확인해줘. 자동으로 재전송하지 않았어.");
+    } finally { this.rewriting = false; this.rewriteRunId = undefined; this.rewriteTurnObserved = false; }
+  }
 
   async open(storedId?: string): Promise<void> {
     await this.select(storedId ? "session.resume" : "session.create", {
@@ -319,6 +443,7 @@ export class GatewayConversation {
 
   private start(text: string, prepare?: (identity: ConversationIdentity) => Promise<string>, image?: GatewayImage | GatewayImage[], file?: GatewayFile | GatewayFile[]) {
     if (!this.identity || this.disposed) throw new Error("Hermes 세션에 연결되지 않았어.");
+    if (this.uncertain) throw new Error("기록 변경이나 실행 결과가 불확실해. 다시 연결해서 공식 기록을 먼저 확인해줘.");
     if (this.busy) throw new Error("현재 실행 상태를 확인한 뒤 새 메시지를 보내줘.");
     this.beginTurn();
     const runId = this.runId!;
@@ -594,6 +719,8 @@ export class GatewayConversation {
   private handle(event: GatewayEvent): void {
     if (!this.identity || event.session_id !== this.identity.liveId) return;
     const payload = record(event.payload);
+    // 제목은 대화 내용이 아니다. 늦은 제목 이벤트가 최종 history 조회를 버리지 않게 한다.
+    if (event.type === "session.title") return;
     const kind = string(payload.kind);
     if (event.type === "status.update") {
       const closing = isCompressionTerminalStatus(kind, string(payload.text));
@@ -658,7 +785,11 @@ export class GatewayConversation {
       void this.onIdentity(this.identity, predecessor).catch(() => this.emit({ type: "diagnostic", message: "세션 식별자 저장에 실패했어. 앱을 종료하기 전에 설정 저장 상태를 확인해." }));
       return;
     }
-    if (event.type === "message.start") { if (!this.runId) this.beginTurn(); this.reportDelivery(this.runId!, "accepted"); return; }
+    if (event.type === "message.start") {
+      if (!this.runId) this.beginTurn();
+      if (this.rewriteRunId === this.runId) this.rewriteTurnObserved = true;
+      this.reportDelivery(this.runId!, "accepted"); return;
+    }
     if (event.type === "approval.request" || event.type === "clarify.request") {
       const id = string(payload.request_id);
       if (!id) return;
@@ -765,9 +896,13 @@ export class GatewayConversation {
   }
 
   private emitHistory(value: unknown): void {
+    this.emit({ type: "session.history", sessionId: this.identity!.storedId, messages: this.displayHistoryRows(value) });
+  }
+
+  private displayHistoryRows(value: unknown): HermesMessage[] {
     this.imagePaths.clear();
     this.filePaths.clear();
-    this.emit({ type: "session.history", sessionId: this.identity!.storedId, messages: messages(value).map((message) => {
+    return messages(value).map((message) => {
       if (message.role === "assistant" && typeof message.content === "string") this.rememberFiles(message.content);
       if (message.role !== "user" || typeof message.content !== "string") return message;
       const images: MessageImage[] = [];
@@ -778,7 +913,7 @@ export class GatewayConversation {
         return "";
       }).trim();
       return { ...message, content, ...(images.length ? { images } : {}) };
-    }) });
+    });
   }
 
   private rememberFiles(text: string): void {
@@ -813,6 +948,11 @@ function actionId(kind: "approval" | "clarify", id: string): string { return JSO
 
 function record(value: unknown): Row { return value && typeof value === "object" ? value as Row : {}; }
 function string(value: unknown): string { return typeof value === "string" ? value : ""; }
+/** 절단/undo 전에 거절된 것으로 공식 handler에서 확인되는 코드만 확정 거절로 취급한다. */
+function isRewriteRefusal(error: unknown): boolean {
+  return error instanceof GatewayRpcError && error.code !== undefined
+    && [-32601, -32602, 4001, 4002, 4004, 4009, 4018, 4029, 4030, 4033, 4090].includes(error.code);
+}
 function messages(value: unknown): HermesMessage[] {
   return Array.isArray(value) ? value.map((row) => ({ ...record(displayMedia(row)), content: displayMedia(record(row).text) })) : [];
 }
