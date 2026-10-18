@@ -58,6 +58,22 @@ it("H22-04 sends one official truncating replay and keeps pre-reply output with 
   expect(conversation.getDisplay()?.messages.some(message => message.text === "old answer")).toBe(false);
 });
 
+it("H22-04 hydrates the new canonical history when regeneration finishes before its submit receipt", async () => {
+  const { conversation, request, state } = rewriteSetup(); await conversation.open(); await conversation.refreshHistory();
+  const prepared = await conversation.prepareLastReply(20), base = request.getMockImplementation()!;
+  request.mockImplementation(async (method, params) => {
+    if (method === "prompt.submit") {
+      state.history = [...state.history.slice(0, 2), { role: "user", row_id: 50, text: "last question" }, { role: "assistant", row_id: 51, text: "new answer" }];
+      conversation.event({ type: "message.start", session_id: "live-1" });
+      conversation.event({ type: "message.complete", session_id: "live-1", payload: { status: "complete", text: "new answer" } });
+    }
+    return base(method, params);
+  });
+  await conversation.regenerateLastReply(prepared);
+  await vi.waitFor(() => expect(conversation.getDisplay()?.messages.at(-1)).toMatchObject({ rowId: 51, text: "new answer" }));
+  expect(conversation.getDisplay()?.messages.some(message => message.text === "old answer")).toBe(false);
+});
+
 it("H22-04 keeps original history when confirmation became stale or authority refuses submission", async () => {
   const { conversation, request, state } = rewriteSetup(); await conversation.open(); await conversation.refreshHistory();
   const prepared = await conversation.prepareLastReply(20);
