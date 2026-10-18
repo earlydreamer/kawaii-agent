@@ -3954,6 +3954,24 @@ function h22ResumeRequests() {
     : method === "prompt.submit" ? { status: "streaming" } : baseRequest(method, params));
 }
 
+it.each(["unreadable", "ownership-lost"])("H22-01 retains unseen opaque cron provenance and refuses %s detail", async (verdict) => {
+  h22ResumeRequests();
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary(), id = "opaque-compaction-successor";
+  mocks.getCronJobRuns.mockResolvedValue({ runs: [{ id, source: "cron", started_at: 1, scheduler_owned: true }] });
+  // Repeated list reads must not grant a first-seen row a writable cached verdict.
+  await controller.cron.getCronJobRuns("j", target); await controller.cron.getCronJobRuns("j", target);
+  mocks.getSessionDetail.mockImplementation(async () => {
+    if (verdict === "unreadable") throw new Error("unavailable");
+    return { id, source: "cron", scheduler_owned: false, is_active: true };
+  });
+  mocks.request.mockClear();
+  await expect(controller.openStoredSession(id, target)).rejects.toThrow("읽기 전용");
+  expect(mocks.getSessionDetail).toHaveBeenLastCalledWith(id, target.profileId);
+  expect(mocks.request).not.toHaveBeenCalled();
+  await controller.disconnect();
+});
+
 it.each(["image", "file", "skill"])("H22-01 rechecks ownership after delayed %s preparation and never submits an orphan", async (kind) => {
   h22ResumeRequests();
   const emit = vi.fn(), controller = new AgentController(emit); await controller.initialize(); await controller.connect();

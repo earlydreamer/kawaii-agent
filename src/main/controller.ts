@@ -72,6 +72,8 @@ export class AgentController {
   private readonly externalActiveStoredIds = new Set<string>();
   /** 같은 연결 세대에서 공식 row로 확인한 cron 읽기 전용 판정. */
   private readonly cronReadOnly = new Map<string, boolean>();
+  /** 목록에서 처음 본 압축 후 ID도 출처만 보존하고 쓰기 허용은 추정하지 않는다. */
+  private readonly cronProvenance = new Set<string>();
   /** 클라이언트 조회 순서이며 서버 revision을 대신하지 않는다. */
   private cronAuthorityRequest = 0;
   private readonly cronAuthorityRevision = new Map<string, number>();
@@ -127,10 +129,13 @@ export class AgentController {
   readonly credentials = new CredentialManagement(this.management);
   readonly cron = new CronManagement(this.management, (runs, request) => {
     // 공식 Desktop의 reconcileCronRunVerdicts: 새 목록은 이미 확인한 판정만 갱신한다.
-    for (const run of runs) if ((this.cronReadOnly.has(run.id) || this.cronAuthorityRevision.has(run.id))
-      && request >= (this.cronAuthorityRevision.get(run.id) ?? 0)) {
-      this.cronAuthorityRevision.set(run.id, request);
-      this.cronReadOnly.set(run.id, isSyntheticCronOutput(run.id, run.source) || !isResumableCronRun(run));
+    for (const run of runs) {
+      if (run.source === "cron") this.cronProvenance.add(run.id);
+      if ((this.cronReadOnly.has(run.id) || this.cronAuthorityRevision.has(run.id))
+        && request >= (this.cronAuthorityRevision.get(run.id) ?? 0)) {
+        this.cronAuthorityRevision.set(run.id, request);
+        this.cronReadOnly.set(run.id, isSyntheticCronOutput(run.id, run.source) || !isResumableCronRun(run));
+      }
     }
   }, () => ++this.cronAuthorityRequest);
   readonly history = new SessionHistoryManagement(this.management);
@@ -391,6 +396,7 @@ export class AgentController {
       this.activeSessionsUnsupported = false;
       this.externalActiveStoredIds.clear();
       this.cronReadOnly.clear();
+      this.cronProvenance.clear();
       this.cronAuthorityRevision.clear();
       this.resumeFailures.clear();
 
@@ -483,6 +489,7 @@ export class AgentController {
     this.resumeFailures.clear();
     this.externalActiveStoredIds.clear();
     this.cronReadOnly.clear();
+    this.cronProvenance.clear();
     this.cronAuthorityRevision.clear();
     this.activeSessionsUnsupported = false;
     this.capabilities = undefined;
@@ -1522,10 +1529,11 @@ export class AgentController {
       (identity, predecessor) => {
         // Carry provenance synchronously, before identity persistence can await.
         if (generation === this.connectionGeneration && predecessor && predecessor !== identity.storedId
-          && (isCronRunSessionId(predecessor) || this.cronReadOnly.has(predecessor)
+          && (isCronRunSessionId(predecessor) || this.cronProvenance.has(predecessor) || this.cronReadOnly.has(predecessor)
             || this.cronAuthorityRevision.has(predecessor)
             || this.summary.sessions?.some(session => session.id === predecessor && session.source === "cron"))) {
           const revision = ++this.cronAuthorityRequest;
+          this.cronProvenance.add(identity.storedId);
           this.cronAuthorityRevision.set(predecessor, revision);
           this.cronAuthorityRevision.set(identity.storedId, revision);
           this.cronReadOnly.set(identity.storedId, this.cronReadOnly.get(predecessor) ?? true);
@@ -1609,7 +1617,7 @@ export class AgentController {
   /** 공식 Desktop처럼 매 전송의 권위 있는 row를 다시 읽는다. 미확인 cron은 fail closed. */
   private async requireCronWritable(sessionId: string, gateway: GatewayConnection, generation: number): Promise<void> {
     this.requireSessionRecord(sessionId);
-    if (!isCronRunSessionId(sessionId) && !this.cronReadOnly.has(sessionId) && !this.cronAuthorityRevision.has(sessionId)
+    if (!isCronRunSessionId(sessionId) && !this.cronProvenance.has(sessionId) && !this.cronReadOnly.has(sessionId) && !this.cronAuthorityRevision.has(sessionId)
       && !this.summary.sessions?.some(session => session.id === sessionId && session.source === "cron")) return;
     const profileId = this.summary.profileId;
     const request = ++this.cronAuthorityRequest;
