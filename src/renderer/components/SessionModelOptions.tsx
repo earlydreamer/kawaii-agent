@@ -26,6 +26,8 @@ export function SessionModelOptions({ connection, disabled, onRefresh, onSet, on
       <select aria-label="추론 강도" disabled={blocked} value={settings?.configuredReasoning ?? ""}
         onChange={event => onSet("reasoning", event.currentTarget.value)}>
         <option value="" disabled>선택</option>
+        {settings?.configuredReasoning === "none" && caps.can_disable_reasoning === false
+          ? <option value="none" disabled>현재 설정: none</option> : null}
         {REASONING_EFFORTS.filter(level => level !== "none" || caps.can_disable_reasoning !== false)
           .map(level => <option key={level} value={level}>{level === "none" ? "끔 (none)" : level}</option>)}
       </select>
@@ -34,6 +36,8 @@ export function SessionModelOptions({ connection, disabled, onRefresh, onSet, on
       <select aria-label="세션 속도" disabled={blocked} value={settings?.configuredFast ?? ""}
         onChange={event => onSet("fast", event.currentTarget.value)}>
         <option value="" disabled>선택</option><option value="normal">normal</option>
+        {settings?.configuredFast === "fast" && caps?.fast !== true ? <option value="fast" disabled>현재 설정: fast</option> : null}
+        {settings?.configuredFast === "ultrafast" && caps?.ultrafast !== true ? <option value="ultrafast" disabled>현재 설정: ultrafast</option> : null}
         {caps?.fast ? <option value="fast">fast</option> : null}
         {caps?.ultrafast ? <option value="ultrafast">ultrafast</option> : null}
       </select>

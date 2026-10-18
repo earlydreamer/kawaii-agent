@@ -9,6 +9,20 @@ const connection: ConnectionSummary = { state: "connected", model: "a", modelOpt
   { id: "a", provider: "p", aliases: ["alias"], capabilities: { reasoning: true, fast: true, ultrafast: true, can_disable_reasoning: false } },
 ] }, modelSettings: { configuredReasoning: "high", configuredFast: "normal", reasoningEffort: "ultra", reasoningWire: "max", serviceTier: "priority", fast: false } };
 
+it("shows unsupported carried settings as disabled current values while allowing a speed reset", () => {
+  const onSet = vi.fn();
+  const target: ConnectionSummary = { ...connection, modelOptions: { provider: "p", models: [{ id: "a", provider: "p",
+    capabilities: { reasoning: true, can_disable_reasoning: false, fast: false, ultrafast: false } }] },
+    modelSettings: { configuredReasoning: "none", configuredFast: "ultrafast", fast: true } };
+  render(<SessionModelOptions connection={target} disabled={false} onSet={onSet} onRefresh={vi.fn()} onSelect={vi.fn()} />);
+  expect(screen.getByLabelText("추론 강도")).toHaveProperty("value", "none");
+  expect(screen.getByRole("option", { name: "현재 설정: none" })).toHaveProperty("disabled", true);
+  expect(screen.getByLabelText("세션 속도")).toHaveProperty("value", "ultrafast");
+  expect(screen.getByRole("option", { name: "현재 설정: ultrafast" })).toHaveProperty("disabled", true);
+  fireEvent.change(screen.getByLabelText("세션 속도"), { target: { value: "normal" } });
+  expect(onSet).toHaveBeenCalledWith("fast", "normal");
+});
+
 it("separates the configured value, runtime effort and backend wire clamp", () => {
   const onSet = vi.fn();
   render(<SessionModelOptions connection={connection} disabled={false} onRefresh={vi.fn()} onSet={onSet} onSelect={vi.fn()} />);
