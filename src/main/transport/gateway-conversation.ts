@@ -622,7 +622,13 @@ export class GatewayConversation {
       this.emit({ type: "conversation.progress" }); return;
     }
     if (event.type === "thinking.delta") {
-      if (this.progress.status) { this.progress = { ...this.progress, status: undefined }; this.emit({ type: "conversation.progress" }); }
+      // Desktop store/provider-wait.ts: 실제 provider 대기 설명만 상태 줄에 둔다.
+      const body = string(payload.text).trim();
+      const wait = /^(?:⏳|⚠|↻|⚙)\s*(?:(?:still\s+)?waiting on|loading|processing prompt|no (?:output|response)|model returned|rate limited|provider (?:overloaded|temporarily unavailable))/i.test(body);
+      if ((wait && this.runId) || this.progress.status) {
+        this.progress = { ...this.progress, status: wait && this.runId ? { kind: "provider.wait", text: body } : undefined };
+        this.emit({ type: "conversation.progress" });
+      }
       return; // spinner 문구는 답변·추론 transcript에 넣지 않는다.
     }
     if (event.type === "session.usage" || (event.type === "message.complete" && payload.usage)) {

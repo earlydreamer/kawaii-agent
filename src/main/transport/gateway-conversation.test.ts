@@ -37,7 +37,11 @@ it("H22-03 projects scoped reasoning and idle compression without spinner transc
   expect(conversation.getProgress().status).toBeUndefined();
   await conversation.submit("hello");
   frame("thinking.delta", { text: "spinner only" });
+  expect(conversation.getProgress().status).toBeUndefined();
+  frame("thinking.delta", { text: "⏳ waiting on fixture provider" });
+  expect(conversation.getProgress().status?.kind).toBe("provider.wait");
   frame("reasoning.delta", { text: "reason A" });
+  expect(conversation.getProgress().status).toBeUndefined();
   frame("reasoning.available", { text: "reason full" });
   frame("message.delta", { text: "answer" });
   expect(conversation.getDisplay()?.messages.at(-1)).toMatchObject({ reasoning: "reason full", text: "answer" });
