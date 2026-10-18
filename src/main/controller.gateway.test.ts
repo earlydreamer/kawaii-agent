@@ -1755,6 +1755,27 @@ it("H22-02 hides old speed reports until the requested tier and eligibility are 
   await controller.disconnect();
 });
 
+it.each(["reasoning", "fast"] as const)("H22-02 does not restore %s pending after the other option is rejected", async confirmedKey => {
+  h22ModelGateway();
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  mocks.request.mockRejectedValueOnce(new Error("timeout"));
+  await expect(controller.setSessionModelOption(confirmedKey, confirmedKey === "reasoning" ? "high" : "fast", target)).rejects.toThrow("timeout");
+  let rejectRpc!: (error: unknown) => void;
+  mocks.request.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectRpc = reject; }));
+  const changing = controller.setSessionModelOption(confirmedKey === "reasoning" ? "fast" : "reasoning", confirmedKey === "reasoning" ? "fast" : "high", target);
+  const rejected = expect(changing).rejects.toThrow();
+  await vi.waitFor(() => expect(rejectRpc).toBeTypeOf("function"));
+  mocks.event({ type: "session.info", session_id: "live-1", payload: confirmedKey === "reasoning"
+    ? { reasoning_effort: "high", reasoning_effort_wire: "high" } : { service_tier: "priority", fast: true } });
+  const expected = confirmedKey === "reasoning" ? { reasoningPending: false, reasoningEffort: "high", reasoningWire: "high" }
+    : { speedPending: false, serviceTier: "priority", fast: true };
+  await vi.waitFor(() => expect(controller.getConnectionSummary().modelSettings).toMatchObject(expected));
+  rejectRpc(new GatewayRpcError(4002)); await rejected;
+  expect(controller.getConnectionSummary().modelSettings).toMatchObject(expected);
+  await controller.disconnect();
+});
+
 it("H22-02 requires official capabilities, allowlisted session words and a current generation", async () => {
   h22ModelGateway({ reasoning: true, fast: false, ultrafast: false, can_disable_reasoning: false });
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();

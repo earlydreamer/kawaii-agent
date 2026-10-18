@@ -1407,8 +1407,8 @@ export class AgentController {
     } catch (error) {
       if (current()) {
         if (error instanceof GatewayRpcError && typeof error.code === "number" && [-32601, -32602, 4001, 4002, 4009].includes(error.code)) {
-          state.reasoningPending = previous.reasoningPending; state.requestedReasoning = previous.requestedReasoning;
-          state.speedPending = previous.speedPending; state.requestedFast = previous.requestedFast;
+          if (key === "reasoning") { state.reasoningPending = previous.reasoningPending; state.requestedReasoning = previous.requestedReasoning; }
+          else { state.speedPending = previous.speedPending; state.requestedFast = previous.requestedFast; }
         }
         state.configuredReasoning = undefined; state.configuredFast = undefined;
         state.error = "변경 결과를 확인하지 못했어. 자동으로 재전송하지 않았어. 세션 설정을 새로고침해줘.";
