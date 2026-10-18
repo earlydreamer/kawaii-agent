@@ -124,6 +124,29 @@ it("never resends a timed-out compression and can reconcile a later terminal via
   expect(request.mock.calls.filter(([method]) => method === "session.compress")).toHaveLength(1);
 });
 
+it.each([-32601, 4009, 5005, 5019])("keeps authoritative RPC failure %s distinct from a missing response", async code => {
+  const { conversation, request } = fixture(); await conversation.open(); request.mockRejectedValueOnce(new GatewayRpcError(code));
+  const message = code === -32601 ? "지원하지 않아" : code === 4009 ? "거절했어" : "서버가 압축 실패를 보고했어";
+  await expect(conversation.compressSession("")).rejects.toThrow(message);
+  expect(conversation.getProgress().compression?.phase).toBe("failed");
+  expect(conversation.getProgress().compression?.text).toContain(message);
+  expect(conversation.busy).toBe(false); expect(conversation.uncertain).toBe(false);
+  expect(request.mock.calls.filter(([method]) => method === "session.compress")).toHaveLength(1);
+  if (code >= 5000) await vi.waitFor(() => expect(conversation.getDisplay()?.messages[0].text).toBe("late official summary"));
+});
+
+it("keeps an acknowledged compression's failed readback uncertain even if the read error is an RPC rejection", async () => {
+  const { conversation, request, state } = fixture(); state.result = { status: "compressed" }; await conversation.open();
+  const base = request.getMockImplementation()!;
+  request.mockImplementation(async (method, params, timeout) => {
+    if (method === "session.history") throw new GatewayRpcError(4002);
+    return base(method, params, timeout);
+  });
+  await expect(conversation.compressSession("")).rejects.toThrow("결과를 확인하지 못했어");
+  expect(conversation.getProgress().compression?.phase).toBe("unknown"); expect(conversation.uncertain).toBe(true);
+  expect(request.mock.calls.filter(([method]) => method === "session.compress")).toHaveLength(1);
+});
+
 it("does not apply a late result after reconnect or an unsupported-RPC fallback", async () => {
   const { conversation, request, state } = fixture(); await conversation.open();
   let finish!: (value: Row) => void; request.mockImplementationOnce(() => new Promise(done => { finish = done; }));

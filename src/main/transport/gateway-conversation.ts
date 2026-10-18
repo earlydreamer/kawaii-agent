@@ -144,12 +144,13 @@ export class GatewayConversation {
     const current = () => !this.disposed && epoch === this.epoch && this.identity?.liveId === liveId;
     this.compressionTerminal = false; this.compressionOwnsUncertainty = false;
     this.compression("requesting", "공식 서버에 수동 압축을 요청하는 중이야…");
-    let issued = false;
+    let issued = false, rpcAnswered = false;
     try {
       await this.beforeSubmit?.(this.identity);
       if (!current() || this.runId || revision !== this.revision) throw new Error("압축 전에 세션 상태가 바뀌었어.");
       issued = true;
       const result = await this.request<Row>("session.compress", { session_id: liveId, ...(focusTopic.trim() ? { focus_topic: focusTopic.trim() } : {}) }, SESSION_COMPRESS_TIMEOUT_MS);
+      rpcAnswered = true;
       if (!current()) throw new Error("압축 중 연결이 바뀌었어. 다시 연결해 기록을 확인해줘.");
       if (result.status === "pending") {
         this.compression("pending", "서버가 백그라운드에서 계속 압축 중이야. 완료 신호와 최신 기록을 기다리고 있어.");
@@ -179,17 +180,29 @@ export class GatewayConversation {
       const lines = [string(summary.headline), string(summary.token_line), string(summary.note)].filter(Boolean);
       this.compression(aborted ? "aborted" : "completed", lines.join("\n") || (aborted ? "서버가 압축을 중단했어. 최신 기록을 확인해줘." : "서버가 수동 압축 요청 처리를 마쳤어."));
     } catch (error) {
-      if (current()) {
-        const refused = !issued || error instanceof GatewayRpcError && [-32601, -32602, 4001, 4002, 4009].includes(error.code!);
-        if (refused) this.compression("failed", error instanceof GatewayRpcError && error.code === -32601
-          ? "이 서버는 수동 압축을 지원하지 않아." : "압축 요청을 진행하지 못했어. 실행·소유권·연결 상태를 확인해줘.");
-        else {
-          this.uncertain = true; this.compressionOwnsUncertainty = true;
-          this.compression("unknown", "압축 결과를 확인하지 못했어. 자동 재압축하지 않았어. 종료 신호를 기다리거나 다시 연결해 공식 기록을 확인해줘.");
-          if (this.compressionTerminal) void this.settleDeferredCompression();
+      // 요청 RPC의 명시적 실패와 접수 뒤 readback/persistence 실패는 다르다.
+      // 5xxx도 서버가 보고한 실패이며 '원본 무변경'을 단정하지 않는다.
+      const rpcFailure = issued && !rpcAnswered && error instanceof GatewayRpcError ? error : undefined;
+      if (!issued || rpcFailure) {
+        const message = !issued ? `${error instanceof Error ? error.message : "압축 전 상태를 확인하지 못했어."} 압축을 제출하지 않았어.`
+          : rpcFailure?.code === -32601 ? "이 서버는 수동 압축을 지원하지 않아."
+            : rpcFailure?.code === 4009 ? "서버의 다른 실행이나 압축이 진행 중이어서 이번 압축 요청을 거절했어."
+              : `서버가 압축 실패를 보고했어 (오류 ${rpcFailure?.code ?? "미확인"}). 자동으로 다시 요청하지 않았어.`;
+        if (current()) {
+          this.compression("failed", message);
+          // 일부 단계 이후의 서버 실패일 수 있으므로 원본 유지 대신 공식 이력을 조회한다.
+          if (rpcFailure && ![-32601, -32602, 4001, 4002, 4009].includes(rpcFailure.code!)) {
+            void this.refreshHistory().catch(() => { if (current()) this.emit({ type: "diagnostic", message: "서버가 압축 실패를 보고한 뒤 최신 이력은 읽지 못했어. 다시 연결해 확인해줘." }); });
+          }
         }
+        throw new Error(message);
       }
-      throw new Error(!issued ? "압축 전에 상태가 바뀌어 제출하지 않았어." : "압축 결과를 확인하지 못했어. 자동으로 다시 요청하지 않았어.");
+      if (current()) {
+        this.uncertain = true; this.compressionOwnsUncertainty = true;
+        this.compression("unknown", "압축 결과를 확인하지 못했어. 자동 재압축하지 않았어. 종료 신호를 기다리거나 다시 연결해 공식 기록을 확인해줘.");
+        if (this.compressionTerminal) void this.settleDeferredCompression();
+      }
+      throw new Error("압축 결과를 확인하지 못했어. 자동으로 다시 요청하지 않았어.");
     }
   }
 
