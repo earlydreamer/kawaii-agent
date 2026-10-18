@@ -166,6 +166,15 @@ describe("session browser", () => {
     expect(screen.getByRole("button", { name: "종료 실행 이어가기" })).toBeTruthy();
   });
 
+  it("lets legacy synthetic pins be removed without opening a session or timeline", async () => {
+    const api = browserSetup([], [{ id: "cron_output:j:latest", title: "이전 출력 고정", pinnedAt: 1 }]);
+    expect(screen.queryByRole("button", { name: "이전 출력 고정 이어가기" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "이전 출력 고정 작업 이력" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "이전 출력 고정 고정 해제" }));
+    await waitFor(() => expect(api.setSessionPinned).toHaveBeenCalledWith("cron_output:j:latest", false, expect.anything(), undefined));
+    expect(api.openStoredSession).not.toHaveBeenCalled(); expect(api.getSessionTimeline).not.toHaveBeenCalled();
+  });
+
   it("loads the request timeline only when a session's history is expanded", async () => {
     const api = browserSetup([{ id: "conv-1", source: "cli", title: "주제 대화" }]);
     await screen.findByText("주제 대화");

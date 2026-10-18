@@ -4048,3 +4048,17 @@ it("H22-01 reconciles a known cron verdict from a fresh runs response before a f
   await expect(controller.sendMessage("must stay read-only")).rejects.toThrow("읽기 전용");
   expect(mocks.request).not.toHaveBeenCalled();
 });
+
+it("H22-01 never selects a late cron row over a newer conversation choice", async () => {
+  h22ResumeRequests();
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const id = "cron_j_20261019_120000", target = controller.getConnectionSummary();
+  let resolve!: (value: unknown) => void;
+  mocks.getSessionDetail.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+  const opening = controller.openStoredSession(id, target), rejected = expect(opening).rejects.toThrow("선택이 바뀌었어");
+  await vi.waitFor(() => expect(resolve).toBeTypeOf("function"));
+  await controller.openStoredSession("newer", target);
+  resolve({ id, source: "cron", scheduler_owned: true });
+  await rejected;
+  expect(controller.getConnectionSummary().sessionId).toBe("newer");
+});
