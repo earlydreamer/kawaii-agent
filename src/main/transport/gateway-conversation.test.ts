@@ -19,6 +19,67 @@ function setup(beforeSubmit?: () => Promise<void>) {
 
 const image = { contentBase64: "c2Vuc2l0aXZl", filename: "attachment.png", name: "example.png", previewUrl: "data:image/jpeg;base64,dGlueQ==" };
 
+it("H22-03 projects scoped reasoning and idle compression without spinner transcript", async () => {
+  const { conversation, events } = setup(); await conversation.open();
+  const frame = (type: string, payload: Record<string, unknown>, session_id = "live-1") => conversation.event({ type, payload, session_id });
+  for (const [start, end] of [["compacting", "compacted"], ["compressing", "ready"]]) {
+    frame("status.update", { kind: start, text: "working" });
+    expect(conversation.getProgress().status?.kind).toBe(start);
+    frame("status.update", { kind: end, text: "done" });
+    expect(conversation.getProgress().status).toBeUndefined();
+  }
+  frame("status.update", { kind: "compressing", text: "working" });
+  frame("status.update", { kind: "status", text: "already ready soon" });
+  expect(conversation.getProgress().status?.text).toBe("already ready soon");
+  frame("status.update", { kind: "status", text: "ready" });
+  expect(conversation.getProgress().status).toBeUndefined();
+  frame("status.update", { kind: "compressing", text: "other session" }, "other");
+  expect(conversation.getProgress().status).toBeUndefined();
+  await conversation.submit("hello");
+  frame("thinking.delta", { text: "spinner only" });
+  expect(conversation.getProgress().status).toBeUndefined();
+  frame("thinking.delta", { text: "⏳ waiting on fixture provider" });
+  expect(conversation.getProgress().status?.kind).toBe("provider.wait");
+  frame("reasoning.delta", { text: "reason A" });
+  expect(conversation.getProgress().status).toBeUndefined();
+  frame("reasoning.available", { text: "reason full" });
+  frame("message.delta", { text: "answer" });
+  expect(conversation.getDisplay()?.messages.at(-1)).toMatchObject({ reasoning: "reason full", text: "answer" });
+  expect(JSON.stringify(conversation.getDisplay())).not.toContain("spinner only");
+  expect(events.filter(event => event.type === "conversation.reasoning")).toHaveLength(2);
+});
+
+it("H22-03 keeps children independent of parent terminal and accepts late child completion", async () => {
+  const { conversation, request } = setup(); await conversation.open(); await conversation.submit("delegate");
+  request.mockImplementationOnce(() => new Promise(() => {}));
+  const frame = (type: string, payload: Record<string, unknown>) => conversation.event({ type, payload, session_id: "live-1" });
+  frame("subagent.start", { subagent_id: "child", parent_id: "parent", status: "running", goal: "audit" });
+  frame("status.update", { kind: "compacting", text: "compressing" });
+  frame("message.complete", { status: "interrupted", text: "" });
+  expect(conversation.getProgress()).toMatchObject({ status: undefined, subagents: [{ id: "child", terminal: false, status: "running", parentEnded: true }] });
+  frame("tool.generating", { name: "late" });
+  expect(conversation.getProgress().status).toBeUndefined();
+  frame("subagent.complete", { subagent_id: "child", status: "completed", summary: "child done" });
+  frame("subagent.progress", { subagent_id: "child", status: "running" });
+  expect(conversation.getProgress().subagents).toEqual([expect.objectContaining({ terminal: true, status: "completed" })]);
+});
+
+it("H22-03 reconciles the roster without replacing frames received while it was requested", async () => {
+  const { conversation, request } = setup(); await conversation.open();
+  conversation.event({ type: "subagent.start", session_id: "live-1", payload: { subagent_id: "one", goal: "first" } });
+  let resolve!: (value: Record<string, unknown>) => void;
+  request.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+  const reading = conversation.refreshProgress();
+  conversation.event({ type: "subagent.complete", session_id: "live-1", payload: { subagent_id: "one", status: "failed" } });
+  resolve({ subagents: [{ subagent_id: "one", status: "running" }, { subagent_id: "two", status: "running", goal: "second" }], delegations: [] });
+  await reading;
+  expect(conversation.getProgress().subagents).toEqual(expect.arrayContaining([expect.objectContaining({ id: "one", status: "failed" }), expect.objectContaining({ id: "two", status: "running" })]));
+  request.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+  const stale = conversation.refreshProgress(); await conversation.open("next");
+  resolve({ subagents: [{ subagent_id: "old", status: "running" }] }); await stale;
+  expect(conversation.getProgress().subagents).toEqual([]);
+});
+
 it("does not end a newer turn when refused-submission image cleanup completes late", async () => {
   const beforeSubmit = vi.fn().mockRejectedValueOnce(new Error("read-only")).mockResolvedValue(undefined);
   const { conversation, request, events } = setup(beforeSubmit); await conversation.open();

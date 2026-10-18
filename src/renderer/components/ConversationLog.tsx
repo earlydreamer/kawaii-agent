@@ -76,6 +76,7 @@ export function ConversationLog({
               <span className="message-role">
                 {message.role === "user" ? "나" : message.role === "assistant" ? companionName : "상태"}
               </span>
+              {message.role === "assistant" && message.reasoning ? <details className="message-reasoning"><summary>추론 보기</summary><MarkdownMessage text={message.reasoning} /></details> : null}
               {message.role === "assistant" ? <MarkdownMessage text={message.text} /> : <p>{message.text}</p>}
               {message.role === "assistant" ? sessionFileLinks(message.text).map((file) => (
                 <MessageFile key={`${targetKey}:${connectionEpoch}:${file.path}`} file={file} target={connection} busy={busy} />

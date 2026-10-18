@@ -585,3 +585,11 @@ main이 전달하는 managementBlockReason은 백그라운드 실행, 재개 실
 model.options의 성공은 supported, -32601은 unsupported, 확인되지 않은 상태는 unknown이다. 시간 초과·인증·일시 서버 오류는 호출 오류로 남기고 지원 상태를 false로 바꾸지 않는다. model:refresh IPC로 현재 세션의 목록을 명시적으로 다시 조회할 수 있다. 이 경로는 모델 변경이나 실패한 mutation 재전송이 아니다.
 
 예약 실행의 HTTP 409는 claim 충돌뿐 아니라 일부 provider의 paused 작업 강제 실행 미지원일 수도 있다. conflict로 전달하며 실행 중·완료로 단정하지 않는다. 연결 세대가 바뀐 뒤 도착한 409와 응답 미수신은 outcomeUnknown으로 처리하고 자동 재실행하지 않는다. 목록 조회 404도 API 미지원 확정이 아니다. 일정 등록·수동 실행 결과·scheduler 가동 여부의 구분과 기존 장기 trigger timeout을 유지한다.
+
+## H22-03 공식 이벤트 표시
+
+v0.22.2의 reasoning.delta/available는 답변과 분리된 기본 접힘 추론으로 표시하며 공식 history의 표시 override·읽을 수 있는 추론 필드를 복원한다. 일반 thinking.delta spinner는 transcript에 넣지 않고 같은 버전 Desktop이 인식하는 provider 대기 설명만 상태 줄에 표시한다. status·tool.generating은 공식 종료 또는 후속 응답/도구 경계에서 해제한다.
+
+[REVISE] 이 안정판의 _status_update(sid, "ready") 실제 출력은 kind=status/text=ready다. Desktop consumer의 kind=ready 기대와 다르므로 앱은 정확한 실제 조합과 명시적 ready/compacted를 종료로 소비한다. 세부 근거와 격리 검증은 docs/validation/2026-10-19-h22-03-event-projection.md를 따른다.
+
+subagent 이벤트는 공식 ID·부모·위임·terminal 상태를 기존 surface snapshot에 투영한다. 부모 턴 종료는 자식 성공으로 바꾸지 않으며 뒤늦은 자식 완료를 수신한다. session:progress-refresh IPC는 현재 저장 ID/주소/프로필/연결 세대에 묶인 subagent.list 읽기 전용 조회다. 변경된 자식을 오래된 roster로 덮지 않으며 새 자식 제어·지속 event store는 만들지 않는다. notification.show/clear는 key 교체·수명·서버/세션 범위를 보존한다.

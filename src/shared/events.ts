@@ -48,6 +48,17 @@ export type HarnessEvent =
       text: string;
     }
   | {
+      type: "conversation.progress";
+      sessionId?: string;
+    }
+  | {
+      type: "conversation.reasoning";
+      runId: string;
+      sessionId?: string;
+      text: string;
+      replace: boolean;
+    }
+  | {
       type: "conversation.interim";
       runId: string;
       sessionId?: string;

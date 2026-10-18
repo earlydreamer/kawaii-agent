@@ -1691,6 +1691,41 @@ function h22ModelGateway(caps = { reasoning: true, fast: true, ultrafast: true, 
   return { values };
 }
 
+it("H22-03 separates global notices, selected session progress and the next connection generation", async () => {
+  h22ModelGateway();
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  mocks.event({ type: "notification.show", payload: { key: "global", kind: "sticky", level: "warn", text: "global first" } });
+  mocks.event({ type: "notification.show", payload: { key: "global", kind: "sticky", level: "error", text: "global second" } });
+  mocks.event({ type: "notification.show", session_id: "live-1", payload: { key: "local", kind: "sticky", text: "first session" } });
+  expect(controller.getSurfaceRuntime().notices).toEqual([expect.objectContaining({ id: "global", text: "global second" })]);
+  expect(controller.getSurfaceState().progress?.notices).toEqual([expect.objectContaining({ id: "local", text: "first session" })]);
+  await controller.createSession();
+  expect(controller.getSurfaceRuntime().progress?.notices).toEqual([]);
+  expect(controller.getSurfaceRuntime().notices).toHaveLength(1);
+  mocks.event({ type: "notification.clear", payload: { key: "global" } });
+  expect(controller.getSurfaceRuntime().notices).toEqual([]);
+  const base = mocks.request.getMockImplementation()!;
+  mocks.request.mockImplementation(async (method, params) => method === "session.resume"
+    ? { session_id: "resumed-live", stored_session_id: params?.session_id, messages: [], info: { model: "a", provider: "p" } } : base(method, params));
+  await controller.disconnect(); await controller.connect();
+  expect(controller.getSurfaceRuntime().notices).toEqual([]);
+  await controller.disconnect();
+});
+
+it("H22-03 refreshes only the exact selected live session without creating a new one", async () => {
+  h22ModelGateway();
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary(), base = mocks.request.getMockImplementation()!;
+  mocks.request.mockImplementation(async (method, params) => method === "subagent.list" ? { subagents: [{ subagent_id: "a", status: "running", goal: "fixture" }] } : base(method, params));
+  mocks.request.mockClear();
+  await expect(controller.refreshSessionProgress({ ...target, generation: target.generation! - 1 })).rejects.toThrow("현재");
+  expect(mocks.request).not.toHaveBeenCalled();
+  await controller.refreshSessionProgress(target);
+  expect(mocks.request.mock.calls).toEqual([["subagent.list", { session_id: "live-1" }]]);
+  expect(controller.getSurfaceRuntime().progress?.subagents[0]).toMatchObject({ id: "a", status: "running" });
+  await controller.disconnect();
+});
+
 it("H22-02 separates configured defaults, runtime effort, wire effort and pending pins", async () => {
   h22ModelGateway();
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();

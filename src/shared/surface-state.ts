@@ -1,5 +1,6 @@
 import type { DeliveryStatus, HarnessEvent } from "./events";
 import type { ApprovalChoice, ConnectionSummary, MessageImage } from "./protocol";
+import type { GatewayNotice, SessionProgress } from "./session-progress";
 
 /** Stored-session anchor plus main-generated generation/run tokens; live IDs stay in main. */
 export interface ActionReference {
@@ -25,6 +26,7 @@ export interface DisplayMessage {
   id: string;
   role: "user" | "assistant" | "system";
   text: string;
+  reasoning?: string;
   runId?: string;
   delivery?: DeliveryStatus;
   images?: MessageImage[];
@@ -41,6 +43,8 @@ export interface SurfaceRuntime {
   connection: ConnectionSummary;
   activeRuns: Array<{ runId: string; sessionId: string }>;
   pendingActions: PendingAction[];
+  progress?: SessionProgress;
+  notices?: GatewayNotice[];
 }
 
 export interface SurfaceSnapshot extends SurfaceRuntime {

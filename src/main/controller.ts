@@ -1,5 +1,6 @@
 import type { ActionReference, PendingAction, SurfaceRuntime, SurfaceSnapshot } from "../shared/surface-state";
 import type { HarnessEvent } from "../shared/events";
+import { updateNotices, type GatewayNotice } from "../shared/session-progress";
 import type {
   ApprovalChoice,
   ConnectionDraft,
@@ -59,6 +60,7 @@ interface ActiveRun {
 }
 
 export class AgentController {
+  private gatewayNotices: { generation: number; items: GatewayNotice[] } = { generation: -1, items: [] };
   private readonly settingsStore = new SettingsStore();
   private gateway?: GatewayConnection;
   /** liveId → conversation. 각 세션이 자기 run·승인·이벤트를 소유한다. */
@@ -260,7 +262,9 @@ export class AgentController {
 
   getSurfaceRuntime(): SurfaceRuntime {
     return { generation: this.connectionGeneration, connection: this.getConnectionSummary(),
-      activeRuns: this.activeRuns(), pendingActions: this.getPendingActions() };
+      activeRuns: this.activeRuns(), pendingActions: this.getPendingActions(),
+      progress: this.selected?.identity?.storedId === this.summary.sessionId ? this.selected?.getProgress() : undefined,
+      notices: this.gatewayNotices.generation === this.connectionGeneration ? this.gatewayNotices.items : [] };
   }
 
   getSurfaceState(): Omit<SurfaceSnapshot, "revision"> {
@@ -1377,6 +1381,11 @@ export class AgentController {
     await this.readSessionModelSettings(this.captureModelSession(target));
   }
 
+  async refreshSessionProgress(target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId" | "generation">): Promise<void> {
+    const { conversation } = this.captureModelSession(target);
+    await conversation.refreshProgress();
+  }
+
   async setSessionModelOption(key: SessionOptionKey, value: string,
     target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId" | "generation">): Promise<void> {
     this.requireModelChangeComplete();
@@ -1725,6 +1734,14 @@ export class AgentController {
 
   /** 세션 이벤트를 소유 conversation으로 보낸다. open 진행 중이면 버퍼에 쌓인다. */
   private routeGatewayEvent(event: GatewayEvent): void {
+    if (!event.session_id && (event.type === "notification.show" || event.type === "notification.clear")) {
+      const payload = event.payload && typeof event.payload === "object" ? event.payload as Record<string, unknown> : {};
+      const id = typeof payload.key === "string" && payload.key ? payload.key : typeof payload.id === "string" && payload.id ? payload.id : randomUUID();
+      this.gatewayNotices = { generation: this.connectionGeneration, items: updateNotices(
+        this.gatewayNotices.generation === this.connectionGeneration ? this.gatewayNotices.items : [], event.type, payload, id) };
+      this.broadcast({ type: "conversation.progress" });
+      return;
+    }
     const direct = event.session_id ? this.conversations.get(event.session_id) : undefined;
     const state = direct && this.sessionModelState.get(direct);
     if (state && direct.identity?.liveId === state.liveId) {

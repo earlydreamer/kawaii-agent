@@ -10,6 +10,8 @@ import { useCapabilities } from "../state/useCapabilities";
 import { CharacterHeader } from "../components/CharacterHeader";
 import { CharacterStage } from "../components/CharacterStage";
 import { ConversationLog } from "../components/ConversationLog";
+import { GatewayProgress } from "../components/GatewayProgress";
+import type { GatewayNotice, SessionProgress } from "../../shared/session-progress";
 import { ComposerCard, type ComposerCommand, type ComposerCommandBody } from "../components/ComposerCard";
 import { DockedAction } from "../components/DockedAction";
 import { cycleSheetSnap, getSheetSnap, shiftSheetSnap, storeSheetSnap, type SheetSnap } from "../lib/sheet-snap";
@@ -25,6 +27,9 @@ export function CharacterSurface({
   settings,
   error,
   pendingActions = [],
+  progress,
+  notices,
+  onRefreshProgress,
   onSend,
   onStop,
   onSteer,
@@ -41,6 +46,9 @@ export function CharacterSurface({
   settings?: StoredSettings;
   error?: string;
   pendingActions?: PendingAction[];
+  progress?: SessionProgress;
+  notices?: GatewayNotice[];
+  onRefreshProgress?: () => Promise<void>;
   onSend: (text: string, image?: ImageAttachment | ImageAttachment[], file?: FileAttachment | FileAttachment[]) => Promise<{ runId: string } | void>;
   onStop: () => void;
   onSteer: (text: string) => Promise<void>;
@@ -241,6 +249,7 @@ export function CharacterSurface({
               {banner}
             </div>
           ) : null}
+          <GatewayProgress progress={progress} notices={notices} onRefresh={onRefreshProgress} />
           {hasConversation ? (
             <ConversationLog
               messages={messages}

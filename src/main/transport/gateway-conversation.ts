@@ -8,6 +8,7 @@ import type { GatewayFile } from "./gateway-file";
 import { GatewayRpcError, serverRequestEvent, type GatewayEvent } from "./gateway-rpc";
 import { sessionFileLinks } from "../../shared/session-file-links";
 import { userMessageDisplayText } from "../../shared/user-message-text";
+import { emptySessionProgress, isCompressionTerminalStatus, SUBAGENT_EVENTS, updateNotices, updateSubagents, reconcileSubagents, type SessionProgress } from "../../shared/session-progress";
 
 type Row = Record<string, unknown>;
 export type GatewayRequest = <T = unknown>(method: string, params?: Row) => Promise<T>;
@@ -36,6 +37,8 @@ export class GatewayConversation {
   private readonly resolvedActions = new Set<string>();
   private readonly cancelledServerRequests = new Set<string>();
   private display?: ConversationDisplay;
+  private progress: SessionProgress = emptySessionProgress();
+  private subagentRead = 0;
   private preparingRunId?: string;
   private uploading = false;
   private currentImages: MessageImage[] = [];
@@ -54,6 +57,34 @@ export class GatewayConversation {
     private readonly beforeSubmit?: (identity: ConversationIdentity) => Promise<void>) {}
 
   getDisplay(): ConversationDisplay | undefined { return this.display; }
+  getProgress(): SessionProgress { return this.progress; }
+
+  async refreshProgress(): Promise<void> {
+    if (this.disposed || this.opening || !this.identity) throw new Error("연결된 세션의 상태를 다시 확인해줘.");
+    const epoch = this.epoch, liveId = this.identity.liveId, request = ++this.subagentRead;
+    const before = this.progress.subagents;
+    const current = () => !this.disposed && epoch === this.epoch && liveId === this.identity?.liveId && request === this.subagentRead;
+    try {
+      const result = await this.request<Row>("subagent.list", { session_id: liveId });
+      if (!current()) return;
+      if (!Array.isArray(result.subagents)) throw new Error("하위 작업 목록 응답을 확인하지 못했어.");
+      let subagents = reconcileSubagents(this.progress.subagents, before, result.subagents.map(record));
+      for (const row of Array.isArray(result.delegations) ? result.delegations.map(record) : []) {
+        const delegation = string(row.delegation_id);
+        if (!delegation || typeof row.task_index !== "number") continue;
+        const id = `delegation:${delegation}:${row.task_index}`;
+        if (subagents.some(child => child.id === id || (child.delegationId === delegation && child.taskIndex === row.task_index))) continue;
+        subagents = [...subagents, { id, delegationId: delegation, taskIndex: row.task_index, goal: string(row.goal) || "하위 작업",
+          status: string(row.status) || undefined, terminal: true, summary: string(row.error) || undefined }];
+      }
+      this.progress = { ...this.progress, subagents, subagentError: undefined };
+    } catch (error) {
+      if (!current()) return;
+      this.progress = { ...this.progress, subagentError: error instanceof GatewayRpcError && error.code === -32601
+        ? "이 서버는 하위 작업 상태 조회를 지원하지 않아. 수신한 이벤트만 표시해." : "하위 작업의 최신 상태를 읽지 못했어. 다시 조회해줘." };
+    }
+    if (current()) this.emit({ type: "conversation.progress" });
+  }
 
   getPendingActions(): Array<Omit<PendingAction, "generation"> & { order: number }> {
     if (this.disposed || !this.identity || !this.runId) return [];
@@ -238,6 +269,7 @@ export class GatewayConversation {
       const running = result.running === true || info.running === true || inflight.streaming === true || this.actions.size > 0;
       this.runId = running || string(inflight.error) ? randomUUID() : undefined;
       ++this.revision;
+      this.progress = emptySessionProgress();
       this.emit({ type: "session.ready", sessionId: canonicalId });
       this.emitHistory(result.messages);
       if (this.runId) {
@@ -562,6 +594,43 @@ export class GatewayConversation {
   private handle(event: GatewayEvent): void {
     if (!this.identity || event.session_id !== this.identity.liveId) return;
     const payload = record(event.payload);
+    const kind = string(payload.kind);
+    if (event.type === "status.update") {
+      const closing = isCompressionTerminalStatus(kind, string(payload.text));
+      this.progress = { ...this.progress, status: closing ? undefined : { kind, text: string(payload.text) } };
+      this.emit({ type: "conversation.progress" });
+      return;
+    }
+    if (event.type === "notification.show" || event.type === "notification.clear") {
+      this.progress = { ...this.progress, notices: updateNotices(this.progress.notices, event.type, payload,
+        string(payload.key) || string(payload.id) || randomUUID()) };
+      this.emit({ type: "conversation.progress" });
+      return;
+    }
+    if (SUBAGENT_EVENTS.has(event.type)) {
+      this.progress = { ...this.progress, subagents: updateSubagents(this.progress.subagents, event.type, payload),
+        ...(!string(payload.subagent_id) ? { untrackedSubagent: `${string(payload.goal) || "하위 작업"} · ${event.type === "subagent.thinking" ? "추론 이벤트 수신" : string(payload.summary) || string(payload.text) || string(payload.status) || event.type} (식별자 없음)` } : {}) };
+      this.emit({ type: "conversation.progress" });
+      return;
+    }
+    if (["message.start", "message.delta", "message.interim", "reasoning.delta", "reasoning.available", "tool.start", "tool.complete", "message.complete", "error"].includes(event.type)) {
+      if (this.progress.status) { this.progress = { ...this.progress, status: undefined }; this.emit({ type: "conversation.progress" }); }
+    }
+    if (event.type === "tool.generating") {
+      if (!this.runId) return;
+      this.progress = { ...this.progress, status: { kind: "tool.generating", text: string(payload.name) ? `${string(payload.name)} 호출 준비 중` : "도구 호출 준비 중" } };
+      this.emit({ type: "conversation.progress" }); return;
+    }
+    if (event.type === "thinking.delta") {
+      // Desktop store/provider-wait.ts: 실제 provider 대기 설명만 상태 줄에 둔다.
+      const body = string(payload.text).trim();
+      const wait = /^(?:⏳|⚠|↻|⚙)\s*(?:(?:still\s+)?waiting on|loading|processing prompt|no (?:output|response)|model returned|rate limited|provider (?:overloaded|temporarily unavailable))/i.test(body);
+      if ((wait && this.runId) || this.progress.status) {
+        this.progress = { ...this.progress, status: wait && this.runId ? { kind: "provider.wait", text: body } : undefined };
+        this.emit({ type: "conversation.progress" });
+      }
+      return; // spinner 문구는 답변·추론 transcript에 넣지 않는다.
+    }
     if (event.type === "session.usage" || (event.type === "message.complete" && payload.usage)) {
       this.identity.info = { ...this.identity.info, usage: record(payload.usage) };
       void this.onIdentity(this.identity).catch(() => this.emit({ type: "diagnostic", message: "세션 상태 저장을 확인하지 못했어." }));
@@ -617,7 +686,9 @@ export class GatewayConversation {
     }
     if (!this.runId) return;
     const runId = this.runId;
-    if (event.type === "message.delta") {
+    if (event.type === "reasoning.delta" || event.type === "reasoning.available") {
+      this.emit({ type: "conversation.reasoning", runId, text: string(payload.text), replace: event.type === "reasoning.available" });
+    } else if (event.type === "message.delta") {
       this.emit({ type: "conversation.delta", runId, text: string(payload.text) });
     } else if (event.type === "message.interim") {
       this.rememberFiles(string(payload.text));
@@ -655,6 +726,8 @@ export class GatewayConversation {
     ++this.epoch;
     const runId = this.runId;
     this.runId = undefined;
+    this.progress = { ...this.progress, status: undefined,
+      subagents: this.progress.subagents.map(child => child.terminal ? child : { ...child, parentEnded: true }) };
     this.actions.clear();
     this.buffered = [];
     if (runId) this.emit({ type: "run.connection-gap", runId,
@@ -680,6 +753,8 @@ export class GatewayConversation {
     const runId = this.runId;
     if (status === "complete") this.rememberFiles(string(payload.text));
     this.runId = undefined;
+    this.progress = { ...this.progress, status: undefined,
+      subagents: this.progress.subagents.map(child => child.terminal ? child : { ...child, parentEnded: true }) };
     this.uncertain = false;
     this.preparingRunId = undefined;
     for (const key of this.actions.keys()) this.resolvedActions.add(key);

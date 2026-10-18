@@ -37,6 +37,22 @@ function client(connection: ConnectionSummary = { state: "connected", sessionId:
 const pending: PendingAction = { generation: 1, sessionId: "stored-1",
   runId: "display-2", actionId: "current", kind: "approval", choices: ["deny"] };
 
+it("H22-03 uses main's selected progress snapshot and clears it across connection generations", async () => {
+  const { emit, send } = client();
+  const { result } = renderHook(() => useAgentEvents("character")); await act(async () => undefined);
+  let old!: SurfaceEvent;
+  act(() => { old = emit({ type: "conversation.progress", sessionId: "one" }, {
+    progress: { status: { kind: "compressing", text: "manual" }, subagents: [], notices: [] },
+    notices: [{ id: "global", text: "server", level: "warn" }],
+  }); });
+  expect(result.current.progress?.status?.text).toBe("manual");
+  act(() => emit({ type: "connection.changed", state: "connected", sessionId: "two" }, { generation: 2, progress: undefined, notices: [] }));
+  act(() => send({ ...old, revision: old.revision + 100 }));
+  expect(result.current.progress).toBeUndefined(); expect(result.current.notices).toEqual([]);
+  act(() => emit({ type: "connection.changed", state: "disconnected" }));
+  expect(result.current.progress).toBeUndefined(); expect(result.current.notices).toBeUndefined();
+});
+
 it("updates one pending bubble, replaces it with canonical history, and ignores late delivery from the old session", async () => {
   const { emit } = client();
   const { result } = renderHook(() => useAgentEvents("character")); await act(async () => undefined);

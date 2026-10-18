@@ -80,6 +80,7 @@ const api: AgentClientApi = {
   refreshAccountUsage: () => ipcRenderer.invoke("usage:refresh"),
   selectModel: (value, target) => ipcRenderer.invoke("model:select", value, target),
   refreshSessionModelSettings: target => ipcRenderer.invoke("model:settings-refresh", target),
+  refreshSessionProgress: target => ipcRenderer.invoke("session:progress-refresh", target),
   setSessionModelOption: (key, value, target) => ipcRenderer.invoke("model:option", key, value, target),
   refreshModels: (target) => ipcRenderer.invoke("model:refresh", target),
   connect: () => ipcRenderer.invoke("connection:connect"),
