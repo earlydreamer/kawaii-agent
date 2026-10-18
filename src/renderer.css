@@ -2639,3 +2639,7 @@ button { cursor: pointer; }
 .gateway-progress details > summary, .message-reasoning > summary { cursor: pointer; }
 .message-reasoning { margin-bottom: 8px; font-size: 12px; color: var(--ink-3); }
 .message-reasoning[open] { color: inherit; }
+
+.history-actions { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 0; }
+.history-actions .quiet-button { padding: 5px 8px; font-size: 11px; }
+.history-actions p { flex-basis: 100%; margin: 0; color: var(--ink-3); font-size: 11px; }

@@ -1726,6 +1726,69 @@ it("H22-03 refreshes only the exact selected live session without creating a new
   await controller.disconnect();
 });
 
+function h22RewriteGateway() {
+  h22ModelGateway();
+  const base = mocks.request.getMockImplementation()!;
+  const state = { rows: [{ role: "user", row_id: 20, text: "question" }, { role: "assistant", row_id: 21, text: "answer" }] };
+  mocks.request.mockImplementation(async (method, params) => method === "session.history" ? { messages: state.rows }
+    : method === "session.undo" ? { removed: 2 }
+    : method === "prompt.submit" ? { status: "streaming", user_row_id: 30, survivor_row_id_map: {} } : base(method, params));
+  return state;
+}
+
+it.each([false, true])("H22-04 requires explicit regenerate confirmation (%s)", async accepted => {
+  h22RewriteGateway();
+  const confirm = vi.fn(async () => accepted);
+  const controller = new AgentController(vi.fn(), undefined, undefined, confirm); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary(); mocks.request.mockClear();
+  await controller.regenerateLastReply(20, target);
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(mocks.request.mock.calls.filter(([method]) => method === "prompt.submit")).toHaveLength(accepted ? 1 : 0);
+  if (accepted) expect(mocks.request).toHaveBeenCalledWith("prompt.submit", expect.objectContaining({ truncate_before_row_id: 20, confirm_truncate: true, confirm_empty_truncate: true }));
+  expect(mocks.request.mock.calls.some(([method]) => method === "session.undo")).toBe(false);
+  await controller.disconnect();
+});
+
+it("H22-04 fences the native confirmation and serializes history mutation without crossing sessions", async () => {
+  h22RewriteGateway();
+  let confirm!: (value: boolean) => void;
+  const controller = new AgentController(vi.fn(), undefined, undefined, () => new Promise(done => { confirm = done; }));
+  await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  const pending = controller.regenerateLastReply(20, target), refused = expect(pending).rejects.toThrow("세션이 바뀌었어");
+  await vi.waitFor(() => expect(confirm).toBeTypeOf("function"));
+  await expect(controller.undoLastTurn(target)).rejects.toThrow("대화 기록 변경");
+  await expect(controller.createSession()).rejects.toThrow("대화 기록 변경");
+  await controller.disconnect(); confirm(true); await refused;
+  expect(mocks.request.mock.calls.some(([method]) => method === "prompt.submit" || method === "session.undo")).toBe(false);
+});
+
+it("H22-04 resyncs only a definite stale refusal and does not automatically resubmit", async () => {
+  const state = h22RewriteGateway();
+  const controller = new AgentController(vi.fn(), undefined, undefined, async () => true); await controller.initialize(); await controller.connect();
+  const base = mocks.request.getMockImplementation()!;
+  mocks.request.mockImplementation(async (method, params) => {
+    if (method === "prompt.submit") { state.rows = state.rows.map(row => ({ ...row, row_id: row.row_id + 100 })); throw new GatewayRpcError(4018); }
+    return base(method, params);
+  });
+  await expect(controller.regenerateLastReply(20, controller.getConnectionSummary())).rejects.toThrow("자동으로 재전송하지 않았어");
+  expect(mocks.request.mock.calls.filter(([method]) => method === "prompt.submit")).toHaveLength(1);
+  expect(controller.getSurfaceState().display?.messages[0].rowId).toBe(120);
+  await controller.disconnect();
+});
+
+it("H22-04 rejects a stale target before undo and reads only the selected live history", async () => {
+  h22RewriteGateway();
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary(); mocks.request.mockClear();
+  await expect(controller.undoLastTurn({ ...target, generation: target.generation! - 1 })).rejects.toThrow("현재 연결과 세션");
+  expect(mocks.request).not.toHaveBeenCalled();
+  await controller.undoLastTurn(target);
+  expect(mocks.request).toHaveBeenCalledWith("session.undo", { session_id: "live-1", intent: "undo" });
+  expect(mocks.request).toHaveBeenCalledWith("session.history", { session_id: "live-1" });
+  await controller.disconnect();
+});
+
 it("H22-02 separates configured defaults, runtime effort, wire effort and pending pins", async () => {
   h22ModelGateway();
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();

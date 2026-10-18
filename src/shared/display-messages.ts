@@ -1,12 +1,19 @@
 import type { HermesMessage } from "./protocol";
 import type { DisplayMessage } from "./surface-state";
 import type { HarnessEvent } from "./events";
+import { durableRowId } from "./session-rewrite";
 
 /** Official history plus the current UI turn. This is not a stored transcript. */
 export function applyDisplayEvent(messages: DisplayMessage[], event: HarnessEvent): DisplayMessage[] {
   switch (event.type) {
     case "session.ready": return [];
     case "session.history": return toChatMessages(event.messages, "hist");
+    case "conversation.rewound": {
+      const prefix = toChatMessages(event.messages, "rewind");
+      const userIndex = prefix.map(message => message.role).lastIndexOf("user");
+      return [...prefix.map((message, index) => index === userIndex ? { ...message, runId: event.runId, delivery: "accepted" as const } : message),
+        ...messages.filter(message => message.role === "assistant" && (message.runId === event.runId || message.id.startsWith(`interim-${event.runId}-`)))];
+    }
     case "conversation.user": return uniqueMessages([...messages, {
       id: `user-${event.runId}`, role: "user", text: event.text, runId: event.runId,
       images: event.images, delivery: event.delivery,
@@ -77,7 +84,10 @@ export function toChatMessages(messages: HermesMessage[], keyPrefix = "history")
       const role = message.role === "user" || message.role === "assistant" ? message.role : undefined;
       const hermesId = typeof message.id === "string" && message.id.trim() ? message.id.trim() : undefined;
       return role && (text || message.images?.length || (role === "assistant" && reasoning))
-        ? { id: hermesId ?? `${keyPrefix}-${index}`, role, text, ...(role === "assistant" && reasoning ? { reasoning } : {}), ...(message.images ? { images: message.images } : {}) }
+        ? { id: hermesId ?? (durableRowId(message) !== undefined ? `row-${durableRowId(message)}` : `${keyPrefix}-${index}`), role, text,
+            ...(durableRowId(message) !== undefined ? { rowId: durableRowId(message) } : {}),
+            ...(typeof message.display_kind === "string" ? { displayKind: message.display_kind } : {}),
+            ...(role === "assistant" && reasoning ? { reasoning } : {}), ...(message.images ? { images: message.images } : {}) }
         : undefined;
     })
     .filter((message): message is DisplayMessage => Boolean(message));

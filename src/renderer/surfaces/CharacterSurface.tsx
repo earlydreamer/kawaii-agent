@@ -57,6 +57,21 @@ export function CharacterSurface({
 }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [localError, setLocalError] = useState<string>();
+  const [historyChange, setHistoryChange] = useState<{ scope: string; request: number }>();
+  const historyRequest = useRef(0);
+  const historyScope = JSON.stringify([connectionEpoch, connection.generation, connection.baseUrl, connection.profileId, connection.sessionId]);
+  const historyScopeRef = useRef(historyScope);
+  historyScopeRef.current = historyScope;
+  const changeHistory = async (rowId?: number) => {
+    const request = ++historyRequest.current, scope = historyScope;
+    setHistoryChange({ scope, request }); setLocalError(undefined);
+    try {
+      if (rowId === undefined) await window.agentClient.undoLastTurn(connection);
+      else await window.agentClient.regenerateLastReply(rowId, connection);
+    } catch (error) {
+      if (historyScopeRef.current === scope && request === historyRequest.current) setLocalError(toErrorMessage(error));
+    } finally { setHistoryChange(current => current?.request === request && current.scope === scope ? undefined : current); }
+  };
   const [sessionCreating, setSessionCreating] = useState(false);
   const [sheetSnap, setSheetSnap] = useState<SheetSnap>(getSheetSnap);
   const [plusOpen, setPlusOpen] = useState(false);
@@ -262,6 +277,9 @@ export function CharacterSurface({
               restoreDisabled={composerState.sending || composerState.hasDraft}
               activities={activities}
               activeRunId={activeRunId}
+              historyPending={historyChange?.scope === historyScope || connection.state !== "connected"}
+              onUndo={() => changeHistory()}
+              onRegenerate={rowId => changeHistory(rowId)}
               onRestoreDraft={() => {
                 if (!lastSubmitted) return;
                 emitComposerCommand({

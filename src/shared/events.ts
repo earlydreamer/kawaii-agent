@@ -48,6 +48,12 @@ export type HarnessEvent =
       text: string;
     }
   | {
+      type: "conversation.rewound";
+      sessionId?: string;
+      runId: string;
+      messages: HermesMessage[];
+    }
+  | {
       type: "conversation.progress";
       sessionId?: string;
     }
