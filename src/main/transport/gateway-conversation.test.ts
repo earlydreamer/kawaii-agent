@@ -276,10 +276,10 @@ describe("Gateway conversation contract", () => {
     await conversation.open("stored-original");
     expect(request).toHaveBeenCalledWith("session.resume", { session_id: "stored-original", profile: "charlotte" });
     expect(request.mock.calls.some(([method]) => method === "session.status")).toBe(false);
-    expect(identity).toHaveBeenLastCalledWith(expect.objectContaining({ liveId: "live-2", storedId: "stored-tip", retain: true }));
+    expect(identity).toHaveBeenLastCalledWith(expect.objectContaining({ liveId: "live-2", storedId: "stored-tip", retain: true }), "stored-original");
     expect(events).toContainEqual(expect.objectContaining({ type: "session.history", sessionId: "stored-tip", messages: [expect.objectContaining({ content: "previous" })] }));
     conversation.event({ type: "session.info", session_id: "live-2", payload: { stored_session_id: "next-tip" } });
-    expect(identity).toHaveBeenLastCalledWith(expect.objectContaining({ storedId: "next-tip" }));
+    expect(identity).toHaveBeenLastCalledWith(expect.objectContaining({ storedId: "next-tip" }), "stored-tip");
     await conversation.submit("follow-up");
     expect(request).toHaveBeenCalledWith("prompt.submit", { session_id: "live-2", text: "follow-up" });
     expect(events.some((e) => e.type === "run.completed")).toBe(false);
@@ -296,7 +296,7 @@ describe("Gateway conversation contract", () => {
   it("keeps new empty sessions transient and serializes submissions before acceptance", async () => {
     const { conversation, request, identity, events } = setup();
     await conversation.open();
-    expect(identity).toHaveBeenLastCalledWith(expect.objectContaining({ retain: false }));
+    expect(identity).toHaveBeenLastCalledWith(expect.objectContaining({ retain: false }), undefined);
     let accept!: (result: Record<string, unknown>) => void;
     request.mockImplementationOnce(() => new Promise((resolve) => { accept = resolve; }));
     const sending = conversation.submit("hello");

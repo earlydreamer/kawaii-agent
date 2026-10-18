@@ -1519,7 +1519,19 @@ export class AgentController {
         if (generation !== this.connectionGeneration) return;
         this.handleConversationEvent(conversation, event);
       },
-      (identity) => this.updateGatewayIdentity(conversation, identity, generation),
+      (identity, predecessor) => {
+        // Carry provenance synchronously, before identity persistence can await.
+        if (generation === this.connectionGeneration && predecessor && predecessor !== identity.storedId
+          && (isCronRunSessionId(predecessor) || this.cronReadOnly.has(predecessor)
+            || this.cronAuthorityRevision.has(predecessor)
+            || this.summary.sessions?.some(session => session.id === predecessor && session.source === "cron"))) {
+          const revision = ++this.cronAuthorityRequest;
+          this.cronAuthorityRevision.set(predecessor, revision);
+          this.cronAuthorityRevision.set(identity.storedId, revision);
+          this.cronReadOnly.set(identity.storedId, this.cronReadOnly.get(predecessor) ?? true);
+        }
+        return this.updateGatewayIdentity(conversation, identity, generation);
+      },
       target.profileId,
       pendingImages,
       (liveId) => {

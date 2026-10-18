@@ -3953,6 +3953,56 @@ function h22ResumeRequests() {
     : method === "prompt.submit" ? { status: "streaming" } : baseRequest(method, params));
 }
 
+it.each(["resume", "info", "restored"])("H22-01 retains cron provenance when %s rotates the stored ID", async (rotation) => {
+  h22ResumeRequests();
+  const id = "cron_j_20261019_120000", successor = "compacted-successor";
+  if (rotation === "restored") {
+    // Use an actual persisted local target rather than guessing its fingerprint.
+    const prior = new AgentController(vi.fn()); await prior.initialize(); await prior.connect();
+    mocks.getSessionDetail.mockResolvedValue({ id, source: "cron", scheduler_owned: true });
+    await prior.openStoredSession(id, prior.getConnectionSummary());
+    const settings = structuredClone(prior.getSettings()); await prior.disconnect(); mocks.load.mockResolvedValue(settings);
+  }
+  const base = mocks.request.getMockImplementation()!;
+  if (rotation !== "info") mocks.request.mockImplementation(async (method, params) => method === "session.resume"
+    ? { session_id: "live-rotated", stored_session_id: successor, messages: [], info: {} }
+    : base(method, params));
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  mocks.getSessionDetail.mockResolvedValue({ id, source: "cron", scheduler_owned: true });
+  if (rotation !== "restored") await controller.openStoredSession(id, controller.getConnectionSummary());
+  if (rotation === "info") {
+    mocks.event({ type: "session.info", session_id: `live-${id}`, payload: { stored_session_id: successor } });
+  }
+  await vi.waitFor(() => expect(controller.getConnectionSummary().sessionId).toBe(successor));
+  // Neither the successor's name nor the unavailable list identifies it as cron.
+  mocks.getSessionDetail.mockResolvedValue({ id: successor, source: "cron", scheduler_owned: false });
+  mocks.request.mockClear();
+  await expect(controller.sendMessage("must not restart rotated orphan")).rejects.toThrow("읽기 전용");
+  await expect(controller.steerActiveRun("must not steer rotated orphan")).rejects.toThrow("읽기 전용");
+  expect(mocks.getSessionDetail).toHaveBeenLastCalledWith(successor, controller.getConnectionSummary().profileId);
+  expect(mocks.request).not.toHaveBeenCalled();
+  mocks.getSessionDetail.mockRejectedValueOnce(new Error("unavailable"));
+  await expect(controller.sendMessage("retain the successor verdict")).rejects.toThrow("읽기 전용");
+  await controller.disconnect();
+});
+
+it("H22-01 discards an authority response started before stored-ID rotation", async () => {
+  h22ResumeRequests();
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const id = "cron_j_20261019_120000";
+  mocks.getSessionDetail.mockResolvedValue({ id, source: "cron", scheduler_owned: true });
+  await controller.openStoredSession(id, controller.getConnectionSummary());
+  let resolve!: (value: unknown) => void;
+  mocks.getSessionDetail.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+  const sending = controller.sendMessage("old target"), rejected = expect(sending).rejects.toThrow("더 최근");
+  await vi.waitFor(() => expect(resolve).toBeTypeOf("function"));
+  mocks.event({ type: "session.info", session_id: `live-${id}`, payload: { stored_session_id: "successor" } });
+  mocks.request.mockClear();
+  resolve({ id, source: "cron", scheduler_owned: true }); await rejected;
+  expect(mocks.request).not.toHaveBeenCalled();
+  await controller.disconnect();
+});
+
 it("H22-01 preserves output provenance and scheduler ownership without inventing liveness", async () => {
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary();

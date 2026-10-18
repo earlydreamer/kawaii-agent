@@ -45,7 +45,7 @@ export class GatewayConversation {
 
   constructor(private readonly request: GatewayRequest,
     private readonly publish: (event: HarnessEvent) => void,
-    private readonly onIdentity: (identity: ConversationIdentity) => Promise<void>,
+    private readonly onIdentity: (identity: ConversationIdentity, predecessor?: string) => Promise<void>,
     private readonly profile?: string,
     private readonly pendingImages = new Map<string, string[] | undefined>(),
     private readonly isLiveIdClaimed?: (liveId: string) => boolean,
@@ -151,7 +151,7 @@ export class GatewayConversation {
         throw new Error("Hermes 세션의 식별자와 기록을 확인하지 못했어. 다시 연결해.");
       }
       const identity = { liveId, storedId: canonicalId, info, retain };
-      await this.onIdentity(identity);
+      await this.onIdentity(identity, method === "session.resume" ? string(params.session_id) : undefined);
       this.assertCurrent(epoch);
       const sameLive = this.identity?.liveId === identity.liveId;
       if (!sameLive) { this.resolvedActions.clear(); this.cancelledServerRequests.clear(); }
@@ -567,10 +567,11 @@ export class GatewayConversation {
       return;
     }
     if (event.type === "session.info") {
+      const predecessor = this.identity.storedId;
       const storedId = string(payload.stored_session_id) || this.identity.storedId;
       this.identity = { ...this.identity, storedId, info: { ...this.identity.info, ...payload } };
       if (this.display) this.display = { ...this.display, sessionId: storedId };
-      void this.onIdentity(this.identity).catch(() => this.emit({ type: "diagnostic", message: "세션 식별자 저장에 실패했어. 앱을 종료하기 전에 설정 저장 상태를 확인해." }));
+      void this.onIdentity(this.identity, predecessor).catch(() => this.emit({ type: "diagnostic", message: "세션 식별자 저장에 실패했어. 앱을 종료하기 전에 설정 저장 상태를 확인해." }));
       return;
     }
     if (event.type === "message.start") { if (!this.runId) this.beginTurn(); this.reportDelivery(this.runId!, "accepted"); return; }
