@@ -14,7 +14,8 @@ import type {
   WindowBounds,
 } from "../shared/protocol";
 import { withConnectionCapabilities, MAX_ATTACHMENTS, MAX_ATTACHMENT_TOTAL_BYTES, MAX_IMAGE_BYTES, isSupportedImageType } from "../shared/protocol";
-import { parseModelChoice, parseHermesModelOptions } from "../shared/model-options";
+import { parseModelChoice, parseHermesModelOptions, currentModelOption, REASONING_EFFORTS, FAST_MODES,
+  type HermesSessionModelSettings, type SessionOptionKey, type ReasoningEffort, type FastMode } from "../shared/model-options";
 import { isCronRunSessionId, isResumableCronRun, isSyntheticCronOutput } from "../shared/cron-run";
 import { readGatewaySessionUsage, readGatewayAccountUsage } from "../shared/session-usage";
 import { parseGatewaySessionList, parseProfilesSessionList, SESSION_LIST_CRON_SOURCE, SESSION_LIST_INTERNAL_SOURCES,
@@ -48,6 +49,7 @@ import { SkillManagement } from "./management/skills";
 import { McpManagement } from "./management/mcp";
 
 type Broadcast = (event: HarnessEvent) => void;
+type SessionModelState = Pick<HermesSessionModelSettings, "configuredReasoning" | "configuredFast" | "reasoningPending" | "modelPending" | "error"> & { liveId: string };
 
 interface ActiveRun {
   runId: string;
@@ -100,6 +102,8 @@ export class AgentController {
   /** REST 세션 목록 라우트가 없다고 확인된 Gateway 연결. 이 연결에서는 WS 목록을 쓴다. */
   private sessionListRestUnavailable?: GatewayConnection;
   private modelOptionsRequest = 0;
+  private sessionOptionRequest = 0;
+  private readonly sessionModelState = new WeakMap<GatewayConversation, SessionModelState>();
   private titleChanging = false;
   private visibilityChanging = false;
   private sessionDeleting = false;
@@ -146,6 +150,7 @@ export class AgentController {
     private readonly broadcast: Broadcast,
     /** OS 저장 대화상자 — 사용자가 고른 로컬 경로만 반환하고 취소면 undefined. main.ts가 주입한다. */
     private readonly pickSavePath?: (suggestedName: string) => Promise<string | undefined>,
+    private readonly confirmModelSwitch?: (message: string, model: string) => Promise<boolean>,
   ) {}
 
   async initialize(): Promise<void> {
@@ -1308,9 +1313,101 @@ export class AgentController {
     this.setSummary({ ...this.summary, sessionId: identity.storedId, serverProfile,
       usage: readGatewaySessionUsage(identity.info.usage),
       accountUsage: this.summary.sessionId === identity.storedId ? this.summary.accountUsage : undefined,
-      model,
+      model, modelSettings: this.projectModelSettings(conversation),
       modelOptions: model && this.summary.modelOptions ? { ...this.summary.modelOptions,
         ...(model ? { model } : {}), ...(provider ? { provider } : {}) } : undefined });
+  }
+
+  private modelState(conversation: GatewayConversation): SessionModelState {
+    const liveId = conversation.identity!.liveId;
+    let state = this.sessionModelState.get(conversation);
+    if (!state || state.liveId !== liveId) { state = { liveId }; this.sessionModelState.set(conversation, state); }
+    return state;
+  }
+
+  private projectModelSettings(conversation: GatewayConversation): HermesSessionModelSettings {
+    const info = conversation.identity!.info, state = this.modelState(conversation);
+    const word = (value: unknown) => typeof value === "string" && value.trim() ? value.trim().slice(0, 64) : undefined;
+    return { configuredReasoning: state.configuredReasoning, configuredFast: state.configuredFast,
+      reasoningPending: state.reasoningPending, modelPending: state.modelPending, error: state.error,
+      reasoningEffort: state.reasoningPending || state.modelPending ? undefined : word(info.reasoning_effort),
+      reasoningWire: state.reasoningPending || state.modelPending ? undefined : word(info.reasoning_effort_wire),
+      serviceTier: word(info.service_tier), fast: typeof info.fast === "boolean" ? info.fast : undefined };
+  }
+
+  private captureModelSession(target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId" | "generation">) {
+    const gateway = this.gateway, conversation = this.selected, identity = conversation?.identity, generation = this.connectionGeneration;
+    if (!gateway || !conversation || !identity || this.summary.state !== "connected" || !target
+      || target.sessionId !== identity.storedId || target.baseUrl !== this.summary.baseUrl
+      || target.profileId !== this.summary.profileId || target.generation !== generation) throw new Error("현재 연결과 세션의 옵션을 다시 확인해줘.");
+    const { liveId, storedId } = identity;
+    return { gateway, conversation, identity, current: () => gateway === this.gateway && generation === this.connectionGeneration
+      && conversation === this.selected && conversation.identity?.liveId === liveId && conversation.identity?.storedId === storedId
+      && this.summary.state === "connected" };
+  }
+
+  private async readSessionModelSettings(capture: ReturnType<AgentController["captureModelSession"]>): Promise<void> {
+    const { gateway, conversation, identity, current } = capture;
+    const request = ++this.sessionOptionRequest;
+    const state = this.modelState(conversation);
+    try {
+      const [reasoning, fast] = await Promise.all([
+        gateway.request<{ value?: unknown }>("config.get", { session_id: identity.liveId, key: "reasoning" }),
+        gateway.request<{ value?: unknown }>("config.get", { session_id: identity.liveId, key: "fast" }),
+      ]);
+      if (!current() || request !== this.sessionOptionRequest) throw new Error("옵션 조회 중 연결이나 선택이 바뀌었어.");
+      if (!REASONING_EFFORTS.includes(reasoning?.value as ReasoningEffort) || !FAST_MODES.includes(fast?.value as FastMode)) {
+        throw new Error("서버의 세션 옵션 값을 확인하지 못했어.");
+      }
+      state.configuredReasoning = reasoning.value as ReasoningEffort; state.configuredFast = fast.value as FastMode; state.error = undefined;
+    } catch (error) {
+      if (current() && request === this.sessionOptionRequest) {
+        state.configuredReasoning = undefined; state.configuredFast = undefined;
+        state.error = "세션 설정을 읽지 못했어. 실제 실행값과 구분해서 확인해줘.";
+      }
+      throw error;
+    } finally { if (current() && request === this.sessionOptionRequest) this.publishIdentity(conversation, conversation.identity!); }
+  }
+
+  async refreshSessionModelSettings(target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId" | "generation">): Promise<void> {
+    this.requireModelChangeComplete();
+    await this.readSessionModelSettings(this.captureModelSession(target));
+  }
+
+  async setSessionModelOption(key: SessionOptionKey, value: string,
+    target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId" | "generation">): Promise<void> {
+    this.requireModelChangeComplete();
+    const capture = this.captureModelSession(target), { gateway, conversation, identity, current } = capture;
+    if (conversation.busy || conversation.uncertain) throw new Error("실행 상태를 확인한 뒤 세션 옵션을 바꿔줘.");
+    if (this.modelState(conversation).modelPending) throw new Error("예약한 모델이 적용된 뒤 세션 옵션을 바꿔줘.");
+    const caps = currentModelOption(this.summary.modelOptions, this.summary.model, this.summary.modelOptions?.provider)?.capabilities;
+    if (key === "reasoning") {
+      if (!REASONING_EFFORTS.includes(value as ReasoningEffort) || caps?.reasoning !== true
+        || (value === "none" && caps.can_disable_reasoning === false)) throw new Error("이 모델이 지원하는 추론 강도를 선택해줘.");
+    } else if (key === "fast") {
+      if (!FAST_MODES.includes(value as FastMode) || (value === "fast" && caps?.fast !== true)
+        || (value === "ultrafast" && caps?.ultrafast !== true)) throw new Error("이 모델이 지원하는 속도를 선택해줘.");
+    } else throw new Error("이 세션에서는 추론 강도와 속도만 바꿀 수 있어.");
+    ++this.sessionOptionRequest;
+    const state = this.modelState(conversation);
+    this.modelChanging = true; this.publishManagementState();
+    if (key === "reasoning") state.reasoningPending = true;
+    state.error = undefined; this.publishIdentity(conversation, identity);
+    try {
+      const result = await gateway.request<{ key?: string; value?: string }>("config.set", {
+        session_id: identity.liveId, key, value, scope: "session",
+      });
+      if (!current()) throw new Error("옵션 변경 중 연결이나 선택이 바뀌었어. 현재 세션에서 다시 확인해줘.");
+      if (result.key !== key || result.value !== value) throw new Error("서버의 세션 옵션 변경 결과를 확인하지 못했어.");
+      await this.readSessionModelSettings(capture);
+    } catch (error) {
+      if (current()) {
+        state.configuredReasoning = undefined; state.configuredFast = undefined;
+        state.error = "변경 결과를 확인하지 못했어. 자동으로 재전송하지 않았어. 세션 설정을 새로고침해줘.";
+        this.publishIdentity(conversation, conversation.identity!);
+      }
+      throw error;
+    } finally { this.modelChanging = false; this.publishManagementState(); }
   }
 
   private requireModelChangeComplete(): void {
@@ -1378,7 +1475,7 @@ export class AgentController {
     }
   }
 
-  async selectModel(value: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<void> {
+  async selectModel(value: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId" | "generation">): Promise<void> {
     this.requireModelChangeComplete();
     this.modelChanging = true; this.publishManagementState();
     try {
@@ -1386,24 +1483,52 @@ export class AgentController {
       const gateway = this.gateway;
       const conversation = this.selected;
       const identity = conversation?.identity;
+      const generation = this.connectionGeneration;
       if (!gateway || !identity || this.summary.state !== "connected") throw new Error("Hermes 세션에 연결되지 않았어.");
       if (!target || target.sessionId !== identity.storedId || target.baseUrl !== this.summary.baseUrl
-        || target.profileId !== this.summary.profileId) throw new Error("선택한 연결이나 세션이 바뀌었어. 현재 모델을 다시 확인해줘.");
+        || target.profileId !== this.summary.profileId || (target.generation !== undefined && target.generation !== generation)) throw new Error("선택한 연결이나 세션이 바뀌었어. 현재 모델을 다시 확인해줘.");
       if (conversation.busy || conversation.uncertain) throw new Error("실행 상태를 확인한 뒤 모델을 바꿔줘.");
       const choice = typeof value === "string" ? parseModelChoice(value) : undefined;
       if (!choice?.provider || !this.summary.modelOptions?.models.some((row) => row.id === choice.id && row.provider === choice.provider)
         || [choice.id, choice.provider].some((part) => /^-/.test(part) || /[\s"'\\]/.test(part))) {
         throw new Error("현재 서버 목록에 있는 모델을 선택해줘.");
       }
-      const result = await gateway.request<{ value?: string; scope?: string; deferred?: boolean; confirm_required?: boolean; confirm_message?: string }>(
-        "config.set", { session_id: identity.liveId, key: "model", value: `${choice.id} --provider ${choice.provider} --session` });
-      if (this.gateway !== gateway || this.selected !== conversation || conversation.identity?.liveId !== identity.liveId
-        || this.summary.state !== "connected") throw new Error("연결이 바뀌었어. 현재 세션 모델을 다시 확인해줘.");
-      if (result.confirm_required) throw new Error(result.confirm_message || "서버에서 추가 확인이 필요한 모델이야.");
-      if (result.deferred) throw new Error("서버가 모델 변경을 다음 턴으로 예약했어. 세션 상태가 갱신될 때까지 기다려줘.");
+      const { liveId, storedId } = identity;
+      const oldModel = identity.info.model, oldProvider = identity.info.provider;
+      const current = () => this.gateway === gateway && generation === this.connectionGeneration && this.selected === conversation
+        && conversation.identity?.liveId === liveId && conversation.identity?.storedId === storedId && this.summary.state === "connected";
+      const requestSwitch = (confirmed = false) => gateway.request<{ value?: string; scope?: string; deferred?: boolean; confirm_required?: boolean; confirm_message?: string }>(
+        "config.set", { session_id: liveId, key: "model", value: `${choice.id} --provider ${choice.provider} --session`,
+          ...(confirmed ? { confirm_expensive_model: true } : {}) });
+      let result = await requestSwitch();
+      if (!current()) throw new Error("연결이 바뀌었어. 현재 세션 모델을 다시 확인해줘.");
+      if (result.confirm_required) {
+        if (!this.confirmModelSwitch) throw new Error(result.confirm_message || "서버에서 추가 확인이 필요한 모델이야.");
+        const accepted = await this.confirmModelSwitch(result.confirm_message || "서버에서 추가 확인이 필요한 모델이야.", choice.id);
+        if (!current() || conversation.identity!.info.model !== oldModel || conversation.identity!.info.provider !== oldProvider) {
+          throw new Error("확인하는 동안 세션이나 모델이 바뀌었어. 다시 선택해줘.");
+        }
+        if (!accepted) return;
+        result = await requestSwitch(true);
+        if (!current()) throw new Error("연결이 바뀌었어. 현재 세션 모델을 다시 확인해줘.");
+        if (result.confirm_required) throw new Error(result.confirm_message || "서버가 다시 확인을 요구해서 모델을 변경하지 않았어.");
+      }
       if (!result.value || result.scope !== "session") throw new Error("세션 모델 변경 결과를 확인하지 못했어.");
-      conversation.identity.info = { ...conversation.identity.info, model: result.value, provider: choice.provider };
-      await this.updateGatewayIdentity(conversation, conversation.identity, this.connectionGeneration);
+      const state = this.modelState(conversation);
+      state.error = undefined;
+      state.configuredReasoning = undefined; state.configuredFast = undefined;
+      if (result.deferred) {
+        state.modelPending = { id: result.value, provider: choice.provider };
+        this.publishIdentity(conversation, conversation.identity!);
+        return;
+      }
+      state.modelPending = undefined;
+      const reported = conversation.identity!.info;
+      const matchingReport = reported.model === result.value
+        && currentModelOption(this.summary.modelOptions, result.value, String(reported.provider ?? ""))?.provider === choice.provider;
+      conversation.identity!.info = { ...reported, ...(!matchingReport ? { reasoning_effort: "", reasoning_effort_wire: "", service_tier: "", fast: undefined } : {}),
+        model: result.value, provider: choice.provider };
+      await this.updateGatewayIdentity(conversation, conversation.identity!, this.connectionGeneration);
       await this.refreshGatewayModels();
     } finally { this.modelChanging = false; this.publishManagementState(); }
   }
@@ -1577,7 +1702,14 @@ export class AgentController {
   /** 세션 이벤트를 소유 conversation으로 보낸다. open 진행 중이면 버퍼에 쌓인다. */
   private routeGatewayEvent(event: GatewayEvent): void {
     const direct = event.session_id ? this.conversations.get(event.session_id) : undefined;
+    const state = direct && this.sessionModelState.get(direct);
+    if (state && direct.identity?.liveId === state.liveId) {
+      const payload = event.payload as Record<string, unknown> | undefined;
+      if (event.type === "session.info" && payload && REASONING_EFFORTS.includes(payload.reasoning_effort as ReasoningEffort)) state.reasoningPending = false;
+      if (event.type === "message.start" && state.modelPending && direct.identity.info.model === state.modelPending.id) state.modelPending = undefined;
+    }
     direct?.event(event);
+    if (direct?.identity && event.type === "message.start") this.publishIdentity(direct, direct.identity);
     for (const conversation of this.ownedConversations) {
       if (conversation !== direct && conversation.isOpening) conversation.event(event);
     }

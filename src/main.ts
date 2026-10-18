@@ -60,6 +60,10 @@ void app.whenReady().then(async () => {
       ? await dialog.showSaveDialog(window, options)
       : await dialog.showSaveDialog(options);
     return result.canceled || !result.filePath ? undefined : result.filePath;
+  }, async (message, model) => {
+    const result = await dialog.showMessageBox({ type: "warning", title: "모델 변경 확인", message: `${model} 모델로 바꿀까?`, detail: message,
+      buttons: ["현재 모델 유지", "모델 변경"], defaultId: 0, cancelId: 0, noLink: true });
+    return result.response === 1;
   });
   surfaceEvents = new SurfaceEvents(controller);
   await controller.initialize();
@@ -249,6 +253,8 @@ function registerIpcHandlers(): void {
   ipcMain.handle("mcp-servers:test", (_event, name: string, target) => controller.mcp.testMcpServer(name, target));
   ipcMain.handle("usage:refresh", () => controller.refreshAccountUsage());
   ipcMain.handle("model:select", (_event, value: string, target) => controller.selectModel(value, target));
+  ipcMain.handle("model:settings-refresh", (_event, target) => controller.refreshSessionModelSettings(target));
+  ipcMain.handle("model:option", (_event, key, value, target) => controller.setSessionModelOption(key, value, target));
   ipcMain.handle("model:refresh", (_event, target) => controller.refreshModels(target));
   ipcMain.handle("session:create", () => controller.createSession());
   ipcMain.handle("session:switch", (_event, sessionId: string, target) => controller.switchSession(sessionId, target));

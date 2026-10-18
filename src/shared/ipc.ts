@@ -149,7 +149,10 @@ export interface AgentClientApi {
   onManagementWindowHidden(handler: () => void): () => void;
   testMcpServer(name: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<McpProbeResult>;
   refreshAccountUsage(): Promise<void>;
-  selectModel(value: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<void>;
+  selectModel(value: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId" | "generation">): Promise<void>;
+  refreshSessionModelSettings(target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId" | "generation">): Promise<void>;
+  setSessionModelOption(key: import("./model-options").SessionOptionKey, value: string,
+    target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId" | "generation">): Promise<void>;
   refreshModels(target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<void>;
   connect(): Promise<void>;
   disconnect(): Promise<void>;
