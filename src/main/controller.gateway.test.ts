@@ -1870,11 +1870,12 @@ it("H22-05 counts requesting/unknown compression for quit without fabricating a 
   await controller.disconnect();
 });
 
-it("H22-05 keeps the owned connection when an external active-profile change occurs during compression", async () => {
+it.each([false, true])("H22-05 keeps the owned connection when an external active-profile change occurs during compression (disconnected=%s)", async disconnected => {
   h22RewriteGateway(); const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const base = mocks.request.getMockImplementation()!;
   mocks.request.mockImplementation(async (method, params) => method === "session.compress" ? { status: "pending" } : base(method, params));
   await controller.compressSession("topic", controller.getConnectionSummary());
+  if (disconnected) mocks.close();
   const closes = mocks.closeSocket.mock.calls.length, disconnects = mocks.disconnect.mock.calls.length;
   mocks.profile.mockReturnValue({ name: "next-profile", source: "active-profile" });
   try {
@@ -1883,6 +1884,27 @@ it("H22-05 keeps the owned connection when an external active-profile change occ
     expect(mocks.closeSocket).toHaveBeenCalledTimes(closes); expect(mocks.disconnect).toHaveBeenCalledTimes(disconnects);
     expect(controller.getConnectionSummary().profileId).toBe("charlotte");
   } finally { mocks.profile.mockReturnValue({ name: "charlotte", source: "active-profile" }); await controller.disconnect(); }
+});
+
+it("H22-05 counts restored compression while resume waits or rejects and reuses it on explicit reopen", async () => {
+  h22RewriteGateway(); const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  await controller.sendMessage("retain target");
+  mocks.event({ type: "message.complete", session_id: "live-1", payload: { status: "complete", text: "answer" } });
+  const base = mocks.request.getMockImplementation()!; let reject!: (error: Error) => void;
+  mocks.request.mockImplementation(async (method, params) => method === "session.compress" ? { status: "pending" }
+    : method === "session.resume" ? new Promise((_done, fail) => { reject = fail; }) : base(method, params));
+  await controller.compressSession("topic", controller.getConnectionSummary()); mocks.close();
+  const connecting = controller.connect();
+  await vi.waitFor(() => expect(reject).toBeTypeOf("function"));
+  expect(controller.getActiveRuns()).toEqual([]); expect(controller.getActiveWorkSessionIds()).toEqual(["stored-1"]);
+  reject(new GatewayRpcError(4004, "resume rejected")); await connecting;
+  expect(controller.getActiveWorkSessionIds()).toEqual(["stored-1"]);
+  mocks.request.mockImplementation(async (method, params) => method === "session.resume"
+    ? { session_id: "resumed-live", stored_session_id: "stored-1", running: false, messages: [], info: { running: false } } : base(method, params));
+  await controller.openStoredSession("stored-1", controller.getConnectionSummary());
+  expect(controller.getSurfaceState().progress?.compression?.phase).toBe("settled");
+  expect(controller.getActiveWorkSessionIds()).toEqual([]);
+  await controller.disconnect();
 });
 
 it("H22-02 separates configured defaults, runtime effort, wire effort and pending pins", async () => {

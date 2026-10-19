@@ -371,7 +371,7 @@ export class AgentController {
       if (selected?.uncertain && selected.identity) await selected.open(selected.identity.storedId);
       return;
     }
-    if (this.hasActiveRun() || (this.summary.state === "connected" && this.getActiveWorkSessionIds().length > 0)) throw new Error("실행·압축 결과 확인 중에는 활성 프로필을 바꿀 수 없어.");
+    if (this.hasActiveRun() || (!this.isSameConnection(resolved) && this.getActiveWorkSessionIds().length > 0)) throw new Error("실행·압축 결과 확인 중에는 활성 프로필을 바꿀 수 없어.");
     const generation = this.connectionGeneration + 1;
     await this.teardownConnection(Boolean(this.gateway && this.isSameConnection(resolved)));
     if (this.quitting || generation !== this.connectionGeneration) return;
@@ -1651,7 +1651,8 @@ export class AgentController {
   getActiveWorkSessionIds(): string[] {
     const ids = new Set(this.activeRuns().map(run => run.sessionId));
     for (const conversation of this.ownedConversations) {
-      if (conversation.identity && compressionIsBusy(conversation.getProgress())) ids.add(conversation.identity.storedId);
+      const compression = conversation.getCompressionResume();
+      if (compression) ids.add(compression.storedId);
     }
     if (this.resolvedConnection && this.resumeSnapshot?.scope === connectionScope(this.resolvedConnection)) {
       for (const entry of this.resumeSnapshot.sessions) if (entry.compression) ids.add(entry.storedId);
@@ -1731,7 +1732,7 @@ export class AgentController {
     if (this.gateway && this.summary.state === "connected" && this.isSameConnection(resolved)) {
       return;
     }
-    if (this.hasActiveRun() || (this.summary.state === "connected" && this.getActiveWorkSessionIds().length > 0)) {
+    if (this.hasActiveRun() || (!this.isSameConnection(resolved) && this.getActiveWorkSessionIds().length > 0)) {
       throw new Error("실행·압축 결과 확인 중에는 활성 프로필을 바꿀 수 없어.");
     }
     await this.connect();
@@ -1983,6 +1984,9 @@ export class AgentController {
     for (const conversation of this.conversations.values()) {
       if (conversation.identity?.storedId === storedId) return conversation;
     }
+    for (const conversation of this.ownedConversations) {
+      if (!conversation.identity && conversation.getCompressionResume()?.storedId === storedId) return conversation;
+    }
     return undefined;
   }
 
@@ -2059,7 +2063,8 @@ export class AgentController {
 
   /** 전환·생성이 실패했을 때 선택을 직전 live 세션으로 되돌린다. */
   private discardUnopened(conversation: GatewayConversation): void {
-    if (conversation.identity) return;
+    // 재개 거절은 알려진 압축의 종료 증거가 아니다. 같은 세션 재선택·종료 확인까지 보존한다.
+    if (conversation.identity || conversation.getCompressionResume()) return;
     this.ownedConversations.delete(conversation);
     for (const [id, candidate] of this.conversations) if (candidate === conversation) this.conversations.delete(id);
     conversation.detach();
