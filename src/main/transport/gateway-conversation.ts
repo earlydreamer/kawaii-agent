@@ -21,6 +21,8 @@ export interface ConversationIdentity {
   info: Row;
   retain: boolean;
 }
+/** 앱이 이미 관찰한 압축의 같은 연결 스코프 내 재연결 표식. 디스크·서버 권한이 아니다. */
+export interface CompressionResume { storedId: string; terminal: boolean; }
 export interface PreparedLastReply {
   epoch: number;
   revision: number;
@@ -57,6 +59,7 @@ export class GatewayConversation {
   private compressionRead = 0;
   private compressionOwnsUncertainty = false;
   private infoVersion = 0;
+  private compressionRestore?: CompressionResume;
   private subagentRead = 0;
   private preparingRunId?: string;
   private uploading = false;
@@ -77,6 +80,14 @@ export class GatewayConversation {
 
   getDisplay(): ConversationDisplay | undefined { return this.display; }
   getProgress(): SessionProgress { return this.progress; }
+  getCompressionResume(): CompressionResume | undefined {
+    return this.identity && compressionIsBusy(this.progress)
+      ? { storedId: this.identity.storedId, terminal: this.compressionTerminal } : this.compressionRestore;
+  }
+  restoreCompression(value: CompressionResume): void {
+    if (this.identity || this.opening || this.disposed) throw new Error("압축 재연결 표식의 대상을 확인해줘.");
+    this.compressionRestore = { ...value };
+  }
 
   async refreshProgress(): Promise<void> {
     if (this.disposed || this.opening || !this.identity) throw new Error("연결된 세션의 상태를 다시 확인해줘.");
@@ -389,8 +400,11 @@ export class GatewayConversation {
     // Re-attaching to the same live session is always allowed: it is how the
     // controller reconciles a session whose run survived a transport drop.
     const reattach = method === "session.resume" && params.session_id === this.identity?.storedId;
+    const restore = this.compressionRestore;
     const pendingCompression = reattach && compressionIsBusy(this.progress) ? {
       state: this.progress.compression!, terminal: this.compressionTerminal, uncertain: this.compressionOwnsUncertainty,
+    } : restore && method === "session.resume" && params.session_id === restore.storedId ? {
+      state: { phase: "unknown" as const, text: "압축 재연결 상태 확인 중" }, terminal: restore.terminal, uncertain: true,
     } : undefined;
     if (this.runId && !this.uncertain && !reattach) throw new Error("실행 중에는 세션을 바꿀 수 없어.");
     const epoch = ++this.epoch;
@@ -527,6 +541,7 @@ export class GatewayConversation {
           ? { phase: this.compressionOwnsUncertainty ? "unknown" : "pending", text: "이 세션의 압축 결과와 종료 후 공식 기록 확인을 기다리고 있어. 자동으로 다시 요청하지 않았어." }
           : { phase: "settled", text: "다시 연 세션의 최신 기록과 실행 종료 상태를 확인했어. 상세 압축 결과는 서버가 제공하지 않았어." } };
       }
+      this.compressionRestore = undefined;
       this.emit({ type: "session.ready", sessionId: canonicalId });
       this.emitHistory(result.messages);
       if (this.runId) {

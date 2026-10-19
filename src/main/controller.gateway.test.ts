@@ -1828,6 +1828,29 @@ it("H22-05 preserves a pending compression when switching A/B and reopening its 
   await controller.disconnect();
 });
 
+it.each([false, true])("H22-05 carries pending compression through replacement conversations on socket reconnect (background=%s)", async background => {
+  h22RewriteGateway();
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  await controller.sendMessage("retain compression target");
+  mocks.event({ type: "message.complete", session_id: "live-1", payload: { status: "complete", text: "answer" } });
+  const target = controller.getConnectionSummary(), base = mocks.request.getMockImplementation()!;
+  mocks.request.mockImplementation(async (method, params) => method === "session.compress" ? { status: "pending" }
+    : method === "session.resume" ? params?.session_id === "stored-1"
+      ? { session_id: "reconnected-live", stored_session_id: "stored-1", running: true, inflight: null, messages: [], info: { running: true, model: "a" } }
+      : { session_id: `resumed-${params?.session_id}`, stored_session_id: params?.session_id, running: false, messages: [], info: { running: false, model: "a" } }
+      : base(method, params));
+  await controller.compressSession("topic", target);
+  if (background) await controller.createSession();
+  mocks.close(); await controller.connect();
+  expect(controller.getSurfaceState().progress?.compression?.phase).toBe("unknown");
+  expect(controller.getSurfaceState().activeRuns).toHaveLength(0);
+  mocks.event({ type: "status.update", session_id: "reconnected-live", payload: { kind: "status", text: "ready" } });
+  await vi.waitFor(() => expect(controller.getSurfaceState().progress?.compression?.phase).toBe("settled"));
+  expect(controller.getSurfaceState().activeRuns).toHaveLength(0);
+  expect(mocks.request.mock.calls.filter(([method]) => method === "session.compress")).toHaveLength(1);
+  await controller.disconnect();
+});
+
 it("H22-02 separates configured defaults, runtime effort, wire effort and pending pins", async () => {
   h22ModelGateway();
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();

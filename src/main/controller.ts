@@ -33,7 +33,7 @@ import { activityConnectionLabel } from "./activity-log";
 import type { AvatarPackInfo, AvatarPackManifest } from "../shared/avatar-pack";
 import { GatewayConnection } from "./transport/gateway-connection";
 import { GatewayRpcError, type GatewayEvent } from "./transport/gateway-rpc";
-import { GatewayConversation, type ConversationIdentity } from "./transport/gateway-conversation";
+import { GatewayConversation, type ConversationIdentity, type CompressionResume } from "./transport/gateway-conversation";
 import { prepareGatewayImage } from "./transport/gateway-image";
 import { prepareGatewayFile } from "./transport/gateway-file";
 import { gatewaySkills, skillInvocation, dispatchSkill } from "./transport/gateway-skills";
@@ -71,7 +71,7 @@ export class AgentController {
   /** 현재 포커스된 세션. 선택만 바뀌고 백그라운드 세션의 실행은 그대로 둔다. */
   private selected?: GatewayConversation;
   /** 직전 연결 세대의 세션 스냅샷 — 같은 대상 재접속 때 병렬 resume에 쓴다. */
-  private resumeSnapshot?: { scope: string; sessions: Array<{ storedId: string; running: boolean; source?: "cron" }> };
+  private resumeSnapshot?: { scope: string; sessions: Array<{ storedId: string; running: boolean; source?: "cron"; compression?: CompressionResume }> };
   /** 이번 연결 세대에서 재개에 실패한 storedId — 목록 행의 상태 배지로 표시한다. */
   private readonly resumeFailures = new Set<string>();
   /** 서버 active_list에는 있으나 이 프로세스가 소유하지 않는 세션의 storedId. */
@@ -428,8 +428,9 @@ export class AgentController {
       if (preferred && stored.sessionSource === "cron") this.cronProvenance.add(preferred);
       for (const entry of tracked) if (entry.source === "cron") this.cronProvenance.add(entry.storedId);
       this.resumeSnapshot = undefined;
-      const ordered: Array<{ storedId?: string; running: boolean }> = [
-        ...(preferred ? [{ storedId: preferred, running: tracked.some((s) => s.storedId === preferred && s.running) }] : []),
+      const ordered: Array<{ storedId?: string; running: boolean; compression?: CompressionResume }> = [
+        ...(preferred ? [{ storedId: preferred, running: tracked.some((s) => s.storedId === preferred && s.running),
+          compression: tracked.find(s => s.storedId === preferred)?.compression }] : []),
         ...tracked.filter((s) => s.storedId !== preferred && s.running),
         ...tracked.filter((s) => s.storedId !== preferred && !s.running),
       ];
@@ -440,6 +441,7 @@ export class AgentController {
         entry,
         conversation: this.createConversation(gateway, generation, target, pendingImages),
       }));
+      for (const attempt of attempts) if (attempt.entry.compression) attempt.conversation.restoreCompression(attempt.entry.compression);
       this.selected = attempts[0].conversation;
       try {
         await this.resumeConversation(attempts[0].conversation, attempts[0].entry.storedId, generation);
@@ -2022,10 +2024,12 @@ export class AgentController {
    */
   private detachAllConversations(): void {
     if (this.ownedConversations.size) {
-      const sessions: Array<{ storedId: string; running: boolean; source?: "cron" }> = [];
+      const sessions: Array<{ storedId: string; running: boolean; source?: "cron"; compression?: CompressionResume }> = [];
       for (const conversation of this.ownedConversations) {
-        if (conversation.identity) sessions.push({ storedId: conversation.identity.storedId, running: Boolean(conversation.runId),
-          ...(this.isKnownCron(conversation.identity.storedId) ? { source: "cron" as const } : {}) });
+        const compression = conversation.getCompressionResume();
+        const storedId = conversation.identity?.storedId ?? compression?.storedId;
+        if (storedId) sessions.push({ storedId, running: Boolean(conversation.runId), compression,
+          ...(this.isKnownCron(storedId) ? { source: "cron" as const } : {}) });
         conversation.detach();
       }
       for (const storedId of this.resumeFailures) {
