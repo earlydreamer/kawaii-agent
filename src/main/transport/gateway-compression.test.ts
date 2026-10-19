@@ -153,9 +153,51 @@ it("does not apply a late result after reconnect or an unsupported-RPC fallback"
   const pending = conversation.compressSession(""); await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
   await conversation.open("stored"); finish(state.result);
   await expect(pending).rejects.toThrow("자동으로 다시 요청하지 않았어");
-  expect(conversation.getProgress().compression).toBeUndefined(); expect(conversation.getDisplay()?.messages).toEqual([]);
+  expect(conversation.getProgress().compression?.phase).toBe("settled"); expect(conversation.getDisplay()?.messages).toEqual([]);
   request.mockRejectedValueOnce(new GatewayRpcError(-32601));
   await expect(conversation.compressSession("")).rejects.toThrow();
   expect(conversation.getProgress().compression).toMatchObject({ phase: "failed", text: "이 서버는 수동 압축을 지원하지 않아." });
   expect(request.mock.calls.some(([method]) => method === "command.dispatch" || method === "prompt.submit")).toBe(false);
+});
+
+it("retains pending compression on reopen without inventing an assistant run for running-only metadata", async () => {
+  const { conversation, request, state, frame } = fixture(); state.result = { status: "pending" }; await conversation.open();
+  await conversation.compressSession(""); const base = request.getMockImplementation()!;
+  request.mockImplementation(async (method, params, timeout) => method === "session.resume"
+    ? { session_id: "live", stored_session_id: "stored", running: true, inflight: null, messages: [], info: { running: true } }
+    : base(method, params, timeout));
+  await conversation.open("stored");
+  expect(conversation.runId).toBeUndefined(); expect(conversation.getProgress().compression?.phase).toBe("pending"); expect(conversation.busy).toBe(true);
+  frame("status.update", { kind: "status", text: "ready" });
+  await vi.waitFor(() => expect(conversation.getProgress().compression?.phase).toBe("settled"));
+  expect(conversation.runId).toBeUndefined(); expect(conversation.busy).toBe(false);
+  expect(request.mock.calls.filter(([method]) => method === "session.compress")).toHaveLength(1);
+});
+
+it("keeps compression uncertainty through an actual queued turn until its history read succeeds", async () => {
+  const { conversation, request, frame } = fixture(); await conversation.open(); request.mockRejectedValueOnce(new Error("timeout"));
+  await expect(conversation.compressSession("")).rejects.toThrow(); const base = request.getMockImplementation()!;
+  frame("message.start", {}); frame("status.update", { kind: "compacted", text: "done" });
+  expect(conversation.uncertain).toBe(true); expect(conversation.getProgress().compression?.phase).toBe("pending");
+  // 실제 새 턴의 중단·승인 경로는 압축 결과 확인 잠금과 분리한다.
+  await conversation.interrupt(); expect(request).toHaveBeenCalledWith("session.interrupt", { session_id: "live" });
+  request.mockImplementation(async (method, params, timeout) => {
+    if (method === "session.history") throw new Error("history unavailable");
+    return base(method, params, timeout);
+  });
+  frame("message.complete", { status: "complete", text: "queued answer" });
+  await vi.waitFor(() => expect(conversation.getProgress().compression?.phase).toBe("unknown"));
+  expect(conversation.uncertain).toBe(true); expect(() => conversation.startSubmission("new")).toThrow();
+  request.mockImplementation(base); frame("status.update", { kind: "ready", text: "done" });
+  await vi.waitFor(() => expect(conversation.getProgress().compression?.phase).toBe("settled"));
+  expect(conversation.uncertain).toBe(false); expect(conversation.busy).toBe(false);
+  expect(request.mock.calls.filter(([method]) => method === "session.compress")).toHaveLength(1);
+});
+
+it("reconciles a known pending compression from a fresh idle reopen snapshot without resending", async () => {
+  const { conversation, request, state } = fixture(); state.result = { status: "pending" }; await conversation.open();
+  await conversation.compressSession(""); await conversation.open("stored");
+  expect(conversation.getProgress().compression?.phase).toBe("settled");
+  expect(conversation.runId).toBeUndefined(); expect(conversation.uncertain).toBe(false); expect(conversation.busy).toBe(false);
+  expect(request.mock.calls.filter(([method]) => method === "session.compress")).toHaveLength(1);
 });

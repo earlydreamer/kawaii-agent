@@ -1809,6 +1809,25 @@ it("H22-05 scopes compression to the current live identity and preserves its ret
   await controller.disconnect();
 });
 
+it("H22-05 preserves a pending compression when switching A/B and reopening its owned conversation", async () => {
+  h22RewriteGateway();
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary(), base = mocks.request.getMockImplementation()!;
+  mocks.request.mockImplementation(async (method, params) => method === "session.compress" ? { status: "pending" }
+    : method === "session.resume" ? { session_id: "live-1", stored_session_id: "stored-1", running: true, inflight: null, messages: [], info: { running: true, model: "a" } }
+      : base(method, params));
+  await controller.compressSession("topic", target);
+  await controller.createSession(); expect(controller.getSurfaceState().progress?.compression).toBeUndefined();
+  await controller.openStoredSession("stored-1", controller.getConnectionSummary());
+  expect(controller.getSurfaceState().progress?.compression?.phase).toBe("pending");
+  expect(controller.getSurfaceState().activeRuns).toHaveLength(0);
+  mocks.event({ type: "status.update", session_id: "live-1", payload: { kind: "status", text: "ready" } });
+  await vi.waitFor(() => expect(controller.getSurfaceState().progress?.compression?.phase).toBe("settled"));
+  expect(controller.getSurfaceState().activeRuns).toHaveLength(0);
+  expect(mocks.request.mock.calls.filter(([method]) => method === "session.compress")).toHaveLength(1);
+  await controller.disconnect();
+});
+
 it("H22-02 separates configured defaults, runtime effort, wire effort and pending pins", async () => {
   h22ModelGateway();
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();

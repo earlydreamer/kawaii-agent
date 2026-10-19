@@ -211,9 +211,7 @@ export class GatewayConversation {
     const epoch = this.epoch, liveId = this.identity.liveId, revision = this.revision, read = ++this.compressionRead;
     const current = () => !this.disposed && epoch === this.epoch && this.identity?.liveId === liveId && read === this.compressionRead;
     if (this.runId) {
-      if (this.compressionOwnsUncertainty) this.uncertain = false;
-      this.compressionOwnsUncertainty = false;
-      this.compression("settled", "압축 종료 신호를 받았어. 이어진 실행이 끝나면 공식 기록을 갱신해. 상세 압축 결과는 서버가 제공하지 않았어.");
+      this.compression("pending", "압축 종료 신호를 받았어. 이어진 실행이 끝난 뒤 공식 기록을 확인할 때까지 기다리고 있어.");
       return;
     }
     this.compression("refreshing", "압축 종료 신호를 받았어. 공식 기록을 다시 읽고 있어…");
@@ -391,6 +389,9 @@ export class GatewayConversation {
     // Re-attaching to the same live session is always allowed: it is how the
     // controller reconciles a session whose run survived a transport drop.
     const reattach = method === "session.resume" && params.session_id === this.identity?.storedId;
+    const pendingCompression = reattach && compressionIsBusy(this.progress) ? {
+      state: this.progress.compression!, terminal: this.compressionTerminal, uncertain: this.compressionOwnsUncertainty,
+    } : undefined;
     if (this.runId && !this.uncertain && !reattach) throw new Error("실행 중에는 세션을 바꿀 수 없어.");
     const epoch = ++this.epoch;
     this.opening = true;
@@ -512,10 +513,20 @@ export class GatewayConversation {
         }
       }
       const running = result.running === true || info.running === true || inflight.streaming === true || this.actions.size > 0;
-      this.runId = running || string(inflight.error) ? randomUUID() : undefined;
+      // 알려진 압축의 running은 assistant 턴이 아니다. 실제 streaming/action이 있을 때만 턴을 복원한다.
+      const compressionOnly = pendingCompression && running && inflight.streaming !== true && !this.actions.size && !string(inflight.error);
+      this.runId = !compressionOnly && (running || string(inflight.error)) ? randomUUID() : undefined;
       ++this.revision;
       this.progress = emptySessionProgress();
       this.compressionTerminal = false; this.compressionOwnsUncertainty = false; ++this.compressionRead;
+      if (pendingCompression) {
+        this.compressionTerminal = pendingCompression.terminal;
+        this.compressionOwnsUncertainty = running && (pendingCompression.uncertain || pendingCompression.state.phase === "requesting");
+        this.uncertain = this.compressionOwnsUncertainty;
+        this.progress = { ...this.progress, compression: running
+          ? { phase: this.compressionOwnsUncertainty ? "unknown" : "pending", text: "이 세션의 압축 결과와 종료 후 공식 기록 확인을 기다리고 있어. 자동으로 다시 요청하지 않았어." }
+          : { phase: "settled", text: "다시 연 세션의 최신 기록과 실행 종료 상태를 확인했어. 상세 압축 결과는 서버가 제공하지 않았어." } };
+      }
       this.emit({ type: "session.ready", sessionId: canonicalId });
       this.emitHistory(result.messages);
       if (this.runId) {
@@ -546,6 +557,7 @@ export class GatewayConversation {
           this.handle({ ...event, payload: { ...record(event.payload), text: text.slice(skip) } });
         } else this.handle(event);
       }
+      if (this.compressionTerminal) void this.settleDeferredCompression();
     } finally {
       this.opening = false;
       this.buffered = [];
@@ -1008,7 +1020,7 @@ export class GatewayConversation {
     this.runId = undefined;
     this.progress = { ...this.progress, status: undefined,
       subagents: this.progress.subagents.map(child => child.terminal ? child : { ...child, parentEnded: true }) };
-    this.uncertain = false;
+    this.uncertain = this.compressionOwnsUncertainty;
     this.preparingRunId = undefined;
     for (const key of this.actions.keys()) this.resolvedActions.add(key);
     this.actions.clear();
@@ -1052,7 +1064,7 @@ export class GatewayConversation {
   }
 
   private requireRunning(): ConversationIdentity {
-    if (!this.identity || !this.runId || this.disposed || this.opening || this.uncertain) throw new Error("현재 실행 상태를 다시 연결해서 확인해줘.");
+    if (!this.identity || !this.runId || this.disposed || this.opening || (this.uncertain && !this.compressionOwnsUncertainty)) throw new Error("현재 실행 상태를 다시 연결해서 확인해줘.");
     return this.identity;
   }
   private requireAction(id: string, kind: "approval" | "clarify") {
