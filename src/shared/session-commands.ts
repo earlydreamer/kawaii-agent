@@ -15,8 +15,7 @@ export function parseSessionCommand(text: string): SessionCommand | undefined {
   const name = match[1].toLowerCase() as SessionCommand["name"];
   let arg = (match[2] ?? "").trim();
   const parts = arg.split(/\s+/).filter(Boolean);
-  if (parts.some(word => ["--global", "-g"].includes(word.toLowerCase()))
-    || (["reasoning", "fast"].includes(name) && parts.some(word => word.toLowerCase() === "global"))) {
+  if (["reasoning", "fast"].includes(name) && parts.some(word => ["--global", "-g", "global"].includes(word.toLowerCase()))) {
     throw new Error("이번 명령은 현재 세션 범위만 지원해. 전역 옵션을 제거해줘. 입력은 그대로 남겨 뒀어.");
   }
   if (name === "reasoning" || name === "fast") {
