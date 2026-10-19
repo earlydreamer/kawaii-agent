@@ -609,3 +609,13 @@ session:compress IPC는 현재 선택 대상과 세대에 묶인 session.compres
 pending은 종료 신호와 공식 history 조회를 기다리며 상세 결과가 없는 종료를 성공 요약으로 만들지 않는다. timeout·응답 유실·끊김은 자동 재압축하지 않는다. 잠금·중단·no-op·접수 불확실을 구분한다. [REVISE] 최상위 compressed/aborted=false여도 summary.refused_would_grow=true면 공식 원본 보존 거절로 표시한다. 실제 종료의 status/ready 조합은 H22-03 helper를 재사용한다. 서버 압축 정책·요약은 앱이 구현하지 않는다. source·검증·미확인 경계는 [H22-05 검증](validation/2026-10-19-h22-05-manual-compression.md)을 따른다.
 
 압축의 ready/status-ready/compacted 종료는 이번 압축의 시작 또는 신선한 알려진 압축 재개 snapshot과 연관된 경우에만 수락한다. 후속 턴 종료의 압축 이력 확인은 하나의 공식 history 조회로 처리한다. 재연결 표식은 기존 connectionScope 안의 메모리에만 유지한다. 앱 종료 확인도 진행 중/결과 미확인 압축의 세션과 identity를 받기 전 복원 표식을 집계하며 답변 runId를 합성하지 않는다. 압축 결과 확인이 남아 있으면 재연결 중에도 외부 활성 프로필 변경으로 연결을 교체하거나 포크하지 않는다. 같은 대상 재접속은 허용하며 재개 거절만으로 압축 종료를 추정하지 않는다.
+
+## H22-06 채택한 세션 명령
+
+`session:command`는 선택 세션·주소·프로필·연결 세대가 일치하는 reasoning, fast, undo, retry, compress/compact만 처리한다. `/reasoning` 조회·강도 변경과 `/fast` 변경은 공식 config.get/set을 사용한다. 빈 `/fast`의 toggle·on/off/ultra·auto/cold 판단은 서버가 한다. 명령 변경 응답·config.get 조회값·session.info 실행 보고는 별도 증거로 보존한다.
+
+`/undo [N]`·`/retry`는 공식 Desktop의 slash.exec 경로를 한 번 사용한다. 이 안정판 backend는 두 pending-input 명령을 worker 없이 command.dispatch로 직접 전달한다. undo의 prefill은 원문을 입력창에 복원하고 자동 전송하지 않는다. retry의 send는 공식 되감기 결과로 반환한 입력만 한 번 제출한다. exec는 출력으로만 표시하며 command.dispatch fallback·자체 undo+resend·Desktop 재생성 버튼으로 치환하지 않는다. 명령 이후 공식 history를 읽고 응답 유실·접수 후 readback 실패는 불확실 상태로 유지하며 자동 반복하지 않는다. 첨부 재구성 거절 4018도 우회하지 않는다.
+
+압축 명령은 H22-05 전용 RPC·timeout·상태 투영을 재사용한다. 전역 옵션, 채택하지 않은 명령, 미완성 입력, 실행 중 명령과 명령에 섞인 작성 중 첨부는 입력을 보존하고 제한을 안내한다. 스킬은 기존 catalog 검증·command.dispatch를 유지한다. 세션/연결 전환은 작성창의 명령 대기를 분리하며 늦은 결과·prefill·finally가 새 대상을 덮거나 잠금을 해제하지 않는다.
+
+[REVISE] v0.22.2 `_set_reasoning`의 표시 단어는 scope 확인 전에 공유 display 설정을 쓰므로 이번 세션 범위에서는 거절한다. `_cfg_get_fast`는 auto/cold를 normal로 반환하지만 변경 응답과 session.info는 실제 tier를 보고한다. `/fast status`는 공식 `_set_fast`의 변경 없는 status 분기로 읽고, 서로 다른 반환값을 임의로 합치지 않는다. [공식 source·검증 기록](validation/2026-10-19-h22-06-session-commands.md)을 따른다.
