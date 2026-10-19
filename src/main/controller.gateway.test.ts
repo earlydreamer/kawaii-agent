@@ -1712,6 +1712,8 @@ it("H22-06 lets the server resolve fast toggle/aliases, preserves bounded settin
   const { values } = h22ModelGateway(); const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const base = mocks.request.getMockImplementation()!, target = controller.getConnectionSummary();
   mocks.request.mockImplementation(async (method, params) => {
+    if (method === "config.set" && params?.key === "fast" && params.value === "status") return { key: "fast", value: values.get("live-1")?.fast ?? "normal" };
+    if (method === "config.get" && params?.key === "fast" && ["auto", "cold"].includes(values.get("live-1")?.fast ?? "")) return { value: "normal" };
     if (method === "config.set" && params?.key === "fast" && ["toggle", "ultra"].includes(String(params.value))) {
       const value = params.value === "toggle" ? "fast" : "ultrafast";
       await base(method, { ...params, value }); return { key: "fast", value };
@@ -1721,10 +1723,10 @@ it("H22-06 lets the server resolve fast toggle/aliases, preserves bounded settin
   await controller.executeSessionCommand("/fast", target);
   expect(mocks.request).toHaveBeenCalledWith("config.set", { session_id: "live-1", key: "fast", value: "toggle", scope: "session" });
   expect(controller.getConnectionSummary().modelSettings).toMatchObject({ configuredFast: "fast", speedPending: true });
-  await controller.executeSessionCommand("/fast cold", target);
+  const cold = await controller.executeSessionCommand("/fast cold", target); expect(cold.output).toContain("fast: cold"); expect(cold.output).toContain("조회는 normal");
   expect(values.get("live-1")?.fast).toBe("cold");
   mocks.event({ type: "session.info", session_id: "live-1", payload: { service_tier: "cold", fast: false } });
-  expect(controller.getConnectionSummary().modelSettings).toMatchObject({ configuredFast: "cold", speedPending: false, serviceTier: "cold", fast: false });
+  expect(controller.getConnectionSummary().modelSettings).toMatchObject({ configuredFast: "normal", speedPending: false, serviceTier: "cold", fast: false });
   const result = await controller.executeSessionCommand("/fast status", target); expect(result.output).toContain("cold");
   await controller.executeSessionCommand("/reasoning high --session", target);
   expect(values.get("live-1")?.reasoning).toBe("high");

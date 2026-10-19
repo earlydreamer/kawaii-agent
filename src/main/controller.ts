@@ -1425,13 +1425,23 @@ export class AgentController {
       return {};
     }
     if (name === "reasoning" || name === "fast") {
-      if ((name === "reasoning" && !arg) || (name === "fast" && arg === "status")) {
+      if (name === "fast" && arg === "status") {
+        // [REVISE] v0.22.2 config.get fast는 auto/cold를 normal로 매핑한다.
+        // 공식 _set_fast의 status 분기는 파일·세션 변경 없이 실제 tier를 읽는다.
+        const result = await capture.gateway.request<{ key?: string; value?: string }>("config.set", {
+          session_id: identity.liveId, key: "fast", value: "status", scope: "session",
+        });
+        if (!current() || result.key !== "fast" || !FAST_MODES.includes(result.value as FastMode)) throw new Error("현재 세션의 속도 상태를 확인하지 못했어.");
+        return { output: `fast: ${result.value} (서버 세션 상태·실제 요청 속도와 별개)` };
+      }
+      if (name === "reasoning" && !arg) {
         await this.readSessionModelSettings(capture);
         const state = this.modelState(conversation);
         return { output: `${name}: ${name === "reasoning" ? state.configuredReasoning : state.configuredFast} (세션 설정 조회·실제 실행 보고와 별개)` };
       }
-      await this.applySessionModelOption(name, arg || "toggle", target, false);
-      return { output: `${name}: ${name === "reasoning" ? this.modelState(conversation).configuredReasoning : this.modelState(conversation).configuredFast} (세션 설정·실제 실행 적용 확인은 별도)` };
+      const accepted = await this.applySessionModelOption(name, arg || "toggle", target, false);
+      const configured = name === "reasoning" ? this.modelState(conversation).configuredReasoning : this.modelState(conversation).configuredFast;
+      return { output: `${name}: ${accepted} (세션 변경 응답·실제 실행 적용은 별도 확인)${configured !== accepted ? ` · 설정 조회는 ${configured}로 돌아왔어. 서버 응답 간 차이가 있어 실행 보고를 함께 확인해줘.` : ""}` };
     }
     this.historyChanging = true; this.publishManagementState();
     try {
@@ -1487,7 +1497,7 @@ export class AgentController {
   }
 
   private async applySessionModelOption(key: SessionOptionKey, value: string,
-    target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId" | "generation">, exactValue: boolean): Promise<void> {
+    target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId" | "generation">, exactValue: boolean): Promise<string> {
     this.requireModelChangeComplete();
     const capture = this.captureModelSession(target), { gateway, conversation, identity, current } = capture;
     if (conversation.busy || conversation.uncertain) throw new Error("실행 상태를 확인한 뒤 세션 옵션을 바꿔줘.");
@@ -1513,6 +1523,7 @@ export class AgentController {
         if (state.speedReport !== previous.speedReport && fastReportMatches(state.requestedFast, state.speedReport)) state.speedPending = false;
       }
       await this.readSessionModelSettings(capture);
+      return result.value!;
     } catch (error) {
       if (current()) {
         const rejected = !setAcknowledged && error instanceof GatewayRpcError && typeof error.code === "number"
