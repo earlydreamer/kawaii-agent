@@ -231,7 +231,8 @@ describe("ScheduledJobsPanel", () => {
     fireEvent.change(screen.getByPlaceholderText(/every 1h/), { target: { value: "every 1h" } });
     fireEvent.change(screen.getByPlaceholderText("예약마다 에이전트에게 보낼 지시"), { target: { value: "p" } });
     fireEvent.click(screen.getByRole("button", { name: "저장" }));
-    expect(await screen.findByText(/저장됐지만 스케줄러 등록에 실패했어/)).toBeTruthy();
+    expect(await screen.findByText(/잡은 저장됐지만 등록·설정 확인을 마치지 못했어/)).toBeTruthy();
+    expect(screen.getByText(/scheduler unavailable/).textContent).toContain("같은 잡을 다시 만들지 말고");
     // 잡이 저장됐으므로 폼은 닫고 서버 목록을 다시 불러온다 — 재생성 유도가 아니다.
     await waitFor(() => expect(client.getCronJobs).toHaveBeenCalledTimes(2));
     expect(screen.queryByPlaceholderText(/every 1h/)).toBeNull();
@@ -246,7 +247,7 @@ describe("ScheduledJobsPanel", () => {
     // 일정을 비우면 서버의 현재 일정을 유지한다 — schedule 키를 보내지 않는다.
     fireEvent.click(Array.from(row.querySelectorAll("button")).find((b) => b.textContent === "수정 저장")!);
     await waitFor(() => expect(client.updateCronJob).toHaveBeenCalledWith("job-1", {
-      name: "아침 브리핑", prompt: "수정된 프롬프트", deliver: "local", noAgent: false,
+      prompt: "수정된 프롬프트",
     }, target));
     await waitFor(() => expect(client.getCronJobs).toHaveBeenCalledTimes(2));
     expect(await screen.findByText(/수정하고 목록을 다시 불러왔어/)).toBeTruthy();

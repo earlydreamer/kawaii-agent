@@ -37,6 +37,7 @@ const api: AgentClientApi = {
   cancelOAuthSession: (sessionId, target) => ipcRenderer.invoke("oauth-providers:cancel", sessionId, target),
   disconnectOAuthProvider: (providerId, target) => ipcRenderer.invoke("oauth-providers:disconnect", providerId, target),
   getCronJobs: (target) => ipcRenderer.invoke("cron-jobs:list", target),
+  getCronEditorOptions: (target) => ipcRenderer.invoke("cron-jobs:editor-options", target),
   getCronJobRuns: (jobId, target) => ipcRenderer.invoke("cron-jobs:runs", jobId, target),
   createCronJob: (input, target) => ipcRenderer.invoke("cron-jobs:create", input, target),
   updateCronJob: (jobId, input, target) => ipcRenderer.invoke("cron-jobs:update", jobId, input, target),

@@ -326,6 +326,8 @@ it("remote disconnect closes only the socket, never starts or stops a NAS proces
   expect(mocks.requestJson).toHaveBeenCalledWith("/api/actions/mcp-install-x-1/status?lines=50", "GET", true);
   await connection.listCronJobs("profile/a & b");
   expect(mocks.requestJson).toHaveBeenCalledWith("/api/cron/jobs?profile=profile%2Fa%20%26%20b", "GET", true);
+  await connection.getApiSchema();
+  expect(mocks.requestJson).toHaveBeenCalledWith("/openapi.json", "GET", true);
   await connection.getCronJobRuns("job/1 & 2", "profile/c");
   expect(mocks.requestJson).toHaveBeenCalledWith(
     "/api/cron/jobs/job%2F1%20%26%202/runs?profile=profile%2Fc&limit=50", "GET", true,

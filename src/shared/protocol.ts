@@ -706,6 +706,14 @@ export interface CronJobSummary {
   failureStreak: number;
   deliver?: string;
   noAgent: boolean;
+  script?: string;
+  model?: string;
+  provider?: string;
+  skills?: string[];
+  workdir?: string;
+  repeat?: { times: number | null; completed: number };
+  enabledToolsets?: string[];
+  contextFrom?: string[];
   createdAt?: string;
   /** 서버가 주석으로 붙이는 소유 프로필 — 응답이 다른 프로필 스토어를 가리키는지 검증용. */
   profile: string;
@@ -752,12 +760,24 @@ export interface CronJobInput {
   deliver?: string;
   script?: string;
   noAgent?: boolean;
+  model?: string | null;
+  provider?: string | null;
+  skills?: string[];
+  workdir?: string | null;
+  repeat?: number | null;
+  enabledToolsets?: string[] | null;
+  contextFrom?: string[];
+}
+
+export interface CronEditorOptions {
+  fields: string[];
+  models: import("./model-options").HermesModelOption[];
 }
 
 /**
  * create/update/pause/resume 결과. `job`은 정규화한 서버 응답 행.
- * `jobSaved`는 424 전용: 잡은 저장됐지만 스케줄러 등록이 실패했으므로
- * 재생성이 아니라 수정/resume으로 재시도해야 함을 뜻한다.
+ * `jobSaved`는 저장 뒤 등록/고급 설정 확인 실패: 재생성하지 말고
+ * error와 실제 목록을 확인해야 한다. 유한 횟수는 확인 전 paused 생성한다.
  */
 export interface CronJobMutationResult {
   ok: boolean;

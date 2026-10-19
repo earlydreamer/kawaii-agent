@@ -210,6 +210,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle("oauth-providers:disconnect", (_event, providerId: string, target) =>
     controller.credentials.disconnectOAuthProvider(providerId, target));
   ipcMain.handle("cron-jobs:list", (_event, target) => controller.cron.listCronJobs(target));
+  ipcMain.handle("cron-jobs:editor-options", (_event, target) => controller.cron.getEditorOptions(target));
   ipcMain.handle("cron-jobs:runs", (_event, jobId: string, target) => controller.cron.getCronJobRuns(jobId, target));
   ipcMain.handle("cron-jobs:create", (_event, input: CronJobInput, target) => controller.cron.createCronJob(input, target));
   ipcMain.handle("cron-jobs:update", (_event, jobId: string, input: CronJobInput, target) =>

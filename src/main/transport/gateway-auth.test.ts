@@ -56,6 +56,18 @@ it("sends a JSON body for authenticated toolset changes and preserves the sessio
   );
 });
 
+it("allows only the exact read-only OpenAPI path with authenticated headers", async () => {
+  mocks.fetch.mockResolvedValue(new Response(JSON.stringify({ components: {} })));
+  const auth = new GatewayAuth("http://127.0.0.1:12345", "profile", "local-runtime-only");
+  await auth.requestJson("/openapi.json", "GET", true);
+  expect(mocks.fetch).toHaveBeenCalledWith("http://127.0.0.1:12345/openapi.json", expect.objectContaining({
+    method: "GET", redirect: "error", headers: { "X-Hermes-Session-Token": "local-runtime-only" },
+  }));
+  await expect(auth.requestJson("/openapi.json", "POST", true)).rejects.toThrow("지원하지 않는");
+  await expect(auth.requestJson("//outside.example/openapi.json", "GET", true)).rejects.toThrow("지원하지 않는");
+  expect(mocks.fetch).toHaveBeenCalledTimes(1);
+});
+
 it("keeps credentials separate by endpoint/profile and does not store a legacy API key", async () => {
   const first = new GatewayAuth("https://nas.example/hermes/", "charlotte");
   await first.setToken("gateway-session-token");

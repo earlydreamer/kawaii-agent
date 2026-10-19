@@ -17,6 +17,12 @@
 
 `GET /api/cron/jobs/{id}/runs?profile=`의 `source=cron_output`은 출력 기록이며 backing session이 없다. 앱은 preview·시각을 표시하고 대화 재개·목차·일반 고정을 연결하지 않는다. 일반 cron 세션은 공식 Desktop처럼 `ended_at`과 `scheduler_owned`를 우선하며, 소유 필드가 없는 이전 서버에서만 activity fallback을 사용한다. 이어가기와 저장 세션의 전송·조향 직전에 같은 프로필의 `GET /api/sessions/{id}?profile=`로 다시 판단한다. 처음 보는 읽기 실패는 차단하고, 같은 연결 세대의 기존 판정만 제한적으로 유지한다. 새 runs 응답은 이미 확인한 판정을 갱신하며 인증 거절·대상 오류·연결 변경은 허용으로 대신하지 않는다. 읽기 전용 실행은 기존 작업 이력으로 조회하며, 조회 자체는 resume·submit을 만들지 않는다. [공식 source 대조와 격리 실행 근거](validation/2026-10-19-h22-01-cron-history.md).
 
+### 예약 작업 고급 설정 (H22-07)
+
+현재 연결의 인증된 `GET /openapi.json`에서 CronJobCreate 필드를 확인한 뒤 model/provider, skills, workdir, repeat, enabled_toolsets, context_from을 노출한다. 모델은 같은 연결의 공식 model.options, 스킬·도구 구성·문맥 작업은 같은 프로필의 기존 조회를 사용한다. 모델·제공자를 쌍으로 바꾸고 skills-only 입력을 허용한다. 수정은 변경 필드만 PUT하여 script·미표시 필드·완료 횟수를 보존한다. workdir는 서버 경로이며 앱이 로컬 경로를 선택하지 않는다.
+
+유한 횟수 생성은 공식 paused 원자 생성 → 현재 프로필 목록에서 실제 고급 값·횟수 확인 → 공식 resume 순서다. 고급 값 재조회 실패·불일치와 활성화 확인 실패는 저장된 jobId와 jobSaved를 반환하며 자동 재생성하지 않는다. 일정과 반복 정책·완료 횟수는 서버가 소유한다. [REVISE] 안정판 REST의 `_cron_string_list`는 빈 도구 허용 목록을 None으로 바꾸므로 새 빈 목록 저장은 거절한다. 기존 빈 목록은 손대지 않는 부분 갱신으로 유지한다. [공식 대조와 격리 실행](validation/2026-10-19-h22-07-cron-editor.md).
+
 ### 세션 모델 옵션 (H22-02)
 
 `model.options`의 provider-level capabilities[modelId]와 alias를 소비하며 현재 모델 이름으로 reasoning/fast를 추측하지 않는다. `config.get/set`에 현재 live session_id를 보내 세션 reasoning과 fast만 변경한다. 설정 조회값과 `session.info`의 reasoning_effort/reasoning_effort_wire/service_tier/fast를 구분하고 미보고·변경 확인 대기에는 이전 wire나 profile default를 적용 완료로 대신하지 않는다. fast parameter가 없고 카탈로그에 실제 sibling이 있으면 공식 Desktop처럼 모델 선택으로 전환한다. 모델의 추가 확인은 같은 대상의 명시적 확인을 한 번만 전송하고 deferred는 다음 턴 예약으로 표시한다. [공식 소비자·변경·관측 한계와 검증](validation/2026-10-19-h22-02-model-options.md).
