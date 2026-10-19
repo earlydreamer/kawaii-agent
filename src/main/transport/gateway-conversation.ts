@@ -992,9 +992,7 @@ export class GatewayConversation {
     } else if (event.type === "message.complete") {
       this.reportDelivery(runId, "accepted");
       this.finish(string(payload.status), payload);
-      if (this.compressionTerminal && ["pending", "unknown", "refreshing"].includes(this.progress.compression?.phase || "")) {
-        void this.settleDeferredCompression();
-      } else void this.refreshHistory().catch(() => this.emit({ type: "diagnostic", message: "최신 대화 기록을 불러오지 못했어. 다시 연결해 확인해." }));
+      this.refreshAfterTurn();
     } else if (event.type === "tool.start" || event.type === "tool.complete") {
       const id = string(payload.tool_id);
       if (!id) return;
@@ -1005,8 +1003,14 @@ export class GatewayConversation {
         result: displayMedia(payload.result), error: record(payload.result).error === true || Boolean(record(payload.result).error) });
     } else if (event.type === "error") {
       this.finish("error", { error: string(payload.message) || "Hermes 실행 오류가 발생했어." });
-      if (this.compressionTerminal) void this.settleDeferredCompression();
+      this.refreshAfterTurn();
     }
+  }
+
+  private refreshAfterTurn(): void {
+    if (this.compressionTerminal && ["pending", "unknown", "refreshing"].includes(this.progress.compression?.phase || "")) {
+      void this.settleDeferredCompression();
+    } else void this.refreshHistory().catch(() => this.emit({ type: "diagnostic", message: "최신 대화 기록을 불러오지 못했어. 다시 연결해 확인해." }));
   }
 
   async refreshHistory(): Promise<void> {

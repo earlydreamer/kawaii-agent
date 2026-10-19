@@ -107,7 +107,7 @@ it("finishes deferred hydration after a new turn races its terminal history read
   expect(conversation.getDisplay()?.messages[0].text).toBe("late official summary"); expect(conversation.busy).toBe(false);
 });
 
-it("does not overwrite a queued turn that starts before compression's receipt", async () => {
+it.each(["message.complete", "error"])("preserves a queued turn before synchronous compression receipt and refreshes after %s", async terminal => {
   const { conversation, request, frame } = fixture(); await conversation.open(); const base = request.getMockImplementation()!;
   request.mockImplementation(async (method, params, timeout) => {
     if (method === "session.compress") { frame("message.start", {}); frame("message.delta", { text: "queued answer" }); }
@@ -115,6 +115,10 @@ it("does not overwrite a queued turn that starts before compression's receipt", 
   });
   await conversation.compressSession("");
   expect(conversation.getDisplay()?.messages.at(-1)?.text).toBe("queued answer"); expect(conversation.runId).toBeTruthy();
+  frame(terminal, { status: "complete", text: "queued answer", message: "queued failure" });
+  await vi.waitFor(() => expect(conversation.getDisplay()?.messages[0].text).toBe("late official summary"));
+  expect(request.mock.calls.filter(([method]) => method === "session.history")).toHaveLength(1);
+  expect(conversation.busy).toBe(false);
 });
 
 it("reads fresh history when a queued turn also finished before the compression receipt", async () => {
