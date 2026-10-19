@@ -224,8 +224,10 @@ export function ScheduledJobsPanel({ target, disabled }: {
     try {
       const result = await window.agentClient.createCronJob(draftToInput(draft, false), target);
       if (!fresh(requestEpoch)) return;
-      if (result.jobSaved) {
-        setNotice(`잡은 저장됐지만 등록·설정 확인을 마치지 못했어${result.error ? ` — ${result.error}` : ""}. 같은 잡을 다시 만들지 말고 목록에서 확인해줘.`);
+      if (result.jobSaved || result.outcomeUnknown) {
+        setNotice(result.outcomeUnknown
+          ? (result.error ?? "생성 접수 여부를 확인하지 못했어. 재생성하지 말고 목록에서 확인해줘.")
+          : `잡은 저장됐지만 등록·설정 확인을 마치지 못했어${result.error ? ` — ${result.error}` : ""}. 같은 잡을 다시 만들지 말고 목록에서 확인해줘.`);
         setCreateOpen(false);
         setDraft(EMPTY_DRAFT);
         await load();

@@ -3403,6 +3403,24 @@ it("H22-07 does not activate or recreate a finite job whose stored repeat differ
   expect(mocks.createCronJob).toHaveBeenCalledOnce(); expect(mocks.resumeCronJob).not.toHaveBeenCalled();
   await controller.disconnect();
 });
+it("H22-07 keeps a lost finite-create response indeterminate without resuming or recreating", async () => {
+  h22CronSchema(); const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  mocks.createCronJob.mockRejectedValueOnce(new Error("response lost after persistence"));
+  expect(await controller.cron.createCronJob({ schedule: "every 1h", prompt: "p", repeat: 2 }, controller.getConnectionSummary()))
+    .toMatchObject({ ok: false, outcomeUnknown: true, error: expect.stringContaining("재생성하지 말고") });
+  expect(mocks.createCronJob).toHaveBeenCalledOnce(); expect(mocks.resumeCronJob).not.toHaveBeenCalled();
+  await controller.disconnect();
+});
+it("H22-07 retains the saved finite job ID when the connection changes before its acknowledgement", async () => {
+  h22CronSchema(); const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary(); let finish!: (value: unknown) => void;
+  mocks.createCronJob.mockImplementationOnce(() => new Promise(done => { finish = done; }));
+  const pending = controller.cron.createCronJob({ schedule: "every 1h", prompt: "p", repeat: 2 }, target);
+  await vi.waitFor(() => expect(mocks.createCronJob).toHaveBeenCalledOnce());
+  await controller.disconnect(); finish({ id: "saved-before-disconnect", enabled: false, profile: target.profileId });
+  expect(await pending).toMatchObject({ ok: false, jobSaved: true, jobId: "saved-before-disconnect" });
+  expect(mocks.resumeCronJob).not.toHaveBeenCalled();
+});
 it("H22-07 preserves advanced fields and completed count in a partial repeat edit", async () => {
   h22CronSchema(); const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary(), row = { id: "edited", enabled: true, profile: target.profileId, prompt: "", skills: ["old"], script: "old.py",

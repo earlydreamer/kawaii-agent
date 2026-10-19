@@ -25,6 +25,15 @@ it("offers actual scoped choices and creates skills-only with finite repeat and 
   fireEvent.click(screen.getByRole("button", { name: "저장" }));
   await waitFor(() => expect(client.createCronJob).toHaveBeenCalledWith(expect.objectContaining({ prompt: "", skills: ["skill"], repeat: 2, model: "m", provider: "p", workdir: "/remote/work" }), target));
 });
+it("closes an indeterminate create form and refreshes instead of inviting recreation", async () => {
+  const client = setup(); client.createCronJob.mockResolvedValueOnce({ ok: false, outcomeUnknown: true, error: "재생성하지 말고 목록에서 확인해줘." } as never);
+  await screen.findByText("등록된 예약 작업이 없어요."); fireEvent.click(screen.getByRole("button", { name: "새 예약 작업" }));
+  fireEvent.change(screen.getByPlaceholderText(/every 1h/), { target: { value: "every 1h" } });
+  fireEvent.click(screen.getByRole("button", { name: "저장" }));
+  await screen.findByText("재생성하지 말고 목록에서 확인해줘.");
+  expect(screen.queryByRole("button", { name: "저장" })).toBeNull();
+  expect(client.createCronJob).toHaveBeenCalledOnce(); expect(client.getCronJobs.mock.calls.length).toBeGreaterThan(1);
+});
 it("edits only the chosen field while preserving existing advanced and script values", async () => {
   const client = setup([job]); await screen.findByText("existing"); fireEvent.click(screen.getByRole("button", { name: "수정" }));
   fireEvent.change(screen.getByDisplayValue("existing"), { target: { value: "renamed" } });

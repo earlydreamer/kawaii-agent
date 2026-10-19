@@ -281,9 +281,16 @@ export class CronManagement {
         if (error.status === 404 || error.status === 405) throw new Error("이 서버는 예약 작업 생성을 지원하지 않아.");
         if (error.status === 401 || error.status === 403) throw new Error("예약 작업을 바꿀 권한이 없어. Gateway 로그인을 확인해줘.");
       }
+      if (finite) return { ok: false, outcomeUnknown: true,
+        error: "예약 생성 응답을 확인하지 못했어. 일시정지된 작업이 저장됐을 수 있으니 재생성하지 말고 목록에서 확인해줘." };
       throw new Error("서버에 예약 작업을 만들지 못했어. 다시 시도해줘.");
     }
-    if (!current()) throw new Error("예약 작업을 만드는 동안 연결이 바뀌었어. 목록을 다시 불러와줘.");
+    if (!current()) {
+      if (finite) return { ok: false, jobSaved: true,
+        jobId: value && typeof value === "object" && typeof (value as Record<string, unknown>).id === "string" ? (value as { id: string }).id : undefined,
+        error: "저장 응답 뒤 연결이 바뀌었어. 원래 서버·프로필의 목록에서 일시정지된 작업을 확인해줘." };
+      throw new Error("예약 작업을 만드는 동안 연결이 바뀌었어. 목록을 다시 불러와줘.");
+    }
     let job = this.normalizeCronJob(value);
     const createdId = job.id;
     if (this.advancedKeys(body).length) {
