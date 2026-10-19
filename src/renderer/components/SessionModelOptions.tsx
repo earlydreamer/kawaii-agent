@@ -38,6 +38,8 @@ export function SessionModelOptions({ connection, disabled, onRefresh, onSet, on
       <select aria-label="세션 속도" disabled={blocked} value={settings?.configuredFast ?? ""}
         onChange={event => onSet("fast", event.currentTarget.value)}>
         <option value="" disabled>선택</option><option value="normal">normal</option>
+        {settings?.configuredFast === "auto" || settings?.configuredFast === "cold"
+          ? <option value={settings.configuredFast} disabled>현재 설정: {settings.configuredFast}</option> : null}
         {settings?.configuredFast === "fast" && caps?.fast !== true ? <option value="fast" disabled>현재 설정: fast</option> : null}
         {settings?.configuredFast === "ultrafast" && caps?.ultrafast !== true ? <option value="ultrafast" disabled>현재 설정: ultrafast</option> : null}
         {caps?.fast ? <option value="fast">fast</option> : null}

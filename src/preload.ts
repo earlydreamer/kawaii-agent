@@ -83,6 +83,7 @@ const api: AgentClientApi = {
   refreshSessionProgress: target => ipcRenderer.invoke("session:progress-refresh", target),
   undoLastTurn: target => ipcRenderer.invoke("session:undo", target),
   compressSession: (focusTopic, target) => ipcRenderer.invoke("session:compress", focusTopic, target),
+  executeSessionCommand: (text, target) => ipcRenderer.invoke("session:command", text, target),
   regenerateLastReply: (rowId, target) => ipcRenderer.invoke("session:regenerate-last", rowId, target),
   setSessionModelOption: (key, value, target) => ipcRenderer.invoke("model:option", key, value, target),
   refreshModels: (target) => ipcRenderer.invoke("model:refresh", target),

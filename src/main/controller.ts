@@ -15,8 +15,9 @@ import type {
   WindowBounds,
 } from "../shared/protocol";
 import { withConnectionCapabilities, MAX_ATTACHMENTS, MAX_ATTACHMENT_TOTAL_BYTES, MAX_IMAGE_BYTES, isSupportedImageType } from "../shared/protocol";
-import { parseModelChoice, parseHermesModelOptions, currentModelOption, REASONING_EFFORTS, FAST_MODES,
+import { parseModelChoice, parseHermesModelOptions, currentModelOption, REASONING_EFFORTS, FAST_MODES, fastReportMatches,
   type HermesSessionModelSettings, type SessionOptionKey, type ReasoningEffort, type FastMode } from "../shared/model-options";
+import { parseSessionCommand, type SessionCommandResult } from "../shared/session-commands";
 import { isCronRunSessionId, isResumableCronRun, isSyntheticCronOutput } from "../shared/cron-run";
 import { readGatewaySessionUsage, readGatewayAccountUsage } from "../shared/session-usage";
 import { parseGatewaySessionList, parseProfilesSessionList, SESSION_LIST_CRON_SOURCE, SESSION_LIST_INTERNAL_SOURCES,
@@ -1075,6 +1076,9 @@ export class AgentController {
 
   async sendMessage(text: string, image?: ImageAttachment | ImageAttachment[], sessionId?: string, file?: FileAttachment | FileAttachment[]): Promise<{ runId: string } | void> {
     this.requireModelChangeComplete();
+    if (typeof text === "string" && text.trim().startsWith("/") && (!skillInvocation(text.trim()) || parseSessionCommand(text))) {
+      throw new Error("채택한 명령은 입력창의 세션 명령 경로로 실행해줘. 미완성 명령은 전송하지 않았어.");
+    }
     const images = image ? Array.isArray(image) ? image : [image] : [];
     const files = file ? Array.isArray(file) ? file : [file] : [];
     if (typeof text !== "string" || (!text.trim() && !images.length && !files.length)) return;
@@ -1263,7 +1267,7 @@ export class AgentController {
       await this.requireCronWritable(conversation.identity.storedId, this.gateway!, this.connectionGeneration);
       if (this.findByStoredId(conversation.identity.storedId) !== conversation) throw new Error("연결이나 세션이 바뀌었어. 다시 확인해줘.");
     }
-    if (skillInvocation(input.trim())) throw new Error("스킬은 현재 실행이 끝난 뒤 보내줘. 입력은 그대로 남겨 뒀어.");
+    if (input.trim().startsWith("/")) throw new Error("명령과 스킬은 현재 실행이 끝난 뒤 보내줘. 입력은 그대로 남겨 뒀어.");
     await conversation.steer(input);
   }
 
@@ -1405,7 +1409,52 @@ export class AgentController {
     this.requireModelChangeComplete();
     const { conversation, gateway } = this.captureModelSession(target);
     await conversation.compressSession(focusTopic);
-    if (gateway === this.gateway && this.summary.state === "connected") await this.refreshGatewaySessions();
+    if (gateway === this.gateway && this.summary.state === "connected") void this.refreshGatewaySessions().catch(() => undefined);
+  }
+
+  async executeSessionCommand(text: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId" | "generation">): Promise<SessionCommandResult> {
+    if (typeof text !== "string") throw new Error("명령을 텍스트로 입력해줘.");
+    const command = parseSessionCommand(text);
+    if (!command) throw new Error("이번에 채택한 세션 명령이 아니야. 입력은 그대로 남겨 뒀어.");
+    this.requireModelChangeComplete();
+    const capture = this.captureModelSession(target), { conversation, identity, current } = capture;
+    if (conversation.busy || conversation.uncertain) throw new Error("현재 실행과 기록 확인이 끝난 뒤 명령을 보내줘. 입력은 그대로 남겨 뒀어.");
+    const { name, arg } = command;
+    if (name === "compress" || name === "compact") {
+      await this.compressSession(arg, target);
+      return {};
+    }
+    if (name === "reasoning" || name === "fast") {
+      if (name === "fast" && arg === "status") {
+        // [REVISE] v0.22.2 config.get fast는 auto/cold를 normal로 매핑한다.
+        // 공식 _set_fast의 status 분기는 파일·세션 변경 없이 실제 tier를 읽는다.
+        const result = await capture.gateway.request<{ key?: string; value?: string }>("config.set", {
+          session_id: identity.liveId, key: "fast", value: "status", scope: "session",
+        });
+        if (!current() || result.key !== "fast" || !FAST_MODES.includes(result.value as FastMode)) throw new Error("현재 세션의 속도 상태를 확인하지 못했어.");
+        return { output: `fast: ${result.value} (서버 세션 상태·실제 요청 속도와 별개)` };
+      }
+      if (name === "reasoning" && !arg) {
+        await this.readSessionModelSettings(capture);
+        const state = this.modelState(conversation);
+        return { output: `${name}: ${name === "reasoning" ? state.configuredReasoning : state.configuredFast} (세션 설정 조회·실제 실행 보고와 별개)` };
+      }
+      const accepted = await this.applySessionModelOption(name, arg || "toggle", target, false);
+      return { output: `${name}: ${accepted} (세션 변경 접수·실제 적용은 별도 확인)${name === "fast" && ["auto", "cold"].includes(accepted)
+        ? " · auto·cold는 설정 조회와 실행 보고가 다를 수 있어. 각각 확인해줘." : ""}` };
+    }
+    this.historyChanging = true; this.publishManagementState();
+    try {
+      const result = await conversation.executeHistoryCommand(name, arg);
+      if (!current()) throw new Error("명령 처리 중 선택이 바뀌었어. 원래 세션의 기록을 확인해줘. 자동으로 명령을 반복하지 않았어.");
+      // 되감기와 공식 이력 확인은 이미 끝났다. 부가 목록 조회가 prefill/submit을 막으면 안 된다.
+      void this.refreshGatewaySessions().catch(() => undefined);
+      if (result.type === "prefill") return { prefill: result.message, output: result.notice };
+      if (result.type === "exec") return { output: result.output };
+      // 공식 /retry가 되감고 돌려준 입력만 한 번 제출한다. 자체 undo+resend나 dispatch fallback은 없다.
+      const receipt = conversation.startSubmission(result.message);
+      return { receipt: { ...receipt, text: result.message }, output: result.notice };
+    } finally { this.historyChanging = false; this.publishManagementState(); }
   }
 
   async regenerateLastReply(rowId: number, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId" | "generation">): Promise<{ runId: string } | void> {
@@ -1441,15 +1490,24 @@ export class AgentController {
       if (!REASONING_EFFORTS.includes(value as ReasoningEffort) || caps?.reasoning !== true
         || (value === "none" && caps.can_disable_reasoning === false)) throw new Error("이 모델이 지원하는 추론 강도를 선택해줘.");
     } else if (key === "fast") {
-      if (!FAST_MODES.includes(value as FastMode) || (value === "fast" && caps?.fast !== true)
+      if (!["normal", "fast", "ultrafast"].includes(value) || (value === "fast" && caps?.fast !== true)
         || (value === "ultrafast" && caps?.ultrafast !== true)) throw new Error("이 모델이 지원하는 속도를 선택해줘.");
     } else throw new Error("이 세션에서는 추론 강도와 속도만 바꿀 수 있어.");
+    await this.applySessionModelOption(key, value, target, true);
+  }
+
+  private async applySessionModelOption(key: SessionOptionKey, value: string,
+    target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId" | "generation">, exactValue: boolean): Promise<string> {
+    this.requireModelChangeComplete();
+    const capture = this.captureModelSession(target), { gateway, conversation, identity, current } = capture;
+    if (conversation.busy || conversation.uncertain) throw new Error("실행 상태를 확인한 뒤 세션 옵션을 바꿔줘.");
+    if (this.modelState(conversation).modelPending) throw new Error("예약한 모델이 적용된 뒤 세션 옵션을 바꿔줘.");
     ++this.sessionOptionRequest;
     const state = this.modelState(conversation);
     const previous = { ...state };
     this.modelChanging = true; this.publishManagementState();
     if (key === "reasoning") { state.reasoningPending = true; state.requestedReasoning = value as ReasoningEffort; }
-    else { state.speedPending = true; state.requestedFast = value as FastMode; }
+    else { state.speedPending = true; state.requestedFast = FAST_MODES.includes(value as FastMode) ? value as FastMode : undefined; }
     state.error = undefined; this.publishIdentity(conversation, identity);
     let setAcknowledged = false;
     try {
@@ -1457,9 +1515,24 @@ export class AgentController {
         session_id: identity.liveId, key, value, scope: "session",
       });
       setAcknowledged = true;
-      if (!current()) throw new Error("옵션 변경 중 연결이나 선택이 바뀌었어. 현재 세션에서 다시 확인해줘.");
-      if (result.key !== key || result.value !== value) throw new Error("서버의 세션 옵션 변경 결과를 확인하지 못했어.");
+      const accepted = key === "reasoning" ? REASONING_EFFORTS.includes(result.value as ReasoningEffort) : FAST_MODES.includes(result.value as FastMode);
+      if (result.key !== key || !accepted || (exactValue && result.value !== value)) throw new Error("서버의 세션 옵션 변경 결과를 확인하지 못했어.");
+      if (!current()) {
+        if (!exactValue) return result.value!;
+        throw new Error("옵션 변경 중 연결이나 선택이 바뀌었어. 현재 세션에서 다시 확인해줘.");
+      }
+      if (key === "fast") {
+        state.requestedFast = result.value as FastMode;
+        if (state.speedReport !== previous.speedReport && fastReportMatches(state.requestedFast, state.speedReport)) state.speedPending = false;
+      }
+      if (!exactValue) {
+        if (key === "reasoning") state.configuredReasoning = undefined; else state.configuredFast = undefined;
+        this.publishIdentity(conversation, identity);
+        void this.readSessionModelSettings(capture).catch(() => undefined);
+        return result.value!;
+      }
       await this.readSessionModelSettings(capture);
+      return result.value!;
     } catch (error) {
       if (current()) {
         const rejected = !setAcknowledged && error instanceof GatewayRpcError && typeof error.code === "number"
@@ -1471,9 +1544,8 @@ export class AgentController {
               && state.reasoningReport?.effort === previous.requestedReasoning);
           } else {
             state.requestedFast = previous.requestedFast;
-            const tier = previous.requestedFast === "normal" ? "" : previous.requestedFast === "fast" ? "priority" : "ultrafast";
-            state.speedPending = previous.speedPending && !(state.speedReport !== previous.speedReport
-              && state.speedReport?.tier === tier && state.speedReport.fast === (previous.requestedFast !== "normal"));
+            state.speedPending = previous.speedPending && !(previous.requestedFast && state.speedReport !== previous.speedReport
+              && fastReportMatches(previous.requestedFast, state.speedReport));
           }
         }
         state.configuredReasoning = key === "reasoning" && !rejected ? undefined : previous.configuredReasoning;
@@ -1808,8 +1880,7 @@ export class AgentController {
         if (typeof payload.service_tier === "string" && typeof payload.fast === "boolean") state.speedReport = { tier: payload.service_tier, fast: payload.fast };
         if (state.reasoningPending && state.requestedReasoning && payload.reasoning_effort === state.requestedReasoning) state.reasoningPending = false;
         if (state.speedPending && state.requestedFast && typeof payload.service_tier === "string" && typeof payload.fast === "boolean") {
-          const tier = state.requestedFast === "normal" ? "" : state.requestedFast === "fast" ? "priority" : "ultrafast";
-          if (payload.service_tier === tier && payload.fast === (state.requestedFast !== "normal")) state.speedPending = false;
+          if (fastReportMatches(state.requestedFast, state.speedReport)) state.speedPending = false;
         }
       }
       if (event.type === "message.start" && state.modelPending && direct.identity.info.model === state.modelPending.id

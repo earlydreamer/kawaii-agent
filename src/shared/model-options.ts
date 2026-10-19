@@ -89,9 +89,14 @@ export function currentModelOption(catalog: HermesModelCatalog | undefined, mode
 }
 
 export const REASONING_EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"] as const;
-export const FAST_MODES = ["normal", "fast", "ultrafast"] as const;
+export const FAST_MODES = ["normal", "fast", "ultrafast", "auto", "cold"] as const;
 export type ReasoningEffort = typeof REASONING_EFFORTS[number];
 export type FastMode = typeof FAST_MODES[number];
+/** server.py session.info: fast는 정적 tier의 실제 적용 보고이며 auto/cold의 전송 속도를 뜻하지 않는다. */
+export function fastReportMatches(mode: FastMode, report?: { tier: string; fast: boolean }): boolean {
+  return Boolean(report && report.tier === (mode === "normal" ? "" : mode === "fast" ? "priority" : mode)
+    && report.fast === (mode === "fast" || mode === "ultrafast"));
+}
 export type SessionOptionKey = "reasoning" | "fast";
 export interface HermesSessionModelSettings {
   configuredReasoning?: ReasoningEffort;
