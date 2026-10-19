@@ -133,7 +133,7 @@ describe("CharacterSurface skill autocomplete", () => {
     expect(onSend).not.toHaveBeenCalled();
   });
 
-  it("preserves skill input and shows the main-process rejection when steering during a run", async () => {
+  it("preserves skill input and refuses steering before it reaches the main process", async () => {
     const onSteer = vi.fn(async () => { throw new Error("스킬은 현재 실행이 끝난 뒤 보내줘."); });
     const { onSend, textarea } = renderSurface(
       undefined,
@@ -148,7 +148,7 @@ describe("CharacterSurface skill autocomplete", () => {
     await screen.findByRole("option", { name: /\/research/ });
     fireEvent.keyDown(textarea, { key: "Enter", ctrlKey: true });
 
-    await waitFor(() => expect(onSteer).toHaveBeenCalledWith("/res"));
+    await screen.findByRole("alert"); expect(onSteer).not.toHaveBeenCalled();
     expect(onSend).not.toHaveBeenCalled();
     expect((await screen.findByRole("alert")).textContent).toContain("현재 실행이 끝난 뒤");
     expect(textarea.value).toBe("/res");
@@ -162,16 +162,16 @@ describe("CharacterSurface skill autocomplete", () => {
     const onSend = vi.fn(() => sendPending);
     const { textarea } = renderSurface(undefined, defaultConnection, { onSend });
 
-    fireEvent.change(textarea, { target: { value: "/res" } });
+    fireEvent.change(textarea, { target: { value: "/research" } });
     await screen.findByRole("listbox", { name: "스킬 자동완성" });
     expect(screen.getByRole("option", { name: /\/research/ })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "보내기" }));
 
-    await waitFor(() => expect(onSend).toHaveBeenCalledWith("/res", undefined, undefined));
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith("/research", undefined, undefined));
     expect(screen.queryByRole("listbox", { name: "스킬 자동완성" })).toBeNull();
     expect(screen.queryByRole("option", { name: /\/research/ })).toBeNull();
-    expect(textarea.value).toBe("/res");
+    expect(textarea.value).toBe("/research");
 
     resolveSend();
     await waitFor(() => expect(textarea.value).toBe(""));
@@ -256,7 +256,7 @@ describe("CharacterSurface skill autocomplete", () => {
     expect(textarea.value).toBe("日本語");
   });
 
-  it("keeps sending available after a catalog error or empty result", async () => {
+  it("preserves unknown slash input after a catalog error or empty result and still sends ordinary text", async () => {
     const getSkills = vi.fn<AgentClientApi["getSkills"]>(async () => {
       throw new Error("스킬 목록 오류");
     });
@@ -265,14 +265,18 @@ describe("CharacterSurface skill autocomplete", () => {
     fireEvent.change(textarea, { target: { value: "/missing" } });
     await screen.findByText("스킬 목록 오류");
     fireEvent.click(screen.getByRole("button", { name: "보내기" }));
-    await waitFor(() => expect(onSend).toHaveBeenCalledWith("/missing", undefined, undefined));
+    await screen.findByRole("alert"); expect(onSend).not.toHaveBeenCalled(); expect(textarea.value).toBe("/missing");
+    fireEvent.change(textarea, { target: { value: "ordinary" } }); fireEvent.click(screen.getByRole("button", { name: "보내기" }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith("ordinary", undefined, undefined));
 
     cleanup();
     const empty = renderSurface(async () => []);
     fireEvent.change(empty.textarea, { target: { value: "/missing" } });
     await screen.findByText("일치하는 스킬이 없어.");
     fireEvent.click(screen.getByRole("button", { name: "보내기" }));
-    await waitFor(() => expect(empty.onSend).toHaveBeenCalledWith("/missing", undefined, undefined));
+    await screen.findByRole("alert"); expect(empty.onSend).not.toHaveBeenCalled(); expect(empty.textarea.value).toBe("/missing");
+    fireEvent.change(empty.textarea, { target: { value: "ordinary" } }); fireEvent.click(screen.getByRole("button", { name: "보내기" }));
+    await waitFor(() => expect(empty.onSend).toHaveBeenCalledWith("ordinary", undefined, undefined));
   });
 
   it("revalidates follow-active skills after the catalog pointer changes", async () => {
@@ -413,20 +417,21 @@ describe("CharacterSurface skill autocomplete", () => {
     fireEvent.keyDown(textarea, { key: "Enter" });
     await waitFor(() => expect(requestSkills).toHaveBeenCalledTimes(2));
 
+    fireEvent.change(textarea, { target: { value: "ordinary while catalog waits" } });
     if (submission === "send") {
       fireEvent.click(screen.getByRole("button", { name: "보내기" }));
-      await waitFor(() => expect(onSend).toHaveBeenCalledWith("/res", undefined, undefined));
+      await waitFor(() => expect(onSend).toHaveBeenCalledWith("ordinary while catalog waits", undefined, undefined));
     } else {
       fireEvent.keyDown(textarea, { key: "Enter", ctrlKey: true });
-      await waitFor(() => expect(onSteer).toHaveBeenCalledWith("/res"));
+      await waitFor(() => expect(onSteer).toHaveBeenCalledWith("ordinary while catalog waits"));
     }
-    expect(textarea.value).toBe("/res");
+    expect(textarea.value).toBe("ordinary while catalog waits");
 
     await act(async () => {
       resolveSelection(skills);
       await selectionRequest;
     });
-    expect(textarea.value).toBe("/res");
+    expect(textarea.value).toBe("ordinary while catalog waits");
 
     await act(async () => {
       resolveSubmission();

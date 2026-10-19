@@ -5,6 +5,7 @@ import { formatAttachmentSize, profileDisplayName, toErrorMessage } from "../lib
 import { CapabilityGate } from "./CapabilityGate";
 import { ModelChip } from "./ModelChip";
 import { useCapabilities } from "../state/useCapabilities";
+import { parseSessionCommand } from "../../shared/session-commands";
 import {
   cycleAutocompleteIndex,
   filterSkills,
@@ -70,6 +71,7 @@ export function ComposerCard({
   const invalidAttachments = attachments.some((item) => item.error);
   const hasAttachments = attachments.length > 0;
   const [sending, setSending] = useState(false);
+  const [commandOutput, setCommandOutput] = useState<string>();
   const [skills, setSkills] = useState<HermesSkill[]>([]);
   const [skillsLoading, setSkillsLoading] = useState(false);
   const [skillsError, setSkillsError] = useState<string>();
@@ -120,13 +122,15 @@ export function ComposerCard({
     : undefined;
   const menuSkills = filterSkills(skillsForCurrentTarget, skillQuery);
 
-  composerTarget.current = targetKey;
+  composerTarget.current = JSON.stringify([targetKey, connection.generation]);
 
   useEffect(() => {
     ++attachmentEpoch.current;
     setAttachments([]);
     return () => { ++attachmentEpoch.current; };
   }, [targetKey]);
+
+  useEffect(() => setCommandOutput(undefined), [targetKey, connection.generation]);
 
   // Chromium must not navigate/open a local file when it lands outside the input.
   useEffect(() => {
@@ -204,6 +208,26 @@ export function ComposerCard({
     setAutocompleteOpen(false);
     onLocalError(undefined);
     try {
+      const builtin = parseSessionCommand(value);
+      const slash = value.trim().startsWith("/");
+      if (slash && activeRunId) throw new Error("명령과 스킬은 현재 실행이 끝난 뒤 보내줘. 입력은 그대로 남겨 뒀어.");
+      if (builtin) {
+        if (hasAttachments) throw new Error("명령에는 작성 중인 첨부를 섞지 않아. 첨부를 보관하거나 먼저 전송해줘. 입력은 그대로 남겨 뒀어.");
+        const result = await window.agentClient.executeSessionCommand(value, connection);
+        if (target !== composerTarget.current) return;
+        setCommandOutput(result.output);
+        setInput(result.prefill ?? "");
+        if (result.prefill !== undefined) { pendingCaretRef.current = result.prefill.length; setCaretPosition(result.prefill.length); }
+        if (result.receipt) onSubmitted?.({ ...result.receipt });
+        return;
+      }
+      if (slash) {
+        const match = /^\/([^\s/]+)(?:\s+[\s\S]*)?$/.exec(value.trim());
+        if (!match || !skillsEnabled) throw new Error("지원하는 세션 명령이나 현재 서버의 스킬을 선택해줘. 입력은 그대로 남겨 뒀어.");
+        const availableSkills = await window.agentClient.getSkills();
+        if (target !== composerTarget.current) return;
+        if (!availableSkills.some(skill => skill.name === match[1])) throw new Error("현재 서버 목록에 없는 명령·스킬이야. 입력은 그대로 남겨 뒀어.");
+      }
       if (activeRunId) {
         if (!isEnabled("run_steer")) return;
         await onSteer(value);
@@ -483,6 +507,7 @@ export function ComposerCard({
           </button>
         </span>)}
       </div> : null}
+      {commandOutput ? <p className="popover-note" role="status" aria-label="세션 명령 결과">{commandOutput}</p> : null}
       <div className="composer-input-wrap">
         <textarea
           ref={composerRef}

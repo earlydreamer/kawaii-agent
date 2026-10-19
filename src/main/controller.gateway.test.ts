@@ -1691,6 +1691,56 @@ function h22ModelGateway(caps = { reasoning: true, fast: true, ultrafast: true, 
   return { values };
 }
 
+it("H22-06 returns official undo prefill and submits only retry's returned input once", async () => {
+  h22RewriteGateway(); const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const base = mocks.request.getMockImplementation()!;
+  mocks.request.mockImplementation(async (method, params) => method === "slash.exec"
+    ? params?.command === "undo 2" ? { type: "prefill", message: "official undo text", notice: "undid" } : { type: "send", message: "official retry text" }
+    : base(method, params));
+  const target = controller.getConnectionSummary();
+  expect(await controller.executeSessionCommand("/undo 2", target)).toEqual({ prefill: "official undo text", output: "undid" });
+  expect(mocks.request.mock.calls.some(([method]) => method === "session.undo" || method === "prompt.submit")).toBe(false);
+  const retry = await controller.executeSessionCommand("/retry", target); expect(retry.receipt).toMatchObject({ text: "official retry text", runId: expect.any(String) });
+  await vi.waitFor(() => expect(mocks.request).toHaveBeenCalledWith("prompt.submit", { session_id: "live-1", text: "official retry text" }));
+  expect(mocks.request.mock.calls.filter(([method]) => method === "slash.exec")).toHaveLength(2);
+  expect(mocks.request.mock.calls.filter(([method]) => method === "prompt.submit")).toHaveLength(1);
+  expect(mocks.request.mock.calls.some(([method]) => method === "command.dispatch" || method === "session.undo")).toBe(false);
+  await controller.disconnect();
+});
+
+it("H22-06 lets the server resolve fast toggle/aliases, preserves bounded settings and separates runtime reports", async () => {
+  const { values } = h22ModelGateway(); const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const base = mocks.request.getMockImplementation()!, target = controller.getConnectionSummary();
+  mocks.request.mockImplementation(async (method, params) => {
+    if (method === "config.set" && params?.key === "fast" && ["toggle", "ultra"].includes(String(params.value))) {
+      const value = params.value === "toggle" ? "fast" : "ultrafast";
+      await base(method, { ...params, value }); return { key: "fast", value };
+    }
+    return base(method, params);
+  });
+  await controller.executeSessionCommand("/fast", target);
+  expect(mocks.request).toHaveBeenCalledWith("config.set", { session_id: "live-1", key: "fast", value: "toggle", scope: "session" });
+  expect(controller.getConnectionSummary().modelSettings).toMatchObject({ configuredFast: "fast", speedPending: true });
+  await controller.executeSessionCommand("/fast cold", target);
+  expect(values.get("live-1")?.fast).toBe("cold");
+  mocks.event({ type: "session.info", session_id: "live-1", payload: { service_tier: "cold", fast: false } });
+  expect(controller.getConnectionSummary().modelSettings).toMatchObject({ configuredFast: "cold", speedPending: false, serviceTier: "cold", fast: false });
+  const result = await controller.executeSessionCommand("/fast status", target); expect(result.output).toContain("cold");
+  await controller.executeSessionCommand("/reasoning high --session", target);
+  expect(values.get("live-1")?.reasoning).toBe("high");
+  expect(mocks.request.mock.calls.some(([method]) => method === "slash.exec")).toBe(false);
+  await controller.disconnect();
+});
+
+it("H22-06 rejects stale targets, global/display words and unknown commands before any command RPC", async () => {
+  h22ModelGateway(); const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary(); mocks.request.mockClear();
+  for (const command of ["/model x", "/reasoning hide", "/fast --global", "/undo 2 --global"]) await expect(controller.executeSessionCommand(command, target)).rejects.toThrow();
+  await expect(controller.executeSessionCommand("/undo", { ...target, generation: target.generation! - 1 })).rejects.toThrow();
+  await expect(controller.sendMessage("/fast")).rejects.toThrow("명령");
+  expect(mocks.request).not.toHaveBeenCalled(); await controller.disconnect();
+});
+
 it("H22-03 separates global notices, selected session progress and the next connection generation", async () => {
   h22ModelGateway();
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();

@@ -309,6 +309,38 @@ export class GatewayConversation {
     } finally { this.rewriting = false; }
   }
 
+  /** Desktop slash.exec → 공식 pending-input dispatcher. 버튼의 session.undo와는 의미가 다르다. */
+  async executeHistoryCommand(name: "undo" | "retry", arg: string): Promise<
+    { type: "prefill" | "send"; message: string; notice?: string } | { type: "exec"; output: string }> {
+    if (this.busy || this.uncertain || this.disposed || !this.identity) throw new Error("현재 실행과 연결 상태를 먼저 확인해줘.");
+    const epoch = this.epoch, startRevision = ++this.revision, { liveId, storedId } = this.identity;
+    const current = () => !this.disposed && epoch === this.epoch && this.identity?.liveId === liveId && this.identity.storedId === storedId;
+    this.rewriting = true;
+    let issued = false, acknowledged = false;
+    try {
+      await this.beforeSubmit?.(this.identity);
+      if (!current() || this.runId || this.revision !== startRevision) throw new Error("명령 전에 세션 상태가 바뀌었어.");
+      issued = true;
+      const result = await this.request<Row>("slash.exec", { session_id: liveId, command: `${name}${arg ? ` ${arg}` : ""}` });
+      acknowledged = true;
+      if (!current()) throw new Error("명령 처리 중 연결이 바뀌었어.");
+      if (!((name === "undo" && result.type === "prefill" && typeof result.message === "string")
+        || (name === "retry" && result.type === "send" && typeof result.message === "string" && result.message.trim())
+        || (result.type === "exec" && typeof result.output === "string"))) throw new Error("공식 명령 결과 형식을 확인하지 못했어.");
+      const revision = this.revision;
+      const history = await this.request<Row>("session.history", { session_id: liveId });
+      if (!current() || this.runId || this.revision !== revision || !Array.isArray(history.messages)) throw new Error("명령 뒤 공식 기록을 읽지 못했어.");
+      this.emitHistory(history.messages);
+      return result.type === "exec" ? { type: "exec", output: result.output as string }
+        : { type: result.type as "prefill" | "send", message: result.message as string, ...(typeof result.notice === "string" ? { notice: result.notice } : {}) };
+    } catch (error) {
+      const unknown = issued && (acknowledged || !isRewriteRefusal(error));
+      if (current() && unknown) { this.uncertain = true; this.emit({ type: "conversation.progress" }); }
+      throw new Error(unknown ? "명령 결과나 변경 뒤 기록을 확인하지 못했어. 다시 연결해 공식 기록을 확인해줘. 명령과 입력을 자동으로 재전송하지 않았어."
+        : error instanceof Error ? error.message : "명령을 진행하지 못했어.");
+    } finally { this.rewriting = false; }
+  }
+
   async regenerateLastReply(prepared: PreparedLastReply): Promise<{ runId: string }> {
     const fresh = await this.prepareLastReply(prepared.target.rowId);
     if (fresh.epoch !== prepared.epoch || fresh.revision !== prepared.revision || fresh.liveId !== prepared.liveId || fresh.storedId !== prepared.storedId || fresh.signature !== prepared.signature) {
