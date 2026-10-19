@@ -261,6 +261,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle("model:settings-refresh", (_event, target) => controller.refreshSessionModelSettings(target));
   ipcMain.handle("session:progress-refresh", (_event, target) => controller.refreshSessionProgress(target));
   ipcMain.handle("session:undo", (_event, target) => controller.undoLastTurn(target));
+  ipcMain.handle("session:compress", (_event, focusTopic: string, target) => controller.compressSession(focusTopic, target));
   ipcMain.handle("session:regenerate-last", (_event, rowId: number, target) => controller.regenerateLastReply(rowId, target));
   ipcMain.handle("model:option", (_event, key, value, target) => controller.setSessionModelOption(key, value, target));
   ipcMain.handle("model:refresh", (_event, target) => controller.refreshModels(target));
@@ -346,8 +347,8 @@ function broadcastActivityWindowState(state: ActivityWindowState): void {
 }
 
 async function requestQuitFromCharacterWindow(): Promise<void> {
-  const activeRuns = controller.getActiveRuns();
-  if (!activeRuns.length) {
+  const activeSessions = controller.getActiveWorkSessionIds();
+  if (!activeSessions.length) {
     app.quit();
     return;
   }
@@ -358,13 +359,13 @@ async function requestQuitFromCharacterWindow(): Promise<void> {
   quitConfirmationPending = true;
   try {
     const summary = controller.getConnectionSummary();
-    const titles = activeRuns.map((run) =>
-      summary.sessions?.find((session) => session.id === run.sessionId)?.title?.trim() || run.sessionId);
+    const titles = activeSessions.map((sessionId) =>
+      summary.sessions?.find((session) => session.id === sessionId)?.title?.trim() || sessionId);
     const { response } = await dialog.showMessageBox({
       type: "warning",
       title: "실행 중인 작업이 있어",
-      message: `앱을 완전히 종료할까? 실행 중인 세션 ${activeRuns.length}개`,
-      detail: `실행 중인 세션: ${titles.join(", ")}\n\n종료하면 앱의 연결이 끊겨. 서버는 잠시 뒤 실행 중인 세션을 중단할 수 있어.`,
+      message: `앱을 완전히 종료할까? 진행 중이거나 결과 확인이 필요한 세션 ${activeSessions.length}개`,
+      detail: `세션: ${titles.join(", ")}\n\n대화 실행·압축·결과 확인이 끝나지 않았어. 종료하면 앱의 연결이 끊기고 앱 소유 로컬 Hermes도 종료돼. 서버는 잠시 뒤 실행 중인 세션을 중단할 수 있어.`,
       buttons: ["취소", "앱 종료"],
       defaultId: 0,
       cancelId: 0,

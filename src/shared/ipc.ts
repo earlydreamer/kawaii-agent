@@ -153,6 +153,7 @@ export interface AgentClientApi {
   refreshSessionModelSettings(target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId" | "generation">): Promise<void>;
   refreshSessionProgress(target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId" | "generation">): Promise<void>;
   undoLastTurn(target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId" | "generation">): Promise<void>;
+  compressSession(focusTopic: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId" | "generation">): Promise<void>;
   regenerateLastReply(rowId: number, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId" | "generation">): Promise<{ runId: string } | void>;
   setSessionModelOption(key: import("./model-options").SessionOptionKey, value: string,
     target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId" | "generation">): Promise<void>;

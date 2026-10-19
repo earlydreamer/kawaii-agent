@@ -1,6 +1,6 @@
 import type { ActionReference, PendingAction, SurfaceRuntime, SurfaceSnapshot } from "../shared/surface-state";
 import type { HarnessEvent } from "../shared/events";
-import { updateNotices, type GatewayNotice } from "../shared/session-progress";
+import { compressionIsBusy, updateNotices, type GatewayNotice } from "../shared/session-progress";
 import type {
   ApprovalChoice,
   ConnectionDraft,
@@ -33,7 +33,7 @@ import { activityConnectionLabel } from "./activity-log";
 import type { AvatarPackInfo, AvatarPackManifest } from "../shared/avatar-pack";
 import { GatewayConnection } from "./transport/gateway-connection";
 import { GatewayRpcError, type GatewayEvent } from "./transport/gateway-rpc";
-import { GatewayConversation, type ConversationIdentity } from "./transport/gateway-conversation";
+import { GatewayConversation, type ConversationIdentity, type CompressionResume } from "./transport/gateway-conversation";
 import { prepareGatewayImage } from "./transport/gateway-image";
 import { prepareGatewayFile } from "./transport/gateway-file";
 import { gatewaySkills, skillInvocation, dispatchSkill } from "./transport/gateway-skills";
@@ -71,7 +71,7 @@ export class AgentController {
   /** 현재 포커스된 세션. 선택만 바뀌고 백그라운드 세션의 실행은 그대로 둔다. */
   private selected?: GatewayConversation;
   /** 직전 연결 세대의 세션 스냅샷 — 같은 대상 재접속 때 병렬 resume에 쓴다. */
-  private resumeSnapshot?: { scope: string; sessions: Array<{ storedId: string; running: boolean; source?: "cron" }> };
+  private resumeSnapshot?: { scope: string; sessions: Array<{ storedId: string; running: boolean; source?: "cron"; compression?: CompressionResume }> };
   /** 이번 연결 세대에서 재개에 실패한 storedId — 목록 행의 상태 배지로 표시한다. */
   private readonly resumeFailures = new Set<string>();
   /** 서버 active_list에는 있으나 이 프로세스가 소유하지 않는 세션의 storedId. */
@@ -371,7 +371,7 @@ export class AgentController {
       if (selected?.uncertain && selected.identity) await selected.open(selected.identity.storedId);
       return;
     }
-    if (this.hasActiveRun()) throw new Error("실행 중에는 활성 프로필을 바꿀 수 없어.");
+    if (this.hasActiveRun() || (!this.isSameConnection(resolved) && this.getActiveWorkSessionIds().length > 0)) throw new Error("실행·압축 결과 확인 중에는 활성 프로필을 바꿀 수 없어.");
     const generation = this.connectionGeneration + 1;
     await this.teardownConnection(Boolean(this.gateway && this.isSameConnection(resolved)));
     if (this.quitting || generation !== this.connectionGeneration) return;
@@ -428,8 +428,9 @@ export class AgentController {
       if (preferred && stored.sessionSource === "cron") this.cronProvenance.add(preferred);
       for (const entry of tracked) if (entry.source === "cron") this.cronProvenance.add(entry.storedId);
       this.resumeSnapshot = undefined;
-      const ordered: Array<{ storedId?: string; running: boolean }> = [
-        ...(preferred ? [{ storedId: preferred, running: tracked.some((s) => s.storedId === preferred && s.running) }] : []),
+      const ordered: Array<{ storedId?: string; running: boolean; compression?: CompressionResume }> = [
+        ...(preferred ? [{ storedId: preferred, running: tracked.some((s) => s.storedId === preferred && s.running),
+          compression: tracked.find(s => s.storedId === preferred)?.compression }] : []),
         ...tracked.filter((s) => s.storedId !== preferred && s.running),
         ...tracked.filter((s) => s.storedId !== preferred && !s.running),
       ];
@@ -440,6 +441,7 @@ export class AgentController {
         entry,
         conversation: this.createConversation(gateway, generation, target, pendingImages),
       }));
+      for (const attempt of attempts) if (attempt.entry.compression) attempt.conversation.restoreCompression(attempt.entry.compression);
       this.selected = attempts[0].conversation;
       try {
         await this.resumeConversation(attempts[0].conversation, attempts[0].entry.storedId, generation);
@@ -1399,6 +1401,13 @@ export class AgentController {
     } finally { this.historyChanging = false; this.publishManagementState(); }
   }
 
+  async compressSession(focusTopic: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId" | "generation">): Promise<void> {
+    this.requireModelChangeComplete();
+    const { conversation, gateway } = this.captureModelSession(target);
+    await conversation.compressSession(focusTopic);
+    if (gateway === this.gateway && this.summary.state === "connected") await this.refreshGatewaySessions();
+  }
+
   async regenerateLastReply(rowId: number, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId" | "generation">): Promise<{ runId: string } | void> {
     this.requireModelChangeComplete();
     const capture = this.captureModelSession(target);
@@ -1634,9 +1643,21 @@ export class AgentController {
     this.broadcast({ type: "settings.changed" });
   }
 
-  /** 이 프로세스가 소유한 live 세션에서 진행 중인 run 목록. 종료 확인에 쓴다. */
+  /** 이 프로세스가 소유한 live 세션의 실제 답변 run 목록. 압축에는 가짜 run을 만들지 않는다. */
   getActiveRuns(): ActiveRun[] {
     return this.activeRuns();
+  }
+
+  getActiveWorkSessionIds(): string[] {
+    const ids = new Set(this.activeRuns().map(run => run.sessionId));
+    for (const conversation of this.ownedConversations) {
+      const compression = conversation.getCompressionResume();
+      if (compression) ids.add(compression.storedId);
+    }
+    if (this.resolvedConnection && this.resumeSnapshot?.scope === connectionScope(this.resolvedConnection)) {
+      for (const entry of this.resumeSnapshot.sessions) if (entry.compression) ids.add(entry.storedId);
+    }
+    return [...ids];
   }
 
   async prepareForQuit(): Promise<void> {
@@ -1711,8 +1732,8 @@ export class AgentController {
     if (this.gateway && this.summary.state === "connected" && this.isSameConnection(resolved)) {
       return;
     }
-    if (this.hasActiveRun()) {
-      throw new Error("실행 중에는 활성 프로필을 바꿀 수 없어.");
+    if (this.hasActiveRun() || (!this.isSameConnection(resolved) && this.getActiveWorkSessionIds().length > 0)) {
+      throw new Error("실행·압축 결과 확인 중에는 활성 프로필을 바꿀 수 없어.");
     }
     await this.connect();
   }
@@ -1729,7 +1750,7 @@ export class AgentController {
     pendingImages: Map<string, string[] | undefined>,
   ): GatewayConversation {
     const conversation = new GatewayConversation(
-      (method, params) => gateway.request(method, params),
+      (method, params, timeoutMs) => timeoutMs === undefined ? gateway.request(method, params) : gateway.request(method, params, timeoutMs),
       (event) => {
         if (generation !== this.connectionGeneration) return;
         this.handleConversationEvent(conversation, event);
@@ -1963,6 +1984,9 @@ export class AgentController {
     for (const conversation of this.conversations.values()) {
       if (conversation.identity?.storedId === storedId) return conversation;
     }
+    for (const conversation of this.ownedConversations) {
+      if (!conversation.identity && conversation.getCompressionResume()?.storedId === storedId) return conversation;
+    }
     return undefined;
   }
 
@@ -2015,10 +2039,12 @@ export class AgentController {
    */
   private detachAllConversations(): void {
     if (this.ownedConversations.size) {
-      const sessions: Array<{ storedId: string; running: boolean; source?: "cron" }> = [];
+      const sessions: Array<{ storedId: string; running: boolean; source?: "cron"; compression?: CompressionResume }> = [];
       for (const conversation of this.ownedConversations) {
-        if (conversation.identity) sessions.push({ storedId: conversation.identity.storedId, running: Boolean(conversation.runId),
-          ...(this.isKnownCron(conversation.identity.storedId) ? { source: "cron" as const } : {}) });
+        const compression = conversation.getCompressionResume();
+        const storedId = conversation.identity?.storedId ?? compression?.storedId;
+        if (storedId) sessions.push({ storedId, running: Boolean(conversation.runId), compression,
+          ...(this.isKnownCron(storedId) ? { source: "cron" as const } : {}) });
         conversation.detach();
       }
       for (const storedId of this.resumeFailures) {
@@ -2037,7 +2063,8 @@ export class AgentController {
 
   /** 전환·생성이 실패했을 때 선택을 직전 live 세션으로 되돌린다. */
   private discardUnopened(conversation: GatewayConversation): void {
-    if (conversation.identity) return;
+    // 재개 거절은 알려진 압축의 종료 증거가 아니다. 같은 세션 재선택·종료 확인까지 보존한다.
+    if (conversation.identity || conversation.getCompressionResume()) return;
     this.ownedConversations.delete(conversation);
     for (const [id, candidate] of this.conversations) if (candidate === conversation) this.conversations.delete(id);
     conversation.detach();

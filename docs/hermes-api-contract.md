@@ -601,3 +601,11 @@ subagent 이벤트는 공식 ID·부모·위임·terminal 상태를 기존 surfa
 `session:regenerate-last`는 fresh history의 마지막 user durable row ID와 원문을 확인하고 native 확인 후 재대조한다. 확인 가능한 이미지 참조는 공식 image.attach로 준비하고 파일·skill_invocation 참조는 공식 원문 경로를 따른다. prompt.submit에 truncate_before_row_id·명시적 확인·survivor row IDs를 한 번 보내고 반환 user_row_id/remap 및 후속 history로 표시를 맞춘다. 자체 ordinal·excerpt로 대상을 추정하지 않는다. 접수 전에 도착한 stream을 보존한다.
 
 4018은 history 조회 복구 후 새 확인을 요구하며 자동 재제출하지 않는다. opaque 첨부·steer·대상이 확인되지 않는 이력은 원본 유지로 거절한다. 연결 세대/선택/소유권 변경과 불확실 접수는 재전송을 막는다. 깊은 이력 편집과 CLI retry는 이 경로의 의미가 아니다. 공식 source 차이와 실행 증거는 [H22-04 검증](validation/2026-10-19-h22-04-session-rewrite.md)을 따른다.
+
+## H22-05 공식 수동 압축
+
+session:compress IPC는 현재 선택 대상과 세대에 묶인 session.compress/focus_topic을 한 번 호출한다. 이 RPC에만 공식 Desktop의 660,000ms timeout을 적용한다. 중복 요청과 같은 세션의 전송·이력 변경을 막고 기존 소유권 검사를 재사용한다. 공식 info/messages와 summary를 소비하며 더 새 실시간 info·압축 뒤 시작된 새 턴을 늦은 반환값으로 덮지 않는다.
+
+pending은 종료 신호와 공식 history 조회를 기다리며 상세 결과가 없는 종료를 성공 요약으로 만들지 않는다. timeout·응답 유실·끊김은 자동 재압축하지 않는다. 잠금·중단·no-op·접수 불확실을 구분한다. [REVISE] 최상위 compressed/aborted=false여도 summary.refused_would_grow=true면 공식 원본 보존 거절로 표시한다. 실제 종료의 status/ready 조합은 H22-03 helper를 재사용한다. 서버 압축 정책·요약은 앱이 구현하지 않는다. source·검증·미확인 경계는 [H22-05 검증](validation/2026-10-19-h22-05-manual-compression.md)을 따른다.
+
+압축의 ready/status-ready/compacted 종료는 이번 압축의 시작 또는 신선한 알려진 압축 재개 snapshot과 연관된 경우에만 수락한다. 후속 턴 종료의 압축 이력 확인은 하나의 공식 history 조회로 처리한다. 재연결 표식은 기존 connectionScope 안의 메모리에만 유지한다. 앱 종료 확인도 진행 중/결과 미확인 압축의 세션과 identity를 받기 전 복원 표식을 집계하며 답변 runId를 합성하지 않는다. 압축 결과 확인이 남아 있으면 재연결 중에도 외부 활성 프로필 변경으로 연결을 교체하거나 포크하지 않는다. 같은 대상 재접속은 허용하며 재개 거절만으로 압축 종료를 추정하지 않는다.

@@ -11,6 +11,8 @@ import { CharacterHeader } from "../components/CharacterHeader";
 import { CharacterStage } from "../components/CharacterStage";
 import { ConversationLog } from "../components/ConversationLog";
 import { GatewayProgress } from "../components/GatewayProgress";
+import { SessionCompressionDialog } from "../components/SessionCompressionDialog";
+import { compressionIsBusy } from "../../shared/session-progress";
 import type { GatewayNotice, SessionProgress } from "../../shared/session-progress";
 import { ComposerCard, type ComposerCommand, type ComposerCommandBody } from "../components/ComposerCard";
 import { DockedAction } from "../components/DockedAction";
@@ -58,10 +60,19 @@ export function CharacterSurface({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [localError, setLocalError] = useState<string>();
   const [historyChange, setHistoryChange] = useState<{ scope: string; request: number }>();
+  const [compressionOpen, setCompressionOpen] = useState(false);
   const historyRequest = useRef(0);
   const historyScope = JSON.stringify([connectionEpoch, connection.generation, connection.baseUrl, connection.profileId, connection.sessionId]);
   const historyScopeRef = useRef(historyScope);
   historyScopeRef.current = historyScope;
+  useEffect(() => setCompressionOpen(false), [historyScope]);
+  const compressing = compressionIsBusy(progress);
+  const compress = async (focus: string) => {
+    const scope = historyScope;
+    setLocalError(undefined);
+    try { await window.agentClient.compressSession(focus, connection); }
+    catch (error) { if (historyScopeRef.current === scope) setLocalError(toErrorMessage(error)); }
+  };
   const changeHistory = async (rowId?: number) => {
     const request = ++historyRequest.current, scope = historyScope;
     setHistoryChange({ scope, request }); setLocalError(undefined);
@@ -186,6 +197,7 @@ export function CharacterSurface({
             .finally(() => setSessionCreating(false));
         }}
         onOpenSettings={() => setSettingsOpen(true)}
+        onCompress={connected ? () => setCompressionOpen(true) : undefined}
       />
       <div className="surface-body">
         {/* 분리 모드에서는 무대가 펫 창으로 옮겨가므로 이 창은 대화 전용이 된다. */}
@@ -277,7 +289,7 @@ export function CharacterSurface({
               restoreDisabled={composerState.sending || composerState.hasDraft}
               activities={activities}
               activeRunId={activeRunId}
-              historyPending={historyChange?.scope === historyScope || connection.state !== "connected"}
+              historyPending={compressing || historyChange?.scope === historyScope || connection.state !== "connected"}
               onUndo={() => changeHistory()}
               onRegenerate={rowId => changeHistory(rowId)}
               onRestoreDraft={() => {
@@ -308,7 +320,7 @@ export function CharacterSurface({
             connection={connection}
             connectionEpoch={connectionEpoch}
             activeRunId={activeRunId}
-            conversationUnavailable={conversationUnavailable}
+            conversationUnavailable={conversationUnavailable || compressing}
             targetKey={targetKey}
             command={composerCommand}
             plusOpen={plusOpen}
@@ -322,6 +334,8 @@ export function CharacterSurface({
           />
         </section>
       </div>
+      {compressionOpen ? <SessionCompressionDialog key={historyScope} blocked={Boolean(activeRunId) || compressing || historyChange?.scope === historyScope || connection.state !== "connected"}
+        onSubmit={focus => void compress(focus)} onClose={() => setCompressionOpen(false)} /> : null}
       {settingsOpen && settings ? (
         <SettingsModal
           settings={settings}

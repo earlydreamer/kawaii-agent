@@ -27,11 +27,16 @@ export interface SubagentProgress {
 }
 
 export interface SessionProgress {
+  compression?: { phase: "requesting" | "pending" | "refreshing" | "completed" | "aborted" | "locked" | "settled" | "failed" | "unknown"; text: string };
   status?: { kind: string; text: string };
   subagents: SubagentProgress[];
   notices: GatewayNotice[];
   untrackedSubagent?: string;
   subagentError?: string;
+}
+
+export function compressionIsBusy(progress?: SessionProgress): boolean {
+  return Boolean(progress?.compression && ["requesting", "pending", "refreshing", "unknown"].includes(progress.compression.phase));
 }
 
 export const emptySessionProgress = (): SessionProgress => ({ subagents: [], notices: [] });

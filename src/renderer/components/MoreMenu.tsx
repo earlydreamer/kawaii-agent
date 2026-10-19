@@ -7,6 +7,7 @@ export function MoreMenu({
   clickThrough,
   companionDetached,
   onOpenSettings,
+  onCompress,
 }: {
   activities: number;
   activityWindowVisible: boolean;
@@ -14,6 +15,7 @@ export function MoreMenu({
   clickThrough?: boolean;
   companionDetached?: boolean;
   onOpenSettings: () => void;
+  onCompress?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -201,6 +203,10 @@ export function MoreMenu({
             </svg>
             <span className="menu-item-label"><span>설정</span></span>
           </button>
+          {onCompress ? <button ref={item(7)} type="button" role="menuitem" className="menu-item"
+            onClick={() => { closeMenu(); onCompress(); }}>
+            <span className="menu-item-label"><span>대화 압축</span><small>공식 서버의 수동 컨텍스트 압축</small></span>
+          </button> : null}
         </div>
       ) : null}
     </div>

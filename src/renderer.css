@@ -2643,3 +2643,9 @@ button { cursor: pointer; }
 .history-actions { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 0; }
 .history-actions .quiet-button { padding: 5px 8px; font-size: 11px; }
 .history-actions p { flex-basis: 100%; margin: 0; color: var(--ink-3); font-size: 11px; }
+
+.session-compression-dialog { width: min(420px, calc(100vw - 40px)); border: 1px solid var(--hairline-strong); border-radius: 18px; padding: 22px; color: var(--ink-1); background: var(--surface-3); }
+.session-compression-dialog::backdrop { background: rgba(26, 25, 45, .3); }
+.session-compression-dialog label { display: grid; gap: 8px; }
+.session-compression-dialog textarea { width: 100%; min-height: 72px; box-sizing: border-box; }
+.compression-result { white-space: pre-wrap; }

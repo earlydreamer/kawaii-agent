@@ -16,6 +16,7 @@ export function CharacterHeader({
   miniAvatar,
   onCreateSession,
   onOpenSettings,
+  onCompress,
 }: {
   connection: ConnectionSummary;
   busy: boolean;
@@ -28,6 +29,7 @@ export function CharacterHeader({
   miniAvatar?: { state: string; pack?: string };
   onCreateSession: () => void;
   onOpenSettings: () => void;
+  onCompress?: () => void;
 }) {
   return (
     <header className="surface-header drag-region">
@@ -52,6 +54,7 @@ export function CharacterHeader({
           clickThrough={clickThrough}
           companionDetached={companionDetached}
           onOpenSettings={onOpenSettings}
+          onCompress={onCompress}
         />
         <button
           className="icon-button close-button"
