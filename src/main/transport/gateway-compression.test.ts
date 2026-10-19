@@ -267,6 +267,15 @@ it("ignores unrelated compression start and terminal frames while awaiting write
   await vi.waitFor(() => expect(conversation.getProgress().compression?.phase).toBe("settled"));
 });
 
+it("does not restore server compression when disconnected before the RPC was issued", async () => {
+  let release!: () => void;
+  const { conversation, request } = fixture(() => new Promise(done => { release = done; })); await conversation.open();
+  const pending = conversation.compressSession("topic"), rejected = expect(pending).rejects.toThrow("제출하지 않았어");
+  expect(conversation.getCompressionResume()).toBeUndefined(); conversation.detach();
+  expect(conversation.getCompressionResume()).toBeUndefined(); release(); await rejected;
+  expect(request.mock.calls.filter(([method]) => method === "session.compress")).toHaveLength(0);
+});
+
 it("coalesces same-boundary terminal and info reconciliation triggers", async () => {
   const { conversation, request, state, frame } = fixture(); await conversation.open(); state.result = { status: "pending" };
   await conversation.compressSession(""); const base = request.getMockImplementation()!; let complete!: (value: Row) => void;

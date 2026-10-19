@@ -85,7 +85,7 @@ export class GatewayConversation {
   getDisplay(): ConversationDisplay | undefined { return this.display; }
   getProgress(): SessionProgress { return this.progress; }
   getCompressionResume(): CompressionResume | undefined {
-    return this.identity && compressionIsBusy(this.progress)
+    return this.identity && this.compressionIssued && compressionIsBusy(this.progress)
       ? { storedId: this.identity.storedId, terminal: this.compressionTerminal, started: this.compressionStarted } : this.compressionRestore;
   }
   restoreCompression(value: CompressionResume): void {
