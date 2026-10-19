@@ -1441,14 +1441,15 @@ export class AgentController {
       }
       const accepted = await this.applySessionModelOption(name, arg || "toggle", target, false);
       const configured = name === "reasoning" ? this.modelState(conversation).configuredReasoning : this.modelState(conversation).configuredFast;
-      return { output: `${name}: ${accepted} (세션 변경 응답·실제 실행 적용은 별도 확인)${configured !== accepted ? ` · 설정 조회는 ${configured}로 돌아왔어. 서버 응답 간 차이가 있어 실행 보고를 함께 확인해줘.` : ""}` };
+      return { output: `${name}: ${accepted} (세션 변경 응답·실제 실행 적용은 별도 확인)${configured === undefined ? " · 변경은 접수됐지만 설정 조회를 확인하지 못했어. 명령을 반복하지 말고 설정을 새로고침해줘."
+        : configured !== accepted ? ` · 설정 조회는 ${configured}로 돌아왔어. 서버 응답 간 차이가 있어 실행 보고를 함께 확인해줘.` : ""}` };
     }
     this.historyChanging = true; this.publishManagementState();
     try {
       const result = await conversation.executeHistoryCommand(name, arg);
       if (!current()) throw new Error("명령 처리 중 선택이 바뀌었어. 원래 세션의 기록을 확인해줘. 자동으로 명령을 반복하지 않았어.");
-      await this.refreshGatewaySessions();
-      if (!current()) throw new Error("명령 뒤 선택이 바뀌었어. 원래 세션의 기록을 확인해줘.");
+      // 되감기와 공식 이력 확인은 이미 끝났다. 부가 목록 조회가 prefill/submit을 막으면 안 된다.
+      void this.refreshGatewaySessions().catch(() => undefined);
       if (result.type === "prefill") return { prefill: result.message, output: result.notice };
       if (result.type === "exec") return { output: result.output };
       // 공식 /retry가 되감고 돌려준 입력만 한 번 제출한다. 자체 undo+resend나 dispatch fallback은 없다.
@@ -1515,14 +1516,18 @@ export class AgentController {
         session_id: identity.liveId, key, value, scope: "session",
       });
       setAcknowledged = true;
-      if (!current()) throw new Error("옵션 변경 중 연결이나 선택이 바뀌었어. 현재 세션에서 다시 확인해줘.");
       const accepted = key === "reasoning" ? REASONING_EFFORTS.includes(result.value as ReasoningEffort) : FAST_MODES.includes(result.value as FastMode);
       if (result.key !== key || !accepted || (exactValue && result.value !== value)) throw new Error("서버의 세션 옵션 변경 결과를 확인하지 못했어.");
+      if (!current()) {
+        if (!exactValue) return result.value!;
+        throw new Error("옵션 변경 중 연결이나 선택이 바뀌었어. 현재 세션에서 다시 확인해줘.");
+      }
       if (key === "fast") {
         state.requestedFast = result.value as FastMode;
         if (state.speedReport !== previous.speedReport && fastReportMatches(state.requestedFast, state.speedReport)) state.speedPending = false;
       }
-      await this.readSessionModelSettings(capture);
+      try { await this.readSessionModelSettings(capture); }
+      catch (error) { if (exactValue) throw error; /* 명령의 확정된 변경 응답은 조회 실패와 분리한다. */ }
       return result.value!;
     } catch (error) {
       if (current()) {
