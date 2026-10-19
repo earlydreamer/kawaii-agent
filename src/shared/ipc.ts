@@ -100,6 +100,7 @@ export interface AgentClientApi {
   disconnectOAuthProvider(providerId: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<OAuthDisconnectResult>;
   /** 연결된 프로필의 예약 작업 목록. `state`는 서버의 effective state다. */
   getCronJobs(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<CronJobSummary[]>;
+  getCronEditorOptions(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<import("./protocol").CronEditorOptions>;
   /** 잡의 agent 실행 세션 이력. `no_agent` 실행은 목록에 나타나지 않는다. */
   getCronJobRuns(jobId: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<CronJobRunList>;
   /** 잡 생성. `jobSaved:true`면 저장은 됐지만 스케줄러 등록 실패 — 재생성 금지. */

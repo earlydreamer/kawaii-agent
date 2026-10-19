@@ -15,7 +15,7 @@ const mocks = vi.hoisted(() => ({
   validateProviderCredential: vi.fn(), listOAuthProviders: vi.fn(), startOAuthLogin: vi.fn(),
   submitOAuthCode: vi.fn(), pollOAuthSession: vi.fn(), cancelOAuthSession: vi.fn(),
   disconnectOAuthProvider: vi.fn(),
-  listCronJobs: vi.fn(), getCronJobRuns: vi.fn(), listSessionsRest: vi.fn(), getSessionDetail: vi.fn(),
+  listCronJobs: vi.fn(), getApiSchema: vi.fn(), getCronJobRuns: vi.fn(), listSessionsRest: vi.fn(), getSessionDetail: vi.fn(),
   getSessionTimeline: vi.fn(), getSessionMessagesAround: vi.fn(), getSessionMessages: vi.fn(),
   createCronJob: vi.fn(), updateCronJob: vi.fn(), pauseCronJob: vi.fn(), resumeCronJob: vi.fn(),
   triggerCronJob: vi.fn(), deleteCronJob: vi.fn(), getCronDeliveryTargets: vi.fn(),
@@ -82,6 +82,7 @@ vi.mock("./transport/gateway-connection", () => ({ GatewayConnection: class {
   cancelOAuthSession = mocks.cancelOAuthSession;
   disconnectOAuthProvider = mocks.disconnectOAuthProvider;
   listCronJobs = mocks.listCronJobs;
+  getApiSchema = mocks.getApiSchema;
   getCronJobRuns = mocks.getCronJobRuns;
   listSessionsRest = mocks.listSessionsRest;
   getSessionDetail = mocks.getSessionDetail;
@@ -3344,7 +3345,7 @@ it("lists cron jobs on the locked target and projects effective state with lates
       nextRunAt: "2026-09-18T09:00:00+09:00", lastRunAt: "2026-09-18T08:00:00+09:00",
       lastStatus: "ok", lastError: undefined, lastDeliveryError: undefined,
       failureStreak: 0, deliver: "local", noAgent: false, createdAt: "2026-09-17T00:00:00+09:00",
-      profile: target.profileId, isDefaultProfile: false,
+      profile: target.profileId, isDefaultProfile: false, repeat: { times: 3, completed: 1 },
       latestExecution: { id: "e1", source: "builtin", status: "running",
         claimedAt: "t1", startedAt: "t2", finishedAt: undefined, error: undefined },
     },
@@ -3354,7 +3355,7 @@ it("lists cron jobs on the locked target and projects effective state with lates
       nextRunAt: "2026-09-18T09:00:00+09:00", lastRunAt: "2026-09-18T08:00:00+09:00",
       lastStatus: "ok", lastError: undefined, lastDeliveryError: undefined,
       failureStreak: 0, deliver: "local", noAgent: false, createdAt: "2026-09-17T00:00:00+09:00",
-      profile: target.profileId, isDefaultProfile: false,
+      profile: target.profileId, isDefaultProfile: false, repeat: { times: 3, completed: 1 },
       latestExecution: { id: "e2", source: "builtin", status: "unknown",
         claimedAt: "t", startedAt: "t", finishedAt: "t", error: "owner died" },
     },
@@ -3375,6 +3376,55 @@ it("lists cron jobs on the locked target and projects effective state with lates
   mocks.listCronJobs.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
   const pending = controller.cron.listCronJobs(target), rejected = expect(pending).rejects.toThrow("연결이 바뀌었어");
   await controller.disconnect(); finish([row]); await rejected;
+});
+
+function h22CronSchema() {
+  mocks.getApiSchema.mockResolvedValue({ components: { schemas: { CronJobCreate: { properties: Object.fromEntries(
+    ["model", "provider", "skills", "workdir", "repeat", "paused", "context_from", "enabled_toolsets"].map(key => [key, {}])) } } } });
+}
+it("H22-07 creates skills-only with finite repeat paused and activates only after canonical readback", async () => {
+  h22CronSchema(); const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  const saved = { id: "finite", name: "finite", prompt: "", skills: ["skill"], model: "m", provider: "p", workdir: "/server/work",
+    repeat: { times: 2, completed: 0 }, enabled_toolsets: ["terminal"], context_from: ["self"], enabled: false, state: "paused", profile: target.profileId };
+  mocks.createCronJob.mockResolvedValueOnce(saved); mocks.listCronJobs.mockResolvedValueOnce([saved]);
+  mocks.resumeCronJob.mockResolvedValueOnce({ ...saved, enabled: true, state: "scheduled" });
+  expect(await controller.cron.createCronJob({ schedule: "every 1h", prompt: "", skills: ["skill"], model: "m", provider: "p", workdir: "/server/work",
+    repeat: 2, enabledToolsets: ["terminal"], contextFrom: ["self"] }, target)).toMatchObject({ ok: true, job: { repeat: { times: 2, completed: 0 }, skills: ["skill"] } });
+  expect(mocks.createCronJob).toHaveBeenCalledWith(expect.objectContaining({ repeat: 2, paused: true, enabled_toolsets: ["terminal"], context_from: ["self"] }), target.profileId);
+  expect(mocks.resumeCronJob).toHaveBeenCalledWith("finite", target.profileId);
+  await controller.disconnect();
+});
+it("H22-07 does not activate or recreate a finite job whose stored repeat differs", async () => {
+  h22CronSchema(); const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary(), saved = { id: "mismatch", enabled: false, profile: target.profileId, repeat: { times: null, completed: 0 } };
+  mocks.createCronJob.mockResolvedValueOnce(saved); mocks.listCronJobs.mockResolvedValueOnce([saved]);
+  expect(await controller.cron.createCronJob({ schedule: "every 1h", prompt: "p", repeat: 2 }, target)).toMatchObject({ ok: false, jobSaved: true, jobId: "mismatch", error: expect.stringContaining("repeat") });
+  expect(mocks.createCronJob).toHaveBeenCalledOnce(); expect(mocks.resumeCronJob).not.toHaveBeenCalled();
+  await controller.disconnect();
+});
+it("H22-07 preserves advanced fields and completed count in a partial repeat edit", async () => {
+  h22CronSchema(); const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary(), row = { id: "edited", enabled: true, profile: target.profileId, prompt: "", skills: ["old"], script: "old.py",
+    model: "old-model", provider: "old-provider", workdir: "/old", repeat: { times: 4, completed: 1 }, enabled_toolsets: [], context_from: ["self"], private_unknown: "kept by server" };
+  mocks.updateCronJob.mockResolvedValueOnce(row); mocks.listCronJobs.mockResolvedValueOnce([row]);
+  expect(await controller.cron.updateCronJob("edited", { repeat: 4 }, target)).toMatchObject({ ok: true, job: { script: "old.py", model: "old-model", repeat: { times: 4, completed: 1 }, enabledToolsets: [] } });
+  expect(mocks.updateCronJob).toHaveBeenCalledWith("edited", { repeat: 4 }, target.profileId);
+  await controller.disconnect();
+});
+it("H22-07 refuses unsupported fields and empty tool allowlists before a mutation", async () => {
+  h22CronSchema(); const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  await expect(controller.cron.createCronJob({ prompt: "p", schedule: "every 1h", enabledToolsets: [] }, target)).rejects.toThrow("빈 도구");
+  mocks.getApiSchema.mockResolvedValueOnce({ components: { schemas: { CronJobCreate: { properties: {} } } } });
+  await expect(controller.cron.createCronJob({ prompt: "p", schedule: "every 1h", repeat: 2 }, target)).rejects.toThrow("지원");
+  expect(mocks.createCronJob).not.toHaveBeenCalled(); await controller.disconnect();
+});
+it("H22-07 rejects a capability response after its connection changed", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  let release!: (value: unknown) => void; mocks.getApiSchema.mockImplementationOnce(() => new Promise(done => { release = done; }));
+  const pending = controller.cron.getEditorOptions(controller.getConnectionSummary()), rejected = expect(pending).rejects.toThrow("연결이 바뀌었어");
+  await controller.disconnect(); release({}); await rejected;
 });
 
 it("lists cron job runs as session rows and keeps no-agent emptiness honest", async () => {

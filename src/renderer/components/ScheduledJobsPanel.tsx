@@ -5,9 +5,11 @@ import type {
   CronJobInput,
   CronJobRunList,
   CronJobSummary,
+  CronEditorOptions, ProfileSkillSummary, ToolsetSummary,
 } from "../../shared/protocol";
 import { toErrorMessage } from "../lib/format";
 import { isResumableCronRun, isSyntheticCronOutput } from "../../shared/cron-run";
+import { cronDraft, cronDraftInput, type CronDraft as Draft } from "../lib/cron-editor";
 
 type RunsState = {
   loading?: boolean;
@@ -16,16 +18,7 @@ type RunsState = {
 };
 
 /** 생성·편집 폼의 초안 — 편집에서 schedule을 비우면 서버의 현재 일정을 유지한다. */
-type Draft = {
-  name: string;
-  schedule: string;
-  prompt: string;
-  deliver: string;
-  script: string;
-  noAgent: boolean;
-};
-
-const EMPTY_DRAFT: Draft = { name: "", schedule: "", prompt: "", deliver: "local", script: "", noAgent: false };
+const EMPTY_DRAFT: Draft = cronDraft();
 
 const STATE_LABEL: Record<string, string> = {
   scheduled: "예약됨",
@@ -90,7 +83,7 @@ export function ScheduledJobsPanel({ target, disabled }: {
   const [runs, setRuns] = useState<Record<string, RunsState>>({});
   const [createOpen, setCreateOpen] = useState(false);
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
-  const [editing, setEditing] = useState<{ jobId: string; draft: Draft }>();
+  const [editing, setEditing] = useState<{ jobId: string; draft: Draft; original: CronJobSummary }>();
   const [confirmDelete, setConfirmDelete] = useState<string>();
   const [mutating, setMutating] = useState<Record<string, boolean>>({});
   const [triggering, setTriggering] = useState<Record<string, boolean>>({});
@@ -98,6 +91,10 @@ export function ScheduledJobsPanel({ target, disabled }: {
   const [rowError, setRowError] = useState<Record<string, string>>({});
   const [targets, setTargets] = useState<CronDeliveryTarget[]>();
   const [targetsError, setTargetsError] = useState<string>();
+  const [advanced, setAdvanced] = useState<CronEditorOptions>();
+  const [profileSkills, setProfileSkills] = useState<ProfileSkillSummary[]>([]);
+  const [toolsets, setToolsets] = useState<ToolsetSummary[]>([]);
+  const [advancedError, setAdvancedError] = useState<string>();
   const mounted = useRef(true);
   const epoch = useRef(0);
 
@@ -125,10 +122,26 @@ export function ScheduledJobsPanel({ target, disabled }: {
     setRowError({});
     setTargets(undefined);
     setTargetsError(undefined);
+    setAdvanced(undefined); setProfileSkills([]); setToolsets([]); setAdvancedError(undefined);
     if (target.profileId) void load();
   }, [target.baseUrl, target.profileId]);
 
   const fresh = (requestEpoch: number) => mounted.current && requestEpoch === epoch.current;
+
+  async function loadAdvanced() {
+    const requestEpoch = epoch.current;
+    const results = await Promise.allSettled([
+      Promise.resolve().then(() => window.agentClient.getCronEditorOptions(target)),
+      Promise.resolve().then(() => window.agentClient.getProfileSkills(target)),
+      Promise.resolve().then(() => window.agentClient.getToolsets(target)),
+    ]);
+    if (!fresh(requestEpoch)) return;
+    const [options, skills, tools] = results;
+    if (options.status === "fulfilled") setAdvanced(options.value);
+    if (skills.status === "fulfilled") setProfileSkills(skills.value.skills);
+    if (tools.status === "fulfilled") setToolsets(tools.value);
+    setAdvancedError(results.some(result => result.status === "rejected") ? "일부 고급 입력 지원·선택지를 읽지 못했어. 확인한 선택지와 기존 값을 유지해줘." : undefined);
+  }
 
   async function load() {
     const requestEpoch = epoch.current;
@@ -180,41 +193,23 @@ export function ScheduledJobsPanel({ target, disabled }: {
     setFormError(undefined);
     setNotice(undefined);
     if (!targets) void loadTargets();
+    void loadAdvanced();
   }
 
   function openEdit(job: CronJobSummary) {
     setEditing({
       jobId: job.id,
-      draft: {
-        name: job.name === job.id ? "" : job.name,
-        schedule: "",
-        prompt: job.prompt,
-        deliver: job.deliver ?? "local",
-        script: "",
-        noAgent: job.noAgent,
-      },
+      draft: cronDraft(job), original: job,
     });
     setConfirmDelete(undefined);
     setNotice(undefined);
     setRowError((prev) => ({ ...prev, [job.id]: "" }));
     if (!targets) void loadTargets();
+    void loadAdvanced();
   }
 
   function draftToInput(d: Draft, forUpdate: boolean): CronJobInput {
-    const input: CronJobInput = {
-      name: d.name.trim(),
-      deliver: d.deliver.trim() || "local",
-      noAgent: d.noAgent,
-    };
-    if (d.noAgent) {
-      input.script = d.script.trim();
-      input.prompt = "";
-    } else {
-      input.prompt = d.prompt;
-      if (d.script.trim()) input.script = d.script.trim();
-    }
-    if (d.schedule.trim() || !forUpdate) input.schedule = d.schedule.trim();
-    return input;
+    return cronDraftInput(d, forUpdate ? editing?.original : undefined);
   }
 
   function flag(key: string, on: boolean) {
@@ -230,7 +225,7 @@ export function ScheduledJobsPanel({ target, disabled }: {
       const result = await window.agentClient.createCronJob(draftToInput(draft, false), target);
       if (!fresh(requestEpoch)) return;
       if (result.jobSaved) {
-        setNotice("잡은 저장됐지만 스케줄러 등록에 실패했어 — 같은 잡을 다시 만들지 말고 목록에서 수정·재개로 재시도해줘.");
+        setNotice(`잡은 저장됐지만 등록·설정 확인을 마치지 못했어${result.error ? ` — ${result.error}` : ""}. 같은 잡을 다시 만들지 말고 목록에서 확인해줘.`);
         setCreateOpen(false);
         setDraft(EMPTY_DRAFT);
         await load();
@@ -263,6 +258,7 @@ export function ScheduledJobsPanel({ target, disabled }: {
       if (!fresh(requestEpoch)) return;
       if (!result.ok) {
         setRowError((prev) => ({ ...prev, [jobId]: result.error ?? "수정하지 못했어." }));
+        if (result.jobSaved) { setEditing(undefined); await load(); }
         return;
       }
       setNotice("예약 작업을 수정하고 목록을 다시 불러왔어.");
@@ -364,7 +360,14 @@ export function ScheduledJobsPanel({ target, disabled }: {
 
   const sorted = useMemo(() => (jobs ?? []).slice(), [jobs]);
 
-  function jobForm(d: Draft, setD: (patch: Partial<Draft>) => void, busyForm: boolean) {
+  function jobForm(d: Draft, setD: (patch: Partial<Draft>) => void, busyForm: boolean, original?: CronJobSummary) {
+    const supports = (key: string) => advanced?.fields.includes(key) === true;
+    const choose = (label: string, selected: string[], available: Array<{ id: string; name: string }>, onChange: (value: string[]) => void) => {
+      const rows = [...available, ...selected.filter(id => !available.some(row => row.id === id)).map(id => ({ id, name: `${id} (기존 값·현재 선택지에 없음)` }))];
+      return <fieldset disabled={busyForm}><legend>{label}</legend>{rows.length ? rows.map(row => <label key={row.id} className="cron-check">
+        <input type="checkbox" checked={selected.includes(row.id)} onChange={event => onChange(event.target.checked ? [...selected, row.id] : selected.filter(id => id !== row.id))} />
+        <span>{row.name}</span></label>) : <span className="muted">확인한 선택지가 없어. 기존 값은 유지해.</span>}</fieldset>;
+    };
     return <div className="cron-job-form">
       <label className="cron-field">
         <span>이름 <span className="muted">(비우면 id 표시)</span></span>
@@ -405,6 +408,30 @@ export function ScheduledJobsPanel({ target, disabled }: {
         </select>
         {targetsError ? <span className="muted cron-hint">전달 대상을 불러오지 못했어({targetsError}) — local로만 저장할 수 있어요.</span> : null}
       </label>
+      <details>
+        <summary>고급 예약 설정</summary>
+        {advancedError ? <p className="muted">{advancedError}</p> : null}
+        {!advanced ? <p className="muted">서버의 고급 입력 지원을 확인한 뒤 선택할 수 있어. 기본 필드는 계속 쓸 수 있어.</p> : null}
+        {supports("model") && supports("provider") && !d.noAgent ? <label className="cron-field"><span>실행 모델·제공자</span>
+          <select aria-label="예약 실행 모델" value={d.modelChoice} disabled={busyForm} onChange={event => setD({ modelChoice: event.target.value })}>
+            <option value="">서버 프로필 기본값</option>
+            {d.modelChoice && !advanced!.models.some(model => JSON.stringify([model.provider, model.id]) === d.modelChoice)
+              ? <option value={d.modelChoice} disabled>기존 모델 설정 {d.modelChoice}</option> : null}
+            {advanced!.models.map(model => <option key={JSON.stringify([model.provider, model.id])} value={JSON.stringify([model.provider, model.id])}>{model.id} · {model.provider}</option>)}
+          </select></label> : null}
+        {supports("skills") && !d.noAgent ? choose("실행 스킬", d.skills, profileSkills.filter(skill => skill.enabled).map(skill => ({ id: skill.name, name: skill.name })), skills => setD({ skills })) : null}
+        {supports("workdir") ? <label className="cron-field"><span>서버 작업 경로</span><input aria-label="서버 작업 경로" value={d.workdir} disabled={busyForm} onChange={event => setD({ workdir: event.target.value })} />
+          <span className="muted cron-hint">연결한 서버의 경로야. 비우면 서버 기본값을 사용해.</span></label> : null}
+        {supports("repeat") ? <label className="cron-field"><span>반복 횟수</span><input aria-label="반복 횟수" type="number" min="1" step="1" value={d.repeat} disabled={busyForm} onChange={event => setD({ repeat: event.target.value })} />
+          <span className="muted cron-hint">총 실행 횟수야{original?.repeat ? ` · 완료 ${original.repeat.completed}회` : ""}. 생성에서 비우면 일정의 서버 기본값, 편집에서 지우면 횟수 제한을 해제해. 유한 횟수는 일시정지 상태로 저장·확인한 뒤 활성화해.</span></label> : null}
+        {supports("enabled_toolsets") && !d.noAgent ? <div>
+          <label className="cron-field"><span>도구 구성 범위</span><select aria-label="도구 구성 범위" value={d.enabledToolsets === null ? "inherit" : "selected"} disabled={busyForm}
+            onChange={event => setD({ enabledToolsets: event.target.value === "inherit" ? null : [] })}><option value="inherit">서버 기본값 상속</option><option value="selected">선택한 구성만</option></select></label>
+          {d.enabledToolsets !== null ? choose("허용 도구 구성", d.enabledToolsets, toolsets.map(tool => ({ id: tool.name, name: tool.label || tool.name })), enabledToolsets => setD({ enabledToolsets })) : null}
+          <p className="muted cron-hint">이 안정판 REST 경로에서는 빈 허용 목록을 새로 저장할 수 없어. 기존의 빈 목록은 바꾸지 않으면 유지돼.</p>
+        </div> : null}
+        {supports("context_from") ? choose("참조할 예약 결과", d.contextFrom, [{ id: "self", name: "이 작업의 이전 결과 (self)" }, ...(jobs ?? []).filter(job => job.id !== original?.id).map(job => ({ id: job.id, name: job.name }))], contextFrom => setD({ contextFrom })) : null}
+      </details>
     </div>;
   }
 
@@ -475,7 +502,7 @@ export function ScheduledJobsPanel({ target, disabled }: {
           {job.deliver && job.deliver !== "local" ? <p className="muted">전달 대상: {job.deliver}</p> : null}
           {rowError[job.id] ? <p className="error-banner" role="alert">{rowError[job.id]}</p> : null}
           {isEditing && editing ? <div className="cron-job-editor">
-            {jobForm(editing.draft, (patch) => setEditing({ jobId: job.id, draft: { ...editing.draft, ...patch } }), disabled || rowBusy)}
+            {jobForm(editing.draft, (patch) => setEditing({ ...editing, draft: { ...editing.draft, ...patch } }), disabled || rowBusy, editing.original)}
             <div className="button-row">
               <button className="quiet-button" type="button" disabled={disabled || rowBusy}
                 onClick={() => void submitEdit()}>

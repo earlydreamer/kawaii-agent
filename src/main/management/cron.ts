@@ -7,6 +7,7 @@ import type {
   CronJobRun,
   CronJobRunList,
   CronJobSummary,
+  CronEditorOptions,
 } from "../../shared/protocol";
 import { GatewayAuthError } from "../transport/gateway-auth";
 import type { ManagementContext } from "./context";
@@ -16,6 +17,19 @@ export class CronManagement {
   constructor(private readonly ctx: ManagementContext,
     private readonly onRuns?: (runs: CronJobRun[], request: number) => void,
     private readonly beginRunsRead?: () => number) {}
+
+  async getEditorOptions(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<CronEditorOptions> {
+    this.requireProfile();
+    const { gateway, current } = this.ctx.capture(target);
+    if (!current()) throw new Error("현재 서버와 프로필을 확인해줘.");
+    const schema = await gateway!.getApiSchema() as { components?: { schemas?: { CronJobCreate?: { properties?: Record<string, unknown> } } } };
+    if (!current()) throw new Error("예약 입력 지원 정보를 읽는 동안 연결이 바뀌었어.");
+    const properties = schema?.components?.schemas?.CronJobCreate?.properties;
+    if (!properties || typeof properties !== "object") throw new Error("서버의 예약 고급 입력 지원을 확인하지 못했어.");
+    return { fields: ["model", "provider", "skills", "workdir", "repeat", "enabled_toolsets", "context_from"]
+      .filter(key => Object.hasOwn(properties, key) && (key !== "repeat" || Object.hasOwn(properties, "paused"))),
+      models: this.ctx.summary.modelOptions?.models ?? [] };
+  }
 
   /** 프로필을 생략하면 서버 프로세스 기본값으로 해석되므로 확인된 관리 profileId만 쓴다(C01 계약). */
   private requireProfile(): string {
@@ -74,6 +88,8 @@ export class CronManagement {
           error: optStr(latest.error),
         }
       : undefined;
+    const strings = (value: unknown): string[] | undefined => Array.isArray(value) && value.every(item => typeof item === "string") ? value as string[] : undefined;
+    const repeat = j.repeat && typeof j.repeat === "object" ? j.repeat as Record<string, unknown> : undefined;
     return {
       id: j.id,
       name: optStr(j.name) ?? j.id,
@@ -91,6 +107,16 @@ export class CronManagement {
       failureStreak: typeof j.failure_streak === "number" && Number.isFinite(j.failure_streak) ? j.failure_streak : 0,
       deliver: optStr(j.deliver),
       noAgent: j.no_agent === true,
+      ...(typeof j.script === "string" ? { script: j.script } : {}),
+      ...(typeof j.model === "string" ? { model: j.model } : {}),
+      ...(typeof j.provider === "string" ? { provider: j.provider } : {}),
+      ...(typeof j.workdir === "string" ? { workdir: j.workdir } : {}),
+      ...(strings(j.skills) ? { skills: strings(j.skills) } : typeof j.skill === "string" && j.skill ? { skills: [j.skill] } : {}),
+      ...(strings(j.enabled_toolsets) ? { enabledToolsets: strings(j.enabled_toolsets) } : {}),
+      ...(strings(j.context_from) ? { contextFrom: strings(j.context_from) } : {}),
+      ...(repeat && (repeat.times === null || (Number.isSafeInteger(repeat.times) && Number(repeat.times) > 0))
+        && Number.isSafeInteger(repeat.completed) && Number(repeat.completed) >= 0
+        ? { repeat: { times: repeat.times as number | null, completed: repeat.completed as number } } : {}),
       createdAt: optStr(j.created_at),
       profile: optStr(j.profile) ?? this.ctx.summary.profileId ?? "",
       isDefaultProfile: j.is_default_profile === true,
@@ -161,6 +187,24 @@ export class CronManagement {
     if (input.deliver !== undefined) body.deliver = input.deliver;
     if (input.script !== undefined) body.script = input.script;
     if (input.noAgent !== undefined) body.no_agent = input.noAgent;
+    for (const key of ["model", "provider", "workdir"] as const) {
+      if (input[key] !== undefined) {
+        if (input[key] !== null && typeof input[key] !== "string") throw new Error("예약 고급 입력 형식을 확인해줘.");
+        body[key] = input[key];
+      }
+    }
+    for (const [key, wire] of [["skills", "skills"], ["enabledToolsets", "enabled_toolsets"], ["contextFrom", "context_from"]] as const) {
+      const value = input[key];
+      if (value === undefined) continue;
+      if (key === "enabledToolsets" && value === null) { body[wire] = null; continue; }
+      if (!Array.isArray(value) || value.some(item => typeof item !== "string" || !item.trim())) throw new Error("선택한 스킬·도구·문맥 목록을 확인해줘.");
+      if (key === "enabledToolsets" && !value.length) throw new Error("이 안정판 REST 경로는 빈 도구 허용 목록을 보존하지 못해. 기본값 상속이나 하나 이상의 도구 구성을 선택해줘.");
+      body[wire] = value;
+    }
+    if (input.repeat !== undefined) {
+      if (input.repeat !== null && (!Number.isSafeInteger(input.repeat) || input.repeat < 1)) throw new Error("반복 횟수는 1 이상의 정수로 입력해줘.");
+      body.repeat = input.repeat;
+    }
     if (forUpdate) return body;
     // 생성은 서버 검증과 같은 최소 조합만 클라이언트에서도 확인한다 —
     // prompt·script·skills가 전부 빈 payload와 no_agent인데 script 없음은 400.
@@ -171,11 +215,32 @@ export class CronManagement {
       throw new Error("스크립트 실행을 켰으면 실행할 스크립트 파일명을 입력해줘.");
     }
     if (typeof body.prompt !== "string" || !body.prompt.trim()) {
-      if (typeof body.script !== "string" || !body.script.trim()) {
+      if ((typeof body.script !== "string" || !body.script.trim()) && !(Array.isArray(body.skills) && body.skills.length)) {
         throw new Error("실행할 프롬프트나 스크립트를 입력해줘.");
       }
     }
     return body;
+  }
+
+  private advancedKeys(body: Record<string, unknown>): string[] {
+    return ["model", "provider", "skills", "workdir", "repeat", "enabled_toolsets", "context_from"].filter(key => Object.hasOwn(body, key));
+  }
+
+  private async requireAdvancedSupport(body: Record<string, unknown>, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<void> {
+    const keys = this.advancedKeys(body);
+    if (!keys.length) return;
+    const supported = (await this.getEditorOptions(target)).fields;
+    if (keys.some(key => !supported.includes(key))) throw new Error("이 서버에서 선택한 고급 예약 필드 지원을 확인하지 못했어. 저장하지 않았어.");
+  }
+
+  private verifyAdvanced(job: CronJobSummary, body: Record<string, unknown>, creating: boolean): void {
+    const actual: Record<string, unknown> = { model: job.model ?? null, provider: job.provider ?? null, workdir: job.workdir ?? null,
+      skills: job.skills ?? [], enabled_toolsets: job.enabledToolsets ?? null, context_from: job.contextFrom ?? [], repeat: job.repeat?.times };
+    for (const key of this.advancedKeys(body)) {
+      if (key === "repeat" && creating && body.repeat === null) continue; // 생성 null은 일정 종류의 공식 기본값이다.
+      const expected = ["model", "provider", "workdir"].includes(key) && !body[key] ? null : body[key];
+      if (JSON.stringify(actual[key]) !== JSON.stringify(expected)) throw new Error(`서버에 저장된 ${key} 값이 요청과 달라. 같은 작업을 다시 만들지 말고 목록에서 확인해줘.`);
+    }
   }
 
   /**
@@ -191,6 +256,11 @@ export class CronManagement {
     const body = this.cronJobPayload(input, false);
     const { gateway, current } = this.ctx.capture(target);
     if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 예약 작업을 다시 만들어줘.");
+    if (this.advancedKeys(body).length) await this.requireAdvancedSupport(body, target);
+    if (!current()) throw new Error("예약 입력 지원을 확인하는 동안 연결이 바뀌었어. 저장하지 않았어.");
+    // 공식 atomic paused 생성으로 유한 횟수를 확인하기 전 실행하지 않는다.
+    const finite = typeof body.repeat === "number";
+    if (finite) body.paused = true;
     let value: unknown;
     try { value = await gateway!.createCronJob(body, profileId); } catch (error) {
       if (error instanceof GatewayAuthError) {
@@ -214,7 +284,28 @@ export class CronManagement {
       throw new Error("서버에 예약 작업을 만들지 못했어. 다시 시도해줘.");
     }
     if (!current()) throw new Error("예약 작업을 만드는 동안 연결이 바뀌었어. 목록을 다시 불러와줘.");
-    return { ok: true, job: this.normalizeCronJob(value) };
+    let job = this.normalizeCronJob(value);
+    const createdId = job.id;
+    if (this.advancedKeys(body).length) {
+      try {
+        const rows = await gateway!.listCronJobs(profileId);
+        if (!current() || !Array.isArray(rows)) throw new Error("저장 뒤 목록을 확인하지 못했어.");
+        const saved = rows.find(row => row && typeof row === "object" && (row as Record<string, unknown>).id === job.id);
+        if (!saved) throw new Error("저장 뒤 작업을 다시 찾지 못했어.");
+        job = this.normalizeCronJob(saved);
+        if (job.profile !== profileId) throw new Error("저장된 작업의 프로필을 확인하지 못했어.");
+        this.verifyAdvanced(job, body, true);
+        if (finite) {
+          if (job.enabled) throw new Error("유한 횟수 확인 전 일시정지 상태를 확인하지 못했어.");
+          job = this.normalizeCronJob(await gateway!.resumeCronJob(job.id, profileId));
+          if (!current() || job.profile !== profileId || job.id !== createdId || !job.enabled) throw new Error("예약 활성화 결과를 확인하지 못했어.");
+          this.verifyAdvanced(job, body, true);
+        }
+      } catch (error) {
+        return { ok: false, jobSaved: true, jobId: createdId, error: `${error instanceof Error ? error.message : "고급 설정 저장을 확인하지 못했어."} 저장된 작업을 재생성하지 말고 목록에서 확인해줘.` };
+      }
+    }
+    return { ok: true, job };
   }
 
   /**
@@ -233,6 +324,8 @@ export class CronManagement {
     if (Object.keys(updates).length === 0) throw new Error("바꿀 항목을 입력해줘.");
     const { gateway, current } = this.ctx.capture(target);
     if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 예약 작업을 다시 수정해줘.");
+    if (this.advancedKeys(updates).length) await this.requireAdvancedSupport(updates, target);
+    if (!current()) throw new Error("예약 입력 지원을 확인하는 동안 연결이 바뀌었어. 수정하지 않았어.");
     let value: unknown;
     try { value = await gateway!.updateCronJob(jobId.trim(), updates, profileId); } catch (error) {
       if (error instanceof GatewayAuthError) {
@@ -246,6 +339,20 @@ export class CronManagement {
     if (!current()) throw new Error("예약 작업을 수정하는 동안 연결이 바뀌었어. 목록을 다시 불러와줘.");
     const job = this.normalizeCronJob(value);
     if (job.id !== jobId.trim()) throw new Error("예약 작업 응답 형식을 확인하지 못했어.");
+    if (this.advancedKeys(updates).length) {
+      try {
+        const rows = await gateway!.listCronJobs(profileId);
+        if (!current() || !Array.isArray(rows)) throw new Error("수정 뒤 목록을 확인하지 못했어.");
+        const saved = rows.find(row => row && typeof row === "object" && (row as Record<string, unknown>).id === job.id);
+        if (!saved) throw new Error("수정 뒤 작업을 다시 찾지 못했어.");
+        const actual = this.normalizeCronJob(saved);
+        if (actual.profile !== profileId) throw new Error("수정된 작업의 프로필을 확인하지 못했어.");
+        this.verifyAdvanced(actual, updates, false);
+        return { ok: true, job: actual };
+      } catch (error) {
+        return { ok: false, jobSaved: true, jobId: job.id, error: error instanceof Error ? error.message : "수정된 고급 설정을 확인하지 못했어. 목록에서 확인해줘." };
+      }
+    }
     return { ok: true, job };
   }
 

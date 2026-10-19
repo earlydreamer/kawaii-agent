@@ -384,6 +384,12 @@ export class GatewayConnection {
     return this.auth.requestJson(`/api/cron/jobs${query}`, "GET", true);
   }
 
+  /** 실제 연결 서버가 제공하는 공식 REST 입력 스키마. 버전 이름으로 필드를 추정하지 않는다. */
+  async getApiSchema(): Promise<unknown> {
+    if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
+    return this.auth.requestJson("/openapi.json", "GET", true);
+  }
+
   /**
    * `GET /api/cron/jobs/{id}/runs?profile=&limit=` — 잡이 만든 실행 세션 이력.
    * agent 실행만 session row를 남긴다. `no_agent` 실행 이력은 잡의
