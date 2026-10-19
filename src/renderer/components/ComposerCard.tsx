@@ -81,6 +81,7 @@ export function ComposerCard({
   const [caretPosition, setCaretPosition] = useState(0);
   const [skillQuery, setSkillQuery] = useState("");
   const sendingRef = useRef(false);
+  const submissionEpoch = useRef(0);
   const composerTarget = useRef("");
   const fileInputRef = useRef<HTMLInputElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
@@ -130,7 +131,9 @@ export function ComposerCard({
     return () => { ++attachmentEpoch.current; };
   }, [targetKey]);
 
-  useEffect(() => setCommandOutput(undefined), [targetKey, connection.generation]);
+  useEffect(() => {
+    ++submissionEpoch.current; sendingRef.current = false; setSending(false); setCommandOutput(undefined);
+  }, [targetKey, connection.generation]);
 
   // Chromium must not navigate/open a local file when it lands outside the input.
   useEffect(() => {
@@ -203,6 +206,8 @@ export function ComposerCard({
     const file = files.length > 1 ? files : files[0];
     const value = input;
     const target = composerTarget.current;
+    const submission = ++submissionEpoch.current;
+    const current = () => target === composerTarget.current && submission === submissionEpoch.current;
     sendingRef.current = true;
     setSending(true);
     setAutocompleteOpen(false);
@@ -214,7 +219,7 @@ export function ComposerCard({
       if (builtin) {
         if (hasAttachments) throw new Error("명령에는 작성 중인 첨부를 섞지 않아. 첨부를 보관하거나 먼저 전송해줘. 입력은 그대로 남겨 뒀어.");
         const result = await window.agentClient.executeSessionCommand(value, connection);
-        if (target !== composerTarget.current) return;
+        if (!current()) return;
         setCommandOutput(result.output);
         setInput(result.prefill ?? "");
         if (result.prefill !== undefined) { pendingCaretRef.current = result.prefill.length; setCaretPosition(result.prefill.length); }
@@ -225,7 +230,7 @@ export function ComposerCard({
         const match = /^\/([^\s/]+)(?:\s+[\s\S]*)?$/.exec(value.trim());
         if (!match || !skillsEnabled) throw new Error("지원하는 세션 명령이나 현재 서버의 스킬을 선택해줘. 입력은 그대로 남겨 뒀어.");
         const availableSkills = await window.agentClient.getSkills();
-        if (target !== composerTarget.current) return;
+        if (!current()) return;
         if (!availableSkills.some(skill => skill.name === match[1])) throw new Error("현재 서버 목록에 없는 명령·스킬이야. 입력은 그대로 남겨 뒀어.");
       }
       if (activeRunId) {
@@ -233,15 +238,15 @@ export function ComposerCard({
         await onSteer(value);
       } else {
         const receipt = await onSend(value, image, file);
-        if (receipt && target === composerTarget.current) onSubmitted?.({ runId: receipt.runId, text: value, image, file });
+        if (receipt && current()) onSubmitted?.({ runId: receipt.runId, text: value, image, file });
       }
-      if (target === composerTarget.current) {
+      if (current()) {
         setInput("");
         if (!activeRunId) { ++attachmentEpoch.current; setAttachments([]); }
       }
     } catch (reason) {
-      if (target === composerTarget.current) onLocalError(toErrorMessage(reason));
-    } finally { sendingRef.current = false; setSending(false); }
+      if (current()) onLocalError(toErrorMessage(reason));
+    } finally { if (current()) { sendingRef.current = false; setSending(false); } }
   }
 
   function selectAttachments(picked: readonly File[]) {
