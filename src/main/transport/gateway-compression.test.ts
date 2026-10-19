@@ -61,7 +61,7 @@ it.each([false, true])("keeps pending distinct and hydrates a terminal edge arri
   if (early) {
     const base = request.getMockImplementation()!;
     request.mockImplementation(async (method, params, timeout) => {
-      if (method === "session.compress") frame("status.update", { kind: "status", text: "ready" });
+      if (method === "session.compress") { frame("status.update", { kind: "compressing", text: "working" }); frame("status.update", { kind: "status", text: "ready" }); }
       return base(method, params, timeout);
     });
   }
@@ -71,6 +71,7 @@ it.each([false, true])("keeps pending distinct and hydrates a terminal edge arri
     frame("status.update", { kind: "compacted", text: "done" }, "other");
     expect(conversation.getProgress().compression?.phase).toBe("pending");
     frame("session.info", { stored_session_id: "rotated", running: false });
+    frame("status.update", { kind: "compressing", text: "working" });
     frame("status.update", { kind: "status", text: "ready" });
   }
   await vi.waitFor(() => expect(conversation.getProgress().compression?.phase).toBe("settled"));
@@ -94,6 +95,7 @@ it("finishes deferred hydration after a new turn races its terminal history read
   const { conversation, request, state, frame } = fixture(); state.result = { status: "pending" }; await conversation.open();
   await conversation.compressSession("");
   let finish!: (value: Row) => void; request.mockImplementationOnce(() => new Promise(done => { finish = done; }));
+  frame("status.update", { kind: "compressing", text: "working" });
   frame("status.update", { kind: "ready", text: "done" });
   frame("message.start", {});
   finish({ messages: [{ role: "assistant", text: "old snapshot" }] });
@@ -219,4 +221,21 @@ it("reconciles a known pending compression from a fresh idle reopen snapshot wit
   expect(conversation.getProgress().compression?.phase).toBe("settled");
   expect(conversation.runId).toBeUndefined(); expect(conversation.uncertain).toBe(false); expect(conversation.busy).toBe(false);
   expect(request.mock.calls.filter(([method]) => method === "session.compress")).toHaveLength(1);
+});
+
+it("does not mistake a preceding turn's trailing generic ready for the new compression's terminal", async () => {
+  const { conversation, request, state, frame } = fixture(); await conversation.open();
+  frame("message.start", {}); frame("message.complete", { status: "complete", text: "preceding answer" });
+  await vi.waitFor(() => expect(conversation.getDisplay()?.messages[0].text).toBe("late official summary"));
+  const reads = request.mock.calls.filter(([method]) => method === "session.history").length;
+  const base = request.getMockImplementation()!; state.result = { status: "pending" };
+  request.mockImplementation(async (method, params, timeout) => {
+    if (method === "session.compress") frame("status.update", { kind: "status", text: "ready" });
+    return base(method, params, timeout);
+  });
+  await conversation.compressSession("");
+  expect(conversation.getProgress().compression?.phase).toBe("pending"); expect(conversation.busy).toBe(true);
+  expect(request.mock.calls.filter(([method]) => method === "session.history")).toHaveLength(reads);
+  frame("status.update", { kind: "compressing", text: "working" }); frame("status.update", { kind: "status", text: "ready" });
+  await vi.waitFor(() => expect(conversation.getProgress().compression?.phase).toBe("settled"));
 });

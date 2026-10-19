@@ -22,7 +22,7 @@ export interface ConversationIdentity {
   retain: boolean;
 }
 /** 앱이 이미 관찰한 압축의 같은 연결 스코프 내 재연결 표식. 디스크·서버 권한이 아니다. */
-export interface CompressionResume { storedId: string; terminal: boolean; }
+export interface CompressionResume { storedId: string; terminal: boolean; started: boolean; }
 export interface PreparedLastReply {
   epoch: number;
   revision: number;
@@ -57,6 +57,7 @@ export class GatewayConversation {
   private rewriteRunId?: string;
   private rewriteTurnObserved = false;
   private compressionTerminal = false;
+  private compressionStarted = false;
   private compressionRead = 0;
   private compressionOwnsUncertainty = false;
   private infoVersion = 0;
@@ -83,7 +84,7 @@ export class GatewayConversation {
   getProgress(): SessionProgress { return this.progress; }
   getCompressionResume(): CompressionResume | undefined {
     return this.identity && compressionIsBusy(this.progress)
-      ? { storedId: this.identity.storedId, terminal: this.compressionTerminal } : this.compressionRestore;
+      ? { storedId: this.identity.storedId, terminal: this.compressionTerminal, started: this.compressionStarted } : this.compressionRestore;
   }
   restoreCompression(value: CompressionResume): void {
     if (this.identity || this.opening || this.disposed) throw new Error("압축 재연결 표식의 대상을 확인해줘.");
@@ -154,7 +155,7 @@ export class GatewayConversation {
     if (this.busy || this.uncertain || this.disposed || !this.identity) throw new Error("현재 실행과 연결 상태를 먼저 확인해줘.");
     const epoch = this.epoch, liveId = this.identity.liveId, version = this.infoVersion, turnRevision = this.turnRevision, revision = ++this.revision;
     const current = () => !this.disposed && epoch === this.epoch && this.identity?.liveId === liveId;
-    this.compressionTerminal = false; this.compressionOwnsUncertainty = false;
+    this.compressionTerminal = false; this.compressionStarted = false; this.compressionOwnsUncertainty = false;
     this.compression("requesting", "공식 서버에 수동 압축을 요청하는 중이야…");
     let issued = false, rpcAnswered = false;
     try {
@@ -404,9 +405,9 @@ export class GatewayConversation {
     const reattach = method === "session.resume" && params.session_id === this.identity?.storedId;
     const restore = this.compressionRestore;
     const pendingCompression = reattach && compressionIsBusy(this.progress) ? {
-      state: this.progress.compression!, terminal: this.compressionTerminal, uncertain: this.compressionOwnsUncertainty,
+      state: this.progress.compression!, terminal: this.compressionTerminal, started: this.compressionStarted, uncertain: this.compressionOwnsUncertainty,
     } : restore && method === "session.resume" && params.session_id === restore.storedId ? {
-      state: { phase: "unknown" as const, text: "압축 재연결 상태 확인 중" }, terminal: restore.terminal, uncertain: true,
+      state: { phase: "unknown" as const, text: "압축 재연결 상태 확인 중" }, terminal: restore.terminal, started: restore.started, uncertain: true,
     } : undefined;
     if (this.runId && !this.uncertain && !reattach) throw new Error("실행 중에는 세션을 바꿀 수 없어.");
     const epoch = ++this.epoch;
@@ -534,9 +535,11 @@ export class GatewayConversation {
       this.runId = !compressionOnly && (running || string(inflight.error)) ? randomUUID() : undefined;
       ++this.revision;
       this.progress = emptySessionProgress();
-      this.compressionTerminal = false; this.compressionOwnsUncertainty = false; ++this.compressionRead;
+      this.compressionTerminal = false; this.compressionStarted = false; this.compressionOwnsUncertainty = false; ++this.compressionRead;
       if (pendingCompression) {
         this.compressionTerminal = pendingCompression.terminal;
+        // 재개 snapshot의 running/no-inflight도 알려진 이 압축의 진행 확인이다.
+        this.compressionStarted = pendingCompression.started || Boolean(compressionOnly);
         this.compressionOwnsUncertainty = running && (pendingCompression.uncertain || pendingCompression.state.phase === "requesting");
         this.uncertain = this.compressionOwnsUncertainty;
         this.progress = { ...this.progress, compression: running
@@ -875,9 +878,12 @@ export class GatewayConversation {
     const kind = string(payload.kind);
     if (event.type === "status.update") {
       const closing = isCompressionTerminalStatus(kind, string(payload.text));
+      if (kind === "compressing" && compressionIsBusy(this.progress)) this.compressionStarted = true;
       this.progress = { ...this.progress, status: closing ? undefined : { kind, text: string(payload.text) } };
       this.emit({ type: "conversation.progress" });
-      if (closing) { this.compressionTerminal = true; void this.settleDeferredCompression(); }
+      if (closing && compressionIsBusy(this.progress) && (kind === "compacted" || this.compressionStarted || this.compressionTerminal)) {
+        this.compressionTerminal = true; void this.settleDeferredCompression();
+      }
       return;
     }
     if (event.type === "notification.show" || event.type === "notification.clear") {

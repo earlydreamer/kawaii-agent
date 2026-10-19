@@ -1817,13 +1817,16 @@ it("H22-05 preserves a pending compression when switching A/B and reopening its 
     : method === "session.resume" ? { session_id: "live-1", stored_session_id: "stored-1", running: true, inflight: null, messages: [], info: { running: true, model: "a" } }
       : base(method, params));
   await controller.compressSession("topic", target);
+  mocks.event({ type: "status.update", session_id: "live-1", payload: { kind: "compressing", text: "working" } });
   await controller.createSession(); expect(controller.getSurfaceState().progress?.compression).toBeUndefined();
+  expect(controller.getActiveWorkSessionIds()).toContain("stored-1");
   await controller.openStoredSession("stored-1", controller.getConnectionSummary());
   expect(controller.getSurfaceState().progress?.compression?.phase).toBe("pending");
   expect(controller.getSurfaceState().activeRuns).toHaveLength(0);
   mocks.event({ type: "status.update", session_id: "live-1", payload: { kind: "status", text: "ready" } });
   await vi.waitFor(() => expect(controller.getSurfaceState().progress?.compression?.phase).toBe("settled"));
   expect(controller.getSurfaceState().activeRuns).toHaveLength(0);
+  expect(controller.getActiveWorkSessionIds()).toEqual([]);
   expect(mocks.request.mock.calls.filter(([method]) => method === "session.compress")).toHaveLength(1);
   await controller.disconnect();
 });
@@ -1840,14 +1843,29 @@ it.each([false, true])("H22-05 carries pending compression through replacement c
       : { session_id: `resumed-${params?.session_id}`, stored_session_id: params?.session_id, running: false, messages: [], info: { running: false, model: "a" } }
       : base(method, params));
   await controller.compressSession("topic", target);
+  mocks.event({ type: "status.update", session_id: "live-1", payload: { kind: "compressing", text: "working" } });
   if (background) await controller.createSession();
-  mocks.close(); await controller.connect();
+  mocks.close(); expect(controller.getActiveWorkSessionIds()).toContain("stored-1"); await controller.connect();
   expect(controller.getSurfaceState().progress?.compression?.phase).toBe("unknown");
   expect(controller.getSurfaceState().activeRuns).toHaveLength(0);
   mocks.event({ type: "status.update", session_id: "reconnected-live", payload: { kind: "status", text: "ready" } });
   await vi.waitFor(() => expect(controller.getSurfaceState().progress?.compression?.phase).toBe("settled"));
   expect(controller.getSurfaceState().activeRuns).toHaveLength(0);
   expect(mocks.request.mock.calls.filter(([method]) => method === "session.compress")).toHaveLength(1);
+  await controller.disconnect();
+});
+
+it("H22-05 counts requesting/unknown compression for quit without fabricating a run", async () => {
+  h22RewriteGateway(); const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const base = mocks.request.getMockImplementation()!; let reject!: (error: Error) => void;
+  mocks.request.mockImplementation(async (method, params) => method === "session.compress" ? new Promise((_resolve, fail) => { reject = fail; }) : base(method, params));
+  const pending = controller.compressSession("topic", controller.getConnectionSummary()), failed = expect(pending).rejects.toThrow();
+  await vi.waitFor(() => expect(reject).toBeTypeOf("function"));
+  expect(controller.getActiveRuns()).toEqual([]); expect(controller.getActiveWorkSessionIds()).toEqual(["stored-1"]);
+  reject(new Error("response lost")); await failed;
+  expect(controller.getActiveRuns()).toEqual([]); expect(controller.getActiveWorkSessionIds()).toEqual(["stored-1"]);
+  mocks.event({ type: "status.update", session_id: "live-1", payload: { kind: "compacted", text: "done" } });
+  await vi.waitFor(() => expect(controller.getActiveWorkSessionIds()).toEqual([]));
   await controller.disconnect();
 });
 

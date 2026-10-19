@@ -1,6 +1,6 @@
 import type { ActionReference, PendingAction, SurfaceRuntime, SurfaceSnapshot } from "../shared/surface-state";
 import type { HarnessEvent } from "../shared/events";
-import { updateNotices, type GatewayNotice } from "../shared/session-progress";
+import { compressionIsBusy, updateNotices, type GatewayNotice } from "../shared/session-progress";
 import type {
   ApprovalChoice,
   ConnectionDraft,
@@ -1643,9 +1643,20 @@ export class AgentController {
     this.broadcast({ type: "settings.changed" });
   }
 
-  /** 이 프로세스가 소유한 live 세션에서 진행 중인 run 목록. 종료 확인에 쓴다. */
+  /** 이 프로세스가 소유한 live 세션의 실제 답변 run 목록. 압축에는 가짜 run을 만들지 않는다. */
   getActiveRuns(): ActiveRun[] {
     return this.activeRuns();
+  }
+
+  getActiveWorkSessionIds(): string[] {
+    const ids = new Set(this.activeRuns().map(run => run.sessionId));
+    for (const conversation of this.ownedConversations) {
+      if (conversation.identity && compressionIsBusy(conversation.getProgress())) ids.add(conversation.identity.storedId);
+    }
+    if (this.resolvedConnection && this.resumeSnapshot?.scope === connectionScope(this.resolvedConnection)) {
+      for (const entry of this.resumeSnapshot.sessions) if (entry.compression) ids.add(entry.storedId);
+    }
+    return [...ids];
   }
 
   async prepareForQuit(): Promise<void> {
