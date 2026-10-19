@@ -36,8 +36,10 @@ it("coalesces simultaneous mutations and checks fresh write authority before iss
   const pending = conversation.compressSession("");
   await expect(conversation.compressSession("")).rejects.toThrow("실행과 연결");
   await expect(conversation.undoLastTurn()).rejects.toThrow("실행과 연결");
+  await expect(conversation.fork()).rejects.toThrow("압축");
   expect(() => conversation.startSubmission("new")).toThrow();
   expect(request.mock.calls.some(([method]) => method === "session.compress")).toBe(false);
+  expect(request.mock.calls.some(([method]) => method === "session.branch")).toBe(false);
   release(); await pending;
   expect(request.mock.calls.filter(([method]) => method === "session.compress")).toHaveLength(1);
   const denied = fixture(async () => { throw new Error("read only"); }); await denied.conversation.open();
@@ -139,6 +141,7 @@ it("never resends a timed-out compression and can reconcile a later terminal via
   await expect(conversation.compressSession("")).rejects.toThrow("자동으로 다시 요청하지 않았어");
   expect(conversation.uncertain).toBe(true); expect(conversation.getProgress().compression?.phase).toBe("unknown");
   expect(() => conversation.startSubmission("new")).toThrow();
+  frame("status.update", { kind: "compressing", text: "working" });
   frame("status.update", { kind: "compacted", text: "done" });
   await vi.waitFor(() => expect(conversation.getProgress().compression?.phase).toBe("settled"));
   expect(conversation.uncertain).toBe(false);
@@ -198,6 +201,7 @@ it("retains pending compression on reopen without inventing an assistant run for
 it("keeps compression uncertainty through an actual queued turn until its history read succeeds", async () => {
   const { conversation, request, frame } = fixture(); await conversation.open(); request.mockRejectedValueOnce(new Error("timeout"));
   await expect(conversation.compressSession("")).rejects.toThrow(); const base = request.getMockImplementation()!;
+  frame("status.update", { kind: "compressing", text: "working" });
   frame("message.start", {}); frame("status.update", { kind: "compacted", text: "done" });
   expect(conversation.uncertain).toBe(true); expect(conversation.getProgress().compression?.phase).toBe("pending");
   // 실제 새 턴의 중단·승인 경로는 압축 결과 확인 잠금과 분리한다.
@@ -206,8 +210,10 @@ it("keeps compression uncertainty through an actual queued turn until its histor
     if (method === "session.history") throw new Error("history unavailable");
     return base(method, params, timeout);
   });
+  const reads = request.mock.calls.filter(([method]) => method === "session.history").length;
   frame("message.complete", { status: "complete", text: "queued answer" });
   await vi.waitFor(() => expect(conversation.getProgress().compression?.phase).toBe("unknown"));
+  expect(request.mock.calls.filter(([method]) => method === "session.history")).toHaveLength(reads + 1);
   expect(conversation.uncertain).toBe(true); expect(() => conversation.startSubmission("new")).toThrow();
   request.mockImplementation(base); frame("status.update", { kind: "ready", text: "done" });
   await vi.waitFor(() => expect(conversation.getProgress().compression?.phase).toBe("settled"));
@@ -223,14 +229,14 @@ it("reconciles a known pending compression from a fresh idle reopen snapshot wit
   expect(request.mock.calls.filter(([method]) => method === "session.compress")).toHaveLength(1);
 });
 
-it("does not mistake a preceding turn's trailing generic ready for the new compression's terminal", async () => {
+it.each(["status", "compacted"])("does not mistake a preceding turn's trailing %s for the new compression's terminal", async kind => {
   const { conversation, request, state, frame } = fixture(); await conversation.open();
   frame("message.start", {}); frame("message.complete", { status: "complete", text: "preceding answer" });
   await vi.waitFor(() => expect(conversation.getDisplay()?.messages[0].text).toBe("late official summary"));
   const reads = request.mock.calls.filter(([method]) => method === "session.history").length;
   const base = request.getMockImplementation()!; state.result = { status: "pending" };
   request.mockImplementation(async (method, params, timeout) => {
-    if (method === "session.compress") frame("status.update", { kind: "status", text: "ready" });
+    if (method === "session.compress") frame("status.update", { kind, text: kind === "status" ? "ready" : "previous compression done" });
     return base(method, params, timeout);
   });
   await conversation.compressSession("");

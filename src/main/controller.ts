@@ -371,7 +371,7 @@ export class AgentController {
       if (selected?.uncertain && selected.identity) await selected.open(selected.identity.storedId);
       return;
     }
-    if (this.hasActiveRun()) throw new Error("실행 중에는 활성 프로필을 바꿀 수 없어.");
+    if (this.hasActiveRun() || (this.summary.state === "connected" && this.getActiveWorkSessionIds().length > 0)) throw new Error("실행·압축 결과 확인 중에는 활성 프로필을 바꿀 수 없어.");
     const generation = this.connectionGeneration + 1;
     await this.teardownConnection(Boolean(this.gateway && this.isSameConnection(resolved)));
     if (this.quitting || generation !== this.connectionGeneration) return;
@@ -1731,8 +1731,8 @@ export class AgentController {
     if (this.gateway && this.summary.state === "connected" && this.isSameConnection(resolved)) {
       return;
     }
-    if (this.hasActiveRun()) {
-      throw new Error("실행 중에는 활성 프로필을 바꿀 수 없어.");
+    if (this.hasActiveRun() || (this.summary.state === "connected" && this.getActiveWorkSessionIds().length > 0)) {
+      throw new Error("실행·압축 결과 확인 중에는 활성 프로필을 바꿀 수 없어.");
     }
     await this.connect();
   }

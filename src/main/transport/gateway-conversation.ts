@@ -394,6 +394,7 @@ export class GatewayConversation {
   }
 
   async fork(): Promise<void> {
+    if (compressionIsBusy(this.progress)) throw new Error("압축과 공식 기록 확인이 끝난 뒤 포크해줘.");
     if (!this.identity || this.uncertain) throw new Error("현재 세션 상태를 확인한 뒤 포크해줘.");
     await this.select("session.branch", { session_id: this.identity.liveId }, true);
   }
@@ -881,7 +882,7 @@ export class GatewayConversation {
       if (kind === "compressing" && compressionIsBusy(this.progress)) this.compressionStarted = true;
       this.progress = { ...this.progress, status: closing ? undefined : { kind, text: string(payload.text) } };
       this.emit({ type: "conversation.progress" });
-      if (closing && compressionIsBusy(this.progress) && (kind === "compacted" || this.compressionStarted || this.compressionTerminal)) {
+      if (closing && compressionIsBusy(this.progress) && (this.compressionStarted || this.compressionTerminal)) {
         this.compressionTerminal = true; void this.settleDeferredCompression();
       }
       return;
@@ -982,8 +983,9 @@ export class GatewayConversation {
     } else if (event.type === "message.complete") {
       this.reportDelivery(runId, "accepted");
       this.finish(string(payload.status), payload);
-      if (this.compressionTerminal) void this.settleDeferredCompression();
-      void this.refreshHistory().catch(() => this.emit({ type: "diagnostic", message: "최신 대화 기록을 불러오지 못했어. 다시 연결해 확인해." }));
+      if (this.compressionTerminal && ["pending", "unknown", "refreshing"].includes(this.progress.compression?.phase || "")) {
+        void this.settleDeferredCompression();
+      } else void this.refreshHistory().catch(() => this.emit({ type: "diagnostic", message: "최신 대화 기록을 불러오지 못했어. 다시 연결해 확인해." }));
     } else if (event.type === "tool.start" || event.type === "tool.complete") {
       const id = string(payload.tool_id);
       if (!id) return;

@@ -1864,9 +1864,25 @@ it("H22-05 counts requesting/unknown compression for quit without fabricating a 
   expect(controller.getActiveRuns()).toEqual([]); expect(controller.getActiveWorkSessionIds()).toEqual(["stored-1"]);
   reject(new Error("response lost")); await failed;
   expect(controller.getActiveRuns()).toEqual([]); expect(controller.getActiveWorkSessionIds()).toEqual(["stored-1"]);
+  mocks.event({ type: "status.update", session_id: "live-1", payload: { kind: "compressing", text: "working" } });
   mocks.event({ type: "status.update", session_id: "live-1", payload: { kind: "compacted", text: "done" } });
   await vi.waitFor(() => expect(controller.getActiveWorkSessionIds()).toEqual([]));
   await controller.disconnect();
+});
+
+it("H22-05 keeps the owned connection when an external active-profile change occurs during compression", async () => {
+  h22RewriteGateway(); const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const base = mocks.request.getMockImplementation()!;
+  mocks.request.mockImplementation(async (method, params) => method === "session.compress" ? { status: "pending" } : base(method, params));
+  await controller.compressSession("topic", controller.getConnectionSummary());
+  const closes = mocks.closeSocket.mock.calls.length, disconnects = mocks.disconnect.mock.calls.length;
+  mocks.profile.mockReturnValue({ name: "next-profile", source: "active-profile" });
+  try {
+    await expect(controller.connect()).rejects.toThrow("활성 프로필");
+    await expect(controller.sendMessage("keep input")).rejects.toThrow("활성 프로필");
+    expect(mocks.closeSocket).toHaveBeenCalledTimes(closes); expect(mocks.disconnect).toHaveBeenCalledTimes(disconnects);
+    expect(controller.getConnectionSummary().profileId).toBe("charlotte");
+  } finally { mocks.profile.mockReturnValue({ name: "charlotte", source: "active-profile" }); await controller.disconnect(); }
 });
 
 it("H22-02 separates configured defaults, runtime effort, wire effort and pending pins", async () => {
