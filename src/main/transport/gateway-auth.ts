@@ -92,7 +92,7 @@ export class GatewayAuth {
   async requestJson<T>(path: string, method = "GET", useToken = false, body?: unknown,
     timeoutMs = 10_000): Promise<T> {
     await this.initialize();
-    if (!path.startsWith("/api/")) throw new Error("지원하지 않는 Gateway 경로야.");
+    if (!path.startsWith("/api/") && !(path === "/openapi.json" && method === "GET")) throw new Error("지원하지 않는 Gateway 경로야.");
     let response: Response;
     try {
       const headers: Record<string, string> = {};
