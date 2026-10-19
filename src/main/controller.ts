@@ -1409,7 +1409,7 @@ export class AgentController {
     this.requireModelChangeComplete();
     const { conversation, gateway } = this.captureModelSession(target);
     await conversation.compressSession(focusTopic);
-    if (gateway === this.gateway && this.summary.state === "connected") await this.refreshGatewaySessions();
+    if (gateway === this.gateway && this.summary.state === "connected") void this.refreshGatewaySessions().catch(() => undefined);
   }
 
   async executeSessionCommand(text: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId" | "generation">): Promise<SessionCommandResult> {
@@ -1440,9 +1440,8 @@ export class AgentController {
         return { output: `${name}: ${name === "reasoning" ? state.configuredReasoning : state.configuredFast} (세션 설정 조회·실제 실행 보고와 별개)` };
       }
       const accepted = await this.applySessionModelOption(name, arg || "toggle", target, false);
-      const configured = name === "reasoning" ? this.modelState(conversation).configuredReasoning : this.modelState(conversation).configuredFast;
-      return { output: `${name}: ${accepted} (세션 변경 응답·실제 실행 적용은 별도 확인)${configured === undefined ? " · 변경은 접수됐지만 설정 조회를 확인하지 못했어. 명령을 반복하지 말고 설정을 새로고침해줘."
-        : configured !== accepted ? ` · 설정 조회는 ${configured}로 돌아왔어. 서버 응답 간 차이가 있어 실행 보고를 함께 확인해줘.` : ""}` };
+      return { output: `${name}: ${accepted} (세션 변경 접수·실제 적용은 별도 확인)${name === "fast" && ["auto", "cold"].includes(accepted)
+        ? " · auto·cold는 설정 조회와 실행 보고가 다를 수 있어. 각각 확인해줘." : ""}` };
     }
     this.historyChanging = true; this.publishManagementState();
     try {
@@ -1526,8 +1525,13 @@ export class AgentController {
         state.requestedFast = result.value as FastMode;
         if (state.speedReport !== previous.speedReport && fastReportMatches(state.requestedFast, state.speedReport)) state.speedPending = false;
       }
-      try { await this.readSessionModelSettings(capture); }
-      catch (error) { if (exactValue) throw error; /* 명령의 확정된 변경 응답은 조회 실패와 분리한다. */ }
+      if (!exactValue) {
+        if (key === "reasoning") state.configuredReasoning = undefined; else state.configuredFast = undefined;
+        this.publishIdentity(conversation, identity);
+        void this.readSessionModelSettings(capture).catch(() => undefined);
+        return result.value!;
+      }
+      await this.readSessionModelSettings(capture);
       return result.value!;
     } catch (error) {
       if (current()) {

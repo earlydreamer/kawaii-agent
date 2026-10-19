@@ -1722,8 +1722,9 @@ it("H22-06 lets the server resolve fast toggle/aliases, preserves bounded settin
   });
   await controller.executeSessionCommand("/fast", target);
   expect(mocks.request).toHaveBeenCalledWith("config.set", { session_id: "live-1", key: "fast", value: "toggle", scope: "session" });
-  expect(controller.getConnectionSummary().modelSettings).toMatchObject({ configuredFast: "fast", speedPending: true });
-  const cold = await controller.executeSessionCommand("/fast cold", target); expect(cold.output).toContain("fast: cold"); expect(cold.output).toContain("조회는 normal");
+  await vi.waitFor(() => expect(controller.getConnectionSummary().modelSettings).toMatchObject({ configuredFast: "fast", speedPending: true }));
+  const cold = await controller.executeSessionCommand("/fast cold", target); expect(cold.output).toContain("fast: cold"); expect(cold.output).toContain("설정 조회와 실행 보고");
+  await vi.waitFor(() => expect(controller.getConnectionSummary().modelSettings?.configuredFast).toBe("normal"));
   expect(values.get("live-1")?.fast).toBe("cold");
   mocks.event({ type: "session.info", session_id: "live-1", payload: { service_tier: "cold", fast: false } });
   expect(controller.getConnectionSummary().modelSettings).toMatchObject({ configuredFast: "normal", speedPending: false, serviceTier: "cold", fast: false });
@@ -1771,11 +1772,37 @@ it("H22-06 returns the acknowledged toggle when settings readback fails without 
     return base(method, params);
   });
   const result = await controller.executeSessionCommand("/fast", controller.getConnectionSummary());
-  expect(result.output).toContain("fast: fast"); expect(result.output).toContain("변경은 접수");
-  expect(result.output).toContain("명령을 반복하지 말고");
-  expect(controller.getConnectionSummary().modelSettings?.error).toContain("읽지 못했어");
+  expect(result.output).toContain("fast: fast"); expect(result.output).toContain("변경 접수");
+  await vi.waitFor(() => expect(controller.getConnectionSummary().modelSettings?.error).toContain("읽지 못했어"));
   expect(mocks.request.mock.calls.filter(([method]) => method === "config.set")).toHaveLength(1);
   await controller.disconnect();
+});
+
+it("H22-06 returns an accepted toggle before a stalled settings readback and releases the mutation lock", async () => {
+  h22ModelGateway(); const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const base = mocks.request.getMockImplementation()!; let release!: (value: unknown) => void;
+  const reading = new Promise(done => { release = done; });
+  mocks.request.mockImplementation(async (method, params) => method === "config.get" ? reading
+    : method === "config.set" ? { key: "fast", value: "fast" } : base(method, params));
+  let result: Awaited<ReturnType<AgentController["executeSessionCommand"]>> | undefined;
+  const command = controller.executeSessionCommand("/fast", controller.getConnectionSummary()).then(value => { result = value; });
+  try {
+    await vi.waitFor(() => expect(result?.output).toContain("fast: fast"));
+    await controller.createSession(); expect(controller.getConnectionSummary().sessionId).toBe("stored-2");
+  } finally { release({ value: "normal" }); await command; await controller.disconnect(); }
+  expect(mocks.request.mock.calls.filter(([method]) => method === "config.set")).toHaveLength(1);
+});
+
+it("H22-06 returns confirmed compression before a stalled session-list refresh", async () => {
+  h22RewriteGateway(); const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const base = mocks.request.getMockImplementation()!; let release!: (value: unknown) => void;
+  const listing = new Promise(done => { release = done; }); mocks.listSessionsRest.mockImplementation(() => listing);
+  mocks.request.mockImplementation(async (method, params) => method === "session.list" ? listing
+    : method === "session.compress" ? { status: "compressed", messages: [], summary: { noop: true } } : base(method, params));
+  let returned = false; const command = controller.executeSessionCommand("/compact", controller.getConnectionSummary()).then(() => { returned = true; });
+  try { await vi.waitFor(() => expect(returned).toBe(true)); expect(controller.getConnectionSummary().sessionListLoading).toBe(true); await controller.disconnect(); }
+  finally { release({ sessions: [] }); await command; }
+  expect(mocks.request.mock.calls.filter(([method]) => method === "session.compress")).toHaveLength(1);
 });
 
 it("H22-03 separates global notices, selected session progress and the next connection generation", async () => {
