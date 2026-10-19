@@ -608,4 +608,4 @@ session:compress IPC는 현재 선택 대상과 세대에 묶인 session.compres
 
 pending은 종료 신호와 공식 history 조회를 기다리며 상세 결과가 없는 종료를 성공 요약으로 만들지 않는다. timeout·응답 유실·끊김은 자동 재압축하지 않는다. 잠금·중단·no-op·접수 불확실을 구분한다. [REVISE] 최상위 compressed/aborted=false여도 summary.refused_would_grow=true면 공식 원본 보존 거절로 표시한다. 실제 종료의 status/ready 조합은 H22-03 helper를 재사용한다. 서버 압축 정책·요약은 앱이 구현하지 않는다. source·검증·미확인 경계는 [H22-05 검증](validation/2026-10-19-h22-05-manual-compression.md)을 따른다.
 
-압축의 일반 ready 종료는 이번 압축의 시작 또는 신선한 알려진 압축 재개 snapshot과 연관된 경우에만 수락한다. 재연결 표식은 기존 connectionScope 안의 메모리에만 유지한다. 앱 종료 확인도 진행 중/결과 미확인 압축의 세션을 집계하며 답변 runId를 합성하지 않는다.
+압축의 ready/status-ready/compacted 종료는 이번 압축의 시작 또는 신선한 알려진 압축 재개 snapshot과 연관된 경우에만 수락한다. 후속 턴 종료의 압축 이력 확인은 하나의 공식 history 조회로 처리한다. 재연결 표식은 기존 connectionScope 안의 메모리에만 유지한다. 앱 종료 확인도 진행 중/결과 미확인 압축의 세션을 집계하며 답변 runId를 합성하지 않는다. 연결 중 압축 결과 확인이 남아 있으면 외부 활성 프로필 변경으로 연결을 교체하거나 포크하지 않는다.
