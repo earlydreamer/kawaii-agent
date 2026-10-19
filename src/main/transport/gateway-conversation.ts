@@ -42,6 +42,7 @@ export class GatewayConversation {
   private disposed = false;
   private epoch = 0;
   private revision = 0;
+  private turnRevision = 0;
   private buffered: GatewayEvent[] = [];
   private readonly actions = new Map<string, {
     kind: "approval" | "clarify"; payload: Row; order: number; fromEvent: boolean;
@@ -151,7 +152,7 @@ export class GatewayConversation {
   async compressSession(focusTopic: string): Promise<void> {
     if (typeof focusTopic !== "string") throw new Error("압축 주제를 텍스트로 입력해줘.");
     if (this.busy || this.uncertain || this.disposed || !this.identity) throw new Error("현재 실행과 연결 상태를 먼저 확인해줘.");
-    const epoch = this.epoch, liveId = this.identity.liveId, version = this.infoVersion, revision = ++this.revision;
+    const epoch = this.epoch, liveId = this.identity.liveId, version = this.infoVersion, turnRevision = this.turnRevision, revision = ++this.revision;
     const current = () => !this.disposed && epoch === this.epoch && this.identity?.liveId === liveId;
     this.compressionTerminal = false; this.compressionOwnsUncertainty = false;
     this.compression("requesting", "공식 서버에 수동 압축을 요청하는 중이야…");
@@ -179,7 +180,8 @@ export class GatewayConversation {
       // 압축 뒤 queue에서 새 턴이 시작되면 그 턴의 stream/history가 우선이다.
       if (!this.runId) {
         const readRevision = this.revision;
-        const history = Array.isArray(result.messages) ? result : await this.request<Row>("session.history", { session_id: liveId });
+        const history = this.turnRevision === turnRevision && Array.isArray(result.messages)
+          ? result : await this.request<Row>("session.history", { session_id: liveId });
         if (!current()) throw new Error("압축 기록을 읽는 동안 연결이 바뀌었어.");
         if (!this.runId && readRevision === this.revision) {
           if (!Array.isArray(history.messages)) throw new Error("압축 뒤 기록을 확인하지 못했어.");
@@ -1015,6 +1017,7 @@ export class GatewayConversation {
   }
 
   private beginTurn(): void {
+    ++this.turnRevision;
     ++this.revision; // An older history request cannot replace this local submission, even if it fails before server events.
     this.runId = randomUUID(); // Display-only; never sent as a durable turn/idempotency ID.
     this.emit({ type: "run.started", runId: this.runId, sessionId: this.identity!.storedId });

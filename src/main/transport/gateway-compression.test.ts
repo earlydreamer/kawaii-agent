@@ -113,6 +113,25 @@ it("does not overwrite a queued turn that starts before compression's receipt", 
   expect(conversation.getDisplay()?.messages.at(-1)?.text).toBe("queued answer"); expect(conversation.runId).toBeTruthy();
 });
 
+it("reads fresh history when a queued turn also finished before the compression receipt", async () => {
+  const { conversation, request, frame } = fixture(); await conversation.open(); const base = request.getMockImplementation()!;
+  request.mockImplementation(async (method, params, timeout) => {
+    if (method === "session.history") return { messages: [{ role: "assistant", row_id: 70, text: "queued completed answer" }] };
+    if (method === "session.compress") {
+      frame("message.start", {}); frame("message.delta", { text: "queued completed answer" });
+      frame("message.complete", { status: "complete", text: "queued completed answer" });
+      // 완료가 시작한 자동 history 읽기가 먼저 정착하는 순서도 보존한다.
+      await Promise.resolve(); await Promise.resolve();
+      expect(conversation.getDisplay()?.messages.at(-1)?.text).toBe("queued completed answer");
+    }
+    return base(method, params, timeout);
+  });
+  await conversation.compressSession("");
+  expect(conversation.getDisplay()?.messages).toMatchObject([{ rowId: 70, text: "queued completed answer" }]);
+  expect(conversation.runId).toBeUndefined();
+  expect(request.mock.calls.filter(([method]) => method === "session.history")).toHaveLength(2);
+});
+
 it("never resends a timed-out compression and can reconcile a later terminal via official history", async () => {
   const { conversation, request, frame } = fixture(); await conversation.open(); request.mockRejectedValueOnce(new Error("timeout"));
   await expect(conversation.compressSession("")).rejects.toThrow("자동으로 다시 요청하지 않았어");
