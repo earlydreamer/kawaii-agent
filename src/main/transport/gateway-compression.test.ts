@@ -245,3 +245,35 @@ it.each(["status", "compacted"])("does not mistake a preceding turn's trailing %
   frame("status.update", { kind: "compressing", text: "working" }); frame("status.update", { kind: "status", text: "ready" });
   await vi.waitFor(() => expect(conversation.getProgress().compression?.phase).toBe("settled"));
 });
+
+it("ignores unrelated compression start and terminal frames while awaiting write authority", async () => {
+  let release!: () => void;
+  const { conversation, request, state, frame } = fixture(() => new Promise(done => { release = done; }));
+  await conversation.open(); state.result = { status: "pending" };
+  const pending = conversation.compressSession("topic");
+  frame("status.update", { kind: "compressing", text: "other compression" });
+  frame("status.update", { kind: "compacted", text: "other completion" });
+  release(); await pending;
+  expect(conversation.getProgress().compression?.phase).toBe("pending");
+  expect(request.mock.calls.filter(([method]) => method === "session.history")).toHaveLength(0);
+  frame("status.update", { kind: "status", text: "ready" });
+  expect(conversation.getProgress().compression?.phase).toBe("pending");
+  frame("status.update", { kind: "compressing", text: "our compression" });
+  frame("status.update", { kind: "status", text: "ready" });
+  await vi.waitFor(() => expect(conversation.getProgress().compression?.phase).toBe("settled"));
+});
+
+it("coalesces same-boundary terminal and info reconciliation triggers", async () => {
+  const { conversation, request, state, frame } = fixture(); await conversation.open(); state.result = { status: "pending" };
+  await conversation.compressSession(""); const base = request.getMockImplementation()!; let complete!: (value: Row) => void;
+  request.mockImplementation(async (method, params, timeout) => method === "session.history"
+    ? new Promise(done => { complete = done; }) : base(method, params, timeout));
+  frame("status.update", { kind: "compressing", text: "working" });
+  frame("status.update", { kind: "compacted", text: "done" });
+  frame("session.info", { running: false }); frame("status.update", { kind: "status", text: "ready" });
+  expect(request.mock.calls.filter(([method]) => method === "session.history")).toHaveLength(1);
+  complete({ messages: [{ role: "assistant", text: "canonical" }] });
+  await vi.waitFor(() => expect(conversation.getProgress().compression?.phase).toBe("settled"));
+  expect(conversation.uncertain).toBe(false); expect(conversation.busy).toBe(false);
+  expect(conversation.getDisplay()?.messages[0].text).toBe("canonical");
+});
