@@ -198,7 +198,7 @@ it("retains pending compression on reopen without inventing an assistant run for
   expect(request.mock.calls.filter(([method]) => method === "session.compress")).toHaveLength(1);
 });
 
-it("keeps compression uncertainty through an actual queued turn until its history read succeeds", async () => {
+it.each(["message.complete", "error"])("keeps compression uncertainty through a queued turn's %s until its history read succeeds", async terminal => {
   const { conversation, request, frame } = fixture(); await conversation.open(); request.mockRejectedValueOnce(new Error("timeout"));
   await expect(conversation.compressSession("")).rejects.toThrow(); const base = request.getMockImplementation()!;
   frame("status.update", { kind: "compressing", text: "working" });
@@ -211,7 +211,7 @@ it("keeps compression uncertainty through an actual queued turn until its histor
     return base(method, params, timeout);
   });
   const reads = request.mock.calls.filter(([method]) => method === "session.history").length;
-  frame("message.complete", { status: "complete", text: "queued answer" });
+  frame(terminal, { status: "complete", text: "queued answer", message: "queued turn failed" });
   await vi.waitFor(() => expect(conversation.getProgress().compression?.phase).toBe("unknown"));
   expect(request.mock.calls.filter(([method]) => method === "session.history")).toHaveLength(reads + 1);
   expect(conversation.uncertain).toBe(true); expect(() => conversation.startSubmission("new")).toThrow();

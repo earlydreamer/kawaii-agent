@@ -1005,6 +1005,7 @@ export class GatewayConversation {
         result: displayMedia(payload.result), error: record(payload.result).error === true || Boolean(record(payload.result).error) });
     } else if (event.type === "error") {
       this.finish("error", { error: string(payload.message) || "Hermes 실행 오류가 발생했어." });
+      if (this.compressionTerminal) void this.settleDeferredCompression();
     }
   }
 
