@@ -36,6 +36,8 @@ npx expo prebuild --platform android --no-install
 
 해당 명령 전에 `JAVA_HOME`, `ANDROID_HOME`과 SDK 경로를 준비해야 한다. 생성한 `android/local.properties`로 SDK 경로를 지정할 수도 있다. APK는 `android/app/build/outputs/apk/release/app-release.apk`에 생긴다. 원격 전송 전후 SHA-256, 설치·실행·화면·서버 동작을 각각 확인한다. 실제 앱에 들어간 source를 표시하려면 빌드 입력 `EXPO_PUBLIC_PROBE_SOURCE`를 사용하고 전체 source SHA와 입력값을 별도 기록한다.
 
+Windows의 긴 worktree 경로에서는 Ninja의 디렉터리 생성과 CMake manifest 재생성이 실패했다. 임시 드라이브 별칭만으로는 의존성의 실제 경로가 줄어들지 않았다. 검증 빌드는 선택한 커밋의 `apps/mobile`·`vendor/hermes-shared`를 `git archive`로 추출해 짧은 실제 경로 `<short-build-dir>`에서 `npm ci`·prebuild·위 명령을 실행했다. 원래 worktree에서 소스를 수정하고, 빌드 사본은 해당 커밋의 재현용으로 사용한다. 경로와 실제 인수 결과는 [Android 검증 기록](../../docs/validation/2026-10-20-rn-android-client.md)에 남긴다.
+
 1. `공식 로그인`으로 브라우저 로그인을 마치고 앱으로 돌아온다.
 2. `새 검증 대화`를 만들고 도구 사용이 필요 없는 짧은 메시지를 보낸다.
 3. 답변 후 Home으로 나갔다 복귀한다. WS 열림·resume 카운터가 늘고 같은 대화가 복원되는지 확인한다.
