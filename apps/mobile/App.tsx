@@ -53,7 +53,7 @@ export default function App() {
           <Text selectable>{message.text || (typeof message.content === 'string' ? message.content : '')}</Text>
         </View>)}
       {!!view.streaming && <View style={styles.message}><Text style={styles.role}>Hermes · 수신 중</Text><Text>{view.streaming}</Text></View>}
-      <TextInput accessibilityLabel="검증 메시지" style={[styles.input, styles.composer]} value={text} onChangeText={setText}
+      <TextInput testID="probe-composer" accessibilityLabel="검증 메시지" style={[styles.input, styles.composer]} value={text} onChangeText={setText}
         multiline editable={!busy} placeholder="검증 메시지" />
       <Button title="메시지 전송" disabled={!canSend || !text.trim()}
         onPress={() => void run(async () => { await probe.current!.send(text); setText(''); })} />

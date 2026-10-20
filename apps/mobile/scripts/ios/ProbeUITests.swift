@@ -82,7 +82,7 @@ final class ProbeUITests: XCTestCase {
     metrics("completed-background-restore")
     let gapResume = stat("resume")
 
-    let composer = app.descendants(matching: .any).matching(identifier: "검증 메시지").firstMatch
+    let composer = app.descendants(matching: .any).matching(identifier: "probe-composer").firstMatch
     XCTAssertTrue(composer.waitForExistence(timeout: 20))
     visible(composer)
     composer.tap()
