@@ -5,13 +5,18 @@ import { ConnectionOwner } from '../connection/connection-owner';
 import { Conversation, type ConversationDeps, type ConversationView, initialView } from './conversation';
 
 const store = vi.hoisted(() => new Map<string, string>());
+const failure = vi.hoisted(() => ({ deleteKey: '' }));
 
 vi.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
 vi.mock('expo-secure-store', () => ({
   WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'WHEN_UNLOCKED_THIS_DEVICE_ONLY',
   getItemAsync: async (key: string) => store.get(key) ?? null,
   setItemAsync: async (key: string, value: string) => { store.set(key, value); },
-  deleteItemAsync: async (key: string) => { store.delete(key); },
+  deleteItemAsync: async (key: string) => {
+    // One-shot injected failure: cleared before throwing so later cleanup can delete normally.
+    if (failure.deleteKey === key) { failure.deleteKey = ''; throw new Error('keychain busy'); }
+    store.delete(key);
+  },
 }));
 vi.mock('expo-crypto', () => ({
   CryptoDigestAlgorithm: { SHA256: 'SHA-256' },
@@ -128,6 +133,7 @@ function makeConversation(auth = fakeAuth()) {
 
 beforeEach(() => {
   store.clear();
+  failure.deleteKey = '';
   FakeSocket.instances = [];
   FakeSocket.calls = [];
   FakeSocket.handlers = {};
@@ -322,6 +328,23 @@ describe('Conversation', () => {
     auth.logout.mockRejectedValueOnce(new Error('keychain busy'));
     await expect(conversation.logout()).rejects.toThrow('keychain busy');
 
+    expect(view().authenticated).toBe(false);
+    expect(view().notice.startsWith('저장된 로그인을 지우지 못했어')).toBe(true);
+    expect(view().notice).not.toContain('지웠어. 서버 자격');
+  });
+
+  it('로그아웃 중 선택 대화 키 삭제가 실패하면 auth 로그아웃은 끝나도 reject하고, 성공 안내 대신 재시도 안내와 signed-out view를 남긴다', async () => {
+    store.set(SELECTION, JSON.stringify({ baseUrl: BASE, profile: '', storedId: 'stored-1' }));
+    const { conversation, auth, view } = makeConversation();
+
+    await conversation.signIn(BASE, '', true);
+    await vi.waitFor(() => expect(view().phase).toBe('준비'));
+    expect(view().authenticated).toBe(true);
+
+    failure.deleteKey = SELECTION;
+    await expect(conversation.logout()).rejects.toThrow('keychain busy');
+
+    expect(auth.logout).toHaveBeenCalledTimes(1);
     expect(view().authenticated).toBe(false);
     expect(view().notice.startsWith('저장된 로그인을 지우지 못했어')).toBe(true);
     expect(view().notice).not.toContain('지웠어. 서버 자격');

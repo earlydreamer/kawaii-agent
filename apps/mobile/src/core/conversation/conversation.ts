@@ -264,14 +264,15 @@ export class Conversation {
     this.teardown();
     try {
       await this.auth?.logout();
+      await SecureStore.deleteItemAsync(selectionKey);
     } catch (error) {
-      // The auth owner is already signed out in memory; only the stored copy may remain.
-      // Show the signed-out screen so the user can sign in or retry, without the success notice.
+      // The auth owner is already signed out in memory; only a stored copy (credentials or the
+      // selected session) may remain. Show the signed-out screen so the user can sign in or
+      // retry, without the success notice.
       this.publish({ ...initialView, stats: { ...initialView.stats },
         notice: '저장된 로그인을 지우지 못했어. 다음 실행 때 다시 불러올 수 있으니 로그아웃을 한 번 더 해줘.' });
       throw error;
     }
-    await SecureStore.deleteItemAsync(selectionKey);
     this.publish({ ...initialView, stats: { ...initialView.stats }, notice: '이 앱의 로컬 로그인을 지웠어. 서버 자격 철회와는 별개야.' });
   }
 }
