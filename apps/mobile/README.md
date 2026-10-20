@@ -1,0 +1,75 @@
+# 공식 Hermes client 모바일 검증 앱
+
+RN에서 공식 Hermes client를 수정 없이 재사용할 수 있는지 Android와 iOS 실기로 확인하는 검증 앱이다. 제품 UI·첨부·알림·관리 기능은 포함하지 않는다. 한 OS의 결과를 다른 OS의 성공으로 해석하지 않는다.
+
+## 확인할 경계
+
+1. 공식 `v0.22.2 / d923a5eb487a17c0a68801bba9ef0f56c81040a8`의 `JsonRpcGatewayClient`와 `JsonRpcRequestChannel`을 수정 없이 RN에서 실행한다.
+2. 공식 HTTPS native PKCE 로그인 → 기기 loopback redirect → bearer → WS ticket과 인증된 RPC를 확인한다.
+3. 앱이 background에 들어가면 연결을 닫고 foreground 복귀 시 같은 client의 replay 상태와 공식 `session.resume`·`session.history`로 대화를 복원한다. 전송 결과가 불확실한 prompt는 자동 재전송하지 않는다.
+
+공식 source와 테스트의 원본 바이트·라이선스·해시는 `../../vendor/hermes-shared/`에 있다. 수정이 필요하면 vendor를 패치하지 않고 제약과 adapter 범위를 기록한다. Metro의 `.js`→TS 해석만 앱 설정에서 처리한다.
+
+## 로컬 준비
+
+이 폴더에서 Windows-native Node/npm, Android SDK, 해당 Gradle이 지원하는 JDK로 실행한다. Java와 SDK 경로는 이 작업의 프로세스 환경에만 지정한다.
+
+```powershell
+npm ci
+npm run verify:vendor
+npm run typecheck
+npm test
+npx expo prebuild --platform android --no-install
+```
+
+서버 주소는 앱에서 입력하거나 Git에서 무시하는 `.env.local`의 `EXPO_PUBLIC_GATEWAY_URL`로 지정한다. 이 변수는 앱 번들에 포함되므로 비밀값·자격 정보를 넣지 않는다. 이 값은 검증 빌드의 UI 테스트 편의용이며, 제품 빌드에서는 지정하지 않고 서버 주소를 실행 중에만 입력받는다. 비밀번호는 공식 브라우저 로그인 화면에서만 입력하고, 앱의 bearer/refresh 자격은 `expo-secure-store`에 보관한다. 기존 PC 앱의 자격을 복사해 로그인 검증을 대체하지 않는다.
+
+생성된 `android/`·`ios/`, `.env.local`, `node_modules/`, `.cache/`는 커밋하지 않는다. native 프로젝트의 수정이 필요하면 앱 설정·config plugin 또는 `modules/`의 자체 모듈로 재현한다. 별도 Expo 계정이나 EAS 클라우드 빌드는 사용하지 않는다.
+
+## Android 실행
+
+`npx expo run:android`는 로컬 개발 빌드를 만든다. 원격 기기에 APK만 전달해 실행할 때는 생성한 Android 프로젝트에서 JS가 포함된 APK를 만든다. 아래는 디버그 서명을 사용하는 내부 검증용 빌드이며 스토어 배포가 아니다.
+
+```powershell
+.\android\gradlew.bat -p android :app:assembleRelease -PreactNativeArchitectures=arm64-v8a --max-workers=2 --console=plain
+```
+
+해당 명령 전에 `JAVA_HOME`, `ANDROID_HOME`과 SDK 경로를 준비해야 한다. 생성한 `android/local.properties`로 SDK 경로를 지정할 수도 있다. APK는 `android/app/build/outputs/apk/release/app-release.apk`에 생긴다. 원격 전송 전후 SHA-256, 설치·실행·화면·서버 동작을 각각 확인한다. 실제 앱에 들어간 source를 표시하려면 빌드 입력 `EXPO_PUBLIC_PROBE_SOURCE`를 사용하고 전체 source SHA와 입력값을 별도 기록한다.
+
+Windows의 긴 worktree 경로에서는 Ninja의 디렉터리 생성과 CMake manifest 재생성이 실패했다. 임시 드라이브 별칭만으로는 의존성의 실제 경로가 줄어들지 않았다. 검증 빌드는 선택한 커밋의 `apps/mobile`·`vendor/hermes-shared`를 `git archive`로 추출해 짧은 실제 경로 `<short-build-dir>`에서 `npm ci`·prebuild·위 명령을 실행했다. 원래 worktree에서 소스를 수정하고, 빌드 사본은 해당 커밋의 재현용으로 사용한다. 경로와 실제 인수 결과는 [Android 검증 기록](../../docs/validation/2026-10-20-rn-android-client.md)에 남긴다.
+
+1. `공식 로그인`으로 브라우저 로그인을 마치고 앱으로 돌아온다.
+2. `새 검증 대화`를 만들고 도구 사용이 필요 없는 짧은 메시지를 보낸다.
+3. 답변 후 Home으로 나갔다 복귀한다. WS 열림·resume 카운터가 늘고 같은 대화가 복원되는지 확인한다.
+4. 실행 중에도 background·복귀를 확인하고, 유실·중복 표시·자동 prompt 재전송이 없는지 확인한다.
+5. 필요하면 앱 재실행 후 `저장 로그인으로 연결`로 자격과 선택 대화를 확인한다. 이는 foreground 복귀와 별도 검사다.
+
+## 판정의 한계
+
+- 자체 native 코드는 OS별 PKCE loopback 수신기다. iOS는 앱 안에 시스템 `SFSafariViewController`를 표시하고 `Network` listener를 유지한다. 인증·RPC·대화·복원 TypeScript와 공식 client는 공유한다.
+- 통신 client는 재사용해도 인증 owner, OS 생명주기와 대화 상태 조정은 앱이 구현한다. 공유한 source 줄 수를 절약 공수나 장애 감소율로 바꾸지 않는다.
+- 범위 밖 server request에는 공식 client 기본 동작이 적용된다. 이 PoC는 전용 검증 대화를 사용하며 PC와 폰의 동시 승인 처리를 인수한 제품이 아니다.
+- 타입 검사·원본 테스트·JS 번들·APK·실기 로그인·대화·복원은 각각 별도 증거다. 양 OS의 실기 성공만으로 SwiftUI·Kotlin 두 앱 대비 실제 비용 우위를 확정하지 않는다.
+
+Android와 iPhone에서 로그인·대화·짧은 background 복원·프로세스 재시작 복원을 확인했다. 정확한 source·환경·관측값과 미검증 경계는 [Android 기록](../../docs/validation/2026-10-20-rn-android-client.md)과 [iOS 기록](../../docs/validation/2026-10-21-rn-ios-client.md)에 있다. 이 결과를 제품 전체 기능의 인수나 native 대비 비용 우위로 확대하지 않는다.
+
+## iOS 원격 실기 검증
+
+원격 Mac의 독립된 빌드 폴더에 선택한 커밋의 `apps/mobile`·`vendor/hermes-shared`를 전달한다. 기존 앱 소스나 Xcode 창은 바꾸지 않는다. 검증 서버 주소와 전체 소스 SHA는 Git에서 제외한 `.env.local`로 전달하고 자격 정보는 전달하지 않는다.
+
+```sh
+npm ci
+npx expo prebuild --platform ios --no-install
+cd ios
+pod install
+cd ..
+ruby scripts/ios/prepare-ui-tests.rb "$DEVELOPMENT_TEAM"
+xcodebuild build-for-testing -workspace ios/KawaiiHermesProbe.xcworkspace \
+  -scheme HermesProbeDevice -configuration Release -destination "id=$DEVICE_ID" \
+  -derivedDataPath ./DerivedData -allowProvisioningUpdates \
+  DEVELOPMENT_TEAM="$DEVELOPMENT_TEAM" CODE_SIGN_STYLE=Automatic -jobs 2
+```
+
+위 명령은 Mac에서 실행한다. Node·CocoaPods와 `xcodeproj` Ruby gem의 실행 경로, 로그인된 Xcode 개발 계정과 기기 등록이 필요하다. UI 타깃 생성기는 무시된 Expo 생성 프로젝트만 수정한다. Release 빌드에 JS를 포함하므로 실행 시 Metro 서버는 필요하지 않다.
+
+`scripts/ios/ProbeUITests.swift`의 검증은 순차 실행한다. `test01OpenOfficialLogin`이 시스템 로그인 화면을 연 뒤 사용자가 iPhone에서 직접 로그인한다. 그 다음 `test02ConversationAndRestore`로 전용 대화 두 번과 Home·복귀를, `test03ColdRestore`로 프로세스 종료·저장 로그인 복원을 확인한다. `xcodebuild test-without-building`에서 메서드를 각각 `-only-testing`으로 선택하며, 비밀번호 입력 중에는 테스트를 실행하지 않는다. 테스트는 서버 주소·자격·UI 전체를 로그에 출력하지 않는다. XCTest 진단 산출물에는 화면이 포함될 수 있으므로 로컬에 유지하고 공유 기록에 넣지 않는다.

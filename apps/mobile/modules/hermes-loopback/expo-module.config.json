@@ -1,0 +1,5 @@
+{
+  "platforms": ["android", "apple"],
+  "apple": { "modules": ["HermesLoopbackModule"] },
+  "android": { "modules": ["dev.earlydreamer.hermesloopback.HermesLoopbackModule"] }
+}

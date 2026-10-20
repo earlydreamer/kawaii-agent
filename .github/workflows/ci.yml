@@ -35,3 +35,29 @@ jobs:
 
       - name: package
         run: npm run package
+
+  mobile:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/mobile/package-lock.json
+
+      - name: 모바일 의존성 설치
+        run: npm ci
+
+      - name: 공식 vendor 무수정 확인
+        run: npm run verify:vendor
+
+      - name: 모바일 typecheck
+        run: npm run typecheck
+
+      - name: 모바일·공식 vendor test
+        run: npm test
