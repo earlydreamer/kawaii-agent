@@ -46,7 +46,30 @@ Windows의 긴 worktree 경로에서는 Ninja의 디렉터리 생성과 CMake ma
 
 ## 판정의 한계
 
-- 현재 자체 native 코드는 Android PKCE loopback 수신기 하나다. iOS 모듈은 구현하지 않았다.
+- 자체 native 코드는 OS별 PKCE loopback 수신기다. iOS는 앱 안에 시스템 `SFSafariViewController`를 표시하고 `Network` listener를 유지한다. 인증·RPC·대화·복원 TypeScript와 공식 client는 공유한다.
 - 통신 client는 재사용해도 인증 owner, OS 생명주기와 대화 상태 조정은 앱이 구현한다. 공유한 source 줄 수를 절약 공수나 장애 감소율로 바꾸지 않는다.
 - 범위 밖 server request에는 공식 client 기본 동작이 적용된다. 이 PoC는 전용 검증 대화를 사용하며 PC와 폰의 동시 승인 처리를 인수한 제품이 아니다.
-- 타입 검사·원본 테스트·JS 번들·APK·실기 로그인·대화·복원은 각각 별도 증거다. iOS 실기와 native 두 앱의 실제 비용 비교 전에는 RN의 최종 우위를 확정하지 않는다.
+- 타입 검사·원본 테스트·JS 번들·APK·실기 로그인·대화·복원은 각각 별도 증거다. 양 OS의 실기 성공만으로 SwiftUI·Kotlin 두 앱 대비 실제 비용 우위를 확정하지 않는다.
+
+Android와 iPhone에서 로그인·대화·짧은 background 복원·프로세스 재시작 복원을 확인했다. 정확한 source·환경·관측값과 미검증 경계는 [Android 기록](../../docs/validation/2026-10-20-rn-android-client.md)과 [iOS 기록](../../docs/validation/2026-10-21-rn-ios-client.md)에 있다. 이 결과를 제품 전체 기능의 인수나 native 대비 비용 우위로 확대하지 않는다.
+
+## iOS 원격 실기 검증
+
+원격 Mac의 독립된 빌드 폴더에 선택한 커밋의 `apps/mobile`·`vendor/hermes-shared`를 전달한다. 기존 앱 소스나 Xcode 창은 바꾸지 않는다. 검증 서버 주소와 전체 소스 SHA는 Git에서 제외한 `.env.local`로 전달하고 자격 정보는 전달하지 않는다.
+
+```sh
+npm ci
+npx expo prebuild --platform ios --no-install
+cd ios
+pod install
+cd ..
+ruby scripts/ios/prepare-ui-tests.rb "$DEVELOPMENT_TEAM"
+xcodebuild build-for-testing -workspace ios/KawaiiHermesProbe.xcworkspace \
+  -scheme HermesProbeDevice -configuration Release -destination "id=$DEVICE_ID" \
+  -derivedDataPath ./DerivedData -allowProvisioningUpdates \
+  DEVELOPMENT_TEAM="$DEVELOPMENT_TEAM" CODE_SIGN_STYLE=Automatic -jobs 2
+```
+
+위 명령은 Mac에서 실행한다. Node·CocoaPods와 `xcodeproj` Ruby gem의 실행 경로, 로그인된 Xcode 개발 계정과 기기 등록이 필요하다. UI 타깃 생성기는 무시된 Expo 생성 프로젝트만 수정한다. Release 빌드에 JS를 포함하므로 실행 시 Metro 서버는 필요하지 않다.
+
+`scripts/ios/ProbeUITests.swift`의 검증은 순차 실행한다. `test01OpenOfficialLogin`이 시스템 로그인 화면을 연 뒤 사용자가 iPhone에서 직접 로그인한다. 그 다음 `test02ConversationAndRestore`로 전용 대화 두 번과 Home·복귀를, `test03ColdRestore`로 프로세스 종료·저장 로그인 복원을 확인한다. `xcodebuild test-without-building`에서 메서드를 각각 `-only-testing`으로 선택하며, 비밀번호 입력 중에는 테스트를 실행하지 않는다. 테스트는 서버 주소·자격·UI 전체를 로그에 출력하지 않는다. XCTest 진단 산출물에는 화면이 포함될 수 있으므로 로컬에 유지하고 공유 기록에 넣지 않는다.
