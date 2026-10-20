@@ -82,7 +82,8 @@ final class ProbeUITests: XCTestCase {
     metrics("completed-background-restore")
     let gapResume = stat("resume")
 
-    let composer = app.textViews["검증 메시지"]
+    let composer = app.descendants(matching: .any).matching(identifier: "검증 메시지").firstMatch
+    XCTAssertTrue(composer.waitForExistence(timeout: 20))
     visible(composer)
     composer.tap()
     composer.typeText("Do not use tools. Write the numbers 1 through 80, one per line, and nothing else.")
