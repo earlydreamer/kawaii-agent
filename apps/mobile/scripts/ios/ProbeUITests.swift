@@ -15,7 +15,7 @@ final class ProbeUITests: XCTestCase {
   }
 
   private func metrics(_ stage: String) {
-    let element = app.staticTexts["probe-metrics"]
+    let element = app.staticTexts.matching(identifier: "probe-metrics").firstMatch
     visible(element)
     // Only numeric diagnostic labels; never print the app tree, URL or credentials.
     print("PROBE_METRICS \(stage): \(element.label)")
@@ -26,6 +26,18 @@ final class ProbeUITests: XCTestCase {
     // Count leaves so a real second rendered message still fails the assertion.
     app.staticTexts.matching(identifier: role).allElementsBoundByIndex
       .filter { $0.descendants(matching: .staticText).count == 0 }.count
+  }
+
+  private func stat(_ name: String) -> Int {
+    let label = app.staticTexts.matching(identifier: "probe-metrics").firstMatch.label
+    guard let range = label.range(of: "\(name) ") else { return -1 }
+    return Int(label[range.upperBound...].prefix(while: { $0.isNumber })) ?? -1
+  }
+
+  private func waitFor(_ condition: () -> Bool, _ reason: String, timeout: TimeInterval = 30) {
+    let deadline = Date().addingTimeInterval(timeout)
+    while !condition(), Date() < deadline { Thread.sleep(forTimeInterval: 0.25) }
+    XCTAssertTrue(condition(), reason)
   }
 
   func test01OpenOfficialLogin() {
@@ -50,21 +62,25 @@ final class ProbeUITests: XCTestCase {
     create.tap()
     let send = app.buttons["메시지 전송"]
     visible(send)
-    XCTAssertTrue(NSPredicate(format: "enabled == true").evaluate(with: send))
+    waitFor({ send.isEnabled }, "Session creation must finish before sending")
     send.tap()
     let first = app.staticTexts.matching(identifier: "RN 연결 확인").firstMatch
     XCTAssertTrue(first.waitForExistence(timeout: 100), "First canonical response must arrive")
+    waitFor({ self.stat("완료") >= 1 && self.roleCount("Hermes") == 1 }, "Wait for completion and canonical history, not a matching streaming fragment")
     XCTAssertEqual(roleCount("나"), 1)
     XCTAssertEqual(roleCount("Hermes"), 1)
     metrics("first-complete")
+    let completedResume = stat("resume")
 
     XCUIDevice.shared.press(.home)
     Thread.sleep(forTimeInterval: 25)
     app.activate()
+    waitFor({ self.stat("resume") > completedResume }, "Foreground must actually resume the session")
     XCTAssertTrue(first.waitForExistence(timeout: 30))
     XCTAssertEqual(roleCount("나"), 1)
     XCTAssertEqual(roleCount("Hermes"), 1)
     metrics("completed-background-restore")
+    let gapResume = stat("resume")
 
     let composer = app.textViews["검증 메시지"]
     visible(composer)
@@ -75,6 +91,8 @@ final class ProbeUITests: XCTestCase {
     XCUIDevice.shared.press(.home)
     Thread.sleep(forTimeInterval: 25)
     app.activate()
+    waitFor({ self.stat("resume") > gapResume && self.stat("완료") >= 2 && self.roleCount("Hermes") == 2 }, "Restore completed background response", timeout: 60)
+    XCTAssertGreaterThan(stat("replay"), 0)
     let numeric = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "1\n2\n3")).firstMatch
     XCTAssertTrue(numeric.waitForExistence(timeout: 60), "Background response must be restored")
     let numbers = numeric.label.split(whereSeparator: { $0.isWhitespace }).compactMap { Int($0) }
@@ -92,6 +110,7 @@ final class ProbeUITests: XCTestCase {
     XCTAssertTrue(saved.waitForExistence(timeout: 20))
     saved.tap()
     XCTAssertTrue(app.buttons["새 검증 대화"].waitForExistence(timeout: 30))
+    waitFor({ self.stat("resume") >= 1 && self.roleCount("Hermes") == 2 }, "Cold start must restore canonical history")
     XCTAssertTrue(app.staticTexts.matching(identifier: "RN 연결 확인").firstMatch.waitForExistence(timeout: 30))
     let numeric = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "1\n2\n3")).firstMatch
     XCTAssertTrue(numeric.waitForExistence(timeout: 30))
