@@ -1,9 +1,9 @@
 import * as Crypto from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 import { GatewayReauthRequiredError } from '../../../../../vendor/hermes-shared/src/websocket-url';
-import { gatewayBase, parseTokens, type Tokens } from '../../protocol';
+import { gatewayBase, parseStoredTokens, parseTokens, type Tokens } from '../../protocol';
 import type { LoginBrowser } from './login-browser';
-import { createNativeAccessTokenCoordinator, type NativeAccessTokenOptions, tokenNeedsRefresh } from './native-access-token';
+import { createNativeAccessTokenCoordinator, NativeAuthChangedError, type NativeAccessTokenOptions, tokenNeedsRefresh } from './native-access-token';
 
 export type AuthState = 'signed-out' | 'signing-in' | 'ready' | 'reauth-required';
 
@@ -39,19 +39,29 @@ export class AuthOwner {
   private tokens: Tokens | null = null;
   private state: AuthState = 'signed-out';
   private storage: Promise<void> = Promise.resolve();
+  // Fences a refresh that finishes after a login or logout replaced the credentials.
+  private authEpoch = 0;
   private abortLogin?: () => void;
   private readonly listeners = new Set<(state: AuthState) => void>();
   private readonly coordinator = createNativeAccessTokenCoordinator({
     normalizeBaseUrl: url => url,
     loadTokens: () => this.tokens,
-    storeTokens: (_url, tokens) => { this.tokens = tokens; this.persist(tokens); },
-    clearTokens: () => { this.tokens = null; this.persist(null); },
+    // [REVISE] Desktop's store is synchronous. SecureStore is not, so every write is awaited
+    // before this in-memory swap: a failed write keeps the old credentials and surfaces the error.
+    storeTokens: (_url, tokens) => { this.tokens = tokens; },
+    clearTokens: () => { this.tokens = null; void this.write(null).catch(() => undefined); },
     // Desktop main.ts: only a 401 from /auth/native/refresh ends the session; 503 and transport errors keep it.
     isRefreshAuthRejection: error => isStatus(error, 401),
-    refreshTokens: async (url, tokens) => parseTokens(await requestJson(url + '/auth/native/refresh', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ refresh_token: tokens.refreshToken, provider: tokens.provider }),
-    }, 10_000)),
+    refreshTokens: async (url, tokens) => {
+      const epoch = this.authEpoch;
+      const rotated = parseTokens(await requestJson(url + '/auth/native/refresh', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refresh_token: tokens.refreshToken, provider: tokens.provider }),
+      }, 10_000));
+      if (epoch !== this.authEpoch) throw new NativeAuthChangedError();
+      await this.write(rotated);
+      return rotated;
+    },
     tokenNeedsRefresh,
   });
 
@@ -72,26 +82,28 @@ export class AuthOwner {
     for (const listener of this.listeners) listener(state);
   }
 
-  // [REVISE] Desktop stores synchronously; SecureStore is async. Writes are serialized so a
-  // late write never overwrites a newer one, and callers await flush() before reporting success.
-  private persist(tokens: Tokens | null) {
-    this.storage = this.storage.catch(() => undefined).then(() => tokens
+  /** Serialized so a late write never lands after a newer one. The returned promise carries this write's failure. */
+  private write(tokens: Tokens | null): Promise<void> {
+    const next = this.storage.then(() => tokens
       ? SecureStore.setItemAsync(storageKey, JSON.stringify({ baseUrl: this.baseUrl, tokens }), storeOptions)
       : SecureStore.deleteItemAsync(storageKey));
+    this.storage = next.catch(() => undefined);
+    return next;
   }
 
-  flush(): Promise<void> { return this.storage; }
+  private async replaceTokens(tokens: Tokens) {
+    this.authEpoch++;
+    await this.write(tokens);
+    this.coordinator.storeTokens(this.baseUrl, tokens);
+  }
 
   async loadSaved(): Promise<boolean> {
     const raw = await SecureStore.getItemAsync(storageKey);
     if (!raw) return false;
-    const stored = JSON.parse(raw) as { baseUrl: string; tokens: Tokens };
+    const stored = JSON.parse(raw) as { baseUrl: string; tokens: unknown };
     if (stored.baseUrl !== this.baseUrl) return false;
-    const tokens = parseTokens({ access_token: stored.tokens.accessToken, refresh_token: stored.tokens.refreshToken,
-      expires_at: stored.tokens.expiresAt, provider: stored.tokens.provider });
     // Rewrite once so an item saved before the device-only option takes it now.
-    this.coordinator.storeTokens(this.baseUrl, tokens);
-    await this.storage;
+    await this.replaceTokens(parseStoredTokens(stored.tokens));
     this.setState('ready');
     return true;
   }
@@ -101,21 +113,26 @@ export class AuthOwner {
     if (!loopback) throw new Error('이 빌드에는 로그인 loopback 모듈이 없어.');
     const previous = this.state;
     const isCurrentLogin = this.coordinator.beginLogin(this.baseUrl);
+    let cancelled = false;
+    this.abortLogin = () => { cancelled = true; void loopback.cancel(); };
+    const checkCancelled = () => { if (cancelled) throw new Error('로그인을 취소했어.'); };
     this.setState('signing-in');
     let deadline: ReturnType<typeof setTimeout> | undefined;
     try {
       const status = await requestJson<{ auth_flows?: string[] }>(this.baseUrl + '/api/status', {});
+      checkCancelled();
       if (!status.auth_flows?.includes('native_pkce')) throw new Error('서버가 native_pkce를 제공하지 않아.');
       const bytes = await Crypto.getRandomBytesAsync(32);
       const verifier = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
       const state = Crypto.randomUUID() + Crypto.randomUUID();
       const challenge = (await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, verifier,
         { encoding: Crypto.CryptoEncoding.BASE64 })).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      checkCancelled();
       const redirect = await loopback.start(state);
+      checkCancelled();
       const callback = loopback.waitForCallback();
       // Attach a rejection handler before the browser opens (cancel/deadline can race it).
       void callback.catch(() => undefined);
-      this.abortLogin = () => { void loopback.cancel(); };
       deadline = setTimeout(() => { void loopback.cancel(); }, loginDeadlineMs);
       const query = new URLSearchParams({ code_challenge: challenge, code_challenge_method: 'S256', redirect_uri: redirect, state });
       // Dismissing the browser is not observable on every OS: the cancel button and the deadline end the wait.
@@ -126,8 +143,7 @@ export class AuthOwner {
       const tokens = parseTokens(await requestJson(this.baseUrl + '/auth/native/token', { method: 'POST',
         headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: result.code, code_verifier: verifier }) }));
       if (!isCurrentLogin()) throw new Error('이전 로그인 결과는 폐기했어.');
-      this.coordinator.storeTokens(this.baseUrl, tokens);
-      await this.storage;
+      await this.replaceTokens(tokens);
       this.setState('ready');
     } catch (error) {
       if (this.state === 'signing-in') this.setState(previous === 'signing-in' ? 'signed-out' : previous);
@@ -152,7 +168,10 @@ export class AuthOwner {
     return token;
   }
 
-  /** Desktop shouldRotateNativeTokenAfterRejection: one forced refresh on a 401, never on a 403. */
+  /**
+   * Desktop shouldRotateNativeTokenAfterRejection: one forced refresh on a 401, never on a 403.
+   * A 403 is a policy refusal that a new login does not change, so it stays an HttpError here.
+   */
   async request<T>(path: string, init: RequestInit = {}, timeoutMs?: number): Promise<T> {
     const call = (token: string) => requestJson<T>(this.baseUrl + path,
       { ...init, headers: { ...init.headers, Authorization: `Bearer ${token}` } }, timeoutMs);
@@ -160,26 +179,33 @@ export class AuthOwner {
     try {
       return await call(token);
     } catch (error) {
-      if (isStatus(error, 403)) throw this.reauthRequired();
       if (!isStatus(error, 401)) throw error;
     }
     const rotated = await this.accessToken({ forceRefresh: true, rejectedAccessToken: token });
     try {
       return await call(rotated);
     } catch (error) {
-      if (isStatus(error, 401) || isStatus(error, 403)) throw this.reauthRequired();
+      if (isStatus(error, 401)) throw this.reauthRequired();
       throw error;
     }
   }
 
+  /** Desktop gatewayTicketFailure: a rejected ticket mint (401 after the forced refresh, or 403) is a confirmed reauth. */
   async mintTicket(): Promise<string> {
-    const body = await this.request<{ ticket?: unknown }>('/api/auth/ws-ticket', { method: 'POST' }, ticketTimeoutMs);
+    let body: { ticket?: unknown };
+    try {
+      body = await this.request<{ ticket?: unknown }>('/api/auth/ws-ticket', { method: 'POST' }, ticketTimeoutMs);
+    } catch (error) {
+      if (isStatus(error, 403)) throw this.reauthRequired();
+      throw error;
+    }
     if (typeof body.ticket !== 'string' || !body.ticket) throw new Error('서버가 WebSocket ticket을 반환하지 않았어.');
     return body.ticket;
   }
 
   async logout(): Promise<void> {
     this.abortLogin?.();
+    this.authEpoch++;
     this.coordinator.clearTokens(this.baseUrl);
     await this.storage;
     this.setState('signed-out');

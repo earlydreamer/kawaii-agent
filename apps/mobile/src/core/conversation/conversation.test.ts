@@ -84,18 +84,30 @@ const defaults: Record<string, Handler> = {
   'prompt.submit': () => ({ status: 'streaming' }),
 };
 
-/** Fake official-auth surface: the connection owner mints tickets from it. */
+/** Fake official-auth surface: the connection owner mints tickets from it; setState drives its state listeners. */
 function fakeAuth() {
+  const listeners = new Set<(state: string) => void>();
   return {
     baseUrl: BASE,
     loadSaved: vi.fn(async () => true),
     login: vi.fn(async () => undefined),
     request: vi.fn(async () => ({})),
     mintTicket: vi.fn(async () => 'ticket'),
-    onState: vi.fn(() => () => undefined),
+    onState: vi.fn((listener: (state: string) => void) => {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    }),
+    setState: (state: string) => { for (const listener of listeners) listener(state); },
     logout: vi.fn(async () => undefined),
     cancelLogin: vi.fn(),
   };
+}
+
+/** A promise the test resolves on its own schedule. */
+function release() {
+  let open!: () => void;
+  const wait = new Promise<undefined>(resolve => { open = () => resolve(undefined); });
+  return { wait, open };
 }
 
 const callsOf = (method: string) => FakeSocket.calls.filter(call => call.method === method);
@@ -216,5 +228,86 @@ describe('Conversation', () => {
 
     await conversation.foreground();
     expect(auth.mintTicket).toHaveBeenCalledTimes(1);
+  });
+
+  it('Y03-a: auth가 signing-in이면 signingIn이 true이고, 그때 suspend해도 phase와 background 통계는 바뀌지 않는다', async () => {
+    const { conversation, auth, view } = makeConversation();
+    const login = release();
+    auth.login.mockImplementationOnce(() => login.wait);
+
+    const signing = conversation.signIn(BASE, '', false);
+    await vi.waitFor(() => expect(auth.login).toHaveBeenCalledTimes(1));
+    auth.setState('signing-in');
+    expect(view().signingIn).toBe(true);
+
+    conversation.suspend();
+    expect(view().phase).toBe('공식 브라우저 로그인');
+    expect(view().stats.background).toBe(0);
+
+    login.open();
+    await signing;
+  });
+
+  it('Y03-b: signIn 중 suspend하면 로그인이 끝나도 link를 시작하지 않고, foreground가 연결한다', async () => {
+    const { conversation, auth, view } = makeConversation();
+    const login = release();
+    auth.login.mockImplementationOnce(() => login.wait);
+
+    const signing = conversation.signIn(BASE, '', false);
+    await vi.waitFor(() => expect(auth.login).toHaveBeenCalledTimes(1));
+    conversation.suspend();
+    login.open();
+    await signing;
+    expect(auth.mintTicket).not.toHaveBeenCalled();
+    expect(FakeSocket.instances).toHaveLength(0);
+
+    await conversation.foreground();
+    await vi.waitFor(() => expect(view().connection).toBe('open'));
+    expect(auth.mintTicket).toHaveBeenCalledTimes(1);
+  });
+
+  it('Y10: 첫 dial이 실패해도 signIn은 resolve되고 link는 재연결 상태를 보여준다', async () => {
+    const auth = fakeAuth();
+    auth.mintTicket.mockRejectedValueOnce(new Error('ticket 실패'));
+    const { conversation, view } = makeConversation(auth);
+
+    await expect(conversation.signIn(BASE, '', false)).resolves.toBeUndefined();
+    expect(auth.mintTicket).toHaveBeenCalledTimes(1);
+    expect(view().authenticated).toBe(true);
+    expect(view().connection).toBe('reconnecting');
+  });
+
+  it('Y11: 복원 실패 상태에서도 createSession이 새 세션을 만들고 phase가 준비가 된다', async () => {
+    store.set(SELECTION, JSON.stringify({ baseUrl: BASE, profile: '', storedId: 'stored-1' }));
+    FakeSocket.handlers['session.resume'] = () => { throw new Error('session gone'); };
+    const { conversation, view } = makeConversation();
+
+    await conversation.signIn(BASE, '', true);
+    await vi.waitFor(() => expect(view().phase).toBe('복원 실패'));
+    await conversation.createSession();
+
+    expect(callsOf('session.create')).toHaveLength(1);
+    expect(view().phase).toBe('준비');
+    expect(view().session).toBe(true);
+  });
+
+  it('Y12: prompt 전송은 됐지만 이력 조회가 실패하면 "전송은 됐지만" 안내를 남기고 send는 resolve된다', async () => {
+    store.set(SELECTION, JSON.stringify({ baseUrl: BASE, profile: '', storedId: 'stored-1' }));
+    let historyReads = 0;
+    FakeSocket.handlers['session.history'] = () => {
+      historyReads++;
+      // The first read is the restore; only the read after the submit fails.
+      if (historyReads > 1) throw new Error('history down');
+      return { count: 0, messages: [] };
+    };
+    const { conversation, view } = makeConversation();
+
+    await conversation.signIn(BASE, '', true);
+    await vi.waitFor(() => expect(view().phase).toBe('준비'));
+    await expect(conversation.send('visible turn')).resolves.toBeUndefined();
+
+    expect(view().notice.startsWith('전송은 됐지만')).toBe(true);
+    expect(view().notice).not.toContain('전송 결과를 확인하지 못했어');
+    expect(callsOf('prompt.submit')).toHaveLength(1);
   });
 });

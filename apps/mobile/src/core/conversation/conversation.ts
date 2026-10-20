@@ -1,7 +1,7 @@
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 import type { GatewayEvent, SessionCreateResult, SessionHistoryResult, SessionResumeResult, TranscriptMessage } from '../../../../../vendor/hermes-shared/src/gateway-events';
-import { readStableHistory } from '../../protocol';
+import { gatewayBase, readStableHistory } from '../../protocol';
 import { AuthOwner } from '../auth/auth-owner';
 import { systemLoginBrowser } from '../auth/login-browser';
 import { ConnectionOwner, type LinkState } from '../connection/connection-owner';
@@ -10,6 +10,7 @@ export interface ConversationView {
   phase: string;
   connection: LinkState;
   warning: boolean;
+  signingIn: boolean;
   authenticated: boolean;
   session: boolean;
   messages: TranscriptMessage[];
@@ -20,7 +21,7 @@ export interface ConversationView {
 }
 
 export const initialView: ConversationView = {
-  phase: '대기', connection: 'idle', warning: false, authenticated: false, session: false,
+  phase: '대기', connection: 'idle', warning: false, signingIn: false, authenticated: false, session: false,
   messages: [], streaming: '', running: false, notice: '',
   stats: { opens: 0, resumes: 0, replayed: 0, deltas: 0, completions: 0, background: 0, unknownRequests: 0 },
 };
@@ -34,8 +35,17 @@ export interface ConversationDeps {
   link(auth: AuthOwner): ConnectionOwner;
 }
 
+// One AuthOwner per server for the whole process, like Desktop's single coordinator: a refresh
+// from an earlier sign-in must share the same epochs and storage chain as the current one.
+const authOwners = new Map<string, AuthOwner>();
+
 const defaultDeps: ConversationDeps = {
-  auth: baseUrl => new AuthOwner(baseUrl, systemLoginBrowser),
+  auth: baseUrl => {
+    const key = gatewayBase(baseUrl);
+    let owner = authOwners.get(key);
+    if (!owner) authOwners.set(key, owner = new AuthOwner(key, systemLoginBrowser));
+    return owner;
+  },
   link: auth => new ConnectionOwner(auth),
 };
 
@@ -49,12 +59,14 @@ export class Conversation {
   private storedId?: string;
   private generation = 0;
   private eventRevision = 0;
+  private signInRun = 0;
+  private inForeground = true;
   private detach: (() => void)[] = [];
 
   constructor(private readonly changed: (view: ConversationView) => void, private readonly deps: ConversationDeps = defaultDeps) {}
 
   private publish(change: Partial<ConversationView> = {}) {
-    this.view = { ...this.view, ...change, stats: { ...this.view.stats, unknownRequests: this.link?.declined ?? 0 } };
+    this.view = { ...this.view, ...change, stats: { ...this.view.stats, unknownRequests: this.link?.unhandledRequests ?? 0 } };
     this.changed(this.view);
   }
 
@@ -62,6 +74,7 @@ export class Conversation {
 
   private teardown() {
     this.generation++;
+    this.signInRun++;
     this.link?.stop();
     for (const off of this.detach) off();
     this.detach = [];
@@ -72,9 +85,21 @@ export class Conversation {
 
   async signIn(baseUrl: string, profile: string, saved: boolean) {
     this.teardown();
+    const run = this.signInRun;
+    // A newer sign-in or a logout makes this one stale after any await.
+    const checkCurrent = () => { if (run !== this.signInRun) throw new Error('이전 로그인 진행은 폐기했어.'); };
     this.profile = profile.trim();
     const auth = this.deps.auth(baseUrl);
     this.auth = auth;
+    // The cancel button follows the auth state, not the phase: a background trip during the
+    // browser login (Android Custom Tabs, an OTP app on iOS) must not hide it.
+    this.detach.push(auth.onState(state => {
+      this.publish({ signingIn: state === 'signing-in' });
+      if (state === 'reauth-required') {
+        this.generation++;
+        this.publish({ phase: '다시 로그인 필요', authenticated: false, running: false, notice: '로그인이 만료됐어. 다시 로그인해줘.' });
+      }
+    }));
     this.publish({ phase: saved ? '저장 로그인 확인' : '공식 브라우저 로그인', authenticated: false,
       session: false, messages: [], streaming: '', running: false, notice: '', warning: false });
     if (saved) {
@@ -82,7 +107,9 @@ export class Conversation {
     } else {
       await auth.login();
     }
+    checkCurrent();
     await auth.request('/api/auth/me');
+    checkCurrent();
     const raw = await SecureStore.getItemAsync(selectionKey);
     if (raw && saved) {
       const selected = JSON.parse(raw) as { baseUrl: string; profile: string; storedId: string };
@@ -90,20 +117,16 @@ export class Conversation {
     } else {
       await SecureStore.deleteItemAsync(selectionKey);
     }
+    checkCurrent();
     const link = this.deps.link(auth);
     this.link = link;
     this.detach.push(
-      auth.onState(state => {
-        if (state === 'reauth-required') {
-          this.generation++;
-          this.publish({ phase: '다시 로그인 필요', authenticated: false, running: false, notice: '로그인이 만료됐어. 다시 로그인해줘.' });
-        }
-      }),
       link.onState((state, warning) => this.onLink(state, warning)),
       link.client.onEvent(event => this.onEvent(event)),
     );
     this.publish({ authenticated: true });
-    await link.start();
+    // A failed first dial is not a failed sign-in: the link keeps redialing and shows its own state.
+    if (this.inForeground) await link.start().catch(() => undefined);
   }
 
   cancelLogin() { this.auth?.cancelLogin(); }
@@ -152,6 +175,7 @@ export class Conversation {
 
   /** App returned to the foreground: reconnect only if the socket is not already open. */
   async foreground(): Promise<void> {
+    this.inForeground = true;
     if (!this.link || !this.view.authenticated || this.link.state === 'open') return;
     await this.link.start();
   }
@@ -164,15 +188,19 @@ export class Conversation {
   }
 
   suspend(count = true) {
+    this.inForeground = false;
+    // Before sign-in completes (a browser login in progress) leave the phase and the login alone.
+    if (!this.view.authenticated) return;
     this.generation++;
     this.link?.stop();
-    if (count && this.view.authenticated) this.view.stats.background++;
+    if (count) this.view.stats.background++;
     this.publish({ phase: '백그라운드·연결 닫힘' });
   }
 
   async createSession() {
     const link = this.link;
-    if (!this.auth || !link || link.state !== 'open' || this.view.phase !== '준비' || this.view.running) return;
+    // Also allowed after a failed restore (e.g. the stored session no longer exists), so the user is not stuck.
+    if (!this.auth || !link || link.state !== 'open' || !['준비', '복원 실패'].includes(this.view.phase) || this.view.running) return;
     const generation = this.generation;
     const result = await link.client.request<SessionCreateResult>('session.create', {
       ...this.scope(), source: 'gui', title: `RN ${Platform.OS === 'ios' ? 'iOS' : 'Android'} client 검증`, close_on_disconnect: false,
@@ -183,7 +211,7 @@ export class Conversation {
     this.storedId = result.stored_session_id;
     await SecureStore.setItemAsync(selectionKey, JSON.stringify({ baseUrl: this.auth.baseUrl,
       profile: this.profile, storedId: this.storedId }));
-    this.publish({ session: true, messages: result.messages, streaming: '', running: false });
+    this.publish({ session: true, messages: result.messages, streaming: '', running: false, phase: '준비', notice: '' });
   }
 
   async send(text: string) {
@@ -192,12 +220,13 @@ export class Conversation {
     this.publish({ running: true, streaming: '', notice: '' });
     try {
       await link.client.request('prompt.submit', { session_id: this.runtimeId, ...this.scope(), text, surface: 'gui' }, promptSubmitTimeoutMs);
-      await this.refreshHistory(this.generation);
     } catch {
       // The ACK may have been lost after the server accepted it: never re-submit; restore shows the truth.
       this.publish({ running: false, notice: '전송 결과를 확인하지 못했어. 자동 재전송하지 않으니 복원 후 이력을 확인해줘.' });
       throw new Error('전송 결과 미확인');
     }
+    await this.refreshHistory(this.generation)
+      .catch(() => this.publish({ notice: '전송은 됐지만 이력을 다시 읽지 못했어. 다시 연결·복원으로 확인해줘.' }));
   }
 
   private async refreshHistory(generation: number) {

@@ -223,7 +223,8 @@ describe('ConnectionOwner', () => {
     owner.stop();
   });
 
-  it('처리하지 않는 server request는 공식 decline으로 답해 4404 frame이 나가고 declined가 늘어난다', async () => {
+  /** Opens a link whose server advertised declines_not_shown, so window-owned requests can get the NOT_SHOWN decline. */
+  async function openDecliningLink() {
     const owner = new ConnectionOwner(makeSource());
 
     const started = owner.start();
@@ -238,11 +239,83 @@ describe('ConnectionOwner', () => {
     expect(capabilities).toBeDefined();
     socket.serverFrame({ jsonrpc: '2.0', id: capabilities?.id, result: { declines_not_shown: true } });
     await settle();
+    return { owner, socket };
+  }
+
+  it('window-owned server request(preview.read)는 NOT_SHOWN decline으로 4404 frame을 받고 unhandledRequests가 1 늘어난다', async () => {
+    const { owner, socket } = await openDecliningLink();
+
+    socket.serverFrame({ jsonrpc: '2.0', id: 'srv-preview-1', method: 'preview.read', params: { session_id: 's1' } });
+
+    expect(owner.unhandledRequests).toBe(1);
+    expect(socket.sent.at(-1)).toMatchObject({ id: 'srv-preview-1', error: { code: 4404 } });
+    owner.stop();
+  });
+
+  it('공유 server request(approval.request)는 decline하지 않고 공식 -32601 frame으로 넘기며 unhandledRequests가 1 늘어난다', async () => {
+    const { owner, socket } = await openDecliningLink();
 
     socket.serverFrame({ jsonrpc: '2.0', id: 'srv-approval-1', method: 'approval.request', params: { session_id: 's1' } });
 
-    expect(owner.declined).toBe(1);
-    expect(socket.sent.at(-1)).toMatchObject({ id: 'srv-approval-1', error: { code: 4404 } });
+    expect(owner.unhandledRequests).toBe(1);
+    expect(socket.sent.at(-1)).toMatchObject({ id: 'srv-approval-1', error: { code: -32601 } });
+    owner.stop();
+  });
+
+  it('Y05-a: 5초 안에 반복해서 끊기면 실패 기준 시각이 초기화되지 않아 5분 뒤 reconnecting warning이 true가 된다', async () => {
+    const owner = new ConnectionOwner(makeSource());
+    const warnings: { warning: boolean; at: number }[] = [];
+    const started = Date.now();
+    owner.onState((link, warning) => {
+      if (link === 'reconnecting') warnings.push({ warning, at: Date.now() - started });
+    });
+
+    void owner.start().catch((reason: unknown) => reason);
+    await settle();
+    // Each link opens and drops well before the 5 s stable-open mark, so the failure clock must keep running.
+    while (!warnings.some(entry => entry.warning) && Date.now() - started < 400_000) {
+      const socket = FakeSocket.instances.at(-1)!;
+      socket.open();
+      await vi.advanceTimersByTimeAsync(1_000);
+      socket.serverClose();
+      const count = FakeSocket.instances.length;
+      while (FakeSocket.instances.length === count && Date.now() - started < 400_000) {
+        await vi.advanceTimersByTimeAsync(1_000);
+      }
+      if (FakeSocket.instances.length === count) break;
+      await settle();
+    }
+
+    expect(warnings.at(-1)?.warning).toBe(true);
+    expect(warnings.at(-1)!.at).toBeGreaterThanOrEqual(300_000);
+    expect(warnings.slice(0, -1).every(entry => !entry.warning)).toBe(true);
+    owner.stop();
+  });
+
+  it('Y05-b: 실패가 이어지는 중 start를 다시 부르면 warning이 false로 돌아가고 재연결 지연도 처음 단계부터 센다', async () => {
+    FakeSocket.autoFail = true;
+    const owner = new ConnectionOwner(makeSource());
+    const seen: { link: LinkState; warning: boolean }[] = [];
+    owner.onState((link, warning) => { seen.push({ link, warning }); });
+
+    void owner.start().catch((reason: unknown) => reason);
+    const started = Date.now();
+    while (!seen.some(entry => entry.warning) && Date.now() - started < 400_000) {
+      await vi.advanceTimersByTimeAsync(1_000);
+    }
+    expect(seen.some(entry => entry.warning)).toBe(true);
+
+    const before = FakeSocket.instances.length;
+    void owner.start().catch((reason: unknown) => reason);
+    await settle();
+    expect(seen.at(-1)?.warning).toBe(false);
+    // The restarted ladder dials at once, then waits the first-step delay before the next dial.
+    expect(FakeSocket.instances).toHaveLength(before + 1);
+    await vi.advanceTimersByTimeAsync(reconnectBackoffDelayMs(0) - 1);
+    expect(FakeSocket.instances).toHaveLength(before + 1);
+    await vi.advanceTimersByTimeAsync(1);
+    await settle();
+    expect(FakeSocket.instances).toHaveLength(before + 2);
     owner.stop();
   });
 });

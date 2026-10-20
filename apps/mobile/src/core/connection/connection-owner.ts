@@ -12,12 +12,14 @@ export interface TicketSource {
 
 /** Desktop RECONNECT_ESCALATE_AFTER_MS: warn without blocking the chat after five minutes of failed redials. */
 const escalateAfterMs = 300_000;
-const declineMessage = 'This Kawaii mobile client does not show this request.';
+const declineMessage = 'This Kawaii mobile client does not show this session.';
+// Desktop server-requests.ts WINDOW_OWNED_REQUESTS: only the window showing the session answers these.
+const windowOwnedRequests = new Set(['preview.act', 'preview.read', 'terminal.read', 'theme.apply', 'window.read', 'tour']);
 
 /** Owns the one official client for a server: a fresh ticket per dial and the reconnect loop the client leaves to its owner. */
 export class ConnectionOwner {
   readonly client: JsonRpcGatewayClient;
-  declined = 0;
+  unhandledRequests = 0;
   private ticket = '';
   private active = false;
   private attempt = 0;
@@ -33,19 +35,20 @@ export class ConnectionOwner {
       requestIdPrefix: `${Platform.OS}-mobile-${Date.now()}`,
       socketFactory: url => new WebSocket(url, ['hermes-gateway-v1', `hermes-gateway-ticket.${this.ticket}`]),
     });
-    // [REVISE] Desktop declines only window-owned requests. This client shows no approval or
-    // clarify UI yet, so it abstains with the official NOT_SHOWN decline instead of the default
-    // -32601: a PC showing the session can still answer, and the backend settles once every
-    // attached client declined (tui_gateway/server_requests.py _decline).
+    // Same split as Desktop: a window-owned request gets the NOT_SHOWN decline (this client hosts
+    // no such pane). Everything else falls through to the official -32601, which the agent treats
+    // as withdrawn or skipped. A unanimous decline would settle approval/secret/sudo with the
+    // NOT_SHOWN JSON as the answer (tui_gateway/server_requests.py _decline), so never decline those.
     this.client.onRequest(request => {
-      this.declined++;
+      this.unhandledRequests++;
+      if (!windowOwnedRequests.has(request.method)) return false;
       request.decline?.(declineMessage);
       return true;
     });
     this.client.onState(state => {
       if (state === 'open') {
+        // Desktop resets the ladder and the escalation clock only after a stable open (#83134).
         this.openedAt = Date.now();
-        this.failingSince = null;
         this.publish('open');
       } else if ((state === 'closed' || state === 'error') && this.active) {
         this.scheduleReconnect();
@@ -71,7 +74,9 @@ export class ConnectionOwner {
     this.active = true;
     if (this.client.connectionState === 'open') return Promise.resolve();
     this.clearRetry();
+    // Desktop reconnectNow: a manual or wake reconnect starts a fresh ladder and escalation clock.
     this.attempt = 0;
+    this.failingSince = null;
     return this.dial();
   }
 
@@ -113,7 +118,10 @@ export class ConnectionOwner {
 
   private scheduleReconnect() {
     if (!this.active || this.retryTimer || this.dialing) return;
-    if (isStableOpen(this.openedAt)) this.attempt = 0;
+    if (isStableOpen(this.openedAt)) {
+      this.attempt = 0;
+      this.failingSince = null;
+    }
     this.openedAt = null;
     this.failingSince ??= Date.now();
     const delay = reconnectBackoffDelayMs(this.attempt++);

@@ -37,14 +37,14 @@ export default function App() {
       {!view.authenticated && <View style={styles.actions}>
         <Button title="공식 로그인" disabled={busy} onPress={() => void run(() => probe.current!.signIn(server, profile, false))} />
         <Button title="저장 로그인으로 연결" disabled={busy} onPress={() => void run(() => probe.current!.signIn(server, profile, true))} />
-        {busy && view.phase === '공식 브라우저 로그인' && <Button title="로그인 취소" onPress={() => probe.current!.cancelLogin()} />}
+        {view.signingIn && <Button title="로그인 취소" onPress={() => probe.current!.cancelLogin()} />}
       </View>}
       <Text accessibilityLabel="연결 상태">{view.phase} · WS {view.connection}{view.running ? ' · 실행 중' : ''}</Text>
       {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
       {!!view.notice && <Text style={styles.notice}>{view.notice}</Text>}
       {view.warning && <Text style={styles.notice}>5분 넘게 다시 연결하지 못하고 있어. 네트워크와 VPN을 확인해줘. 대화 내용은 그대로야.</Text>}
       {view.authenticated && <View style={styles.actions}>
-        <Button title="새 검증 대화" disabled={busy || view.phase !== '준비' || view.running}
+        <Button title="새 검증 대화" disabled={busy || !['준비', '복원 실패'].includes(view.phase) || view.running}
           onPress={() => void run(() => probe.current!.createSession())} />
         <Button title="다시 연결·복원" disabled={busy} onPress={() => void run(() => probe.current!.resume())} />
         <Button title="로컬 로그아웃" disabled={busy} onPress={() => void run(() => probe.current!.logout())} />

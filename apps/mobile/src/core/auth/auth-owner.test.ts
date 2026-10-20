@@ -3,15 +3,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GatewayReauthRequiredError, isGatewayReauthRequired } from '../../../../../vendor/hermes-shared/src/websocket-url';
 import { AuthOwner, HttpError } from './auth-owner';
 
-const { store, setCalls } = vi.hoisted(() => ({
+const { store, setCalls, writes } = vi.hoisted(() => ({
   store: new Map<string, string>(),
   setCalls: [] as { key: string; value: string; options: unknown }[],
+  /** A test sets `failing` to make SecureStore writes reject. */
+  writes: { failing: false },
 }));
 
 vi.mock('expo-secure-store', () => ({
   WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'WHEN_UNLOCKED_THIS_DEVICE_ONLY',
   getItemAsync: async (key: string) => store.get(key) ?? null,
   setItemAsync: async (key: string, value: string, options?: unknown) => {
+    if (writes.failing) throw new Error('저장 실패');
     setCalls.push({ key, value, options });
     store.set(key, value);
   },
@@ -72,6 +75,13 @@ async function until(check: () => boolean) {
   for (let i = 0; i < 1000 && !check(); i++) await new Promise(resolve => setImmediate(resolve));
 }
 
+/** A response the test releases on its own schedule. */
+function gate() {
+  let release!: (response: Response) => void;
+  const wait = new Promise<Response>(resolve => { release = resolve; });
+  return { wait, release };
+}
+
 /** A signed-in owner whose saved token expires in `expiresIn` seconds. */
 async function savedAuth(expiresIn = 3600) {
   store.set(KEY, JSON.stringify({
@@ -85,6 +95,7 @@ async function savedAuth(expiresIn = 3600) {
 
 beforeEach(() => {
   store.clear();
+  writes.failing = false;
   setCalls.length = 0;
   fetchMock.mockReset();
   vi.stubGlobal('fetch', fetchMock);
@@ -120,7 +131,6 @@ describe('AuthOwner', () => {
 
     await expect(auth.request('/api/x')).resolves.toEqual({ ok: true });
     expect(callsTo('/auth/native/refresh')).toHaveLength(1);
-    await auth.flush();
     expect(store.get(KEY)).toContain('a-new');
   });
 
@@ -131,7 +141,7 @@ describe('AuthOwner', () => {
     const error = await auth.request('/api/x').catch((reason: unknown) => reason);
     expect(isGatewayReauthRequired(error)).toBe(true);
     expect(error).toBeInstanceOf(GatewayReauthRequiredError);
-    await auth.flush();
+    await until(() => !store.has(KEY));
     expect(store.has(KEY)).toBe(false);
     expect(auth.current).toBe('reauth-required');
   });
@@ -143,7 +153,6 @@ describe('AuthOwner', () => {
     const error = await auth.request('/api/x').catch((reason: unknown) => reason);
     expect(error).toBeInstanceOf(HttpError);
     expect((error as HttpError).statusCode).toBe(503);
-    await auth.flush();
     expect(store.has(KEY)).toBe(true);
     expect(auth.current).toBe('ready');
   });
@@ -172,14 +181,102 @@ describe('AuthOwner', () => {
     expect(callsTo('/auth/native/refresh')).toHaveLength(1);
   });
 
-  it('API가 403이면 refresh 없이 reauth-required 상태가 된다', async () => {
+  it('API가 403을 주면 refresh 없이 HttpError를 그대로 던지고 ready 상태에 머문다', async () => {
     const auth = await savedAuth();
     route({ '/api/x': () => json(403), '/auth/native/refresh': () => json(200, tokenBody('a-new')) });
 
     const error = await auth.request('/api/x').catch((reason: unknown) => reason);
-    expect(isGatewayReauthRequired(error)).toBe(true);
+    expect(error).toBeInstanceOf(HttpError);
+    expect((error as HttpError).statusCode).toBe(403);
     expect(callsTo('/auth/native/refresh')).toHaveLength(0);
+    expect(auth.current).toBe('ready');
+  });
+
+  it('mintTicket이 403을 받으면 reauth-required 상태가 되고 재로그인 오류를 던진다', async () => {
+    const auth = await savedAuth();
+    route({ '/api/auth/ws-ticket': () => json(403) });
+
+    const error = await auth.mintTicket().catch((reason: unknown) => reason);
+    expect(isGatewayReauthRequired(error)).toBe(true);
     expect(auth.current).toBe('reauth-required');
+  });
+
+  it('Y04-a: refresh 뒤 SecureStore 저장이 실패하면 request가 실패하고 메모리 token은 옛 값을 유지한다', async () => {
+    const auth = await savedAuth();
+    route({
+      '/api/x': init => (authOf(init) === 'Bearer a-old' ? json(401) : json(200, { ok: true })),
+      '/api/y': () => json(200, { ok: true }),
+      '/auth/native/refresh': () => json(200, tokenBody('a-new')),
+    });
+    writes.failing = true;
+
+    await expect(auth.request('/api/x')).rejects.toThrow('저장 실패');
+    writes.failing = false;
+    await expect(auth.request('/api/y')).resolves.toEqual({ ok: true });
+    expect(callsTo('/api/y').map(([, init]) => authOf(init))).toEqual(['Bearer a-old']);
+    expect(store.get(KEY)).toContain('a-old');
+  });
+
+  it('Y04-b: refresh 응답을 기다리는 사이 logout이 끝나면 늦게 온 token을 저장하지 않는다', async () => {
+    const auth = await savedAuth(30);
+    const late = gate();
+    route({ '/auth/native/refresh': () => late.wait });
+
+    const pending = auth.request('/api/x').catch((reason: unknown) => reason);
+    await until(() => callsTo('/auth/native/refresh').length === 1);
+    await auth.logout();
+    late.release(json(200, tokenBody('a-late')));
+
+    expect(await pending).toBeInstanceOf(Error);
+    expect(store.has(KEY)).toBe(false);
+    expect(auth.current).toBe('signed-out');
+  });
+
+  it('Y06: refresh 응답에 refresh_token이 없어도 refresh가 성공하고 새 access token을 저장한다', async () => {
+    const auth = await savedAuth(30);
+    route({
+      '/auth/native/refresh': () => json(200, { access_token: 'a-new', expires_at: nowSec() + 3600, provider: 'github' }),
+      '/api/x': init => (authOf(init) === 'Bearer a-new' ? json(200, { ok: true }) : json(401)),
+    });
+
+    await expect(auth.request('/api/x')).resolves.toEqual({ ok: true });
+    expect(store.get(KEY)).toContain('a-new');
+  });
+
+  it('Y06: 로그인 응답에 refresh_token이 없어도 login이 ready가 된다', async () => {
+    const { browser, finish } = fakeBrowser();
+    route({
+      '/api/status': () => json(200, { auth_flows: ['native_pkce'] }),
+      '/auth/native/token': () => json(200, { access_token: 'a-login', expires_at: nowSec() + 3600, provider: 'github' }),
+    });
+    const auth = new AuthOwner(BASE, browser);
+
+    const login = auth.login();
+    await vi.waitFor(() => expect(browser.open).toHaveBeenCalledTimes(1));
+    const state = new URL(String(browser.open.mock.calls[0][0])).searchParams.get('state') ?? '';
+    finish({ code: 'code-1', state });
+    await login;
+    expect(auth.current).toBe('ready');
+    expect(store.get(KEY)).toContain('a-login');
+  });
+
+  it('Y08: /api/status 응답 전에 cancelLogin하면 login이 취소로 끝나고 loopback과 브라우저를 열지 않는다', async () => {
+    const { browser, loopback } = fakeBrowser();
+    const status = gate();
+    route({ '/api/status': () => status.wait });
+    const auth = new AuthOwner(BASE, browser);
+
+    const outcome = auth.login().catch((reason: unknown) => reason);
+    await until(() => callsTo('/api/status').length === 1);
+    auth.cancelLogin();
+    status.release(json(200, { auth_flows: ['native_pkce'] }));
+
+    const error = await outcome;
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toBe('로그인을 취소했어.');
+    expect(loopback.start).not.toHaveBeenCalled();
+    expect(browser.open).not.toHaveBeenCalled();
+    expect(auth.current).toBe('signed-out');
   });
 
   it('mintTicket은 ws-ticket 응답의 ticket을 돌려주고, ticket이 없으면 오류를 던진다', async () => {
@@ -216,7 +313,6 @@ describe('AuthOwner', () => {
     expect(auth.current).toBe('ready');
     expect(loopback.cancel).toHaveBeenCalled();
     expect(JSON.parse(String(callsTo('/auth/native/token')[0][1]?.body))).toMatchObject({ code: 'code-1' });
-    await auth.flush();
     expect(store.get(KEY)).toContain('a-login');
   });
 
