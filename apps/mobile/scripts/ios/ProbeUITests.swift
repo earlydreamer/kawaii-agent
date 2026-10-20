@@ -9,7 +9,7 @@ final class ProbeUITests: XCTestCase {
   private func visible(_ element: XCUIElement) {
     for _ in 0..<10 {
       if element.isHittable { return }
-      app.swipeUp()
+      app.scrollViews.firstMatch.swipeUp()
     }
     XCTAssertTrue(element.isHittable, "Probe control must be visible")
   }
