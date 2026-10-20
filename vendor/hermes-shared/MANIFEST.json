@@ -35,6 +35,12 @@
       "bytes": 4552
     },
     {
+      "upstreamPath": "apps/shared/src/reconnect-backoff.ts",
+      "path": "src/reconnect-backoff.ts",
+      "sha256": "066a9efab5237e47b0b892ef72ec129485622a45ff8e1b964e278999c8466328",
+      "bytes": 2710
+    },
+    {
       "upstreamPath": "apps/shared/src/json-rpc-channel.test.ts",
       "path": "src/json-rpc-channel.test.ts",
       "sha256": "68d880c830dcf74dee2bafb632d00034487a0bdf50b2643d50036f089dab83c8",
@@ -51,6 +57,12 @@
       "path": "src/json-rpc-gateway-replay.test.ts",
       "sha256": "a7c7f24c120ed24d82b2adb5831d0cc350e449c4f9c3db35795e311f6eb22d8c",
       "bytes": 23688
+    },
+    {
+      "upstreamPath": "apps/shared/src/reconnect-backoff.test.ts",
+      "path": "src/reconnect-backoff.test.ts",
+      "sha256": "3156b1815b8be9eedfa3c6d3c4800add121b731f02bf0796d34154971981f4ea",
+      "bytes": 2719
     },
     {
       "upstreamPath": "LICENSE",

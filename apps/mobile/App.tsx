@@ -1,19 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import { AppState, Button, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { ClientProbe, initialView, type ProbeView } from './src/client';
+import { Conversation, initialView, type ConversationView } from './src/core/conversation/conversation';
 
 export default function App() {
-  const [view, setView] = useState<ProbeView>(initialView);
+  const [view, setView] = useState<ConversationView>(initialView);
   const [server, setServer] = useState(process.env.EXPO_PUBLIC_GATEWAY_URL || '');
   const [profile, setProfile] = useState('');
   const [text, setText] = useState('도구를 사용하지 말고 RN 연결 확인이라고만 답해줘.');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const probe = useRef<ClientProbe | null>(null);
-  if (!probe.current) probe.current = new ClientProbe(setView);
+  const probe = useRef<Conversation | null>(null);
+  if (!probe.current) probe.current = new Conversation(setView);
   useEffect(() => {
     const subscription = AppState.addEventListener('change', state => {
-      if (state === 'active') void probe.current!.resume().catch(() => setError('앱 복귀 후 복원에 실패했어. 다시 연결해줘.'));
+      if (state === 'active') void probe.current!.foreground().catch(() => setError('앱 복귀 후 다시 연결하지 못했어. 다시 연결해줘.'));
       else if (state === 'background') probe.current!.suspend();
     });
     return () => { subscription.remove(); probe.current!.suspend(false); };
@@ -24,7 +24,7 @@ export default function App() {
     catch (failure) { setError(failure instanceof Error ? failure.message : '요청에 실패했어.'); }
     finally { setBusy(false); }
   };
-  const canSend = !busy && view.phase === '준비' && view.session && !view.running;
+  const canSend = !busy && view.phase === '준비' && view.connection === 'open' && view.session && !view.running;
   return <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
     <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
       <Text style={styles.title}>Hermes client · {Platform.OS === 'ios' ? 'iOS' : 'Android'} 검증</Text>
@@ -37,10 +37,12 @@ export default function App() {
       {!view.authenticated && <View style={styles.actions}>
         <Button title="공식 로그인" disabled={busy} onPress={() => void run(() => probe.current!.signIn(server, profile, false))} />
         <Button title="저장 로그인으로 연결" disabled={busy} onPress={() => void run(() => probe.current!.signIn(server, profile, true))} />
+        {busy && view.phase === '공식 브라우저 로그인' && <Button title="로그인 취소" onPress={() => probe.current!.cancelLogin()} />}
       </View>}
       <Text accessibilityLabel="연결 상태">{view.phase} · WS {view.connection}{view.running ? ' · 실행 중' : ''}</Text>
       {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
       {!!view.notice && <Text style={styles.notice}>{view.notice}</Text>}
+      {view.warning && <Text style={styles.notice}>5분 넘게 다시 연결하지 못하고 있어. 네트워크와 VPN을 확인해줘. 대화 내용은 그대로야.</Text>}
       {view.authenticated && <View style={styles.actions}>
         <Button title="새 검증 대화" disabled={busy || view.phase !== '준비' || view.running}
           onPress={() => void run(() => probe.current!.createSession())} />
