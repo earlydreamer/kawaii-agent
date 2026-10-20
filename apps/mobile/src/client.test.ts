@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClientProbe, type ProbeView } from './client';
 
 const storage = vi.hoisted(() => new Map<string, string>());
+vi.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
 vi.mock('expo-secure-store', () => ({
   getItemAsync: async (key: string) => storage.get(key) ?? null,
   setItemAsync: async (key: string, value: string) => { storage.set(key, value); },

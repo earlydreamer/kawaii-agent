@@ -1,13 +1,14 @@
 import * as Crypto from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 import { requireOptionalNativeModule } from 'expo-modules-core';
-import { Linking } from 'react-native';
+import { Linking, Platform } from 'react-native';
 import { gatewayBase, parseTokens, type Tokens } from './protocol';
 
 interface Loopback {
   start(state: string): Promise<string>;
   waitForCallback(): Promise<{ code: string; state: string }>;
   cancel(): Promise<void>;
+  openBrowser?(url: string): Promise<void>;
 }
 const authKey = 'kawaii-hermes-probe-auth';
 const loopback = requireOptionalNativeModule<Loopback>('HermesLoopback');
@@ -53,7 +54,7 @@ export class ProbeAuth {
   }
 
   async login(): Promise<void> {
-    if (!loopback) throw new Error('이 빌드에는 Android loopback 모듈이 없어.');
+    if (!loopback) throw new Error('이 빌드에는 로그인 loopback 모듈이 없어.');
     const generation = this.generation;
     const status = await requestJson<{ auth_flows?: string[] }>(this.baseUrl + '/api/status', {});
     if (!status.auth_flows?.includes('native_pkce')) throw new Error('서버가 native_pkce를 제공하지 않아.');
@@ -68,7 +69,13 @@ export class ProbeAuth {
     void callback.catch(() => undefined);
     try {
       const query = new URLSearchParams({ code_challenge: challenge, code_challenge_method: 'S256', redirect_uri: redirect, state });
-      await Linking.openURL(this.baseUrl + '/auth/native/authorize?' + query.toString());
+      const authorizeUrl = this.baseUrl + '/auth/native/authorize?' + query.toString();
+      if (Platform.OS === 'ios') {
+        if (!loopback.openBrowser) throw new Error('이 빌드에는 iOS 로그인 브라우저가 없어.');
+        await loopback.openBrowser(authorizeUrl);
+      } else {
+        await Linking.openURL(authorizeUrl);
+      }
       const result = await callback;
       if (result.state !== state) throw new Error('로그인 state가 일치하지 않아.');
       const body = await requestJson(this.baseUrl + '/auth/native/token', { method: 'POST',

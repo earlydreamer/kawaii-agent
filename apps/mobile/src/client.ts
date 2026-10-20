@@ -1,4 +1,5 @@
 import * as SecureStore from 'expo-secure-store';
+import { Platform } from 'react-native';
 import { JsonRpcGatewayClient } from '../../../vendor/hermes-shared/src/json-rpc-gateway';
 import type { GatewayEvent, SessionCreateResult, SessionResumeResult, SessionHistoryResult, TranscriptMessage } from '../../../vendor/hermes-shared/src/gateway-events';
 import { ProbeAuth } from './auth';
@@ -37,7 +38,7 @@ export class ClientProbe {
   private connecting?: Promise<void>;
   private resumeRequested = false;
   private client = new JsonRpcGatewayClient({
-    requestIdPrefix: `android-probe-${Date.now()}`,
+    requestIdPrefix: `${Platform.OS}-probe-${Date.now()}`,
     socketFactory: url => new WebSocket(url, ['hermes-gateway-v1', `hermes-gateway-ticket.${this.ticket}`]),
     onUnhandledRequest: () => {
       this.view.stats.unknownRequests++;
@@ -137,7 +138,7 @@ export class ClientProbe {
     if (!this.auth || this.view.phase !== '준비' || this.view.running) return;
     const generation = this.generation;
     const result = await this.client.request<SessionCreateResult>('session.create', {
-      ...this.scope(), source: 'gui', title: 'RN Android client 검증', close_on_disconnect: false,
+      ...this.scope(), source: 'gui', title: `RN ${Platform.OS === 'ios' ? 'iOS' : 'Android'} client 검증`, close_on_disconnect: false,
       idempotency_key: `rn-probe-${Date.now()}-${Math.random().toString(16).slice(2)}`,
     });
     if (generation !== this.generation) return;

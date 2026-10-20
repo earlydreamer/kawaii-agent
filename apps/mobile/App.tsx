@@ -27,7 +27,7 @@ export default function App() {
   const canSend = !busy && view.phase === '준비' && view.session && !view.running;
   return <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
     <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-      <Text style={styles.title}>Hermes client · Android 검증</Text>
+      <Text style={styles.title}>Hermes client · {Platform.OS === 'ios' ? 'iOS' : 'Android'} 검증</Text>
       <Text>공식 v0.22.2 client 무수정 소비 · 로그인 / 대화 / 앱 복귀</Text>
       <Text style={styles.metrics}>source {process.env.EXPO_PUBLIC_PROBE_SOURCE || 'local working tree'}</Text>
       <TextInput accessibilityLabel="서버 주소" style={styles.input} value={server} onChangeText={setServer}
@@ -57,7 +57,7 @@ export default function App() {
         multiline editable={!busy} placeholder="검증 메시지" />
       <Button title="메시지 전송" disabled={!canSend || !text.trim()}
         onPress={() => void run(async () => { await probe.current!.send(text); setText(''); })} />
-      <Text style={styles.metrics}>WS 열림 {view.stats.opens} · resume {view.stats.resumes} · replay {view.stats.replayed}{'\n'}
+      <Text testID="probe-metrics" style={styles.metrics}>WS 열림 {view.stats.opens} · resume {view.stats.resumes} · replay {view.stats.replayed}{'\n'}
         delta {view.stats.deltas} · 완료 {view.stats.completions} · background {view.stats.background}{'\n'}
         범위 밖 요청 {view.stats.unknownRequests} · TextDecoder {typeof TextDecoder}</Text>
     </ScrollView>
