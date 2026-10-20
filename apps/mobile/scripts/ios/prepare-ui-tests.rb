@@ -5,14 +5,17 @@ path = Dir['ios/*.xcodeproj'].fetch(0)
 project = Xcodeproj::Project.open(path)
 app = project.targets.find { |target| target.product_type == 'com.apple.product-type.application' }
 abort 'Expected one generated app target' unless app
-abort 'Probe UI target already exists' if project.targets.any? { |target| target.name == 'ProbeUITests' }
-target = project.new_target(:ui_test_bundle, 'ProbeUITests', :ios, '16.4')
-file = project.main_group.new_file('../scripts/ios/ProbeUITests.swift')
-target.source_build_phase.add_file_reference(file)
-target.add_dependency(app)
+target = project.targets.find { |candidate| candidate.name == 'ProbeUITests' }
+unless target
+  target = project.new_target(:ui_test_bundle, 'ProbeUITests', :ios, '16.4')
+  file = project.main_group.new_file('../scripts/ios/ProbeUITests.swift')
+  target.source_build_phase.add_file_reference(file)
+  target.add_dependency(app)
+end
 target.build_configurations.each do |config|
   config.build_settings.merge!({
     'PRODUCT_BUNDLE_IDENTIFIER' => 'dev.earlydreamer.kawaiihermesprobe.uitests',
+    'PRODUCT_NAME' => 'ProbeUITests',
     'GENERATE_INFOPLIST_FILE' => 'YES',
     'CODE_SIGN_STYLE' => 'Automatic',
     'DEVELOPMENT_TEAM' => ARGV.fetch(0),
