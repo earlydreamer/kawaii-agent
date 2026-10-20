@@ -1,6 +1,6 @@
-# 공식 Hermes client Android 검증 앱
+# 공식 Hermes client 모바일 검증 앱
 
-RN의 공식 client 재사용 이점을 판단하기 위한 작은 검증 앱이다. 제품 UI·첨부·알림·관리 기능·iOS 구현은 포함하지 않는다. Android 결과를 iOS 성공으로 해석하지 않는다.
+RN에서 공식 Hermes client를 수정 없이 재사용할 수 있는지 Android와 iOS 실기로 확인하는 검증 앱이다. 제품 UI·첨부·알림·관리 기능은 포함하지 않는다. 한 OS의 결과를 다른 OS의 성공으로 해석하지 않는다.
 
 ## 확인할 경계
 
@@ -22,7 +22,7 @@ npm test
 npx expo prebuild --platform android --no-install
 ```
 
-서버 주소는 앱에서 입력하거나 Git에서 무시하는 `.env.local`의 `EXPO_PUBLIC_GATEWAY_URL`로 지정한다. 이 변수는 앱 번들에 포함되므로 비밀값·자격 정보를 넣지 않는다. 비밀번호는 공식 브라우저 로그인 화면에서만 입력하고, 앱의 bearer/refresh 자격은 `expo-secure-store`에 보관한다. 기존 PC 앱의 자격을 복사해 로그인 검증을 대체하지 않는다.
+서버 주소는 앱에서 입력하거나 Git에서 무시하는 `.env.local`의 `EXPO_PUBLIC_GATEWAY_URL`로 지정한다. 이 변수는 앱 번들에 포함되므로 비밀값·자격 정보를 넣지 않는다. 이 값은 검증 빌드의 UI 테스트 편의용이며, 제품 빌드에서는 지정하지 않고 서버 주소를 실행 중에만 입력받는다. 비밀번호는 공식 브라우저 로그인 화면에서만 입력하고, 앱의 bearer/refresh 자격은 `expo-secure-store`에 보관한다. 기존 PC 앱의 자격을 복사해 로그인 검증을 대체하지 않는다.
 
 생성된 `android/`·`ios/`, `.env.local`, `node_modules/`, `.cache/`는 커밋하지 않는다. native 프로젝트의 수정이 필요하면 앱 설정·config plugin 또는 `modules/`의 자체 모듈로 재현한다. 별도 Expo 계정이나 EAS 클라우드 빌드는 사용하지 않는다.
 
