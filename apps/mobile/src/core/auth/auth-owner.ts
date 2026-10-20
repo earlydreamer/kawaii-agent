@@ -207,7 +207,9 @@ export class AuthOwner {
     this.abortLogin?.();
     this.authEpoch++;
     this.coordinator.clearTokens(this.baseUrl);
-    await this.storage;
     this.setState('signed-out');
+    // The coordinator's clear is best-effort; an explicit logout must not report success
+    // while the credential is still stored, so this delete's failure reaches the caller.
+    await this.write(null);
   }
 }

@@ -6,8 +6,8 @@ import { AuthOwner, HttpError } from './auth-owner';
 const { store, setCalls, writes } = vi.hoisted(() => ({
   store: new Map<string, string>(),
   setCalls: [] as { key: string; value: string; options: unknown }[],
-  /** A test sets `failing` to make SecureStore writes reject. */
-  writes: { failing: false },
+  /** A test sets `failing` to make SecureStore writes reject, and `deleteFailing` to make deletes reject. */
+  writes: { failing: false, deleteFailing: false },
 }));
 
 vi.mock('expo-secure-store', () => ({
@@ -18,7 +18,10 @@ vi.mock('expo-secure-store', () => ({
     setCalls.push({ key, value, options });
     store.set(key, value);
   },
-  deleteItemAsync: async (key: string) => { store.delete(key); },
+  deleteItemAsync: async (key: string) => {
+    if (writes.deleteFailing) throw new Error('삭제 실패');
+    store.delete(key);
+  },
 }));
 
 vi.mock('expo-crypto', () => ({
@@ -96,6 +99,7 @@ async function savedAuth(expiresIn = 3600) {
 beforeEach(() => {
   store.clear();
   writes.failing = false;
+  writes.deleteFailing = false;
   setCalls.length = 0;
   fetchMock.mockReset();
   vi.stubGlobal('fetch', fetchMock);
@@ -344,5 +348,16 @@ describe('AuthOwner', () => {
 
     expect(loopback.cancel).toHaveBeenCalled();
     expect(await outcome).toBeInstanceOf(Error);
+  });
+
+  it('명시적 logout에서 SecureStore 삭제가 실패하면 logout이 reject되고, 메모리 자격은 지워진 채 signed-out으로 남는다', async () => {
+    const auth = await savedAuth();
+    writes.deleteFailing = true;
+
+    await expect(auth.logout()).rejects.toThrow('삭제 실패');
+    expect(auth.current).toBe('signed-out');
+
+    const error = await auth.request('/api/x').catch((reason: unknown) => reason);
+    expect(isGatewayReauthRequired(error)).toBe(true);
   });
 });
