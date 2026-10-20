@@ -310,4 +310,20 @@ describe('Conversation', () => {
     expect(view().notice).not.toContain('전송 결과를 확인하지 못했어');
     expect(callsOf('prompt.submit')).toHaveLength(1);
   });
+
+  it('로그아웃 중 auth 자격 삭제가 실패하면 reject하고, 로그아웃 성공 안내 대신 재시도 안내와 signed-out view를 남긴다', async () => {
+    store.set(SELECTION, JSON.stringify({ baseUrl: BASE, profile: '', storedId: 'stored-1' }));
+    const { conversation, auth, view } = makeConversation();
+
+    await conversation.signIn(BASE, '', true);
+    await vi.waitFor(() => expect(view().phase).toBe('준비'));
+    expect(view().authenticated).toBe(true);
+
+    auth.logout.mockRejectedValueOnce(new Error('keychain busy'));
+    await expect(conversation.logout()).rejects.toThrow('keychain busy');
+
+    expect(view().authenticated).toBe(false);
+    expect(view().notice.startsWith('저장된 로그인을 지우지 못했어')).toBe(true);
+    expect(view().notice).not.toContain('지웠어. 서버 자격');
+  });
 });
