@@ -1,6 +1,7 @@
 package dev.earlydreamer.hermesloopback
 
 import android.net.Uri
+import android.os.SystemClock
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -24,9 +25,10 @@ class HermesLoopbackModule : Module() {
         result = null
         failure = null
         val listener = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
-        listener.soTimeout = 300_000
+        // One absolute deadline on the monotonic clock: unrelated local connections and wall-clock changes must not move it.
+        val deadlineAt = SystemClock.elapsedRealtime() + 300_000
         server = listener
-        Thread({ receive(listener, expectedState) }, "hermes-pkce-loopback").start()
+        Thread({ receive(listener, expectedState, deadlineAt) }, "hermes-pkce-loopback").start()
         "http://127.0.0.1:${listener.localPort}/callback"
       }
     }
@@ -45,14 +47,21 @@ class HermesLoopbackModule : Module() {
     OnDestroy { stop("Module closed") }
   }
 
-  private fun receive(listener: ServerSocket, expectedState: String) {
+  private fun receive(listener: ServerSocket, expectedState: String, deadlineAt: Long) {
     try {
       while (!listener.isClosed) {
+        val remaining = deadlineAt - SystemClock.elapsedRealtime()
+        if (remaining <= 0) throw java.net.SocketTimeoutException("login deadline")
+        listener.soTimeout = remaining.toInt()
         listener.accept().use { socket ->
           socket.soTimeout = 5_000
           val reader = socket.getInputStream().bufferedReader(Charsets.US_ASCII)
           val request = StringBuilder()
           while (request.length < 8192) {
+            // The absolute deadline also bounds reading: a slow sender cannot hold the login open.
+            val left = deadlineAt - SystemClock.elapsedRealtime()
+            if (left <= 0) throw java.net.SocketTimeoutException("login deadline")
+            socket.soTimeout = minOf(5_000L, left).toInt()
             val c = reader.read()
             if (c < 0 || c == 10) break
             request.append(c.toChar())
@@ -63,8 +72,11 @@ class HermesLoopbackModule : Module() {
           val code = if (valid) uri?.getQueryParameter("code") else null
           val error = if (valid) uri?.getQueryParameter("error") else null
           val accepted = !code.isNullOrEmpty() || !error.isNullOrEmpty()
+          // Re-check before accepting a callback that finished reading after the deadline.
+          if (accepted && SystemClock.elapsedRealtime() >= deadlineAt) throw java.net.SocketTimeoutException("login deadline")
+          // Return to the app on its own; the link stays for browsers that block the scheme redirect.
           val html = if (accepted) {
-            "<!doctype html><meta charset=utf-8><title>Hermes</title><p>로그인이 완료됐어. 앱으로 돌아가줘.</p><a href=\"kawaiihermesprobe://login-complete\">앱으로 돌아가기</a>"
+            "<!doctype html><meta charset=utf-8><meta http-equiv=\"refresh\" content=\"0;url=kawaiihermesprobe://login-complete\"><title>Hermes</title><p>로그인이 완료됐어. 앱으로 돌아가는 중이야.</p><a href=\"kawaiihermesprobe://login-complete\">앱으로 돌아가기</a><script>location.replace('kawaiihermesprobe://login-complete')</script>"
           } else "<!doctype html><title>Hermes</title><p>로그인 응답을 기다리는 중이야.</p>"
           val body = html.toByteArray(Charsets.UTF_8)
           socket.getOutputStream().apply {

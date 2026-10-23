@@ -6,8 +6,11 @@ import { AuthOwner, HttpError } from './auth-owner';
 const { store, setCalls, writes } = vi.hoisted(() => ({
   store: new Map<string, string>(),
   setCalls: [] as { key: string; value: string; options: unknown }[],
-  /** A test sets `failing` to make SecureStore writes reject, and `deleteFailing` to make deletes reject. */
-  writes: { failing: false, deleteFailing: false },
+  /**
+   * A test sets `failing` to make SecureStore writes reject, and `deleteFailing` to make deletes reject.
+   * `hold` delays a write whose value contains `marker` until `gate` resolves.
+   */
+  writes: { failing: false, deleteFailing: false, hold: null as null | { marker: string; gate: Promise<void> } },
 }));
 
 vi.mock('expo-secure-store', () => ({
@@ -15,6 +18,7 @@ vi.mock('expo-secure-store', () => ({
   getItemAsync: async (key: string) => store.get(key) ?? null,
   setItemAsync: async (key: string, value: string, options?: unknown) => {
     if (writes.failing) throw new Error('저장 실패');
+    if (writes.hold && value.includes(writes.hold.marker)) await writes.hold.gate;
     setCalls.push({ key, value, options });
     store.set(key, value);
   },
@@ -100,6 +104,7 @@ beforeEach(() => {
   store.clear();
   writes.failing = false;
   writes.deleteFailing = false;
+  writes.hold = null;
   setCalls.length = 0;
   fetchMock.mockReset();
   vi.stubGlobal('fetch', fetchMock);
@@ -161,6 +166,48 @@ describe('AuthOwner', () => {
     expect(auth.current).toBe('ready');
   });
 
+  it('debugForceRefresh는 만료 전 token이어도 refresh를 한 번 호출하고 새 token을 저장한다', async () => {
+    const auth = await savedAuth(3600);
+    route({ '/auth/native/refresh': () => json(200, tokenBody('a-new')) });
+
+    await auth.debugForceRefresh();
+    expect(callsTo('/auth/native/refresh')).toHaveLength(1);
+    expect(store.get(KEY)).toContain('a-new');
+  });
+
+  it('debugCorruptRefreshToken 뒤 request는 refresh 401로 reauth-required가 되고 무효 refresh token을 보낸다', async () => {
+    const auth = await savedAuth();
+    await auth.debugCorruptRefreshToken();
+    route({ '/auth/native/refresh': () => json(401) });
+
+    const error = await auth.request('/api/x').catch((reason: unknown) => reason);
+    expect(isGatewayReauthRequired(error)).toBe(true);
+    expect(auth.current).toBe('reauth-required');
+    const body = callsTo('/auth/native/refresh')[0]?.[1]?.body;
+    expect(JSON.parse(String(body))).toMatchObject({ refresh_token: 'invalid-refresh-token' });
+  });
+
+  it('debugCorruptRefreshToken 쓰기가 끝나기 전에 시작한 request는 옛 token으로 회전하지 않고 reauth-required가 된다', async () => {
+    const auth = await savedAuth(30);
+    let releaseWrite!: () => void;
+    writes.hold = { marker: 'invalid-refresh-token', gate: new Promise<void>(resolve => { releaseWrite = resolve; }) };
+    route({ '/auth/native/refresh': () => json(401) });
+
+    const corrupt = auth.debugCorruptRefreshToken();
+    const outcome = auth.request('/api/x').catch((reason: unknown) => reason);
+    await until(() => callsTo('/auth/native/refresh').length === 1);
+    releaseWrite();
+    await corrupt;
+
+    const error = await outcome;
+    expect(isGatewayReauthRequired(error)).toBe(true);
+    expect(auth.current).toBe('reauth-required');
+    const body = callsTo('/auth/native/refresh')[0]?.[1]?.body;
+    expect(JSON.parse(String(body))).toMatchObject({ refresh_token: 'invalid-refresh-token' });
+    await until(() => !store.has(KEY));
+    expect(store.has(KEY)).toBe(false);
+  });
+
   it('API가 401을 주면 강제 refresh를 한 번 하고 같은 요청을 새 token으로 재시도한다', async () => {
     const auth = await savedAuth();
     route({
@@ -219,6 +266,24 @@ describe('AuthOwner', () => {
     await expect(auth.request('/api/y')).resolves.toEqual({ ok: true });
     expect(callsTo('/api/y').map(([, init]) => authOf(init))).toEqual(['Bearer a-old']);
     expect(store.get(KEY)).toContain('a-old');
+  });
+
+  it('명시적 자격 교체 저장이 실패하면 메모리 자격을 원래 값으로 되돌리고 무효 token을 보내지 않는다', async () => {
+    const auth = await savedAuth();
+    writes.failing = true;
+
+    await expect(auth.debugCorruptRefreshToken()).rejects.toThrow('저장 실패');
+    writes.failing = false;
+    route({
+      '/api/x': init => (authOf(init) === 'Bearer a-old' ? json(200, { ok: true }) : json(401)),
+      '/auth/native/refresh': () => json(200, tokenBody('a-new')),
+    });
+
+    await expect(auth.request('/api/x')).resolves.toEqual({ ok: true });
+    expect(callsTo('/auth/native/refresh')).toHaveLength(0);
+    expect(callsTo('/api/x').map(([, init]) => authOf(init))).toEqual(['Bearer a-old']);
+    expect(store.get(KEY)).toContain('a-old');
+    expect(store.get(KEY)).not.toContain('invalid-refresh-token');
   });
 
   it('Y04-b: refresh 응답을 기다리는 사이 logout이 끝나면 늦게 온 token을 저장하지 않는다', async () => {

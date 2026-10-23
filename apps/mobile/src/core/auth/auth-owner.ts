@@ -91,10 +91,24 @@ export class AuthOwner {
     return next;
   }
 
+  // Explicit replacement (login, load, verification hook): swap memory first so a refresh that
+  // starts while the write is pending reads the new credentials. The coordinator's epoch fences
+  // a refresh already in flight. Refresh results keep the write-before-swap order above.
   private async replaceTokens(tokens: Tokens) {
-    this.authEpoch++;
-    await this.write(tokens);
+    const epoch = ++this.authEpoch;
+    const previous = this.tokens;
     this.coordinator.storeTokens(this.baseUrl, tokens);
+    try {
+      await this.write(tokens);
+    } catch (error) {
+      // An unsaved replacement must not stay in memory. Restore the previous credentials unless a
+      // newer change won, and bump the epoch so a refresh that read the unsaved value is discarded.
+      if (epoch === this.authEpoch) {
+        this.authEpoch++;
+        this.tokens = previous;
+      }
+      throw error;
+    }
   }
 
   async loadSaved(): Promise<boolean> {
@@ -156,6 +170,17 @@ export class AuthOwner {
   }
 
   cancelLogin(): void { this.abortLogin?.(); }
+
+  /** Verification builds only (EXPO_PUBLIC_DEBUG_AUTH=1): run the real refresh path now (acceptance C04). */
+  async debugForceRefresh(): Promise<void> {
+    await this.accessToken({ forceRefresh: true });
+  }
+
+  /** Verification builds only: keep an invalid refresh token so the next refresh gets the server's 401 (C05). */
+  async debugCorruptRefreshToken(): Promise<void> {
+    if (!this.tokens) throw this.reauthRequired();
+    await this.replaceTokens({ ...this.tokens, refreshToken: 'invalid-refresh-token', expiresAt: 0 });
+  }
 
   private reauthRequired(): GatewayReauthRequiredError {
     this.setState('reauth-required');

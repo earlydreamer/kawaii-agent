@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AppState, Button, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Conversation, initialView, type ConversationView } from './src/core/conversation/conversation';
 
+const debugAuth = process.env.EXPO_PUBLIC_DEBUG_AUTH === '1';
 export default function App() {
   const [view, setView] = useState<ConversationView>(initialView);
   const [server, setServer] = useState(process.env.EXPO_PUBLIC_GATEWAY_URL || '');
@@ -48,6 +49,8 @@ export default function App() {
           onPress={() => void run(() => probe.current!.createSession())} />
         <Button title="다시 연결·복원" disabled={busy} onPress={() => void run(() => probe.current!.resume())} />
         <Button title="로컬 로그아웃" disabled={busy} onPress={() => void run(() => probe.current!.logout())} />
+        {debugAuth && <Button title="[검증] 강제 refresh" disabled={busy} onPress={() => void run(() => probe.current!.debugAuth('refresh'))} />}
+        {debugAuth && <Button title="[검증] refresh token 무효화" disabled={busy} onPress={() => void run(() => probe.current!.debugAuth('corrupt'))} />}
       </View>}
       {view.messages.filter(message => message.display_kind !== 'hidden' && ['user', 'assistant'].includes(message.role))
         .map((message, index) => <View key={`${message.row_id ?? index}-${message.role}`} style={styles.message}>

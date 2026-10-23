@@ -131,6 +131,18 @@ export class Conversation {
 
   cancelLogin() { this.auth?.cancelLogin(); }
 
+  /** Verification builds only: drive the real refresh paths for acceptance C04 and C05. */
+  async debugAuth(action: 'refresh' | 'corrupt') {
+    if (!this.auth) return;
+    if (action === 'refresh') {
+      await this.auth.debugForceRefresh();
+      this.publish({ notice: '[검증] 강제 refresh를 마쳤어.' });
+    } else {
+      await this.auth.debugCorruptRefreshToken();
+      this.publish({ notice: '[검증] refresh token을 무효로 바꿨어. 다시 연결하면 재로그인이 필요해야 해.' });
+    }
+  }
+
   private onLink(state: LinkState, warning: boolean) {
     if (state === 'open') {
       this.view.stats.opens++;
