@@ -157,6 +157,17 @@ export class AuthOwner {
 
   cancelLogin(): void { this.abortLogin?.(); }
 
+  /** Verification builds only (EXPO_PUBLIC_DEBUG_AUTH=1): run the real refresh path now (acceptance C04). */
+  async debugForceRefresh(): Promise<void> {
+    await this.accessToken({ forceRefresh: true });
+  }
+
+  /** Verification builds only: keep an invalid refresh token so the next refresh gets the server's 401 (C05). */
+  async debugCorruptRefreshToken(): Promise<void> {
+    if (!this.tokens) throw this.reauthRequired();
+    await this.replaceTokens({ ...this.tokens, refreshToken: 'invalid-refresh-token', expiresAt: 0 });
+  }
+
   private reauthRequired(): GatewayReauthRequiredError {
     this.setState('reauth-required');
     return new GatewayReauthRequiredError('로그인이 만료됐어. 다시 로그인해줘.');

@@ -161,6 +161,27 @@ describe('AuthOwner', () => {
     expect(auth.current).toBe('ready');
   });
 
+  it('debugForceRefresh는 만료 전 token이어도 refresh를 한 번 호출하고 새 token을 저장한다', async () => {
+    const auth = await savedAuth(3600);
+    route({ '/auth/native/refresh': () => json(200, tokenBody('a-new')) });
+
+    await auth.debugForceRefresh();
+    expect(callsTo('/auth/native/refresh')).toHaveLength(1);
+    expect(store.get(KEY)).toContain('a-new');
+  });
+
+  it('debugCorruptRefreshToken 뒤 request는 refresh 401로 reauth-required가 되고 무효 refresh token을 보낸다', async () => {
+    const auth = await savedAuth();
+    await auth.debugCorruptRefreshToken();
+    route({ '/auth/native/refresh': () => json(401) });
+
+    const error = await auth.request('/api/x').catch((reason: unknown) => reason);
+    expect(isGatewayReauthRequired(error)).toBe(true);
+    expect(auth.current).toBe('reauth-required');
+    const body = callsTo('/auth/native/refresh')[0]?.[1]?.body;
+    expect(JSON.parse(String(body))).toMatchObject({ refresh_token: 'invalid-refresh-token' });
+  });
+
   it('API가 401을 주면 강제 refresh를 한 번 하고 같은 요청을 새 token으로 재시도한다', async () => {
     const auth = await savedAuth();
     route({
