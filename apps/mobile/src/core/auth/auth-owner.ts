@@ -95,9 +95,20 @@ export class AuthOwner {
   // starts while the write is pending reads the new credentials. The coordinator's epoch fences
   // a refresh already in flight. Refresh results keep the write-before-swap order above.
   private async replaceTokens(tokens: Tokens) {
-    this.authEpoch++;
+    const epoch = ++this.authEpoch;
+    const previous = this.tokens;
     this.coordinator.storeTokens(this.baseUrl, tokens);
-    await this.write(tokens);
+    try {
+      await this.write(tokens);
+    } catch (error) {
+      // An unsaved replacement must not stay in memory. Restore the previous credentials unless a
+      // newer change won, and bump the epoch so a refresh that read the unsaved value is discarded.
+      if (epoch === this.authEpoch) {
+        this.authEpoch++;
+        this.tokens = previous;
+      }
+      throw error;
+    }
   }
 
   async loadSaved(): Promise<boolean> {

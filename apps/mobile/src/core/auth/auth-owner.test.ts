@@ -268,6 +268,24 @@ describe('AuthOwner', () => {
     expect(store.get(KEY)).toContain('a-old');
   });
 
+  it('명시적 자격 교체 저장이 실패하면 메모리 자격을 원래 값으로 되돌리고 무효 token을 보내지 않는다', async () => {
+    const auth = await savedAuth();
+    writes.failing = true;
+
+    await expect(auth.debugCorruptRefreshToken()).rejects.toThrow('저장 실패');
+    writes.failing = false;
+    route({
+      '/api/x': init => (authOf(init) === 'Bearer a-old' ? json(200, { ok: true }) : json(401)),
+      '/auth/native/refresh': () => json(200, tokenBody('a-new')),
+    });
+
+    await expect(auth.request('/api/x')).resolves.toEqual({ ok: true });
+    expect(callsTo('/auth/native/refresh')).toHaveLength(0);
+    expect(callsTo('/api/x').map(([, init]) => authOf(init))).toEqual(['Bearer a-old']);
+    expect(store.get(KEY)).toContain('a-old');
+    expect(store.get(KEY)).not.toContain('invalid-refresh-token');
+  });
+
   it('Y04-b: refresh 응답을 기다리는 사이 logout이 끝나면 늦게 온 token을 저장하지 않는다', async () => {
     const auth = await savedAuth(30);
     const late = gate();
