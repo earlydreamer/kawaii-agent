@@ -69,6 +69,9 @@ public final class HermesLoopbackModule: Module {
           self.starting?.resolve("http://127.0.0.1:\(port.rawValue)/callback")
           self.starting = nil
         case .failed: self.stop("Login listener failed")
+        // stop() clears self.listener before cancelling, so a cancel that still finds this
+        // listener current came from the system (e.g. reclaimed while the app was suspended).
+        case .cancelled: self.stop("Login listener was closed by the system")
         default: break
         }
       }

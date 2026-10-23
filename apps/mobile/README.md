@@ -127,6 +127,8 @@ Windows의 긴 worktree 경로에서는 Ninja의 디렉터리 생성과 CMake ma
 
 Android 로그인은 Custom Tabs로 열린다. 로그인 완료 페이지가 앱 scheme(`kawaiihermes://login-complete`)으로 바로 넘어가 앱으로 돌아오고, 이동이 막히면 페이지의 링크를 누르면 된다. loopback 수신기 기한은 시작 시각부터 5분으로 고정되며, 관련 없는 연결이 들어와도 늘어나지 않는다.
 
+iOS 로그인 중 앱이 suspend되어 시스템이 loopback 수신기를 닫으면, 모듈이 이를 로그인 실패로 알린다. 앱은 대기를 끝내고 로그아웃 상태로 돌아가므로 다시 로그인하면 된다. redirect 포트가 바뀌기 때문에 같은 로그인을 이어서 받을 수는 없다.
+
 ## 판정의 한계
 
 - 자체 native 코드는 OS별 PKCE loopback 수신기다. iOS는 앱 안에 시스템 `SFSafariViewController`를 표시하고 `Network` listener를 유지한다. 인증·RPC·대화·복원 TypeScript와 공식 client는 공유한다.
