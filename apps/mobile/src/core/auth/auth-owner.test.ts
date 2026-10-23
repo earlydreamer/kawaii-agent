@@ -6,8 +6,11 @@ import { AuthOwner, HttpError } from './auth-owner';
 const { store, setCalls, writes } = vi.hoisted(() => ({
   store: new Map<string, string>(),
   setCalls: [] as { key: string; value: string; options: unknown }[],
-  /** A test sets `failing` to make SecureStore writes reject, and `deleteFailing` to make deletes reject. */
-  writes: { failing: false, deleteFailing: false },
+  /**
+   * A test sets `failing` to make SecureStore writes reject, and `deleteFailing` to make deletes reject.
+   * `hold` delays a write whose value contains `marker` until `gate` resolves.
+   */
+  writes: { failing: false, deleteFailing: false, hold: null as null | { marker: string; gate: Promise<void> } },
 }));
 
 vi.mock('expo-secure-store', () => ({
@@ -15,6 +18,7 @@ vi.mock('expo-secure-store', () => ({
   getItemAsync: async (key: string) => store.get(key) ?? null,
   setItemAsync: async (key: string, value: string, options?: unknown) => {
     if (writes.failing) throw new Error('저장 실패');
+    if (writes.hold && value.includes(writes.hold.marker)) await writes.hold.gate;
     setCalls.push({ key, value, options });
     store.set(key, value);
   },
@@ -100,6 +104,7 @@ beforeEach(() => {
   store.clear();
   writes.failing = false;
   writes.deleteFailing = false;
+  writes.hold = null;
   setCalls.length = 0;
   fetchMock.mockReset();
   vi.stubGlobal('fetch', fetchMock);
@@ -180,6 +185,27 @@ describe('AuthOwner', () => {
     expect(auth.current).toBe('reauth-required');
     const body = callsTo('/auth/native/refresh')[0]?.[1]?.body;
     expect(JSON.parse(String(body))).toMatchObject({ refresh_token: 'invalid-refresh-token' });
+  });
+
+  it('debugCorruptRefreshToken 쓰기가 끝나기 전에 시작한 request는 옛 token으로 회전하지 않고 reauth-required가 된다', async () => {
+    const auth = await savedAuth(30);
+    let releaseWrite!: () => void;
+    writes.hold = { marker: 'invalid-refresh-token', gate: new Promise<void>(resolve => { releaseWrite = resolve; }) };
+    route({ '/auth/native/refresh': () => json(401) });
+
+    const corrupt = auth.debugCorruptRefreshToken();
+    const outcome = auth.request('/api/x').catch((reason: unknown) => reason);
+    await until(() => callsTo('/auth/native/refresh').length === 1);
+    releaseWrite();
+    await corrupt;
+
+    const error = await outcome;
+    expect(isGatewayReauthRequired(error)).toBe(true);
+    expect(auth.current).toBe('reauth-required');
+    const body = callsTo('/auth/native/refresh')[0]?.[1]?.body;
+    expect(JSON.parse(String(body))).toMatchObject({ refresh_token: 'invalid-refresh-token' });
+    await until(() => !store.has(KEY));
+    expect(store.has(KEY)).toBe(false);
   });
 
   it('API가 401을 주면 강제 refresh를 한 번 하고 같은 요청을 새 token으로 재시도한다', async () => {

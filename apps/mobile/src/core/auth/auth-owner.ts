@@ -91,10 +91,13 @@ export class AuthOwner {
     return next;
   }
 
+  // Explicit replacement (login, load, verification hook): swap memory first so a refresh that
+  // starts while the write is pending reads the new credentials. The coordinator's epoch fences
+  // a refresh already in flight. Refresh results keep the write-before-swap order above.
   private async replaceTokens(tokens: Tokens) {
     this.authEpoch++;
-    await this.write(tokens);
     this.coordinator.storeTokens(this.baseUrl, tokens);
+    await this.write(tokens);
   }
 
   async loadSaved(): Promise<boolean> {
