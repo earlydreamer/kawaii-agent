@@ -44,6 +44,15 @@ Windows의 긴 worktree 경로에서는 Ninja의 디렉터리 생성과 CMake ma
 4. 실행 중에도 background·복귀를 확인하고, 유실·중복 표시·자동 prompt 재전송이 없는지 확인한다.
 5. 필요하면 앱 재실행 후 `저장 로그인으로 연결`로 자격과 선택 대화를 확인한다. 이는 foreground 복귀와 별도 검사다.
 
+## 연결·인증 계층 (MC2, #366)
+
+`src/core/`가 프로브의 `auth.ts`·`client.ts`를 대체한다. 기준은 공식 Desktop이다.
+
+- `auth/native-access-token.ts`: Desktop의 native token coordinator를 그대로 옮겼다(출처 SHA는 파일 머리). refresh는 서버별 한 번만 진행하고, `/auth/native/refresh`의 401만 재로그인으로 처리한다.
+- `auth/auth-owner.ts`: API·ticket이 401이면 강제 refresh 1번 뒤 재시도, 403이면 재로그인. 로그인은 앱 안 취소 버튼과 5분 기한이 있다. Android는 Custom Tabs(`expo-web-browser`), iOS는 loopback 모듈의 Safari sheet를 연다. iOS Keychain은 `WHEN_UNLOCKED_THIS_DEVICE_ONLY`.
+- `connection/connection-owner.ts`: 연결마다 ticket을 새로 발급한다(subprotocol). 앱이 닫지 않은 연결이 끊기면 공식 `reconnectBackoffDelayMs`로 다시 연결하고, 5분 넘게 실패하면 경고한다. server request는 Desktop과 같은 기준으로 나눈다. window-owned 요청(`preview.*`, `terminal.read`, `theme.apply`, `window.read`, `tour`)에만 `decline()`(NOT_SHOWN)으로 답하고, 나머지는 공식 기본값 `-32601`로 넘긴다. 모든 client가 decline하면 서버가 NOT_SHOWN JSON을 승인·secret·sudo의 답으로 확정하기 때문이다.
+- `conversation/conversation.ts`: `prompt.submit` timeout은 Desktop과 같은 30분. ACK가 불확실한 prompt는 자동 재전송하지 않는다. profile은 RPC 파라미터로만 보낸다(`/api/ws`는 profile query를 읽지 않는다).
+
 ## 판정의 한계
 
 - 자체 native 코드는 OS별 PKCE loopback 수신기다. iOS는 앱 안에 시스템 `SFSafariViewController`를 표시하고 `Network` listener를 유지한다. 인증·RPC·대화·복원 TypeScript와 공식 client는 공유한다.

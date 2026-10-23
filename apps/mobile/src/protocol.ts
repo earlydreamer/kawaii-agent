@@ -13,16 +13,24 @@ export function gatewayBase(value: string): string {
   return url.toString().replace(/\/+$/, '');
 }
 
+/** Desktop native-oauth.ts parseTokenResponse: only a missing access token makes a response malformed. */
 export function parseTokens(body: unknown): Tokens {
-  if (!body || typeof body !== 'object') throw new Error('로그인 응답 형식이 올바르지 않아.');
-  const value = body as Record<string, unknown>;
-  if (typeof value.access_token !== 'string' || !value.access_token ||
-      typeof value.refresh_token !== 'string' || !value.refresh_token ||
-      typeof value.expires_at !== 'number' || !Number.isFinite(value.expires_at)) {
-    throw new Error('로그인 응답에 필요한 자격 정보가 없어.');
-  }
-  return { accessToken: value.access_token, refreshToken: value.refresh_token,
-    expiresAt: value.expires_at, provider: typeof value.provider === 'string' ? value.provider : '' };
+  const value = (body ?? {}) as Record<string, unknown>;
+  const accessToken = String(value.access_token || '');
+  if (!accessToken) throw new Error('로그인 응답에 access token이 없어.');
+  const expiresAt = Number(value.expires_at);
+  return { accessToken, refreshToken: String(value.refresh_token || ''),
+    expiresAt: Number.isFinite(expiresAt) ? expiresAt : 0, provider: String(value.provider || '') };
+}
+
+/** Desktop native-token-store.ts parseStoredTokenSet: the stored form is already camelCase. */
+export function parseStoredTokens(body: unknown): Tokens {
+  const value = (body ?? {}) as Record<string, unknown>;
+  const accessToken = String(value.accessToken || '');
+  if (!accessToken) throw new Error('저장된 로그인에 access token이 없어.');
+  const expiresAt = Number(value.expiresAt);
+  return { accessToken, refreshToken: String(value.refreshToken || ''),
+    expiresAt: Number.isFinite(expiresAt) ? expiresAt : 0, provider: String(value.provider || '') };
 }
 
 export async function readStableHistory<T>(options: {

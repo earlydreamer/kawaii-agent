@@ -1,0 +1,215 @@
+import * as Crypto from 'expo-crypto';
+import * as SecureStore from 'expo-secure-store';
+import { GatewayReauthRequiredError } from '../../../../../vendor/hermes-shared/src/websocket-url';
+import { gatewayBase, parseStoredTokens, parseTokens, type Tokens } from '../../protocol';
+import type { LoginBrowser } from './login-browser';
+import { createNativeAccessTokenCoordinator, NativeAuthChangedError, type NativeAccessTokenOptions, tokenNeedsRefresh } from './native-access-token';
+
+export type AuthState = 'signed-out' | 'signing-in' | 'ready' | 'reauth-required';
+
+export class HttpError extends Error {
+  constructor(readonly statusCode: number) {
+    // Never include response bodies, tokens or URLs in diagnostic errors.
+    super(`공식 인증/API 요청 실패 (HTTP ${statusCode})`);
+  }
+}
+
+const storageKey = 'kawaii-hermes-probe-auth';
+// Keep credentials on this device: no backup migration to another device (design §5.2).
+const storeOptions = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
+const loginDeadlineMs = 5 * 60_000;
+// Desktop oauth-rest-request mintGatewayWsTicket timeout.
+const ticketTimeoutMs = 8_000;
+
+export async function requestJson<T>(url: string, init: RequestInit, timeoutMs = 20_000): Promise<T> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(url, { ...init, signal: controller.signal, credentials: 'omit' });
+    if (!response.ok) throw new HttpError(response.status);
+    return await response.json() as T;
+  } finally { clearTimeout(timer); }
+}
+
+const isStatus = (error: unknown, status: number) => error instanceof HttpError && error.statusCode === status;
+
+/** Bearer credentials for one server. Refresh rules follow the Desktop native-token coordinator. */
+export class AuthOwner {
+  readonly baseUrl: string;
+  private tokens: Tokens | null = null;
+  private state: AuthState = 'signed-out';
+  private storage: Promise<void> = Promise.resolve();
+  // Fences a refresh that finishes after a login or logout replaced the credentials.
+  private authEpoch = 0;
+  private abortLogin?: () => void;
+  private readonly listeners = new Set<(state: AuthState) => void>();
+  private readonly coordinator = createNativeAccessTokenCoordinator({
+    normalizeBaseUrl: url => url,
+    loadTokens: () => this.tokens,
+    // [REVISE] Desktop's store is synchronous. SecureStore is not, so every write is awaited
+    // before this in-memory swap: a failed write keeps the old credentials and surfaces the error.
+    storeTokens: (_url, tokens) => { this.tokens = tokens; },
+    clearTokens: () => { this.tokens = null; void this.write(null).catch(() => undefined); },
+    // Desktop main.ts: only a 401 from /auth/native/refresh ends the session; 503 and transport errors keep it.
+    isRefreshAuthRejection: error => isStatus(error, 401),
+    refreshTokens: async (url, tokens) => {
+      const epoch = this.authEpoch;
+      const rotated = parseTokens(await requestJson(url + '/auth/native/refresh', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refresh_token: tokens.refreshToken, provider: tokens.provider }),
+      }, 10_000));
+      if (epoch !== this.authEpoch) throw new NativeAuthChangedError();
+      await this.write(rotated);
+      return rotated;
+    },
+    tokenNeedsRefresh,
+  });
+
+  constructor(baseUrl: string, private readonly browser: LoginBrowser) {
+    this.baseUrl = gatewayBase(baseUrl);
+  }
+
+  get current(): AuthState { return this.state; }
+
+  onState(listener: (state: AuthState) => void): () => void {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  }
+
+  private setState(state: AuthState) {
+    if (state === this.state) return;
+    this.state = state;
+    for (const listener of this.listeners) listener(state);
+  }
+
+  /** Serialized so a late write never lands after a newer one. The returned promise carries this write's failure. */
+  private write(tokens: Tokens | null): Promise<void> {
+    const next = this.storage.then(() => tokens
+      ? SecureStore.setItemAsync(storageKey, JSON.stringify({ baseUrl: this.baseUrl, tokens }), storeOptions)
+      : SecureStore.deleteItemAsync(storageKey));
+    this.storage = next.catch(() => undefined);
+    return next;
+  }
+
+  private async replaceTokens(tokens: Tokens) {
+    this.authEpoch++;
+    await this.write(tokens);
+    this.coordinator.storeTokens(this.baseUrl, tokens);
+  }
+
+  async loadSaved(): Promise<boolean> {
+    const raw = await SecureStore.getItemAsync(storageKey);
+    if (!raw) return false;
+    const stored = JSON.parse(raw) as { baseUrl: string; tokens: unknown };
+    if (stored.baseUrl !== this.baseUrl) return false;
+    // Rewrite once so an item saved before the device-only option takes it now.
+    await this.replaceTokens(parseStoredTokens(stored.tokens));
+    this.setState('ready');
+    return true;
+  }
+
+  async login(): Promise<void> {
+    const loopback = this.browser.loopback;
+    if (!loopback) throw new Error('이 빌드에는 로그인 loopback 모듈이 없어.');
+    const previous = this.state;
+    const isCurrentLogin = this.coordinator.beginLogin(this.baseUrl);
+    let cancelled = false;
+    this.abortLogin = () => { cancelled = true; void loopback.cancel(); };
+    const checkCancelled = () => { if (cancelled) throw new Error('로그인을 취소했어.'); };
+    this.setState('signing-in');
+    let deadline: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const status = await requestJson<{ auth_flows?: string[] }>(this.baseUrl + '/api/status', {});
+      checkCancelled();
+      if (!status.auth_flows?.includes('native_pkce')) throw new Error('서버가 native_pkce를 제공하지 않아.');
+      const bytes = await Crypto.getRandomBytesAsync(32);
+      const verifier = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+      const state = Crypto.randomUUID() + Crypto.randomUUID();
+      const challenge = (await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, verifier,
+        { encoding: Crypto.CryptoEncoding.BASE64 })).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      checkCancelled();
+      const redirect = await loopback.start(state);
+      checkCancelled();
+      const callback = loopback.waitForCallback();
+      // Attach a rejection handler before the browser opens (cancel/deadline can race it).
+      void callback.catch(() => undefined);
+      deadline = setTimeout(() => { void loopback.cancel(); }, loginDeadlineMs);
+      const query = new URLSearchParams({ code_challenge: challenge, code_challenge_method: 'S256', redirect_uri: redirect, state });
+      // Dismissing the browser is not observable on every OS: the cancel button and the deadline end the wait.
+      void this.browser.open(this.baseUrl + '/auth/native/authorize?' + query.toString())
+        .catch(() => { void loopback.cancel(); });
+      const result = await callback;
+      if (result.state !== state) throw new Error('로그인 state가 일치하지 않아.');
+      const tokens = parseTokens(await requestJson(this.baseUrl + '/auth/native/token', { method: 'POST',
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: result.code, code_verifier: verifier }) }));
+      if (!isCurrentLogin()) throw new Error('이전 로그인 결과는 폐기했어.');
+      await this.replaceTokens(tokens);
+      this.setState('ready');
+    } catch (error) {
+      if (this.state === 'signing-in') this.setState(previous === 'signing-in' ? 'signed-out' : previous);
+      throw error;
+    } finally {
+      clearTimeout(deadline);
+      this.abortLogin = undefined;
+      await loopback.cancel();
+    }
+  }
+
+  cancelLogin(): void { this.abortLogin?.(); }
+
+  private reauthRequired(): GatewayReauthRequiredError {
+    this.setState('reauth-required');
+    return new GatewayReauthRequiredError('로그인이 만료됐어. 다시 로그인해줘.');
+  }
+
+  private async accessToken(options?: NativeAccessTokenOptions): Promise<string> {
+    const token = await this.coordinator.ensure(this.baseUrl, options);
+    if (!token) throw this.reauthRequired();
+    return token;
+  }
+
+  /**
+   * Desktop shouldRotateNativeTokenAfterRejection: one forced refresh on a 401, never on a 403.
+   * A 403 is a policy refusal that a new login does not change, so it stays an HttpError here.
+   */
+  async request<T>(path: string, init: RequestInit = {}, timeoutMs?: number): Promise<T> {
+    const call = (token: string) => requestJson<T>(this.baseUrl + path,
+      { ...init, headers: { ...init.headers, Authorization: `Bearer ${token}` } }, timeoutMs);
+    const token = await this.accessToken();
+    try {
+      return await call(token);
+    } catch (error) {
+      if (!isStatus(error, 401)) throw error;
+    }
+    const rotated = await this.accessToken({ forceRefresh: true, rejectedAccessToken: token });
+    try {
+      return await call(rotated);
+    } catch (error) {
+      if (isStatus(error, 401)) throw this.reauthRequired();
+      throw error;
+    }
+  }
+
+  /** Desktop gatewayTicketFailure: a rejected ticket mint (401 after the forced refresh, or 403) is a confirmed reauth. */
+  async mintTicket(): Promise<string> {
+    let body: { ticket?: unknown };
+    try {
+      body = await this.request<{ ticket?: unknown }>('/api/auth/ws-ticket', { method: 'POST' }, ticketTimeoutMs);
+    } catch (error) {
+      if (isStatus(error, 403)) throw this.reauthRequired();
+      throw error;
+    }
+    if (typeof body.ticket !== 'string' || !body.ticket) throw new Error('서버가 WebSocket ticket을 반환하지 않았어.');
+    return body.ticket;
+  }
+
+  async logout(): Promise<void> {
+    this.abortLogin?.();
+    this.authEpoch++;
+    this.coordinator.clearTokens(this.baseUrl);
+    this.setState('signed-out');
+    // The coordinator's clear is best-effort; an explicit logout must not report success
+    // while the credential is still stored, so this delete's failure reaches the caller.
+    await this.write(null);
+  }
+}
