@@ -510,6 +510,14 @@ it("updates scoped usage ticks without treating them as turns", async () => {
   expect(events.some((event) => event.type === "run.started")).toBe(false);
 });
 
+it("keeps known usage when a session.usage tick carries only top-level counters", async () => {
+  const { conversation, identity } = setup();
+  await conversation.open();
+  conversation.event({ type: "session.usage", session_id: "live-1", payload: { usage: { context_used: 10, context_max: 100 } } });
+  conversation.event({ type: "session.usage", session_id: "live-1", payload: { input_tokens: 5 } });
+  expect(identity).toHaveBeenLastCalledWith(expect.objectContaining({ info: { usage: { context_used: 10, context_max: 100 } } }));
+});
+
 it("reserves the session while preparing a skill and never renders expanded scaffolding", async () => {
   const { conversation, request, events } = setup();
   await conversation.open();

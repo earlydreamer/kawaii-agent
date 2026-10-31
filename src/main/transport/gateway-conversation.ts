@@ -963,8 +963,12 @@ export class GatewayConversation {
       return; // spinner 문구는 답변·추론 transcript에 넣지 않는다.
     }
     if (event.type === "session.usage" || (event.type === "message.complete" && payload.usage)) {
-      this.identity.info = { ...this.identity.info, usage: record(payload.usage) };
-      void this.onIdentity(this.identity).catch(() => this.emit({ type: "diagnostic", message: "세션 상태 저장을 확인하지 못했어." }));
+      // v0.22.5 session.usage는 usage 없이 최상위 카운터만 실을 수 있다. 기존 사용량을 빈 값으로 덮지 않는다.
+      const usage = payload.usage;
+      if (usage && typeof usage === "object" && !Array.isArray(usage)) {
+        this.identity.info = { ...this.identity.info, usage: record(usage) };
+        void this.onIdentity(this.identity).catch(() => this.emit({ type: "diagnostic", message: "세션 상태 저장을 확인하지 못했어." }));
+      }
       if (event.type === "session.usage") return;
     }
     ++this.revision;
