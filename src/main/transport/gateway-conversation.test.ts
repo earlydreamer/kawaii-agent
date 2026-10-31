@@ -376,6 +376,29 @@ it.each([false, true])("keeps delivery separate from execution with delayed prom
   expect(request.mock.calls.filter(([method]) => method === "prompt.submit")).toHaveLength(1);
 });
 
+it("treats an owner-unconfirmed 4090 as uncertain delivery and never resends or fails it", async () => {
+  const { conversation, request, events } = setup(); await conversation.open();
+  request.mockImplementationOnce(async () => { throw new GatewayRpcError(4090, undefined, "SESSION_OWNER_UNCONFIRMED"); });
+  const receipt = conversation.startSubmission("hello");
+  await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ type: "run.connection-gap", runId: receipt.runId,
+    message: "소유자가 메시지 접수를 확인하지 못했어. 이미 큐에 들어갔을 수 있으니 대화 기록을 먼저 확인해. 자동으로 재전송하지 않았어." }));
+  expect(events).toContainEqual(expect.objectContaining({ type: "conversation.delivery", status: "uncertain" }));
+  expect(events.some((event) => event.type === "conversation.delivery" && event.status === "failed")).toBe(false);
+  expect(conversation.uncertain).toBe(true);
+  expect(request.mock.calls.some(([method]) => method === "image.detach")).toBe(false);
+  expect(() => conversation.startSubmission("retry")).toThrow("불확실");
+  expect(request.mock.calls.filter(([method]) => method === "prompt.submit")).toHaveLength(1);
+});
+
+it("keeps a busy-owner 4090 as a definite delivery failure", async () => {
+  const { conversation, request, events } = setup(); await conversation.open();
+  request.mockImplementationOnce(async () => { throw new GatewayRpcError(4090, "busy", "SESSION_OWNER_BUSY"); });
+  conversation.startSubmission("hello");
+  await vi.waitFor(() => expect(events).toContainEqual(expect.objectContaining({ type: "conversation.delivery", status: "failed" })));
+  expect(conversation.uncertain).toBe(false);
+  expect(events.some((event) => event.type === "run.connection-gap")).toBe(false);
+});
+
 it("marks cancelled preparation recoverable and ignores its late completion after a new submission", async () => {
   const { conversation, request, events } = setup(); await conversation.open();
   let prepared!: (text: string) => void;

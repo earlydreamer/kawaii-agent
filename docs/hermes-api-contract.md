@@ -2,7 +2,7 @@
 
 ## v0.22.2 기준 확인 (H22-00)
 
-현재 안정판 비교 기준은 공식 `v0.22.2`의 `d923a5eb487a17c0a68801bba9ef0f56c81040a8`이다. 아래의 `057dcdf` 등 과거 설치 source와 과거 live 기록은 당시 증거로 보존하며, 모든 설명이 이번 안정판에서 다시 인수됐다는 뜻은 아니다. [이번 격리 검증과 미확인 경계](validation/2026-10-19-h22-00-stable-gateway.md), [기능별 후속 작업](plans/2026-10-19-hermes-stable-wrapper-update-plan.md)을 함께 읽는다.
+[REVISE 2026-10-31] 현재 안정판 source 비교 기준은 공식 `v0.22.5`(`56b6a31fededdf7364e1a0a79548d144e7fd81a3`, 2026-10-22 발행)다. v0.22.2 대비 앱 소비 RPC의 제거는 없지만 `prompt.submit`의 소유자 FIFO 응답과 4090 접수 불확실 의미가 바뀌었다. 판정과 후속 후보는 [v0.22.5 source 대조 기록](validation/2026-10-31-h22-v0225-source-diff.md). 이 절의 나머지 기록과 live 인수는 아직 v0.22.2 기준이다. 이전 기준은 공식 `v0.22.2`의 `d923a5eb487a17c0a68801bba9ef0f56c81040a8`이다. 아래의 `057dcdf` 등 과거 설치 source와 과거 live 기록은 당시 증거로 보존하며, 모든 설명이 이번 안정판에서 다시 인수됐다는 뜻은 아니다. [이번 격리 검증과 미확인 경계](validation/2026-10-19-h22-00-stable-gateway.md), [기능별 후속 작업](plans/2026-10-19-hermes-stable-wrapper-update-plan.md)을 함께 읽는다.
 
 | 경계 | 같은 안정판의 공식 producer·consumer | 앱의 소비 원칙 |
 |---|---|---|

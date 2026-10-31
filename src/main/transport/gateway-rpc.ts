@@ -21,8 +21,13 @@ export function serverRequestEvent(value: unknown): GatewayEvent | undefined {
     payload: { ...params, request_id: frame.method === "approval" ? params.request_id : frame.id } };
 }
 
+/** 서버가 `error.data.reason`으로 알리는 정적 식별자만 허용한다. 자유 텍스트는 받지 않는다. */
+export type GatewayRpcReason = "SESSION_OWNER_BUSY" | "SESSION_OWNER_UNCONFIRMED" | "SESSION_NOT_OWNED";
+
+const GATEWAY_RPC_REASONS = new Set<string>(["SESSION_OWNER_BUSY", "SESSION_OWNER_UNCONFIRMED", "SESSION_NOT_OWNED"]);
+
 export class GatewayRpcError extends Error {
-  constructor(readonly code: number | undefined, readonly serverMessage?: string) {
+  constructor(readonly code: number | undefined, readonly serverMessage?: string, readonly reason?: GatewayRpcReason) {
     // Server messages may contain credentials, paths or submitted content.
     super(`Hermes Gateway 요청 실패${code === undefined ? "" : ` (${code})`}.`);
   }
@@ -132,7 +137,9 @@ export class GatewayRpc {
           const code = typeof frame.error.code === "number" ? frame.error.code : undefined;
           const message = code !== undefined && SAFE_SERVER_MESSAGE_CODES.has(code)
             && typeof frame.error.message === "string" ? frame.error.message.slice(0, 300) : undefined;
-          pending.reject(new GatewayRpcError(code, message));
+          const reason = typeof frame.error.data?.reason === "string" && GATEWAY_RPC_REASONS.has(frame.error.data.reason)
+            ? frame.error.data.reason as GatewayRpcReason : undefined;
+          pending.reject(new GatewayRpcError(code, message, reason));
         } else if (Object.hasOwn(frame, "result")) {
           // A reconnect snapshot restores reply identities on this new socket. It does not
           // replay requests or publish cards; the conversation reconciles the snapshot.

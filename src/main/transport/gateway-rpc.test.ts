@@ -65,6 +65,20 @@ describe("Gateway RPC", () => {
     expect(socket.sent).toHaveLength(2);
   });
 
+  it("keeps only the allowlisted owner reasons on a server error and drops any other free text", async () => {
+    const { rpc, socket } = await connected();
+    const known = rpc.request("prompt.submit").catch((error: GatewayRpcError) => error);
+    socket.receive({ id: socket.sent[0].id, error: { code: 4090, message: "queued elsewhere", data: { reason: "SESSION_OWNER_UNCONFIRMED" } } });
+    const knownError = await known as GatewayRpcError;
+    expect(knownError).toBeInstanceOf(GatewayRpcError);
+    expect(knownError.code).toBe(4090);
+    expect(knownError.reason).toBe("SESSION_OWNER_UNCONFIRMED");
+    const unknown = rpc.request("prompt.submit").catch((error: GatewayRpcError) => error);
+    socket.receive({ id: socket.sent[1].id, error: { code: 4090, message: "x", data: { reason: "SOMETHING_ELSE" } } });
+    expect((await unknown as GatewayRpcError).reason).toBeUndefined();
+    rpc.close();
+  });
+
   it("times out unknown submissions and ignores late acknowledgements", async () => {
     vi.useFakeTimers();
     const { rpc, socket } = await connected();
