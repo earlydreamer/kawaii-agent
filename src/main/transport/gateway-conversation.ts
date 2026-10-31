@@ -762,7 +762,9 @@ export class GatewayConversation {
     } catch (error) {
       if (this.disposed || epoch !== this.epoch || this.runId !== runId) return;
       if (this.delivery?.runId === runId && this.delivery.status === "accepted") return;
-      if (error instanceof GatewayRpcError) {
+      // 소유자가 접수를 확인하지 못한 4090은 큐에 들어갔을 수 있어 실패가 아니라 불확실이다.
+      const ownerUnconfirmed = error instanceof GatewayRpcError && error.code === 4090 && error.reason === "SESSION_OWNER_UNCONFIRMED";
+      if (error instanceof GatewayRpcError && !ownerUnconfirmed) {
         await this.clearStagedImages(liveId, attachedPaths, epoch, runId);
         this.reportDelivery(runId, "failed");
         // 4090은 동시 실행 상한 — 서버의 안내 문구를 그대로 표면화한다.
@@ -773,7 +775,9 @@ export class GatewayConversation {
         this.uncertain = true;
         this.reportDelivery(runId, "uncertain");
         this.emit({ type: "run.connection-gap", runId,
-          message: "메시지 접수 여부가 불확실해. 다시 연결해서 서버 기록을 확인해. 자동으로 재전송하지 않았어." });
+          message: ownerUnconfirmed
+            ? "소유자가 메시지 접수를 확인하지 못했어. 이미 큐에 들어갔을 수 있으니 대화 기록을 먼저 확인해. 자동으로 재전송하지 않았어."
+            : "메시지 접수 여부가 불확실해. 다시 연결해서 서버 기록을 확인해. 자동으로 재전송하지 않았어." });
       }
       throw error;
     }
