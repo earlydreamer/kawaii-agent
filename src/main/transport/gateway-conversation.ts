@@ -381,6 +381,7 @@ export class GatewayConversation {
       this.assertCurrent(epoch);
       if (result.status !== "streaming") throw new Error("서버의 재생성 접수를 확인하지 못했어.");
       this.pendingImages.delete(liveId);
+      this.rebindRunRows(storedId, result.survivor_row_id_map);
       if (this.runId === runId && this.identity?.liveId === liveId) {
         const prefix = rebindSurvivors(rows.slice(0, target.userIndex), result.survivor_row_id_map);
         const userId = typeof result.user_row_id === "number" && Number.isSafeInteger(result.user_row_id) && result.user_row_id > 0 ? result.user_row_id : undefined;
@@ -1125,6 +1126,22 @@ export class GatewayConversation {
     for (const row of rows) {
       if (typeof row === "number" && Number.isSafeInteger(row) && row > 0) this.runByUserRow.set(`${this.identity!.storedId}:${row}`, runId);
     }
+  }
+
+  /** 재생성이 공식 survivor 매핑으로 행 번호를 바꾸면 실행 연결도 같은 규칙(rebindSurvivors)으로 옮긴다. */
+  private rebindRunRows(storedId: string, raw: unknown): void {
+    const prefix = `${storedId}:`;
+    const map = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : undefined;
+    const moved: Array<[string, string]> = [];
+    for (const [key, runId] of this.runByUserRow) {
+      if (!key.startsWith(prefix)) continue;
+      const row = key.slice(prefix.length);
+      if (map && !Object.hasOwn(map, row)) continue;
+      this.runByUserRow.delete(key);
+      const next = map?.[row];
+      if (typeof next === "number" && Number.isSafeInteger(next) && next > 0) moved.push([`${prefix}${next}`, runId]);
+    }
+    for (const [key, runId] of moved) this.runByUserRow.set(key, runId);
   }
 
   private displayHistoryRows(value: unknown): HermesMessage[] {

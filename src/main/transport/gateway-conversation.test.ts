@@ -1051,3 +1051,19 @@ it("keeps a finished run bound to its stored user row after the history reread",
   const history = events.filter(event => event.type === "session.history").at(-1);
   expect(history && "messages" in history ? history.messages.find(message => message.row_id === 7) : undefined).toMatchObject({ appRunId: runId });
 });
+
+it("moves saved run bindings with the official survivor map when the last reply is regenerated", async () => {
+  const { conversation, events, state } = rewriteSetup(); await conversation.open();
+  await conversation.submit("first");
+  const first = events.find(event => event.type === "run.started")?.runId;
+  conversation.event({ type: "message.complete", session_id: "live-1", payload: { text: "first answer", status: "complete", persisted_turn: { user_row_ids: [10] } } });
+  await vi.waitFor(() => expect(conversation.getDisplay()?.messages.find(message => message.rowId === 10)).toMatchObject({ runId: first }));
+  const prepared = await conversation.prepareLastReply(20);
+  await conversation.regenerateLastReply(prepared);
+  // 서버가 survivor 10을 40으로 바꿨다. 같은 실행 요약이 바뀐 행에 남아야 한다.
+  expect(conversation.getDisplay()?.messages.find(message => message.rowId === 40)).toMatchObject({ text: "first", runId: first });
+  state.history = [{ role: "user", row_id: 40, text: "first" }, { role: "assistant", row_id: 41, text: "first answer" }, { role: "user", row_id: 50, text: "last question" }];
+  conversation.event({ type: "message.complete", session_id: "live-1", payload: { text: "new answer", status: "complete" } });
+  await vi.waitFor(() => expect(conversation.getDisplay()?.messages.find(message => message.rowId === 50)).toBeDefined());
+  expect(conversation.getDisplay()?.messages.find(message => message.rowId === 40)).toMatchObject({ runId: first });
+});
