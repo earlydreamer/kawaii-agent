@@ -86,6 +86,7 @@ export function toChatMessages(messages: HermesMessage[], keyPrefix = "history")
       return role && (text || message.images?.length || (role === "assistant" && reasoning))
         ? { id: hermesId ?? (durableRowId(message) !== undefined ? `row-${durableRowId(message)}` : `${keyPrefix}-${index}`), role, text,
             ...(durableRowId(message) !== undefined ? { rowId: durableRowId(message) } : {}),
+            ...(role === "user" && typeof message.appRunId === "string" ? { runId: message.appRunId } : {}),
             ...(typeof message.display_kind === "string" ? { displayKind: message.display_kind } : {}),
             ...(role === "assistant" && reasoning ? { reasoning } : {}), ...(message.images ? { images: message.images } : {}) }
         : undefined;

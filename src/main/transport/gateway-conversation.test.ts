@@ -1035,3 +1035,19 @@ it("v0.22.5 settles a status-less owner relay completion without failing it, the
   await vi.waitFor(() => expect(request).toHaveBeenCalledWith("session.history", expect.anything()));
   await vi.waitFor(() => expect(conversation.getDisplay()?.messages.at(-1)).toMatchObject({ role: "assistant", text: "Gateway shutting down" }));
 });
+
+it("keeps a finished run bound to its stored user row after the history reread", async () => {
+  // 공식 message.complete의 persisted_turn이 실행과 저장된 사용자 행을 잇는다(Desktop bindReceiptUserRows).
+  const { conversation, request, events } = setup(); await conversation.open();
+  request.mockImplementation(async (method) => method === "session.history"
+    ? { messages: [{ role: "user", text: "older", row_id: 3 }, { role: "user", text: "ask", row_id: 7 }, { role: "assistant", text: "done", row_id: 8 }] }
+    : { status: "streaming" });
+  await conversation.submit("ask");
+  const runId = events.find(event => event.type === "run.started")?.runId;
+  conversation.event({ type: "message.complete", session_id: "live-1",
+    payload: { text: "done", status: "complete", persisted_turn: { user_row_ids: [7], final_assistant_row_id: 8, complete: true } } });
+  await vi.waitFor(() => expect(conversation.getDisplay()?.messages.find(message => message.rowId === 7)).toMatchObject({ role: "user", runId }));
+  expect(conversation.getDisplay()?.messages.find(message => message.rowId === 3)?.runId).toBeUndefined();
+  const history = events.filter(event => event.type === "session.history").at(-1);
+  expect(history && "messages" in history ? history.messages.find(message => message.row_id === 7) : undefined).toMatchObject({ appRunId: runId });
+});
