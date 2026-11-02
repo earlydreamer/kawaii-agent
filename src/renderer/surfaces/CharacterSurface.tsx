@@ -136,7 +136,7 @@ export function CharacterSurface({
   }, [targetKey]);
 
   useEffect(() => {
-    if (lastSubmitted && messages.some((message) => message.runId === lastSubmitted.runId && message.delivery === "accepted")) {
+    if (lastSubmitted && messages.some((message) => message.runId === lastSubmitted.runId && (message.delivery === "accepted" || message.delivery === "queued"))) {
       setLastSubmitted(undefined);
     }
   }, [messages, lastSubmitted]);

@@ -764,7 +764,8 @@ export class GatewayConversation {
         throw new Error("Hermes의 메시지 접수 상태를 확인하지 못했어.");
       }
       this.pendingImages.delete(liveId);
-      this.reportDelivery(runId, "accepted");
+      // queued는 FIFO 접수일 뿐 턴 시작이 아니다. message.start(또는 완료)에서 accepted가 된다.
+      this.reportDelivery(runId, string(response.status) === "queued" ? "queued" : "accepted");
       // Acceptance does not complete a turn. Events can arrive before this reply.
     } catch (error) {
       if (this.disposed || epoch !== this.epoch || this.runId !== runId) return;

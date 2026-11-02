@@ -6,7 +6,8 @@ import type {
 
 export type ConnectionState = ConnectionSummary["state"];
 
-export type DeliveryStatus = "sending" | "accepted" | "failed" | "uncertain";
+/** queued: 서버 FIFO(소유자 큐 포함)에 접수됐지만 아직 턴이 시작되지 않음. */
+export type DeliveryStatus = "sending" | "queued" | "accepted" | "failed" | "uncertain";
 
 export type HarnessEvent =
   | ({ type: "connection.changed" } & ConnectionSummary)
