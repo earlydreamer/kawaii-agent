@@ -1089,3 +1089,15 @@ it("rereads history with the moved bindings when the regenerated run finished be
   await conversation.regenerateLastReply(prepared);
   await vi.waitFor(() => expect(conversation.getDisplay()?.messages.find(message => message.rowId === 40)).toMatchObject({ runId: first }));
 });
+
+it("shows a queued receipt as waiting until the owner's turn actually starts", async () => {
+  // v0.22.5: 소유자 FIFO에 넘어간 메시지는 {status: "queued", forwarded: true}로 접수되고, 소유자 턴이 끝난 뒤 시작한다.
+  const { conversation, request, events } = setup(); await conversation.open();
+  request.mockImplementation(async (method) => method === "prompt.submit" ? { status: "queued", admission_id: "a1", forwarded: true } : { status: "streaming" });
+  await conversation.submit("queued text");
+  const runId = events.find(event => event.type === "run.started")?.runId;
+  expect(events.filter(event => event.type === "conversation.delivery").map(event => "status" in event ? event.status : undefined)).toEqual(["queued"]);
+  expect(conversation.getDisplay()?.messages.find(message => message.role === "user")).toMatchObject({ runId, delivery: "queued" });
+  conversation.event({ type: "message.start", session_id: "live-1" });
+  expect(conversation.getDisplay()?.messages.find(message => message.role === "user")).toMatchObject({ runId, delivery: "accepted" });
+});

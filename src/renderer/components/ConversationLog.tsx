@@ -97,7 +97,7 @@ export function ConversationLog({
               ))}
             </article>
             {message.delivery ? <div className="message-delivery" role="status" data-delivery={message.delivery}>
-              <span>{({ sending: "보내는 중…", accepted: "전달됨", failed: "전달 실패", uncertain: "전달 여부 확인 필요" })[message.delivery]}</span>
+              <span>{({ sending: "보내는 중…", queued: "대기 중", accepted: "전달됨", failed: "전달 실패", uncertain: "전달 여부 확인 필요" })[message.delivery]}</span>
               {message.delivery === "failed" && lastSubmitted?.runId === message.runId ? (
                 <button type="button" className="quiet-button" disabled={restoreDisabled} onClick={onRestoreDraft}>입력 복원</button>
               ) : null}
