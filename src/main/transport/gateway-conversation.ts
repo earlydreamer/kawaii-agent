@@ -382,6 +382,10 @@ export class GatewayConversation {
       if (result.status !== "streaming") throw new Error("서버의 재생성 접수를 확인하지 못했어.");
       this.pendingImages.delete(liveId);
       this.rebindRunRows(storedId, result.survivor_row_id_map);
+      // 접수 응답보다 완료와 기록 재조회가 먼저 끝났으면, 옮긴 연결로 기록을 다시 그린다.
+      if (this.runId !== runId && this.identity?.storedId === storedId) {
+        void this.refreshHistory().catch(() => this.emit({ type: "diagnostic", message: "최신 대화 기록을 불러오지 못했어. 다시 연결해 확인해." }));
+      }
       if (this.runId === runId && this.identity?.liveId === liveId) {
         const prefix = rebindSurvivors(rows.slice(0, target.userIndex), result.survivor_row_id_map);
         const userId = typeof result.user_row_id === "number" && Number.isSafeInteger(result.user_row_id) && result.user_row_id > 0 ? result.user_row_id : undefined;
