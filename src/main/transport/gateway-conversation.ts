@@ -1031,7 +1031,9 @@ export class GatewayConversation {
       this.emit({ type: "conversation.interim", runId, text: string(payload.text) });
     } else if (event.type === "message.complete") {
       this.reportDelivery(runId, "accepted");
-      this.finish(string(payload.status), payload);
+      // 공식 계약에서 status는 생략할 수 있다. 소유자를 놓친 relay는 {text: ""}만 보내며 공식 Desktop은 이를
+      // 실패로 보지 않는다(turnFailure는 "error"만). 실제 결과는 이어지는 기록 재조회가 보여 준다.
+      this.finish(string(payload.status) || "complete", payload);
       this.refreshAfterTurn();
     } else if (event.type === "tool.start" || event.type === "tool.complete") {
       const id = string(payload.tool_id);
