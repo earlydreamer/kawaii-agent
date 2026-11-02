@@ -1020,3 +1020,18 @@ it.each([
   expect(conversation.busy).toBe(!cleared);
   expect(request.mock.calls.some(([method]) => method.endsWith(".respond"))).toBe(false);
 });
+
+it("v0.22.5 settles a status-less owner relay completion without failing it, then rereads history", async () => {
+  // 공식 relay(owner_forward._Relay)는 소유자를 놓치면 {text: ""}만 보낸다. 공식 Desktop은 status "error"만 실패로 본다.
+  const { conversation, request, events } = setup(); await conversation.open();
+  request.mockImplementation(async (method) => method === "prompt.submit" ? { status: "queued", forwarded: true }
+    : method === "session.history" ? { messages: [{ role: "user", text: "queued" }, { role: "assistant", text: "Gateway shutting down" }] } : { status: "streaming" });
+  await conversation.submit("queued");
+  const runId = events.find(event => event.type === "run.started")?.runId;
+  conversation.event({ type: "message.complete", session_id: "live-1", payload: { text: "" } });
+  expect(events.some(event => event.type === "run.failed")).toBe(false);
+  expect(events).toContainEqual(expect.objectContaining({ type: "run.completed", runId, output: "" }));
+  expect(conversation.busy).toBe(false);
+  await vi.waitFor(() => expect(request).toHaveBeenCalledWith("session.history", expect.anything()));
+  await vi.waitFor(() => expect(conversation.getDisplay()?.messages.at(-1)).toMatchObject({ role: "assistant", text: "Gateway shutting down" }));
+});
