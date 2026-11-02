@@ -1502,20 +1502,23 @@ button { cursor: pointer; }
   background: var(--accent-fill);
   box-shadow: var(--shadow-accent);
 }
-.primary-button:hover { background: var(--accent-fill-hover); }
-.primary-button:active { transform: scale(0.97); }
+.primary-button:hover:not(:disabled) { background: var(--accent-fill-hover); }
+.primary-button:active:not(:disabled) { transform: scale(0.97); }
 .quiet-button {
   border: 1px solid var(--hairline);
   color: var(--ink-2);
   background: transparent;
 }
-.quiet-button:hover {
+.quiet-button:hover:not(:disabled) {
   color: var(--ink-1);
   background: rgba(26, 26, 40, 0.06);
   border-color: var(--hairline-strong);
 }
-:root[data-theme="dark"] .quiet-button:hover { background: rgba(255, 255, 255, 0.07); }
-.quiet-button:active { transform: scale(0.97); }
+:root[data-theme="dark"] .quiet-button:hover:not(:disabled) { background: rgba(255, 255, 255, 0.07); }
+.quiet-button:active:not(:disabled) { transform: scale(0.97); }
+/* 비활성은 다른 컨트롤(입력창·메뉴·모델 칩)과 같은 값으로 흐리게 하고 호버·누름 반응을 끈다. */
+.primary-button:disabled, .quiet-button:disabled { opacity: 0.55; cursor: not-allowed; }
+.primary-button:disabled { box-shadow: none; }
 .danger-button {
   height: 38px;
   padding: 0 16px;
