@@ -10,7 +10,24 @@ export const TOOL_LABELS: Record<string, string> = {
   list_dir: "파일 목록",
   web_search: "웹 검색",
   web_fetch: "웹 페이지",
+  clarify: "질문",
 };
+
+const CLARIFY_OUTCOME_LABELS: Record<string, string> = {
+  timed_out: "시간 초과",
+  cancelled: "건너뜀",
+  undelivered: "전달 안 됨",
+};
+
+/** clarify 도구 결과 `{responses, outcome}`에서 답하지 않고 끝난 이유. 답했거나 읽을 수 없으면 없음. */
+export function clarifyOutcomeLabel(result: unknown): string | undefined {
+  let row = result;
+  if (typeof row === "string") {
+    try { row = JSON.parse(row); } catch { return undefined; }
+  }
+  const outcome = row && typeof row === "object" ? (row as { outcome?: unknown }).outcome : undefined;
+  return typeof outcome === "string" ? CLARIFY_OUTCOME_LABELS[outcome] : undefined;
+}
 
 export function toolLabel(tool: string): string {
   return TOOL_LABELS[tool] ?? tool;

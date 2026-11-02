@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ActivityItem } from "../types";
-import { formatRunSeconds, groupCalls, runTotalSeconds, toolLabel } from "../lib/activity-groups";
+import { clarifyOutcomeLabel, formatRunSeconds, groupCalls, runTotalSeconds, toolLabel } from "../lib/activity-groups";
 
 /**
  * 같은 실행(runId)의 도구 호출을 한 줄로 요약한다. 사용자 메시지 바로 아래에 붙고,
@@ -47,25 +47,28 @@ export function RunSummary({ items, live }: { items: ActivityItem[]; live: boole
         </svg>
       </summary>
       <ul>
-        {calls.map((call) => (
-          <li key={call.id}>
-            {call.running ? (
-              <span className="run-spinner" aria-hidden="true" />
-            ) : call.error ? (
-              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true" className="run-icon-bad">
-                <path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-              </svg>
-            ) : (
-              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true" className="run-icon-ok">
-                <path d="M3 8.5l3.2 3L13 4.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-            )}
-            <code>{call.detail?.split("\n")[0]?.trim() || toolLabel(call.tool)}</code>
-            <span className="run-time">
-              {call.running ? "실행 중" : call.duration !== undefined ? `${call.error ? "실패 · " : ""}${formatRunSeconds(call.duration)}` : call.error ? "실패" : ""}
-            </span>
-          </li>
-        ))}
+        {calls.map((call) => {
+          const outcome = call.tool === "clarify" ? clarifyOutcomeLabel(call.result) : undefined;
+          return (
+            <li key={call.id}>
+              {call.running ? (
+                <span className="run-spinner" aria-hidden="true" />
+              ) : call.error ? (
+                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true" className="run-icon-bad">
+                  <path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                </svg>
+              ) : (
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true" className="run-icon-ok">
+                  <path d="M3 8.5l3.2 3L13 4.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              )}
+              <code>{call.detail?.split("\n")[0]?.trim() || toolLabel(call.tool)}</code>
+              <span className="run-time">
+                {call.running ? "실행 중" : `${outcome ? `${outcome} · ` : ""}${call.duration !== undefined ? `${call.error ? "실패 · " : ""}${formatRunSeconds(call.duration)}` : call.error ? "실패" : ""}`}
+              </span>
+            </li>
+          );
+        })}
       </ul>
     </details>
   );
