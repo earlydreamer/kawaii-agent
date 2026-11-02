@@ -8,7 +8,7 @@ import type { GatewayFile } from "./gateway-file";
 import { GatewayRpcError, serverRequestEvent, type GatewayEvent } from "./gateway-rpc";
 import { sessionFileLinks } from "../../shared/session-file-links";
 import { userMessageDisplayText } from "../../shared/user-message-text";
-import { lastReplyTarget, rebindSurvivors, type LastReplyTarget } from "../../shared/session-rewrite";
+import { durableRowId, lastReplyTarget, rebindSurvivors, type LastReplyTarget } from "../../shared/session-rewrite";
 import { compressionIsBusy, emptySessionProgress, isCompressionTerminalStatus, SUBAGENT_EVENTS, updateNotices, updateSubagents, reconcileSubagents, type SessionProgress } from "../../shared/session-progress";
 
 type Row = Record<string, unknown>;
@@ -71,6 +71,8 @@ export class GatewayConversation {
   private delivery?: { runId: string; status: DeliveryStatus };
   private readonly imagePaths = new Set<string>();
   private readonly filePaths = new Set<string>();
+  /** `${storedId}:${userRowId}` → 앱 실행 ID. */
+  private readonly runByUserRow = new Map<string, string>();
 
   constructor(private readonly request: GatewayRequest,
     private readonly publish: (event: HarnessEvent) => void,
@@ -379,6 +381,11 @@ export class GatewayConversation {
       this.assertCurrent(epoch);
       if (result.status !== "streaming") throw new Error("서버의 재생성 접수를 확인하지 못했어.");
       this.pendingImages.delete(liveId);
+      this.rebindRunRows(storedId, result.survivor_row_id_map);
+      // 접수 응답보다 완료와 기록 재조회가 먼저 끝났으면, 옮긴 연결로 기록을 다시 그린다.
+      if (this.runId !== runId && this.identity?.storedId === storedId) {
+        void this.refreshHistory().catch(() => this.emit({ type: "diagnostic", message: "최신 대화 기록을 불러오지 못했어. 다시 연결해 확인해." }));
+      }
       if (this.runId === runId && this.identity?.liveId === liveId) {
         const prefix = rebindSurvivors(rows.slice(0, target.userIndex), result.survivor_row_id_map);
         const userId = typeof result.user_row_id === "number" && Number.isSafeInteger(result.user_row_id) && result.user_row_id > 0 ? result.user_row_id : undefined;
@@ -1030,6 +1037,7 @@ export class GatewayConversation {
       this.rememberFiles(string(payload.text));
       this.emit({ type: "conversation.interim", runId, text: string(payload.text) });
     } else if (event.type === "message.complete") {
+      this.bindRunRows(runId, payload.persisted_turn);
       this.reportDelivery(runId, "accepted");
       // 공식 계약에서 status는 생략할 수 있다. 소유자를 놓친 relay는 {text: ""}만 보내며 공식 Desktop은 이를
       // 실패로 보지 않는다(turnFailure는 "error"만). 실제 결과는 이어지는 기록 재조회가 보여 준다.
@@ -1115,10 +1123,39 @@ export class GatewayConversation {
     this.emit({ type: "session.history", sessionId: this.identity!.storedId, messages: this.displayHistoryRows(value) });
   }
 
+  /** 공식 persisted_turn이 알려 준 저장 사용자 행을 이 실행에 묶는다(Desktop bindReceiptUserRows). */
+  private bindRunRows(runId: string, persisted: unknown): void {
+    const turn = record(persisted);
+    const rows = Array.isArray(turn.user_row_ids) ? turn.user_row_ids : [turn.user_row_id];
+    for (const row of rows) {
+      if (typeof row === "number" && Number.isSafeInteger(row) && row > 0) this.runByUserRow.set(`${this.identity!.storedId}:${row}`, runId);
+    }
+  }
+
+  /** 재생성이 공식 survivor 매핑으로 행 번호를 바꾸면 실행 연결도 같은 규칙(rebindSurvivors)으로 옮긴다. */
+  private rebindRunRows(storedId: string, raw: unknown): void {
+    const prefix = `${storedId}:`;
+    const map = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : undefined;
+    const moved: Array<[string, string]> = [];
+    for (const [key, runId] of this.runByUserRow) {
+      if (!key.startsWith(prefix)) continue;
+      const row = key.slice(prefix.length);
+      if (map && !Object.hasOwn(map, row)) continue;
+      this.runByUserRow.delete(key);
+      const next = map?.[row];
+      if (typeof next === "number" && Number.isSafeInteger(next) && next > 0) moved.push([`${prefix}${next}`, runId]);
+    }
+    for (const [key, runId] of moved) this.runByUserRow.set(key, runId);
+  }
+
   private displayHistoryRows(value: unknown): HermesMessage[] {
     this.imagePaths.clear();
     this.filePaths.clear();
-    return messages(value).map((message) => {
+    return messages(value).map((raw) => {
+      // 기록 재조회 뒤에도 실행 요약이 같은 사용자 행 아래에 남도록 앱 실행 ID를 다시 붙인다.
+      const row = raw.role === "user" ? durableRowId(raw) : undefined;
+      const appRunId = row !== undefined ? this.runByUserRow.get(`${this.identity!.storedId}:${row}`) : undefined;
+      const message = appRunId ? { ...raw, appRunId } : raw;
       if (message.role === "assistant" && typeof message.content === "string") this.rememberFiles(message.content);
       if (message.role !== "user" || typeof message.content !== "string") return message;
       const images: MessageImage[] = [];
