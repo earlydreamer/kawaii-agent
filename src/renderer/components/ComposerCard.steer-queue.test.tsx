@@ -105,3 +105,34 @@ it("keeps the queue across a reconnect of the same session", async () => {
   test.rerender(undefined, "one-reconnected", "one");
   await waitFor(() => expect(test.onSend).toHaveBeenCalledWith("survive reconnect"));
 });
+
+it("holds a steer that is rejected after the user already stopped the run", async () => {
+  const test = setup();
+  let answer!: (value: SteerResult) => void;
+  test.onSteer.mockImplementationOnce(() => new Promise<SteerResult>((resolve) => { answer = resolve; }));
+  test.submit("late reject");
+  await waitFor(() => expect(answer).toBeTypeOf("function"));
+  fireEvent.click(screen.getByRole("button", { name: "실행 중단" }));
+  answer("rejected");
+  await waitFor(() => screen.getByLabelText("다음 턴 대기열"));
+  test.rerender(undefined);
+  await Promise.resolve();
+  expect(test.onSend).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "이어 보내기" })).toBeTruthy();
+});
+
+it("releases the stop hold when the pending steer is accepted", async () => {
+  const test = setup("queued");
+  let answer!: (value: SteerResult) => void;
+  test.onSteer.mockImplementationOnce(() => new Promise<SteerResult>((resolve) => { answer = resolve; }));
+  test.submit("accepted after stop");
+  await waitFor(() => expect(answer).toBeTypeOf("function"));
+  fireEvent.click(screen.getByRole("button", { name: "실행 중단" }));
+  answer("queued");
+  await waitFor(() => expect(test.input.value).toBe(""));
+  test.onSteer.mockResolvedValueOnce("rejected");
+  test.submit("later rejected");
+  await waitFor(() => screen.getByLabelText("다음 턴 대기열"));
+  test.rerender(undefined);
+  await waitFor(() => expect(test.onSend).toHaveBeenCalledWith("later rejected"));
+});
