@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import type { SteerResult } from "../../shared/ipc";
 import type { ConnectionSummary, FileAttachment, HermesSkill, ImageAttachment, SupportedImageType } from "../../shared/protocol";
 import { MAX_ATTACHMENTS, MAX_ATTACHMENT_TOTAL_BYTES, MAX_FILE_BYTES, MAX_IMAGE_BYTES, isSupportedImageType } from "../../shared/protocol";
 import { formatAttachmentSize, profileDisplayName, toErrorMessage } from "../lib/format";
@@ -57,7 +58,7 @@ export function ComposerCard({
   onSubmitted?: (receipt: { runId: string; text: string; image?: ImageAttachment | ImageAttachment[]; file?: FileAttachment | FileAttachment[] }) => void;
   onLocalError: (message?: string) => void;
   onSend: (text: string, image?: ImageAttachment | ImageAttachment[], file?: FileAttachment | FileAttachment[]) => Promise<{ runId: string } | void>;
-  onSteer: (text: string) => Promise<void>;
+  onSteer: (text: string) => Promise<SteerResult>;
   onStop: () => void;
 }) {
   const [input, setInput] = useState("");
@@ -71,6 +72,10 @@ export function ComposerCard({
   const invalidAttachments = attachments.some((item) => item.error);
   const hasAttachments = attachments.length > 0;
   const [sending, setSending] = useState(false);
+  // 거절된 실행 중 지시를 대상별로 보관한다. 공식 Desktop처럼 턴이 끝나면 첫 항목을 새 메시지로 보내고, 중단하면 멈춘다(park).
+  const [nextTurn, setNextTurn] = useState<Record<string, Array<{ id: number; text: string }>>>({});
+  const [parkedTargets, setParkedTargets] = useState<Record<string, boolean>>({});
+  const nextTurnSequence = useRef(0);
   const [commandOutput, setCommandOutput] = useState<string>();
   const [skills, setSkills] = useState<HermesSkill[]>([]);
   const [skillsLoading, setSkillsLoading] = useState(false);
@@ -124,6 +129,52 @@ export function ComposerCard({
   const menuSkills = filterSkills(skillsForCurrentTarget, skillQuery);
 
   composerTarget.current = JSON.stringify([targetKey, connection.generation]);
+  // 재연결(connectionEpoch)로 대기열을 잃지 않도록 세션 기준으로만 묶는다.
+  const queueKey = JSON.stringify([connection.mode, connection.baseUrl, connection.profileId, connection.sessionId]);
+  const queuedHere = nextTurn[queueKey] ?? [];
+  const parkedHere = Boolean(parkedTargets[queueKey]);
+
+  function removeNextTurn(queueKey: string, id: number) {
+    setNextTurn((all) => {
+      const rest = (all[queueKey] ?? []).filter((entry) => entry.id !== id);
+      const next = { ...all };
+      if (rest.length) next[queueKey] = rest; else delete next[queueKey];
+      return next;
+    });
+  }
+
+  function setParked(queueKey: string, parked: boolean) {
+    setParkedTargets((all) => ({ ...all, [queueKey]: parked }));
+  }
+
+  async function drainNextTurn(queueKey: string, entry: { id: number; text: string }) {
+    const target = composerTarget.current;
+    const submission = ++submissionEpoch.current;
+    const current = () => target === composerTarget.current && submission === submissionEpoch.current;
+    sendingRef.current = true;
+    setSending(true);
+    onLocalError(undefined);
+    try {
+      const receipt = await onSend(entry.text);
+      removeNextTurn(queueKey, entry.id);
+      if (receipt && current()) onSubmitted?.({ runId: receipt.runId, text: entry.text });
+    } catch (reason) {
+      // 다시 보내지 않고 멈춘다. 접수가 불확실할 수 있으니 사용자가 기록을 보고 이어 보내거나 지운다.
+      setParked(queueKey, true);
+      if (current()) onLocalError(`다음 턴 메시지를 보내지 못해 대기열을 멈췄어. ${toErrorMessage(reason)}`);
+    } finally { if (current()) { sendingRef.current = false; setSending(false); } }
+  }
+
+  // 비운 대기열의 멈춤은 다음 지시에 이어지지 않는다.
+  useEffect(() => {
+    if (parkedHere && !queuedHere.length) setParked(queueKey, false);
+  }, [parkedHere, queuedHere.length, queueKey]);
+
+  useEffect(() => {
+    const head = queuedHere[0];
+    if (!head || activeRunId || parkedHere || sending || sendingRef.current || conversationUnavailable || connection.state !== "connected") return;
+    void drainNextTurn(queueKey, head);
+  }, [queuedHere, activeRunId, parkedHere, sending, conversationUnavailable, connection.state, queueKey]);
 
   useEffect(() => {
     ++attachmentEpoch.current;
@@ -235,7 +286,12 @@ export function ComposerCard({
       }
       if (activeRunId) {
         if (!isEnabled("run_steer")) return;
-        await onSteer(value);
+        const steerKey = queueKey;
+        if (await onSteer(value) === "rejected") {
+          // serve에 실행 중인 턴이 없어 전달되지 않았다. 입력을 버리지 않고 다음 턴으로 넘긴다.
+          const id = ++nextTurnSequence.current;
+          setNextTurn((all) => ({ ...all, [steerKey]: [...(all[steerKey] ?? []), { id, text: value }] }));
+        }
       } else {
         const receipt = await onSend(value, image, file);
         if (receipt && current()) onSubmitted?.({ runId: receipt.runId, text: value, image, file });
@@ -512,6 +568,20 @@ export function ComposerCard({
           </button>
         </span>)}
       </div> : null}
+      {queuedHere.length ? <div className="next-turn-queue" aria-label="다음 턴 대기열">
+        <p className="popover-note" role="status">{parkedHere
+          ? "실행을 멈춰서 다음 턴 메시지를 보류했어."
+          : "실행 중에 전달되지 못한 지시야. 이번 턴이 끝나면 새 메시지로 보낼게."}</p>
+        {queuedHere.map((entry) => <div className="next-turn-entry" key={entry.id}>
+          <span className="next-turn-text">{entry.text}</span>
+          <button type="button" className="icon-button" disabled={sending} aria-label="대기 메시지 삭제"
+            onClick={() => removeNextTurn(queueKey, entry.id)}>
+            <svg width="12" height="12" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>
+          </button>
+        </div>)}
+        {parkedHere ? <button type="button" className="quiet-button" disabled={sending || Boolean(activeRunId)}
+          onClick={() => setParked(queueKey, false)}>이어 보내기</button> : null}
+      </div> : null}
       {commandOutput ? <p className="popover-note" role="status" aria-label="세션 명령 결과">{commandOutput}</p> : null}
       <div className="composer-input-wrap">
         <textarea
@@ -715,7 +785,7 @@ export function ComposerCard({
             <CapabilityGate support={support("run_steer")} mode="disable">
               <button className="steer-button" type="submit" title="Ctrl+Enter로 추가 지시">전달</button>
             </CapabilityGate>
-            <button className="stop-button" type="button" onClick={onStop} aria-label="실행 중단" title="실행 중단">
+            <button className="stop-button" type="button" onClick={() => { if (queuedHere.length) setParked(queueKey, true); onStop(); }} aria-label="실행 중단" title="실행 중단">
               <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
                 <rect x="3" y="3" width="8" height="8" rx="1.5" fill="currentColor" />
               </svg>

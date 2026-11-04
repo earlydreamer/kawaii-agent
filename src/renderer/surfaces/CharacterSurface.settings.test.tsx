@@ -42,7 +42,7 @@ function renderSurface() {
       settings={settings}
       onSend={async () => undefined}
       onStop={() => undefined}
-      onSteer={async () => undefined}
+      onSteer={async () => "queued" as const}
     />,
   );
 }
@@ -54,7 +54,7 @@ describe("CharacterSurface settings button", () => {
       connection={{ state: "connected", capabilities: { features: { run_submission: false } },
         message: "Hermes에 연결됐어. 대화 기능은 아직 준비 중이야." }}
       characterState="idle" settings={settings} onSend={onSend}
-      onStop={() => undefined} onSteer={async () => undefined} />);
+      onStop={() => undefined} onSteer={async () => "queued" as const} />);
     expect(screen.getByText("Hermes에 연결됐어. 대화 기능은 아직 준비 중이야.")).toBeTruthy();
     const input = screen.getByRole("textbox");
     fireEvent.change(input, { target: { value: "보존할 입력" } });

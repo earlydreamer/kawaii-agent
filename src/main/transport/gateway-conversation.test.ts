@@ -662,6 +662,20 @@ describe("Gateway conversation contract", () => {
     expect(events.filter((e) => e.type === "run.cancelled")).toHaveLength(1);
   });
 
+  it("returns a rejected steer to the caller instead of failing it", async () => {
+    const { conversation, request, events } = setup();
+    await conversation.open();
+    await conversation.submit("hello");
+    request.mockResolvedValueOnce({ status: "rejected", text: "correction" });
+    await expect(conversation.steer("correction")).resolves.toBe("rejected");
+    expect(conversation.busy).toBe(true);
+    expect(events.some((e) => e.type === "run.connection-gap")).toBe(false);
+    request.mockResolvedValueOnce({ status: "queued" });
+    await expect(conversation.steer("again")).resolves.toBe("queued");
+    request.mockResolvedValueOnce({ status: "unknown" });
+    await expect(conversation.steer("odd")).rejects.toThrow("받아들이지");
+  });
+
   it("ignores history that arrives after a new turn and late events after detach", async () => {
     const { conversation, request, events } = setup();
     await conversation.open();

@@ -67,7 +67,7 @@ function renderSurface(props: Partial<Parameters<typeof CharacterSurface>[0]> = 
       settings={settings}
       onSend={async () => undefined}
       onStop={() => undefined}
-      onSteer={async () => undefined}
+      onSteer={async () => "queued" as const}
       {...props}
     />,
   );

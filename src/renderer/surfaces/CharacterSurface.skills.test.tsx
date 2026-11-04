@@ -3,7 +3,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useLayoutEffect } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AgentClientApi } from "../../shared/ipc";
+import type { AgentClientApi, SteerResult } from "../../shared/ipc";
 import type { ConnectionSummary, FileAttachment, HermesSkill, ImageAttachment } from "../../shared/protocol";
 import { CharacterSurface } from "./CharacterSurface";
 
@@ -30,10 +30,10 @@ function renderSurface(
   options: {
     activeRunId?: string;
     onSend?: (text: string, image?: ImageAttachment | ImageAttachment[], file?: FileAttachment | FileAttachment[]) => Promise<{ runId: string } | void>;
-    onSteer?: (text: string) => Promise<void>;
+    onSteer?: (text: string) => Promise<SteerResult>;
   } = {},
 ) {
-  const { activeRunId, onSend = vi.fn(async () => undefined), onSteer = async () => undefined } = options;
+  const { activeRunId, onSend = vi.fn(async () => undefined), onSteer = async () => "queued" as const } = options;
   const agentClient = {
     getActivityWindowState: vi.fn(async () => "closed"),
     onActivityWindowStateChanged: vi.fn(() => () => undefined),
@@ -375,7 +375,7 @@ describe("CharacterSurface skill autocomplete", () => {
         characterState="idle"
         onSend={async () => undefined}
         onStop={() => undefined}
-        onSteer={async () => undefined}
+        onSteer={async () => "queued" as const}
       />,
     );
 
@@ -397,7 +397,7 @@ describe("CharacterSurface skill autocomplete", () => {
       resolveSubmission = resolve;
     });
     const onSend = vi.fn(() => submissionRequest);
-    const onSteer = vi.fn(() => submissionRequest);
+    const onSteer = vi.fn(() => submissionRequest.then(() => "queued" as const));
     const { getSkills: requestSkills, textarea } = renderSurface(
       vi.fn<AgentClientApi["getSkills"]>()
         .mockResolvedValueOnce(skills)
@@ -566,7 +566,7 @@ describe("CharacterSurface skill autocomplete", () => {
         characterState="idle"
         onSend={async () => undefined}
         onStop={() => undefined}
-        onSteer={async () => undefined}
+        onSteer={async () => "queued" as const}
       />,
     );
 
@@ -613,7 +613,7 @@ describe("CharacterSurface skill autocomplete", () => {
           characterState="idle"
           onSend={onSend}
           onStop={() => undefined}
-          onSteer={async () => undefined}
+          onSteer={async () => "queued" as const}
         />
       );
     }
@@ -651,7 +651,7 @@ describe("CharacterSurface skill autocomplete", () => {
         characterState="idle"
         onSend={async () => undefined}
         onStop={() => undefined}
-        onSteer={async () => undefined}
+        onSteer={async () => "queued" as const}
       />,
     );
 
@@ -688,7 +688,7 @@ describe("CharacterSurface skill autocomplete", () => {
         characterState="idle"
         onSend={async () => undefined}
         onStop={() => undefined}
-        onSteer={async () => undefined}
+        onSteer={async () => "queued" as const}
       />,
     );
     await waitFor(() => expect(requestSkills).toHaveBeenCalledTimes(2));
