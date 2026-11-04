@@ -168,16 +168,6 @@ export function ComposerCard({
     } finally { if (current()) { sendingRef.current = false; setSending(false); } }
   }
 
-  // 비운 대기열의 멈춤은 다음 지시에 이어지지 않는다.
-  useEffect(() => {
-    if (parkedHere && !queuedHere.length && !steeringHere) setParked(queueKey, false);
-  }, [parkedHere, queuedHere.length, steeringHere, queueKey]);
-
-  useEffect(() => {
-    const head = queuedHere[0];
-    if (!head || activeRunId || parkedHere || sending || sendingRef.current || conversationUnavailable || connection.state !== "connected") return;
-    void drainNextTurn(queueKey, head);
-  }, [queuedHere, activeRunId, parkedHere, sending, conversationUnavailable, connection.state, queueKey]);
 
   useEffect(() => {
     ++attachmentEpoch.current;
@@ -188,6 +178,18 @@ export function ComposerCard({
   useEffect(() => {
     ++submissionEpoch.current; sendingRef.current = false; setSending(false); setCommandOutput(undefined);
   }, [targetKey, connection.generation]);
+
+  // 비운 대기열의 멈춤은 다음 지시에 이어지지 않는다.
+  useEffect(() => {
+    if (parkedHere && !queuedHere.length && !steeringHere) setParked(queueKey, false);
+  }, [parkedHere, queuedHere.length, steeringHere, queueKey]);
+
+  // 대상 전환 초기화(위 effect) 뒤에 실행돼야 새 대상의 전송이 바로 무효화되지 않는다.
+  useEffect(() => {
+    const head = queuedHere[0];
+    if (!head || activeRunId || parkedHere || sending || sendingRef.current || conversationUnavailable || connection.state !== "connected") return;
+    void drainNextTurn(queueKey, head);
+  }, [queuedHere, activeRunId, parkedHere, sending, conversationUnavailable, connection.state, queueKey]);
 
   // Chromium must not navigate/open a local file when it lands outside the input.
   useEffect(() => {

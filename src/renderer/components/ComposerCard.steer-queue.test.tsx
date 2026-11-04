@@ -94,6 +94,8 @@ it("keeps each session's queue to that session", async () => {
   expect(test.onSend).not.toHaveBeenCalled();
   test.rerender(undefined, "one");
   await waitFor(() => expect(test.onSend).toHaveBeenCalledWith("for one"));
+  // 대상 전환 초기화가 돌아온 세션의 전송을 무효화하지 않는다.
+  await waitFor(() => expect(test.onSubmitted).toHaveBeenCalledWith({ runId: "next", text: "for one" }));
 });
 
 it("keeps the queue across a reconnect of the same session", async () => {
