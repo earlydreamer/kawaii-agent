@@ -35,7 +35,7 @@ function renderSurface(initialState: ActivityWindowState) {
       characterState="idle"
       onSend={async () => undefined}
       onStop={() => undefined}
-      onSteer={async () => undefined}
+      onSteer={async () => "queued" as const}
     />,
   );
   return {

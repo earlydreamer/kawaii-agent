@@ -1335,6 +1335,33 @@ button { cursor: pointer; }
 .skill-autocomplete-option strong { color: var(--ink-1); font-family: var(--font-mono); font-size: 13px; font-weight: 600; }
 .skill-autocomplete-option span { overflow: hidden; color: var(--ink-3); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .image-file-input { display: none; }
+/* 거절된 실행 중 지시 — 다음 턴 대기열 */
+.next-turn-queue {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  max-height: min(160px, 25vh);
+  overflow-y: auto;
+  padding: 0 4px;
+}
+.next-turn-queue .popover-note { margin: 0 4px; }
+.next-turn-entry {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 3px 4px 3px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+}
+.next-turn-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
 .attach-chips {
   display: flex;
   flex-wrap: wrap;

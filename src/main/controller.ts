@@ -1,5 +1,6 @@
 import type { ActionReference, PendingAction, SurfaceRuntime, SurfaceSnapshot } from "../shared/surface-state";
 import type { HarnessEvent } from "../shared/events";
+import type { SteerResult } from "../shared/ipc";
 import { compressionIsBusy, updateNotices, type GatewayNotice } from "../shared/session-progress";
 import type {
   ApprovalChoice,
@@ -1260,7 +1261,7 @@ export class AgentController {
     await conversation.interrupt();
   }
 
-  async steerActiveRun(input: string, sessionId?: string): Promise<void> {
+  async steerActiveRun(input: string, sessionId?: string): Promise<SteerResult> {
     const conversation = sessionId !== undefined ? this.findByStoredId(sessionId) : this.selected;
     if (!conversation) throw new Error("현재 실행이 없어.");
     if (conversation.identity?.storedId) {
@@ -1268,7 +1269,7 @@ export class AgentController {
       if (this.findByStoredId(conversation.identity.storedId) !== conversation) throw new Error("연결이나 세션이 바뀌었어. 다시 확인해줘.");
     }
     if (input.trim().startsWith("/")) throw new Error("명령과 스킬은 현재 실행이 끝난 뒤 보내줘. 입력은 그대로 남겨 뒀어.");
-    await conversation.steer(input);
+    return conversation.steer(input);
   }
 
   async resolveApproval(choice: ApprovalChoice, action: ActionReference): Promise<void> {

@@ -2,6 +2,7 @@ import type { ConversationDisplay, PendingAction } from "../../shared/surface-st
 import { applyDisplayEvent } from "../../shared/display-messages";
 import { randomUUID } from "node:crypto";
 import type { DeliveryStatus, HarnessEvent } from "../../shared/events";
+import type { SteerResult } from "../../shared/ipc";
 import type { ApprovalChoice, HermesMessage, MessageImage } from "../../shared/protocol";
 import type { GatewayImage } from "./gateway-image";
 import type { GatewayFile } from "./gateway-file";
@@ -830,14 +831,17 @@ export class GatewayConversation {
     }
   }
 
-  async steer(text: string): Promise<void> {
+  async steer(text: string): Promise<SteerResult> {
     if (this.preparingRunId) throw new Error("메시지 전송 준비가 끝난 뒤 조향해줘.");
     const identity = this.requireRunning();
     const runId = this.runId!;
     if (!text.trim()) throw new Error("조향할 내용을 입력해줘.");
     const result = await this.request<Row>("session.steer", { session_id: identity.liveId, text: text.trim() });
+    // rejected는 serve에 실행 중인 턴이 없다는 뜻이다(턴 종료 직후, 소유자 FIFO 대기). 공식 Desktop처럼 호출자가 입력을 다음 턴으로 보관한다.
+    if (result.status === "rejected") return "rejected";
     if (result.status !== "queued") throw new Error("Hermes가 조향 요청을 받아들이지 않았어.");
     if (this.runId === runId && !this.disposed) this.emit({ type: "run.connection-gap", runId, message: "조향 요청이 대기열에 들어갔어. 실제 반영은 다음 도구·응답에서 확인할 수 있어." });
+    return "queued";
   }
 
   async respondApproval(requestId: string, choice: ApprovalChoice): Promise<void> {

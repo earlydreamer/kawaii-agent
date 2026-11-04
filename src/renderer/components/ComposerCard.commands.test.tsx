@@ -7,7 +7,7 @@ afterEach(() => { cleanup(); Reflect.deleteProperty(window, "agentClient"); });
 function setup(result: object = {}, activeRunId?: string) {
   const executeSessionCommand = vi.fn(async () => result), getSkills = vi.fn(async () => [{ name: "research" }]);
   Object.defineProperty(window, "agentClient", { configurable: true, value: { executeSessionCommand, getSkills } });
-  const onSend = vi.fn(async () => ({ runId: "normal" })), onSteer = vi.fn(async () => {}), onSubmitted = vi.fn(), onLocalError = vi.fn();
+  const onSend = vi.fn(async () => ({ runId: "normal" })), onSteer = vi.fn(async () => "queued" as const), onSubmitted = vi.fn(), onLocalError = vi.fn();
   const composer = (targetKey: string, sessionId: string) => <ComposerCard connection={{ state: "connected", baseUrl: "http://fixture", profileId: "default", sessionId, generation: 1, capabilities: { features: { skills_api: true, run_submission: true, run_steer: true } } }}
     connectionEpoch={1} targetKey={targetKey} activeRunId={activeRunId} conversationUnavailable={false} plusOpen={false} onPlusOpenChange={() => {}}
     onSend={onSend} onSteer={onSteer} onSubmitted={onSubmitted} onLocalError={onLocalError} onStop={() => {}} />;

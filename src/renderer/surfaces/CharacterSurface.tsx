@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ActivityWindowState } from "../../shared/ipc";
+import type { ActivityWindowState, SteerResult } from "../../shared/ipc";
 import type { ApprovalChoice, ConnectionSummary, FileAttachment, ImageAttachment, StoredSettings } from "../../shared/protocol";
 import { actionKey, type ActionReference } from "../../shared/surface-state";
 import type { ActivityItem, ChatMessage, PendingAction } from "../types";
@@ -53,7 +53,7 @@ export function CharacterSurface({
   onRefreshProgress?: () => Promise<void>;
   onSend: (text: string, image?: ImageAttachment | ImageAttachment[], file?: FileAttachment | FileAttachment[]) => Promise<{ runId: string } | void>;
   onStop: () => void;
-  onSteer: (text: string) => Promise<void>;
+  onSteer: (text: string) => Promise<SteerResult>;
   onResolveAction?: (choice: ApprovalChoice, action: ActionReference) => Promise<void>;
   onClarifyAction?: (action: ActionReference, answers: Record<string, string>) => Promise<void>;
 }) {
