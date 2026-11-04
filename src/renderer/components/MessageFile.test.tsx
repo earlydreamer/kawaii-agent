@@ -23,7 +23,8 @@ it("loads only on click, renders HTML as text, marks truncation and releases on 
   await screen.findByText("큰 파일이라 앞부분만 표시했어.");
   expect(document.querySelector("pre")?.textContent).toBe("<script>window.unsafe=true</script>");
   expect(document.querySelector("script")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "닫기" }));
+  // 본문은 effect의 showModal() 전에 렌더된다. 닫힌 dialog 안의 버튼은 접근성 트리에 없으니 열릴 때까지 기다린다.
+  fireEvent.click(await screen.findByRole("button", { name: "닫기" }));
   expect(document.querySelector("pre")).toBeNull();
 });
 
