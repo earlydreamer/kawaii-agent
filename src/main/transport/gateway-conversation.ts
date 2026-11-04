@@ -3,6 +3,7 @@ import { applyDisplayEvent } from "../../shared/display-messages";
 import { randomUUID } from "node:crypto";
 import type { DeliveryStatus, HarnessEvent } from "../../shared/events";
 import type { SteerResult } from "../../shared/ipc";
+import { admitSegmentDelta, admitSegmentSeal, segmentStamp, type SegmentCursor } from "./stream-segments";
 import type { ApprovalChoice, HermesMessage, MessageImage } from "../../shared/protocol";
 import type { GatewayImage } from "./gateway-image";
 import type { GatewayFile } from "./gateway-file";
@@ -74,6 +75,9 @@ export class GatewayConversation {
   private readonly filePaths = new Set<string>();
   /** `${storedId}:${userRowId}` → 앱 실행 ID. */
   private readonly runByUserRow = new Map<string, string>();
+  // v0.22.7 응답 식별자: 이미 반영한 조각과 이미 시작한 턴의 재전송을 거른다(stream-segments.ts).
+  private segmentCursor?: SegmentCursor;
+  private streamTurnId?: string;
 
   constructor(private readonly request: GatewayRequest,
     private readonly publish: (event: HarnessEvent) => void,
@@ -624,7 +628,10 @@ export class GatewayConversation {
           const skip = Math.min(represented, text.length);
           represented -= skip;
           if (skip === text.length) continue;
-          this.handle({ ...event, payload: { ...record(event.payload), text: text.slice(skip) } });
+          // 잘라낸 만큼 offset도 옮겨야 커서가 실제 반영 끝을 가리킨다.
+          const offset = record(event.payload).offset;
+          this.handle({ ...event, payload: { ...record(event.payload), text: text.slice(skip),
+            ...(typeof offset === "number" && Number.isInteger(offset) && offset >= 0 ? { offset: offset + skip } : {}) } });
         } else this.handle(event);
       }
       if (this.compressionTerminal) void this.settleDeferredCompression();
@@ -1003,6 +1010,10 @@ export class GatewayConversation {
       return;
     }
     if (event.type === "message.start") {
+      // 이미 받은 턴의 start가 다시 오면(재접속 재생, 대체된 시도) 새 턴이 아니다.
+      const turnId = string(payload.turn_id);
+      if (turnId && turnId === this.streamTurnId) return;
+      if (turnId) this.streamTurnId = turnId;
       if (!this.runId) this.beginTurn();
       if (this.rewriteRunId === this.runId) this.rewriteTurnObserved = true;
       this.reportDelivery(this.runId!, "accepted"); return;
@@ -1037,8 +1048,22 @@ export class GatewayConversation {
     if (event.type === "reasoning.delta" || event.type === "reasoning.available") {
       this.emit({ type: "conversation.reasoning", runId, text: string(payload.text), replace: event.type === "reasoning.available" });
     } else if (event.type === "message.delta") {
-      this.emit({ type: "conversation.delta", runId, text: string(payload.text) });
+      let text = string(payload.text);
+      const stamp = segmentStamp(payload);
+      if (stamp) {
+        const admitted = admitSegmentDelta(this.segmentCursor, stamp, text);
+        this.segmentCursor = admitted.cursor;
+        text = admitted.text;
+        if (!text) return;
+      }
+      this.emit({ type: "conversation.delta", runId, text });
     } else if (event.type === "message.interim") {
+      const stamp = segmentStamp(payload);
+      if (stamp) {
+        const admitted = admitSegmentSeal(this.segmentCursor, stamp);
+        this.segmentCursor = admitted.cursor;
+        if (!admitted.fresh) return; // 이미 봉인한 segment의 재전송: 말풍선이 이미 있다.
+      }
       this.rememberFiles(string(payload.text));
       this.emit({ type: "conversation.interim", runId, text: string(payload.text) });
     } else if (event.type === "message.complete") {

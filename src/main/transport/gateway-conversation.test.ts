@@ -705,6 +705,53 @@ describe("Gateway conversation contract", () => {
     conversation.event({ type: "message.delta", session_id: "live-2", payload: { text: " 다음" } });
     expect(events.filter((event) => event.type === "conversation.delta").map((event) => event.text).join("")).toBe("안녕 🙂 다음");
   });
+
+  it("drops re-sent stamped deltas, seals and starts of the same turn (v0.22.7 stream segments)", async () => {
+    const { conversation, events } = setup();
+    await conversation.open();
+    await conversation.submit("hello");
+    const send = (type: string, payload: Record<string, unknown>) => conversation.event({ type, session_id: "live-1", payload });
+    const turn = { turn_id: "t1" };
+    send("message.start", turn);
+    send("message.delta", { ...turn, segment: 0, offset: 0, text: "안녕 🙂" });
+    send("message.delta", { ...turn, segment: 0, offset: 0, text: "안녕 🙂" }); // 대체된 시도의 재전송
+    send("message.delta", { ...turn, segment: 0, offset: 3, text: "🙂 하나" }); // 겹침: 뒷부분만
+    send("message.interim", { ...turn, segment: 0, text: "안녕 🙂 하나" });
+    send("message.interim", { ...turn, segment: 0, text: "안녕 🙂 하나" }); // 봉인 재전송
+    send("message.start", turn); // 같은 턴의 start 재전송
+    send("message.delta", { ...turn, segment: 1, offset: 0, text: "둘" });
+    send("message.delta", { ...turn, segment: 0, offset: 0, text: "안녕" }); // 봉인된 segment의 늦은 조각
+    send("message.complete", { status: "complete", text: "안녕 🙂 하나둘" });
+    const deltas = events.filter((event) => event.type === "conversation.delta").map((event) => event.text);
+    expect(deltas).toEqual(["안녕 🙂", " 하나", "둘"]);
+    expect(events.filter((event) => event.type === "conversation.interim")).toHaveLength(1);
+    expect(events.filter((event) => event.type === "run.completed")).toHaveLength(1);
+    const started = events.filter((event) => event.type === "run.started").length;
+    send("message.start", turn); // 끝난 턴의 start 재생은 새 턴을 열지 않는다
+    expect(conversation.busy).toBe(false);
+    expect(events.filter((event) => event.type === "run.started")).toHaveLength(started);
+  });
+
+  it("keeps unstamped deltas unchanged", async () => {
+    const { conversation, events } = setup();
+    await conversation.open();
+    await conversation.submit("hello");
+    for (const text of ["같은", "같은"]) conversation.event({ type: "message.delta", session_id: "live-1", payload: { text } });
+    expect(events.filter((event) => event.type === "conversation.delta").map((event) => event.text)).toEqual(["같은", "같은"]);
+  });
+
+  it("moves a trimmed resume delta's offset so a later re-send is still dropped", async () => {
+    const { conversation, request, events } = setup();
+    let resume!: (result: Record<string, unknown>) => void;
+    request.mockImplementationOnce(() => new Promise((resolve) => { resume = resolve; }));
+    const opening = conversation.open("stored-1");
+    conversation.event({ type: "message.delta", session_id: "live-2", payload: { turn_id: "t9", segment: 0, offset: 0, text: "안녕 다음" } });
+    resume({ session_id: "live-2", session_key: "stored-1", messages: [], running: true,
+      inflight: { user: "hello", assistant: "안녕", streaming: true }, info: {} });
+    await opening;
+    conversation.event({ type: "message.delta", session_id: "live-2", payload: { turn_id: "t9", segment: 0, offset: 0, text: "안녕 다음" } });
+    expect(events.filter((event) => event.type === "conversation.delta").map((event) => event.text).join("")).toBe("안녕 다음");
+  });
 });
 
 it("adopts official fork IDs and history while reserving the transition and preserving its parent on failure", async () => {
