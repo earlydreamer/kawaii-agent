@@ -28,7 +28,8 @@
     },
     "plugins": [
       "expo-secure-store",
-      "expo-font"
+      "expo-font",
+      "./plugins/with-android-cmake-version"
     ],
     "scheme": "kawaiihermes"
   }
