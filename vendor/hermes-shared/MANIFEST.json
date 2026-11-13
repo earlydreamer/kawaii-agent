@@ -1,38 +1,38 @@
 {
   "repository": "https://github.com/NousResearch/hermes-agent",
-  "tag": "v0.22.2",
-  "sourceSha": "d923a5eb487a17c0a68801bba9ef0f56c81040a8",
+  "tag": "v0.22.7",
+  "sourceSha": "b200f5bc60e31588ba2cb60e288029c4a54ba5fa",
   "byteSource": "git show SHA:path (raw bytes, no checkout conversion)",
   "files": [
     {
       "upstreamPath": "apps/shared/src/json-rpc-gateway.ts",
       "path": "src/json-rpc-gateway.ts",
-      "sha256": "c70142d979b55d54072265e2d08004aa7e8cd601978118de9396ee80d9c4e9cc",
-      "bytes": 25628
+      "sha256": "8c05143279be1e807244861289731ce7c84ae6b9ebbd65938d137c51392bd968",
+      "bytes": 31501
     },
     {
       "upstreamPath": "apps/shared/src/json-rpc-channel.ts",
       "path": "src/json-rpc-channel.ts",
-      "sha256": "5f2a753e862572f7e1721aa670d70b294073321dd8e4913d01b7d48b6150fa7a",
-      "bytes": 21632
+      "sha256": "66761ee467d78ab449225407fd9a7056f969e55713189dd0d01700ddb92c3baa",
+      "bytes": 24592
     },
     {
       "upstreamPath": "apps/shared/src/gateway-events.ts",
       "path": "src/gateway-events.ts",
-      "sha256": "f2172b313c2002d15784d0d74c988cb00e15011220fa9d26d5ce38222d2611e0",
-      "bytes": 2863
+      "sha256": "0c44bbb5b2c76a5b355654438d0cb7a77bfe85b592b7fb89d17b3f25d271ed00",
+      "bytes": 4594
     },
     {
       "upstreamPath": "apps/shared/src/gateway-contract.generated.ts",
       "path": "src/gateway-contract.generated.ts",
-      "sha256": "a6eb76cf1ad95d531f487b4179ec4f898085c43441e0835b7ef596d28cf71b9a",
-      "bytes": 225296
+      "sha256": "55199ebe7504192f0fe22e97b8b19505097c4d382c598afa4acbedae4e6a0f6b",
+      "bytes": 268627
     },
     {
       "upstreamPath": "apps/shared/src/websocket-url.ts",
       "path": "src/websocket-url.ts",
-      "sha256": "a4282b7d610d3c022a8dbcb77597b85497885eec606f6f09a354d373fea3d10c",
-      "bytes": 4552
+      "sha256": "d371057caae1ae965c4e17e7f334f5fe47cb369f88159e5d5f024e31a7280843",
+      "bytes": 5423
     },
     {
       "upstreamPath": "apps/shared/src/reconnect-backoff.ts",
@@ -43,8 +43,8 @@
     {
       "upstreamPath": "apps/shared/src/json-rpc-channel.test.ts",
       "path": "src/json-rpc-channel.test.ts",
-      "sha256": "68d880c830dcf74dee2bafb632d00034487a0bdf50b2643d50036f089dab83c8",
-      "bytes": 13455
+      "sha256": "f39000b55f952fc0e45c60af6a7b5c9695135c62d60aad312126fc1090636b5b",
+      "bytes": 15861
     },
     {
       "upstreamPath": "apps/shared/src/json-rpc-gateway-connect.test.ts",
@@ -55,8 +55,8 @@
     {
       "upstreamPath": "apps/shared/src/json-rpc-gateway-replay.test.ts",
       "path": "src/json-rpc-gateway-replay.test.ts",
-      "sha256": "a7c7f24c120ed24d82b2adb5831d0cc350e449c4f9c3db35795e311f6eb22d8c",
-      "bytes": 23688
+      "sha256": "8b09276d99f64868e21f3b92b1b532df72aee93acb4c066fab1845f934823e17",
+      "bytes": 34539
     },
     {
       "upstreamPath": "apps/shared/src/reconnect-backoff.test.ts",
