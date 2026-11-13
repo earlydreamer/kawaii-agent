@@ -1,7 +1,7 @@
 {
   "expo": {
-    "name": "Kawaii Hermes Probe",
-    "slug": "kawaii-hermes-client-probe",
+    "name": "Kawaii Hermes",
+    "slug": "kawaii-hermes",
     "version": "0.0.1",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -18,7 +18,7 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "dev.earlydreamer.kawaiihermesprobe",
+      "package": "dev.earlydreamer.kawaiihermes",
       "permissions": [
         "INTERNET"
       ]
@@ -29,6 +29,6 @@
     "plugins": [
       "expo-secure-store"
     ],
-    "scheme": "kawaiihermesprobe"
+    "scheme": "kawaiihermes"
   }
 }
