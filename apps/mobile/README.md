@@ -30,6 +30,18 @@ npx expo prebuild --platform android --no-install
 
 ## Android 실행
 
+Windows에서 native 빌드를 하려면 아래 두 가지를 먼저 갖춘다. 둘 다 이 저장소 밖의 사용자 설정이다.
+
+- 긴 경로 허용(관리자 권한, 사용자가 직접 실행): `LongPathsEnabled`를 켠다.
+
+  ```powershell
+  New-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem" -Name "LongPathsEnabled" -Value 1 -PropertyType DWORD -Force
+  ```
+
+- Android SDK의 CMake 3.31.6: `sdkmanager --install cmake/3.31.6`로 설치한다. 새 Android CLI도 슬래시 형식을 받는다.
+
+이유: `react-native-safe-area-context`의 codegen 객체 경로가 260자를 넘고, ninja 1.12 이상만 긴 경로를 처리한다. 3.22.1에 번들된 ninja 1.10.2는 실패한다. 앱 모듈의 CMake 버전은 `plugins/with-android-cmake-version.js`가 `app.json` 설정을 따라 3.31.6으로 고정한다.
+
 `npx expo run:android`는 로컬 개발 빌드를 만든다. 원격 기기에 APK만 전달해 실행할 때는 생성한 Android 프로젝트에서 JS가 포함된 APK를 만든다. 아래는 디버그 서명을 사용하는 내부 검증용 빌드이며 스토어 배포가 아니다.
 
 ```powershell
