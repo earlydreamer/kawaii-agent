@@ -38,11 +38,11 @@ npx expo prebuild --platform android --no-install
 
 해당 명령 전에 `JAVA_HOME`, `ANDROID_HOME`과 SDK 경로를 준비해야 한다. 생성한 `android/local.properties`로 SDK 경로를 지정할 수도 있다. APK는 `android/app/build/outputs/apk/release/app-release.apk`에 생긴다. 원격 전송 전후 SHA-256, 설치·실행·화면·서버 동작을 각각 확인한다. 현재 빌드에는 source SHA를 표시하는 `EXPO_PUBLIC_PROBE_SOURCE` 입력이 없다(코드에서 읽지 않는다). 빌드한 source SHA는 검증 기록에 따로 적는다.
 
-Windows의 긴 worktree 경로에서는 Ninja의 디렉터리 생성과 CMake manifest 재생성이 실패했다. 임시 드라이브 별칭만으로는 의존성의 실제 경로가 줄어들지 않았다. 검증 빌드는 선택한 커밋의 `apps/mobile`·`vendor/hermes-shared`·`src/shared`·`src/renderer/assets/char`·`src/renderer.css`를 `git archive`로 추출해 짧은 실제 경로에서 `npm ci`·prebuild·위 명령을 실행한다. 앱이 `src/shared`와 캐릭터 PNG를 앱 바깥 경로에서 참조하므로 이 경로들을 함께 추출한다. 원래 worktree에서 소스를 수정하고, 빌드 사본은 해당 커밋의 재현용으로 사용한다. 2026-10-20 probe 빌드는 `<short-build-dir>`, A0 빌드는 `<short-build-dir>`에서 했다. 경로와 실제 결과는 [Android 검증 기록](../../docs/validation/2026-10-20-rn-android-client.md)과 [A0 검증 기록](../../docs/validation/2026-11-13-android-a0-foundation.md)에 남긴다.
+Windows의 긴 worktree 경로에서는 Ninja의 디렉터리 생성과 CMake manifest 재생성이 실패했다. 임시 드라이브 별칭만으로는 의존성의 실제 경로가 줄어들지 않았다. 검증 빌드는 선택한 커밋의 `apps/mobile`·`vendor/hermes-shared`·`src/shared`·`src/renderer/assets/char`·`src/renderer.css`를 `git archive`로 추출해 짧은 실제 경로에서 `npm ci`·prebuild·위 명령을 실행한다. 앱이 `src/shared`와 캐릭터 PNG를 앱 바깥 경로에서 참조하므로 이 경로들을 함께 추출한다. 원래 worktree에서 소스를 수정하고, 빌드 사본은 해당 커밋의 재현용으로 사용한다. 2026-10-20 probe 빌드는 `<short-build-dir>`에서 했다. A0 빌드는 `<short-build-dir>`에서 시도했으나 APK 생성에 실패했다(native CMake 단계의 Windows 경로 길이 제한). 경로와 실제 결과는 [Android 검증 기록](../../docs/validation/2026-10-20-rn-android-client.md)과 [A0 검증 기록](../../docs/validation/2026-11-13-android-a0-foundation.md)에 남긴다.
 
 설정 화면에서 다음 순서로 확인한다. 실기 체크리스트 전체는 A0 검증 기록에 있다.
 
-1. 서버 주소를 입력하고 `공식 로그인`으로 브라우저 로그인을 마치면 앱으로 돌아온다.
+1. 서버 주소를 입력하고 `로그인`으로 브라우저 로그인을 마치면 앱으로 돌아온다.
 2. 하단 탭을 오가며 홈 무대가 `대기 중 · 연결됨`으로 바뀌는지 확인한다.
 3. 기기 Home 버튼으로 나갔다 복귀하면 연결이 다시 이어지는지 확인한다.
 4. 앱을 강제 종료한 뒤 `저장된 로그인으로 연결`이 재로그인 없이 되는지 확인한다.
@@ -64,7 +64,7 @@ Android 로그인은 Custom Tabs로 열린다. 로그인 완료 페이지가 앱
 
 - 자체 native 코드는 OS별 PKCE loopback 수신기다. iOS는 앱 안에 시스템 `SFSafariViewController`를 표시하고 `Network` listener를 유지한다. 인증·RPC·대화·복원 TypeScript와 공식 client는 공유한다.
 - 통신 client는 재사용해도 인증 owner, OS 생명주기와 대화 상태 조정은 앱이 구현한다. 공유한 source 줄 수를 절약 공수나 장애 감소율로 바꾸지 않는다.
-- 범위 밖 server request에는 공식 client 기본 동작이 적용된다. 이 PoC는 전용 검증 대화를 사용하며 PC와 폰의 동시 승인 처리를 인수한 제품이 아니다.
+- 범위 밖 server request에는 공식 client 기본 동작이 적용된다. A0 셸에는 대화 화면이 없다. 대화 화면은 A1에서 들어오며, 그 전까지 PC와 폰의 동시 승인 처리는 인수하지 않았다.
 - 타입 검사·원본 테스트·JS 번들·APK·실기 로그인·대화·복원은 각각 별도 증거다. 양 OS의 실기 성공만으로 SwiftUI·Kotlin 두 앱 대비 실제 비용 우위를 확정하지 않는다.
 
 Android와 iPhone에서 로그인·대화·짧은 background 복원·프로세스 재시작 복원을 확인했다. 정확한 source·환경·관측값과 미검증 경계는 [Android 기록](../../docs/validation/2026-10-20-rn-android-client.md)과 [iOS 기록](../../docs/validation/2026-10-21-rn-ios-client.md)에 있다. 이 결과를 제품 전체 기능의 인수나 native 대비 비용 우위로 확대하지 않는다.
