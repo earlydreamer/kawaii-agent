@@ -1,10 +1,12 @@
-# 공식 Hermes client 모바일 검증 앱
+# Kawaii Hermes 모바일 (A0 기반)
 
-RN에서 공식 Hermes client를 수정 없이 재사용할 수 있는지 Android와 iOS 실기로 확인하는 검증 앱이다. 제품 UI·첨부·알림·관리 기능은 포함하지 않는다. 한 OS의 결과를 다른 OS의 성공으로 해석하지 않는다.
+Hermes 에이전트에 연결하는 캐릭터형 모바일 앱의 기반 셸이다. 하단 탭(샬럿·대화함·활동)과 설정 화면에서 서버 주소 입력·공식 로그인을 제공한다. 홈 무대는 연결 상태(`대기 중 · 연결됨` 등)를 보여준다. 대화 전송·첨부·알림·관리 기능은 A0 범위 밖이다.
+
+Android 실기 검증은 이 앱의 공식 client 재사용 경계를 확인하는 데서 시작했다. 한 OS의 결과를 다른 OS의 성공으로 해석하지 않는다. A0의 실기 인수 체크리스트와 결과 칸은 [Android A0 검증 기록](../../docs/validation/2026-11-13-android-a0-foundation.md)에 있다. 결과가 채워지기 전까지 A0를 완료로 보지 않는다.
 
 ## 확인할 경계
 
-1. 공식 `v0.22.2 / d923a5eb487a17c0a68801bba9ef0f56c81040a8`의 `JsonRpcGatewayClient`와 `JsonRpcRequestChannel`을 수정 없이 RN에서 실행한다.
+1. 공식 `v0.22.7 / b200f5bc60e31588ba2cb60e288029c4a54ba5fa`의 `JsonRpcGatewayClient`와 `JsonRpcRequestChannel`을 수정 없이 RN에서 실행한다.
 2. 공식 HTTPS native PKCE 로그인 → 기기 loopback redirect → bearer → WS ticket과 인증된 RPC를 확인한다.
 3. 앱이 background에 들어가면 연결을 닫고 foreground 복귀 시 같은 client의 replay 상태와 공식 `session.resume`·`session.history`로 대화를 복원한다. 전송 결과가 불확실한 prompt는 자동 재전송하지 않는다.
 
@@ -34,15 +36,16 @@ npx expo prebuild --platform android --no-install
 .\android\gradlew.bat -p android :app:assembleRelease -PreactNativeArchitectures=arm64-v8a --max-workers=2 --console=plain
 ```
 
-해당 명령 전에 `JAVA_HOME`, `ANDROID_HOME`과 SDK 경로를 준비해야 한다. 생성한 `android/local.properties`로 SDK 경로를 지정할 수도 있다. APK는 `android/app/build/outputs/apk/release/app-release.apk`에 생긴다. 원격 전송 전후 SHA-256, 설치·실행·화면·서버 동작을 각각 확인한다. 실제 앱에 들어간 source를 표시하려면 빌드 입력 `EXPO_PUBLIC_PROBE_SOURCE`를 사용하고 전체 source SHA와 입력값을 별도 기록한다.
+해당 명령 전에 `JAVA_HOME`, `ANDROID_HOME`과 SDK 경로를 준비해야 한다. 생성한 `android/local.properties`로 SDK 경로를 지정할 수도 있다. APK는 `android/app/build/outputs/apk/release/app-release.apk`에 생긴다. 원격 전송 전후 SHA-256, 설치·실행·화면·서버 동작을 각각 확인한다. 현재 빌드에는 source SHA를 표시하는 `EXPO_PUBLIC_PROBE_SOURCE` 입력이 없다(코드에서 읽지 않는다). 빌드한 source SHA는 검증 기록에 따로 적는다.
 
-Windows의 긴 worktree 경로에서는 Ninja의 디렉터리 생성과 CMake manifest 재생성이 실패했다. 임시 드라이브 별칭만으로는 의존성의 실제 경로가 줄어들지 않았다. 검증 빌드는 선택한 커밋의 `apps/mobile`·`vendor/hermes-shared`를 `git archive`로 추출해 짧은 실제 경로 `<short-build-dir>`에서 `npm ci`·prebuild·위 명령을 실행했다. 원래 worktree에서 소스를 수정하고, 빌드 사본은 해당 커밋의 재현용으로 사용한다. 경로와 실제 인수 결과는 [Android 검증 기록](../../docs/validation/2026-10-20-rn-android-client.md)에 남긴다.
+Windows의 긴 worktree 경로에서는 Ninja의 디렉터리 생성과 CMake manifest 재생성이 실패했다. 임시 드라이브 별칭만으로는 의존성의 실제 경로가 줄어들지 않았다. 검증 빌드는 선택한 커밋의 `apps/mobile`·`vendor/hermes-shared`·`src/shared`·`src/renderer/assets/char`·`src/renderer.css`를 `git archive`로 추출해 짧은 실제 경로에서 `npm ci`·prebuild·위 명령을 실행한다. 앱이 `src/shared`와 캐릭터 PNG를 앱 바깥 경로에서 참조하므로 이 경로들을 함께 추출한다. 원래 worktree에서 소스를 수정하고, 빌드 사본은 해당 커밋의 재현용으로 사용한다. 2026-10-20 probe 빌드는 `<short-build-dir>`, A0 빌드는 `<short-build-dir>`에서 했다. 경로와 실제 결과는 [Android 검증 기록](../../docs/validation/2026-10-20-rn-android-client.md)과 [A0 검증 기록](../../docs/validation/2026-11-13-android-a0-foundation.md)에 남긴다.
 
-1. `공식 로그인`으로 브라우저 로그인을 마치고 앱으로 돌아온다.
-2. `새 검증 대화`를 만들고 도구 사용이 필요 없는 짧은 메시지를 보낸다.
-3. 답변 후 Home으로 나갔다 복귀한다. WS 열림·resume 카운터가 늘고 같은 대화가 복원되는지 확인한다.
-4. 실행 중에도 background·복귀를 확인하고, 유실·중복 표시·자동 prompt 재전송이 없는지 확인한다.
-5. 필요하면 앱 재실행 후 `저장 로그인으로 연결`로 자격과 선택 대화를 확인한다. 이는 foreground 복귀와 별도 검사다.
+설정 화면에서 다음 순서로 확인한다. 실기 체크리스트 전체는 A0 검증 기록에 있다.
+
+1. 서버 주소를 입력하고 `공식 로그인`으로 브라우저 로그인을 마치면 앱으로 돌아온다.
+2. 하단 탭을 오가며 홈 무대가 `대기 중 · 연결됨`으로 바뀌는지 확인한다.
+3. 기기 Home 버튼으로 나갔다 복귀하면 연결이 다시 이어지는지 확인한다.
+4. 앱을 강제 종료한 뒤 `저장된 로그인으로 연결`이 재로그인 없이 되는지 확인한다.
 
 ## 연결·인증 계층 (MC2, #366)
 
@@ -53,9 +56,9 @@ Windows의 긴 worktree 경로에서는 Ninja의 디렉터리 생성과 CMake ma
 - `connection/connection-owner.ts`: 연결마다 ticket을 새로 발급한다(subprotocol). 앱이 닫지 않은 연결이 끊기면 공식 `reconnectBackoffDelayMs`로 다시 연결하고, 5분 넘게 실패하면 경고한다. server request는 Desktop과 같은 기준으로 나눈다. window-owned 요청(`preview.*`, `terminal.read`, `theme.apply`, `window.read`, `tour`)에만 `decline()`(NOT_SHOWN)으로 답하고, 나머지는 공식 기본값 `-32601`로 넘긴다. 모든 client가 decline하면 서버가 NOT_SHOWN JSON을 승인·secret·sudo의 답으로 확정하기 때문이다.
 - `conversation/conversation.ts`: `prompt.submit` timeout은 Desktop과 같은 30분. ACK가 불확실한 prompt는 자동 재전송하지 않는다. profile은 RPC 파라미터로만 보낸다(`/api/ws`는 profile query를 읽지 않는다).
 
-검증 빌드에서만 `EXPO_PUBLIC_DEBUG_AUTH=1`을 `.env.local`에 넣으면 인증 화면에 `[검증] 강제 refresh`와 `[검증] refresh token 무효화` 버튼이 나온다. 실기 인수 C04(refresh 성공·저장)와 C05(refresh 거절→재로그인)를 서버 설정을 바꾸지 않고 실제 서버 경로로 확인하기 위한 것이다. 제품 빌드에서는 이 값을 넣지 않는다.
+검증 빌드에서만 `EXPO_PUBLIC_DEBUG_AUTH=1`을 `.env.local`에 넣으면 설정 화면에 `[검증] 강제 refresh`와 `[검증] refresh token 무효화` 버튼이 나온다. A0에서 이 버튼은 검증 화면이 제거된 뒤 설정 화면으로 옮겨졌다. 실기 인수 C04(refresh 성공·저장)와 C05(refresh 거절→재로그인)를 서버 설정을 바꾸지 않고 실제 서버 경로로 확인하기 위한 것이다. 제품 빌드에서는 이 값을 넣지 않는다.
 
-Android 로그인은 Custom Tabs로 열린다. 로그인 완료 페이지가 앱 scheme(`kawaiihermesprobe://login-complete`)으로 바로 넘어가 앱으로 돌아오고, 이동이 막히면 페이지의 링크를 누르면 된다. loopback 수신기 기한은 시작 시각부터 5분으로 고정되며, 관련 없는 연결이 들어와도 늘어나지 않는다.
+Android 로그인은 Custom Tabs로 열린다. 로그인 완료 페이지가 앱 scheme(`kawaiihermes://login-complete`)으로 바로 넘어가 앱으로 돌아오고, 이동이 막히면 페이지의 링크를 누르면 된다. loopback 수신기 기한은 시작 시각부터 5분으로 고정되며, 관련 없는 연결이 들어와도 늘어나지 않는다.
 
 ## 판정의 한계
 
@@ -77,12 +80,14 @@ cd ios
 pod install
 cd ..
 ruby scripts/ios/prepare-ui-tests.rb "$DEVELOPMENT_TEAM"
-xcodebuild build-for-testing -workspace ios/KawaiiHermesProbe.xcworkspace \
+xcodebuild build-for-testing -workspace ios/KawaiiHermes.xcworkspace \
   -scheme HermesProbeDevice -configuration Release -destination "id=$DEVICE_ID" \
   -derivedDataPath ./DerivedData -allowProvisioningUpdates \
   DEVELOPMENT_TEAM="$DEVELOPMENT_TEAM" CODE_SIGN_STYLE=Automatic -jobs 2
 ```
 
-위 명령은 Mac에서 실행한다. Node·CocoaPods와 `xcodeproj` Ruby gem의 실행 경로, 로그인된 Xcode 개발 계정과 기기 등록이 필요하다. UI 타깃 생성기는 무시된 Expo 생성 프로젝트만 수정한다. Release 빌드에 JS를 포함하므로 실행 시 Metro 서버는 필요하지 않다.
+위 명령은 Mac에서 실행한다. Node·CocoaPods와 `xcodeproj` Ruby gem의 실행 경로, 로그인된 Xcode 개발 계정과 기기 등록이 필요하다. A0부터 Expo prebuild가 iOS 워크스페이스 이름을 `app.json`의 `expo.name`(`Kawaii Hermes`)에서 정하므로 워크스페이스는 `ios/KawaiiHermes.xcworkspace`다. iOS `bundleIdentifier`는 `dev.earlydreamer.kawaiihermesprobe`를 유지한다. iOS 제품 ID와 서명 정리는 #367 범위다. UI 타깃 생성기는 무시된 Expo 생성 프로젝트만 수정한다. Release 빌드에 JS를 포함하므로 실행 시 Metro 서버는 필요하지 않다.
+
+주의: `scripts/ios/ProbeUITests.swift`는 제거된 검증 화면의 식별자(`probe-metrics`, `probe-composer`)에 의존한다. 현재 A0 빌드에서는 이 UI 테스트를 실행할 수 없으며, 식별자와 시나리오를 A0 화면에 맞추는 작업은 #367에서 한다. 아래 절차는 #367 갱신 전의 기록이다.
 
 `scripts/ios/ProbeUITests.swift`의 검증은 순차 실행한다. `test01OpenOfficialLogin`이 시스템 로그인 화면을 연 뒤 사용자가 iPhone에서 직접 로그인한다. 그 다음 `test02ConversationAndRestore`로 전용 대화 두 번과 Home·복귀를, `test03ColdRestore`로 프로세스 종료·저장 로그인 복원을 확인한다. `xcodebuild test-without-building`에서 메서드를 각각 `-only-testing`으로 선택하며, 비밀번호 입력 중에는 테스트를 실행하지 않는다. 테스트는 서버 주소·자격·UI 전체를 로그에 출력하지 않는다. XCTest 진단 산출물에는 화면이 포함될 수 있으므로 로컬에 유지하고 공유 기록에 넣지 않는다.
