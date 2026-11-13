@@ -25,9 +25,8 @@ function Field({ palette, label, children }: { palette: Palette; label: string; 
 
 export function SettingsScreen() {
   const palette = palettes[themeFor(useColorScheme())];
-  const { view, busy, error, signIn, cancelLogin, logout, reconnect, debugAuth: debugAuthAction } = useHermes();
-  const [server, setServer] = useState(process.env.EXPO_PUBLIC_GATEWAY_URL || '');
-  const [profile, setProfile] = useState('');
+  const { view, busy, error, signIn, cancelLogin, logout, reconnect, debugAuth: debugAuthAction,
+    serverInput: server, profileInput: profile, setServerInput, setProfileInput } = useHermes();
   const [serverError, setServerError] = useState('');
   const { line } = homeStatus(view);
   const editable = !busy && !view.authenticated;
@@ -49,7 +48,7 @@ export function SettingsScreen() {
 
     <Field palette={palette} label="서버 주소">
       <TextInput accessibilityLabel="서버 주소" value={server} editable={editable}
-        onChangeText={value => { setServer(value); setServerError(''); }}
+        onChangeText={value => { setServerInput(value); setServerError(''); }}
         autoCapitalize="none" autoCorrect={false} placeholder="https://서버"
         placeholderTextColor={palette.ink3} style={[styles.input, { color: palette.ink1, backgroundColor: palette.surface3, borderColor: palette.surface2 }]} />
       {!!serverError && <Text accessibilityRole="alert" style={[typography.caption, { color: palette.error }]}>{serverError}</Text>}
@@ -57,7 +56,7 @@ export function SettingsScreen() {
 
     <Field palette={palette} label="프로필">
       <TextInput accessibilityLabel="프로필" value={profile} editable={editable}
-        onChangeText={setProfile} autoCapitalize="none" autoCorrect={false}
+        onChangeText={setProfileInput} autoCapitalize="none" autoCorrect={false}
         placeholder="비우면 서버 기본값" placeholderTextColor={palette.ink3}
         style={[styles.input, { color: palette.ink1, backgroundColor: palette.surface3, borderColor: palette.surface2 }]} />
     </Field>

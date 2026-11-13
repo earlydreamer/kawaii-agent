@@ -13,6 +13,11 @@ export interface HermesApi {
   logout(): Promise<void>;
   reconnect(): Promise<void>;
   debugAuth(action: 'refresh' | 'corrupt'): Promise<void>;
+  // 설정 화면의 입력값이다. 화면을 떠났다 돌아와도 유지하려고 Provider가 소유한다.
+  serverInput: string;
+  profileInput: string;
+  setServerInput(value: string): void;
+  setProfileInput(value: string): void;
 }
 
 const HermesContext = createContext<HermesApi | null>(null);
@@ -22,6 +27,8 @@ export function HermesProvider({ children }: { children: ReactNode }) {
   const [view, setView] = useState<ConversationView>(initialView);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [serverInput, setServerInput] = useState(process.env.EXPO_PUBLIC_GATEWAY_URL || '');
+  const [profileInput, setProfileInput] = useState('');
   const conversation = useRef<Conversation | null>(null);
   if (!conversation.current) conversation.current = new Conversation(setView);
   const current = conversation.current;
@@ -51,7 +58,11 @@ export function HermesProvider({ children }: { children: ReactNode }) {
     logout: () => run(() => current.logout()),
     reconnect: () => run(() => current.resume()),
     debugAuth: action => run(() => current.debugAuth(action)),
-  }), [view, busy, error, run, current]);
+    serverInput,
+    profileInput,
+    setServerInput,
+    setProfileInput,
+  }), [view, busy, error, run, current, serverInput, profileInput]);
 
   return <HermesContext.Provider value={api}>{children}</HermesContext.Provider>;
 }
