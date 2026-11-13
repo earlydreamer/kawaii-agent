@@ -43,9 +43,9 @@ function TabNavigator({ palette, dark }: { palette: Palette; dark: boolean }) {
       tabBarStyle: { backgroundColor: dark ? palette.surface1 : palette.surface3, borderTopColor: palette.surface2 },
       tabBarLabelStyle: typography.caption,
     }}>
-    <Tab.Screen name="Charlotte" component={HomeScreen} options={{ tabBarLabel: '샬럿' }} />
-    <Tab.Screen name="Inbox" component={InboxScreen} options={{ tabBarLabel: '대화함' }} />
-    <Tab.Screen name="Activity" component={ActivityScreen} options={{ tabBarLabel: '활동' }} />
+    <Tab.Screen name="Charlotte" component={HomeScreen} options={{ tabBarLabel: '샬럿', tabBarIcon: () => null }} />
+    <Tab.Screen name="Inbox" component={InboxScreen} options={{ tabBarLabel: '대화함', tabBarIcon: () => null }} />
+    <Tab.Screen name="Activity" component={ActivityScreen} options={{ tabBarLabel: '활동', tabBarIcon: () => null }} />
   </Tab.Navigator>;
 }
 

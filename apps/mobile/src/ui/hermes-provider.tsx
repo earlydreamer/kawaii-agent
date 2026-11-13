@@ -41,6 +41,11 @@ export function HermesProvider({ children }: { children: ReactNode }) {
     return () => { subscription.remove(); current.suspend(false); };
   }, [current]);
 
+  // 재연결이 성공하면 이전 실패의 오류 문구를 지운다. 오류는 여기서 새로 만들지 않는다.
+  useEffect(() => {
+    if (view.connection === 'open') setError('');
+  }, [view.connection]);
+
   const run = useCallback(async (operation: () => Promise<void>) => {
     setBusy(true);
     setError('');
