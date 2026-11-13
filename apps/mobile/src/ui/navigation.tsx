@@ -2,12 +2,13 @@ import { DarkTheme, DefaultTheme, NavigationContainer, type Theme } from '@react
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { useFonts } from 'expo-font';
-import { StyleSheet, Text, View, useColorScheme } from 'react-native';
+import { StyleSheet, View, useColorScheme } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { fontAssets } from './fonts';
 import { ActivityScreen } from './screens/ActivityScreen';
 import { HomeScreen } from './screens/HomeScreen';
 import { InboxScreen } from './screens/InboxScreen';
+import { SettingsScreen } from './screens/SettingsScreen';
 import { palettes, themeFor, typography, type Palette } from './theme';
 
 export type RootStackParamList = { Tabs: undefined; Settings: undefined };
@@ -48,13 +49,6 @@ function TabNavigator({ palette, dark }: { palette: Palette; dark: boolean }) {
   </Tab.Navigator>;
 }
 
-// 설정 화면은 아직 없어서 스택 경로만 자리잡는다.
-function SettingsPlaceholder({ palette }: { palette: Palette }) {
-  return <View style={[styles.placeholder, { backgroundColor: palette.canvas }]}>
-    <Text style={[typography.secondary, { color: palette.ink3 }]}>설정은 아직 준비 중이야.</Text>
-  </View>;
-}
-
 // 폰트가 로드되기 전에는 canvas 색의 빈 화면을 보인다. 스플래시는 유지하지 않는다.
 export function AppNavigator() {
   const theme = themeFor(useColorScheme());
@@ -74,9 +68,7 @@ export function AppNavigator() {
         <Stack.Screen name="Tabs" options={{ headerShown: false }}>
           {() => <TabNavigator palette={palette} dark={dark} />}
         </Stack.Screen>
-        <Stack.Screen name="Settings" options={{ title: '설정' }}>
-          {() => <SettingsPlaceholder palette={palette} />}
-        </Stack.Screen>
+        <Stack.Screen name="Settings" component={SettingsScreen} options={{ title: '설정' }} />
       </Stack.Navigator>
     </NavigationContainer>
   </SafeAreaProvider>;

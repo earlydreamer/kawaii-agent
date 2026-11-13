@@ -1,18 +1,19 @@
 import { useNavigation, type NavigationProp } from '@react-navigation/native';
 import { Pressable, StyleSheet, Text, View, useColorScheme } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { initialView } from '../../core/conversation/conversation';
 import { CharacterStage } from '../components/CharacterStage';
+import { useHermes } from '../hermes-provider';
 import { homeStatus } from '../home-status';
 import type { RootStackParamList } from '../navigation';
 import { palettes, themeFor, typography } from '../theme';
 
-// Task 6에서 실제 대화 상태를 연결한다. 지금은 초기 뷰의 상태를 정적으로 보인다.
+// 무대의 표정과 한 줄 상태는 HermesProvider의 실제 연결 뷰에서 계산한다.
 export function HomeScreen() {
   const palette = palettes[themeFor(useColorScheme())];
   const navigation = useNavigation<NavigationProp<RootStackParamList>>();
   const insets = useSafeAreaInsets();
-  const { face, line } = homeStatus(initialView);
+  const { view } = useHermes();
+  const { face, line } = homeStatus(view);
   return <View style={[styles.screen, { backgroundColor: palette.canvas, paddingTop: insets.top }]}>
     <View style={styles.header}>
       <Pressable accessibilityRole="button" accessibilityLabel="설정" hitSlop={12}
