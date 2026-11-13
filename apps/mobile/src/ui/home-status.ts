@@ -9,6 +9,7 @@ export function homeStatus(view: ConversationView): { face: Face; line: string }
   if (view.connection === 'connecting' || view.connection === 'reconnecting') {
     return { face: 'thinking', line: view.warning ? '연결이 오래 끊겨 있어' : '연결 중' };
   }
+  if (view.connection !== 'open') return { face: 'sleepy', line: '연결 안 됨' };
   if (view.running) return { face: 'working', line: '작업 중' };
   return { face: 'idle', line: '대기 중 · 연결됨' };
 }

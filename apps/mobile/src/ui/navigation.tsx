@@ -60,8 +60,9 @@ export function AppNavigator() {
   const theme = themeFor(useColorScheme());
   const palette = palettes[theme];
   const dark = theme === 'dark';
-  const [fontsLoaded] = useFonts(fontAssets);
-  if (!fontsLoaded) return <View style={[styles.placeholder, { backgroundColor: palette.canvas }]} />;
+  const [fontsLoaded, fontError] = useFonts(fontAssets);
+  // 폰트 로드가 실패하면 빈 화면에 머물지 않고 시스템 폰트로 계속 그린다.
+  if (!fontsLoaded && !fontError) return <View style={[styles.placeholder, { backgroundColor: palette.canvas }]} />;
   return <SafeAreaProvider>
     <NavigationContainer theme={navigationTheme(palette, dark)}>
       <Stack.Navigator screenOptions={{

@@ -35,6 +35,11 @@ describe('homeStatus', () => {
     expect(homeStatus(view({ authenticated: true, connection: 'open', running: true }))).toEqual({ face: 'working', line: '작업 중' });
   });
 
+  it('인증됐지만 연결이 idle이면 연결 안 됨을 보인다', () => {
+    expect(homeStatus(view({ authenticated: true, connection: 'idle', running: false }))).toEqual({ face: 'sleepy', line: '연결 안 됨' });
+    expect(homeStatus(view({ authenticated: true, connection: 'idle', running: true }))).toEqual({ face: 'sleepy', line: '연결 안 됨' });
+  });
+
   it('연결이 열려 있고 실행 중이 아니면 대기 중을 보인다', () => {
     expect(homeStatus(view({ authenticated: true, connection: 'open', running: false }))).toEqual({ face: 'idle', line: '대기 중 · 연결됨' });
   });
