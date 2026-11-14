@@ -394,12 +394,14 @@ describe('AuthOwner', () => {
     await vi.waitFor(() => expect(browser.open).toHaveBeenCalledTimes(1));
     auth.cancelLogin();
 
-    expect(await outcome).toBeInstanceOf(Error);
+    const error = await outcome;
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toBe('로그인을 취소했어.');
     expect(loopback.cancel).toHaveBeenCalled();
     expect(auth.current).toBe('signed-out');
   });
 
-  it('로그인 기한 5분이 지나면 loopback을 취소한다', async () => {
+  it('로그인 기한 5분이 지나면 loopback을 취소하고 기한 초과 문구로 실패하며 signed-out으로 돌아간다', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const { browser, loopback } = fakeBrowser();
     route({ '/api/status': () => json(200, { auth_flows: ['native_pkce'] }) });
@@ -412,7 +414,10 @@ describe('AuthOwner', () => {
     vi.advanceTimersByTime(1);
 
     expect(loopback.cancel).toHaveBeenCalled();
-    expect(await outcome).toBeInstanceOf(Error);
+    const error = await outcome;
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toBe('로그인 시간(5분)이 지나 취소했어. 다시 로그인해줘.');
+    expect(auth.current).toBe('signed-out');
   });
 
   it('명시적 logout에서 SecureStore 삭제가 실패하면 logout이 reject되고, 메모리 자격은 지워진 채 signed-out으로 남는다', async () => {

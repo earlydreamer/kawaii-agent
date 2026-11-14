@@ -1,0 +1,10 @@
+// 화면에 보일 오류 문구를 만든다. RN fetch의 네트워크 실패(TypeError)와 시간 초과(AbortError)는
+// 영어 원문 대신 사용자가 할 일을 알려 주는 한국어 문구로 바꾼다.
+export function toUserMessage(error: unknown): string {
+  if (error instanceof TypeError) return '서버에 연결하지 못했어. 주소와 네트워크(VPN)를 확인해줘.';
+  if (typeof error === 'object' && error !== null && (error as { name?: unknown }).name === 'AbortError') {
+    return '서버 응답이 너무 늦어. 잠시 뒤에 다시 해줘.';
+  }
+  if (error instanceof Error) return error.message;
+  return '요청에 실패했어.';
+}

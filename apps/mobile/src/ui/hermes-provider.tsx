@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AppState } from 'react-native';
 import { Conversation, initialView, type ConversationView } from '../core/conversation/conversation';
+import { toUserMessage } from './error-message';
 
 export interface HermesApi {
   view: ConversationView;
@@ -50,7 +51,7 @@ export function HermesProvider({ children }: { children: ReactNode }) {
     setBusy(true);
     setError('');
     try { await operation(); }
-    catch (failure) { setError(failure instanceof Error ? failure.message : '요청에 실패했어.'); }
+    catch (failure) { setError(toUserMessage(failure)); }
     finally { setBusy(false); }
   }, []);
 

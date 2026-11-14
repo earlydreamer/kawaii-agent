@@ -128,6 +128,7 @@ export class AuthOwner {
     const previous = this.state;
     const isCurrentLogin = this.coordinator.beginLogin(this.baseUrl);
     let cancelled = false;
+    let timedOut = false;
     this.abortLogin = () => { cancelled = true; void loopback.cancel(); };
     const checkCancelled = () => { if (cancelled) throw new Error('로그인을 취소했어.'); };
     this.setState('signing-in');
@@ -147,7 +148,7 @@ export class AuthOwner {
       const callback = loopback.waitForCallback();
       // Attach a rejection handler before the browser opens (cancel/deadline can race it).
       void callback.catch(() => undefined);
-      deadline = setTimeout(() => { void loopback.cancel(); }, loginDeadlineMs);
+      deadline = setTimeout(() => { timedOut = true; void loopback.cancel(); }, loginDeadlineMs);
       const query = new URLSearchParams({ code_challenge: challenge, code_challenge_method: 'S256', redirect_uri: redirect, state });
       // Dismissing the browser is not observable on every OS: the cancel button and the deadline end the wait.
       void this.browser.open(this.baseUrl + '/auth/native/authorize?' + query.toString())
@@ -161,6 +162,9 @@ export class AuthOwner {
       this.setState('ready');
     } catch (error) {
       if (this.state === 'signing-in') this.setState(previous === 'signing-in' ? 'signed-out' : previous);
+      // 네이티브 loopback 취소 문구는 사용자 취소와 기한 초과를 구분하지 못하므로 여기서 바꾼다.
+      if (cancelled) throw new Error('로그인을 취소했어.');
+      if (timedOut) throw new Error('로그인 시간(5분)이 지나 취소했어. 다시 로그인해줘.');
       throw error;
     } finally {
       clearTimeout(deadline);
