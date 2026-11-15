@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { admitSegmentDelta, admitSegmentSeal, segmentStamp } from "./stream-segments";
+import { admitSegmentDelta, admitSegmentSeal, segmentStamp, suffixPrefixOverlap } from "./stream-segments";
 
 describe("stream segments (official segment-identity rules)", () => {
   it("reads only a complete stamp", () => {
@@ -32,5 +32,28 @@ describe("stream segments (official segment-identity rules)", () => {
     expect(seal).toEqual({ cursor: { turnId: "t", segment: 1, end: 0 }, fresh: true });
     expect(admitSegmentSeal(seal.cursor, { turnId: "t", segment: 0 }).fresh).toBe(false);
     expect(admitSegmentDelta(seal.cursor, { turnId: "t", segment: 0, offset: 0 }, "a").text).toBe("");
+  });
+});
+
+describe("suffixPrefixOverlap (resume snapshot overlap)", () => {
+  it("returns 0 for empty input", () => {
+    expect(suffixPrefixOverlap("", "abc")).toBe(0);
+    expect(suffixPrefixOverlap("abc", "")).toBe(0);
+    expect(suffixPrefixOverlap("", "")).toBe(0);
+  });
+
+  it("returns the full length when pending is wholly contained at the snapshot's end", () => {
+    expect(suffixPrefixOverlap("hello world", "world")).toBe(5);
+    expect(suffixPrefixOverlap("abc", "abc")).toBe(3);
+  });
+
+  it("returns the longest partial suffix-prefix overlap", () => {
+    expect(suffixPrefixOverlap("hello wor", "world")).toBe(3);
+    expect(suffixPrefixOverlap("aab", "abab")).toBe(2);
+  });
+
+  it("returns 0 when there is no overlap", () => {
+    expect(suffixPrefixOverlap("hello", "xyz")).toBe(0);
+    expect(suffixPrefixOverlap("abc", "xbcd")).toBe(0);
   });
 });

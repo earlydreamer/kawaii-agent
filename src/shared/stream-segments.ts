@@ -50,3 +50,22 @@ export function admitSegmentSeal(cursor: SegmentCursor | undefined, stamp: Segme
   if (cursor?.turnId === stamp.turnId && stamp.segment < cursor.segment) return { cursor, fresh: false };
   return { cursor: { turnId: stamp.turnId, segment: stamp.segment + 1, end: 0 }, fresh: true };
 }
+
+// A resume snapshot may already contain deltas received while its RPC was in
+// flight. Trim only their exact overlap; later frames remain live observations.
+export function suffixPrefixOverlap(snapshot: string, pending: string): number {
+  if (!snapshot || !pending) return 0;
+  const prefix = new Array<number>(pending.length).fill(0);
+  for (let i = 1, matched = 0; i < pending.length; i++) {
+    while (matched && pending[i] !== pending[matched]) matched = prefix[matched - 1];
+    if (pending[i] === pending[matched]) matched++;
+    prefix[i] = matched;
+  }
+  let matched = 0;
+  for (let i = 0; i < snapshot.length; i++) {
+    const character = snapshot[i];
+    while (matched && (matched === pending.length || character !== pending[matched])) matched = prefix[matched - 1];
+    if (character === pending[matched]) matched++;
+  }
+  return matched;
+}
