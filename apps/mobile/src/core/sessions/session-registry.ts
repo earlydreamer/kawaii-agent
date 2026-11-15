@@ -10,8 +10,9 @@ import { AuthOwner } from '../auth/auth-owner';
 import { systemLoginBrowser } from '../auth/login-browser';
 import type { ServerRequest } from '../../../../../vendor/hermes-shared/src/json-rpc-channel';
 import { ConnectionOwner, type LinkState } from '../connection/connection-owner';
+import { ActivityLog, type ActivityEntry } from '../activity/activity-log';
 import { type PendingRequest, RequestBook } from '../requests/request-book';
-import { type ApprovalChoice, approvalResult, clarifyResult, parseServerRequest } from '../requests/server-request';
+import { type ApprovalChoice, approvalResult, clarifyResult, type ParsedRequest, parseServerRequest } from '../requests/server-request';
 import { CronAuthority } from './cron-authority';
 import { clearScope, loadScope, type SessionScope, saveScope } from './persisted';
 import { type SessionHints, SessionState, type SessionHost, type SessionSnapshot } from './session-state';
@@ -33,6 +34,15 @@ export interface RegistrySnapshot {
   sessions: Record<string, SessionSnapshot>;
   /** 허용·질문 대기 요청, 오래된 것부터. */
   requests: RequestView[];
+  /** 이 앱이 연결된 동안 받은 최근 활동, 최신 먼저. */
+  activity: ActivityEntry[];
+}
+
+/** 활동 기록용 요청 문구. 승인은 명령, 질문은 첫 질문을 120자까지 쓴다. */
+function requestDetail(entry: ParsedRequest): string {
+  if (entry.kind === 'approval') return entry.command ? entry.command.slice(0, 120) : '명령 실행 허용';
+  const first = entry.questions[0]?.question;
+  return first ? first.slice(0, 120) : '질문';
 }
 
 /** 마지막 연결 스코프 저장소. 테스트는 메모리 구현을 주입한다. */
@@ -85,6 +95,7 @@ export class SessionRegistry {
   private detach: (() => void)[] = [];
   private readonly cron: CronAuthority;
   private readonly requests: RequestBook;
+  private readonly activityLog: ActivityLog;
   private readonly host: SessionHost;
   private readonly store: ScopeStorage;
   /** 저장 대상 스코프. 로그인이 끝나 복원 판정이 끝난 뒤에만 채운다. */
@@ -99,6 +110,7 @@ export class SessionRegistry {
       generation: () => this.generation,
     });
     this.requests = new RequestBook({ now: () => (this.deps.now ?? Date.now)(), changed: () => this.publish() });
+    this.activityLog = new ActivityLog({ now: () => (this.deps.now ?? Date.now)(), changed: () => this.publish() });
     this.host = {
       client: () => (this.link?.state === 'open' ? this.link.client : undefined),
       scope: () => (this.profile ? { profile: this.profile } : {}),
@@ -108,11 +120,12 @@ export class SessionRegistry {
       now: () => (this.deps.now ?? Date.now)(),
       sleep: ms => (this.deps.sleep ?? (wait => new Promise<void>(resolve => setTimeout(resolve, wait))))(ms),
       changed: () => this.publish(),
+      activity: entry => this.activityLog.add(entry),
       ended: state => this.onEnded(state),
       focused: () => this.focused,
       requests: {
         mark: () => this.requests.mark(),
-        reconcile: (runtimeId, openIds, mark) => { this.requests.reconcile(runtimeId, openIds, mark); },
+        reconcile: (runtimeId, openIds, mark) => { this.logEnded(this.requests.reconcile(runtimeId, openIds, mark)); },
         has: runtimeId => this.requests.list().some(entry => entry.runtimeSessionId === runtimeId),
       },
     };
@@ -146,7 +159,15 @@ export class SessionRegistry {
       return { ...entry, ...(state ? { storedId: state.storedId, ...(state.snapshot.title ? { title: state.snapshot.title } : {}) } : {}) };
     });
     return { auth: { ...this.authState }, connection: this.connection, warning: this.warning,
-      generation: this.generation, focused: this.focused, sessions, requests };
+      generation: this.generation, focused: this.focused, sessions, requests, activity: this.activityLog.list() };
+  }
+
+  /** 서버가 요청을 내려 끝난 항목을 활동에 남긴다. 대조·취소 경로에서만 부른다(dropStale는 남기지 않는다). */
+  private logEnded(removed: PendingRequest[]) {
+    for (const entry of removed) {
+      this.activityLog.add({ key: `ended:${entry.wireId}:${this.generation}`, kind: 'request.ended',
+        runtimeSessionId: entry.runtimeSessionId, detail: requestDetail(entry) });
+    }
   }
 
   private publish() {
@@ -214,6 +235,7 @@ export class SessionRegistry {
     this.scopeReady = false;
     this.savedScope = '';
     this.requests.clear();
+    this.activityLog.clear();
   }
 
   async signIn(baseUrl: string, profile: string, saved: boolean): Promise<void> {
@@ -324,10 +346,13 @@ export class SessionRegistry {
     }
     const payload = event.payload && typeof event.payload === 'object' ? event.payload as Record<string, unknown> : {};
     if (event.type === 'request.cancel' && event.session_id) {
-      if (typeof payload.id === 'string' && typeof payload.method === 'string') this.requests.cancel(payload.id, payload.method, event.session_id);
+      if (typeof payload.id === 'string' && typeof payload.method === 'string') {
+        const removed = this.requests.cancel(payload.id, payload.method, event.session_id);
+        if (removed) this.logEnded([removed]);
+      }
     } else if (event.type === 'approval.cancelled' && event.session_id) {
       const ids = Array.isArray(payload.request_ids) ? payload.request_ids.filter((id): id is string => typeof id === 'string') : [];
-      this.requests.cancelApprovals(event.session_id, ids);
+      this.logEnded(this.requests.cancelApprovals(event.session_id, ids));
     }
     for (const state of this.states.values()) state.receive(event);
   }
@@ -417,12 +442,20 @@ export class SessionRegistry {
     const entry = this.requests.list().find(candidate => candidate.wireId === wireId);
     if (!entry || entry.kind !== 'approval') throw new Error('이미 처리된 요청이야.');
     this.requests.respond(wireId, approvalResult(choice), this.generation, this.link?.state === 'open');
+    this.logAnswered(entry);
   }
 
   async respondClarify(wireId: string, answers: Record<string, string>): Promise<void> {
     const entry = this.requests.list().find(candidate => candidate.wireId === wireId);
     if (!entry || entry.kind !== 'clarify') throw new Error('이미 처리된 요청이야.');
     this.requests.respond(wireId, clarifyResult(entry.questions, answers), this.generation, this.link?.state === 'open');
+    this.logAnswered(entry);
+  }
+
+  /** 응답을 보낸 뒤에만 부른다(전송 실패는 기록하지 않는다). */
+  private logAnswered(entry: PendingRequest) {
+    this.activityLog.add({ key: `answered:${entry.wireId}:${this.generation}`, kind: 'request.answered',
+      runtimeSessionId: entry.runtimeSessionId, detail: requestDetail(entry) });
   }
 
   onSessionsChanged(listener: () => void): () => void {

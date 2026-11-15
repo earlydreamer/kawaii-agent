@@ -10,6 +10,7 @@ const reg = (change: Partial<RegistrySnapshot> = {}): RegistrySnapshot => ({
   connection: 'open',
   warning: false,
   generation: 1,
+  activity: [],
   sessions: {},
   requests: [],
   ...change,

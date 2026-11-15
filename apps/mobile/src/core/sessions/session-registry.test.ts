@@ -942,3 +942,64 @@ describe('SessionRegistry 허용·질문 요청', () => {
     expect(snap().requests).toHaveLength(1);
   });
 });
+
+describe('SessionRegistry 최근 활동', () => {
+  it('도구 시작·완료는 tool_id별로 한 번만 기록하고 재생은 무시하며 인자·결과 원문은 담지 않는다', async () => {
+    const { registry, snap } = await setup();
+    await registry.open('s1');
+    socket().emit('tool.start', 'live-s1', { tool_id: 't1', name: 'shell', context: 'c'.repeat(200), args: { secret: 'arg-secret' } });
+    socket().emit('tool.complete', 'live-s1', { tool_id: 't1', name: 'shell', duration_s: 1.5, result: { error: true, output: 'result-secret' } });
+    await vi.waitFor(() => expect(snap().activity).toHaveLength(2));
+    // 재접속 재생: 같은 tool_id는 다시 넣지 않고, tool_id가 없는 도구 이벤트는 기록하지 않는다.
+    socket().emit('tool.start', 'live-s1', { tool_id: 't1', name: 'shell', context: 'again' });
+    socket().emit('tool.complete', 'live-s1', { tool_id: 't1', name: 'shell', duration_s: 1.5, result: {} });
+    socket().emit('tool.start', 'live-s1', { name: 'no-id' });
+    await frames();
+    const activity = snap().activity;
+    expect(activity.map(entry => entry.kind)).toEqual(['tool.complete', 'tool.start']);
+    expect(activity[0]).toMatchObject({ tool: 'shell', durationS: 1.5, failed: true, runtimeSessionId: 'live-s1' });
+    expect(activity[1].detail).toHaveLength(120);
+    expect(JSON.stringify(activity)).not.toContain('arg-secret');
+    expect(JSON.stringify(activity)).not.toContain('result-secret');
+  });
+
+  it('턴 결과는 turn_id로 기록하고 중복은 무시하며, 서버 error 이벤트는 실패 항목으로 남긴다', async () => {
+    const { registry, snap } = await setup();
+    await registry.open('s1');
+    socket().emit('message.complete', 'live-s1', { status: 'error', turn_id: 'tn-1' });
+    await vi.waitFor(() => expect(snap().activity).toHaveLength(1));
+    socket().emit('message.complete', 'live-s1', { status: 'complete', turn_id: 'tn-1' });
+    socket().emit('message.complete', 'live-s1', {});
+    socket().emit('error', 'live-s1', { message: 'boom' });
+    await vi.waitFor(() => expect(snap().activity).toHaveLength(3));
+    expect(snap().activity).toMatchObject([
+      { kind: 'error', failed: true, detail: 'boom', runtimeSessionId: 'live-s1' },
+      { kind: 'turn', status: 'complete', failed: false },
+      { kind: 'turn', status: 'error', failed: true },
+    ]);
+  });
+
+  it('응답한 요청은 request.answered로, PC가 먼저 답해 취소된 요청은 request.ended로 남긴다', async () => {
+    const { registry, snap } = await setup();
+    await registry.open('s1');
+    sendRequest('srq-1', 'approval', approvalParams('live-s1', 'req-1'));
+    sendRequest('srq-2', 'clarify', clarifyParams('live-s1'));
+    await vi.waitFor(() => expect(snap().requests).toHaveLength(2));
+    await registry.respondApproval('srq-1', 'once');
+    socket().emit('request.cancel', 'live-s1', { id: 'srq-2', method: 'clarify', reason: 'answered' });
+    await vi.waitFor(() => expect(snap().activity).toHaveLength(2));
+    expect(snap().activity).toMatchObject([
+      { kind: 'request.ended', runtimeSessionId: 'live-s1', detail: '어느 쪽?' },
+      { kind: 'request.answered', runtimeSessionId: 'live-s1', detail: 'ls' },
+    ]);
+  });
+
+  it('로그아웃하면 최근 활동을 비운다', async () => {
+    const { registry, snap } = await setup();
+    await registry.open('s1');
+    socket().emit('tool.start', 'live-s1', { tool_id: 't1', name: 'shell' });
+    await vi.waitFor(() => expect(snap().activity).toHaveLength(1));
+    await registry.logout();
+    expect(snap().activity).toEqual([]);
+  });
+});

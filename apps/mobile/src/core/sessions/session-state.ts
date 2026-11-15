@@ -10,6 +10,7 @@ import { isSyntheticCronOutput } from '../../../../../src/shared/cron-run';
 import { parseSessionMessagesPage } from '../../../../../src/shared/session-history';
 import { admitSegmentDelta, admitSegmentSeal, segmentStamp, suffixPrefixOverlap, type SegmentCursor } from '../../../../../src/shared/stream-segments';
 import { readStableHistory } from '../../protocol';
+import type { ActivityEntry } from '../activity/activity-log';
 import { type CronAuthority, ReadOnlyCronError } from './cron-authority';
 
 export interface SessionSnapshot {
@@ -49,6 +50,8 @@ export interface SessionHost {
   now(): number;
   sleep(ms: number): Promise<void>;
   changed(): void;
+  /** 최근 활동 한 건을 기록한다. 같은 key는 무시된다. changed는 기록 쪽이 맡는다. */
+  activity(entry: Omit<ActivityEntry, 'at'>): void;
   /** 실행이 끝났다(목록 갱신 요청·추적 해제 판단). */
   ended(state: SessionState): void;
   /** 지금 화면이 보고 있는 세션. */
@@ -273,6 +276,7 @@ export class SessionState {
   private apply(event: GatewayEvent) {
     this.revision++;
     const payload = record(event.payload);
+    this.logActivity(event, payload);
     if (event.type === 'message.start') {
       // 이미 받은 턴의 start가 다시 오면(재접속 재생) 새 턴이 아니다.
       const turnId = typeof payload.turn_id === 'string' ? payload.turn_id : '';
@@ -315,6 +319,36 @@ export class SessionState {
       } else finish();
     } else if (event.type === 'error') {
       this.set({ notice: '서버 오류 이벤트를 받았어. 상태를 확인해줘.' });
+    }
+  }
+
+  /** 도구·턴·오류 이벤트를 최근 활동에 남긴다. 원문 인자·결과는 담지 않는다. */
+  private logActivity(event: GatewayEvent, payload: Record<string, unknown>) {
+    const runtimeId = this.snap.runtimeId;
+    if (!runtimeId) return;
+    if (event.type === 'tool.start' || event.type === 'tool.complete') {
+      const toolId = typeof payload.tool_id === 'string' ? payload.tool_id : '';
+      if (!toolId) return;
+      const tool = typeof payload.name === 'string' ? payload.name : undefined;
+      if (event.type === 'tool.start') {
+        const context = typeof payload.context === 'string' ? payload.context.slice(0, 120) : '';
+        this.host.activity({ key: `${runtimeId}:${toolId}:start`, kind: 'tool.start', runtimeSessionId: runtimeId,
+          ...(tool ? { tool } : {}), ...(context ? { detail: context } : {}) });
+      } else {
+        const durationS = typeof payload.duration_s === 'number' && Number.isFinite(payload.duration_s) ? payload.duration_s : undefined;
+        this.host.activity({ key: `${runtimeId}:${toolId}:complete`, kind: 'tool.complete', runtimeSessionId: runtimeId,
+          ...(tool ? { tool } : {}), ...(durationS !== undefined ? { durationS } : {}),
+          failed: Boolean(record(payload.result).error) });
+      }
+    } else if (event.type === 'message.complete') {
+      const status = typeof payload.status === 'string' && payload.status ? payload.status : 'complete';
+      const turnId = typeof payload.turn_id === 'string' ? payload.turn_id : '';
+      this.host.activity({ key: `${runtimeId}:${turnId || this.revision}:turn`, kind: 'turn', runtimeSessionId: runtimeId,
+        status, failed: status === 'error' });
+    } else if (event.type === 'error') {
+      const message = typeof payload.message === 'string' ? payload.message.slice(0, 120) : undefined;
+      this.host.activity({ key: `${runtimeId}:error:${this.revision}`, kind: 'error', runtimeSessionId: runtimeId,
+        failed: true, ...(message !== undefined ? { detail: message } : {}) });
     }
   }
 
