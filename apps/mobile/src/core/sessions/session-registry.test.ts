@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { JsonRpcGatewayClient } from '../../../../../vendor/hermes-shared/src/json-rpc-gateway';
 import { HttpError, type AuthOwner } from '../auth/auth-owner';
 import { ConnectionOwner } from '../connection/connection-owner';
-import { SessionRegistry, type RegistryDeps, type RegistrySnapshot } from './session-registry';
+import { SessionRegistry, type RegistryDeps, type RegistrySnapshot, type ScopeStorage } from './session-registry';
+import type { SessionScope } from './persisted';
 
 const store = vi.hoisted(() => new Map<string, string>());
 
@@ -108,19 +109,34 @@ const frames = () => new Promise<void>(resolve => setTimeout(resolve, 20));
 
 let current: SessionRegistry | undefined;
 
-async function setup(profile = '', auth = fakeAuth()) {
+/** 메모리 안의 보관 스코프. 처음 값을 주면 그 값이 저장된 상태로 시작한다. */
+function fakeScope(initial: SessionScope | null = null) {
+  let value = initial;
+  const saves: SessionScope[] = [];
+  const scope: ScopeStorage & { value: () => SessionScope | null; saves: SessionScope[] } = {
+    value: () => value,
+    saves,
+    load: vi.fn(async () => value),
+    save: vi.fn(async (next: SessionScope) => { value = next; saves.push(next); }),
+    clear: vi.fn(async () => { value = null; }),
+  };
+  return scope;
+}
+
+async function setup(profile = '', auth = fakeAuth(), scope = fakeScope()) {
   let snap!: RegistrySnapshot;
   const deps: RegistryDeps = {
     auth: () => auth as unknown as AuthOwner,
     link: owner => new ConnectionOwner(owner),
     now: () => 1_000,
     sleep: async () => undefined,
+    scope,
   };
   const registry = new SessionRegistry(next => { snap = next; }, deps);
   current = registry;
   await registry.signIn(BASE, profile, true);
   await vi.waitFor(() => expect(snap.auth.phase).toBe('준비'));
-  return { registry, auth, snap: () => snap, session: (id: string) => snap.sessions[id] };
+  return { registry, auth, scope, snap: () => snap, session: (id: string) => snap.sessions[id] };
 }
 
 beforeEach(() => {
@@ -462,6 +478,76 @@ describe('SessionRegistry cron', () => {
     await registry.open('plain', { listedSource: 'cron' });
     expect(session('plain').readOnly).toBe(true);
     expect(callsOf('session.resume')).toHaveLength(0);
+  });
+});
+
+describe('SessionRegistry 보관 스코프', () => {
+  const cronWritable = (path: string) => (path.startsWith('/api/sessions/s1?')
+    ? { profile: 'p', source: 'cron', ended_at: 1 } : {});
+
+  it('저장된 서버가 다르면 이전 추적과 focused를 열지 않고 새 스코프로 덮어쓴다', async () => {
+    const scope = fakeScope({ baseUrl: 'https://other.test', profile: 'p', focused: 's1', tracked: [{ id: 's1' }] });
+    const { registry, snap } = await setup('p', fakeAuth(), scope);
+    expect(callsOf('session.resume')).toHaveLength(0);
+    expect(registry.tracked).toEqual([]);
+    expect(snap().focused).toBeUndefined();
+    expect(scope.value()).toEqual({ baseUrl: BASE, profile: 'p', tracked: [] });
+  });
+
+  it('저장된 프로필이 다르면 이전 추적을 열지 않는다', async () => {
+    const scope = fakeScope({ baseUrl: BASE, profile: 'other', tracked: [{ id: 's1' }] });
+    const { registry } = await setup('p', fakeAuth(), scope);
+    expect(callsOf('session.resume')).toHaveLength(0);
+    expect(registry.tracked).toEqual([]);
+    expect(scope.value()).toEqual({ baseUrl: BASE, profile: 'p', tracked: [] });
+  });
+
+  it('같은 스코프면 저장된 추적 세션을 storedSource 힌트와 함께 열고 focused를 되살린다', async () => {
+    const auth = fakeAuth();
+    auth.request.mockImplementation(async (path: string) => cronWritable(path));
+    const scope = fakeScope({ baseUrl: BASE, profile: 'p', focused: 's2', tracked: [{ id: 's1', source: 'cron' }, { id: 's2' }] });
+    const { registry, snap } = await setup('p', auth, scope);
+    expect(auth.request).toHaveBeenCalledWith('/api/sessions/s1?profile=p');
+    await vi.waitFor(() => expect(callsOf('session.resume')).toHaveLength(2));
+    expect([...registry.tracked].sort()).toEqual(['s1', 's2']);
+    expect(snap().focused).toBe('s2');
+  });
+
+  it('복원하지 못한 세션은 그 세션 notice가 되고 signIn은 실패하지 않는다', async () => {
+    const auth = fakeAuth();
+    auth.request.mockImplementation(async (path: string) => {
+      if (path.startsWith('/api/sessions/s1?')) throw new HttpError(401);
+      return {};
+    });
+    const scope = fakeScope({ baseUrl: BASE, profile: 'p', tracked: [{ id: 's1', source: 'cron' }] });
+    const { session } = await setup('p', auth, scope);
+    expect(session('s1').notice).toContain('권한');
+    expect(callsOf('session.resume')).toHaveLength(0);
+  });
+
+  it('추적이 바뀔 때마다 저장하고, 실행이 끝나 해제된 세션은 저장하지 않는다', async () => {
+    const scope = fakeScope();
+    const { registry } = await setup('p', fakeAuth(), scope);
+    await registry.open('s1');
+    await registry.open('s2');
+    await vi.waitFor(() => expect(scope.value()?.tracked).toEqual([{ id: 's1' }, { id: 's2' }]));
+    expect(scope.value()).toMatchObject({ baseUrl: BASE, profile: 'p', focused: 's2' });
+    socket().emit('message.start', 'live-s1');
+    registry.leave('s2');
+    await vi.waitFor(() => expect(scope.value()?.tracked).toEqual([{ id: 's1' }]));
+    expect(scope.value()?.focused).toBeUndefined();
+    socket().emit('message.complete', 'live-s1', { status: 'complete' });
+    await vi.waitFor(() => expect(scope.value()?.tracked).toEqual([]));
+  });
+
+  it('로그아웃하면 저장된 스코프를 지운다', async () => {
+    const scope = fakeScope();
+    const { registry } = await setup('p', fakeAuth(), scope);
+    await registry.open('s1');
+    await vi.waitFor(() => expect(scope.value()?.tracked).toEqual([{ id: 's1' }]));
+    await registry.logout();
+    expect(scope.clear).toHaveBeenCalledTimes(1);
+    expect(scope.value()).toBeNull();
   });
 });
 

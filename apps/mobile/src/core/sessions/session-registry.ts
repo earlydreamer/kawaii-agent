@@ -1,7 +1,7 @@
 /**
  * 모바일 세션 레지스트리: 인증 하나와 WS 연결 하나 위에서 여러 세션을 storedId로 추적하고,
  * 이벤트를 event.session_id(runtime id)로 해당 세션에만 반영한다. 화면은 이 클래스만 소비한다.
- * 보관(저장) 범위는 Task 5이므로 추적 목록은 `tracked` getter로만 내보낸다.
+ * 마지막 서버·프로필과 추적 세션은 `persisted.ts`에 저장하고, 같은 스코프로 로그인할 때만 다시 연다.
  */
 import * as SecureStore from 'expo-secure-store';
 import type { GatewayEvent, SessionCreateResult } from '../../../../../vendor/hermes-shared/src/gateway-events';
@@ -10,6 +10,7 @@ import { AuthOwner } from '../auth/auth-owner';
 import { systemLoginBrowser } from '../auth/login-browser';
 import { ConnectionOwner, type LinkState } from '../connection/connection-owner';
 import { CronAuthority } from './cron-authority';
+import { clearScope, loadScope, type SessionScope, saveScope } from './persisted';
 import { type SessionHints, SessionState, type SessionHost, type SessionSnapshot } from './session-state';
 
 export type { SessionSnapshot } from './session-state';
@@ -23,12 +24,22 @@ export interface RegistrySnapshot {
   sessions: Record<string, SessionSnapshot>;
 }
 
+/** 마지막 연결 스코프 저장소. 테스트는 메모리 구현을 주입한다. */
+export interface ScopeStorage {
+  load(): Promise<SessionScope | null>;
+  save(scope: SessionScope): Promise<void>;
+  clear(): Promise<void>;
+}
+
 export interface RegistryDeps {
   auth(baseUrl: string): AuthOwner;
   link(auth: AuthOwner): ConnectionOwner;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
+  scope?: ScopeStorage;
 }
+
+const defaultScope: ScopeStorage = { load: loadScope, save: saveScope, clear: clearScope };
 
 // One AuthOwner per server for the whole process, like Desktop's single coordinator.
 const authOwners = new Map<string, AuthOwner>();
@@ -63,8 +74,14 @@ export class SessionRegistry {
   private detach: (() => void)[] = [];
   private readonly cron: CronAuthority;
   private readonly host: SessionHost;
+  private readonly store: ScopeStorage;
+  /** 저장 대상 스코프. 로그인이 끝나 복원 판정이 끝난 뒤에만 채운다. */
+  private scopeKey?: { baseUrl: string; profile: string };
+  private scopeReady = false;
+  private savedScope = '';
 
   constructor(private readonly changed: (snap: RegistrySnapshot) => void, private readonly deps: RegistryDeps = defaultDeps) {
+    this.store = deps.scope ?? defaultScope;
     this.cron = new CronAuthority({
       detail: (id, profile) => this.rest(`/api/sessions/${encodeURIComponent(id)}?profile=${encodeURIComponent(profile)}`),
       generation: () => this.generation,
@@ -82,7 +99,7 @@ export class SessionRegistry {
     };
   }
 
-  /** 추적 중인 세션 id. 보관 범위(Task 5)가 이 목록을 저장한다. 거절·읽기 전용은 제외한다. */
+  /** 추적 중인 세션 id. 저장 스코프가 이 목록을 저장한다. 거절·읽기 전용·해제된 세션은 제외한다. */
   get tracked(): string[] {
     return [...this.states.values()].filter(state => state.wantsResume).map(state => state.storedId);
   }
@@ -109,7 +126,45 @@ export class SessionRegistry {
       generation: this.generation, focused: this.focused, sessions };
   }
 
-  private publish() { this.changed(this.snapshot()); }
+  private publish() {
+    this.changed(this.snapshot());
+    this.persistScope();
+  }
+
+  /** 추적 집합이나 focused가 바뀌었을 때만 쓴다. 복원 전·로그아웃 뒤에는 쓰지 않는다. */
+  private persistScope() {
+    if (!this.scopeKey || !this.scopeReady) return;
+    const tracked = this.tracked;
+    const next: SessionScope = {
+      ...this.scopeKey,
+      ...(this.focused && tracked.includes(this.focused) ? { focused: this.focused } : {}),
+      tracked: tracked.map(id => {
+        const source = this.states.get(id)?.snapshot.source;
+        return source ? { id, source } : { id };
+      }),
+    };
+    const json = JSON.stringify(next);
+    if (json === this.savedScope) return;
+    this.savedScope = json;
+    this.store.save(next).catch(() => { if (this.savedScope === json) this.savedScope = ''; });
+  }
+
+  /** 같은 서버·프로필이면 저장된 추적을 storedSource 힌트와 함께 연다. 다르면 이전 값을 쓰지 않고 새 스코프로 덮어쓴다. */
+  private async restoreScope(run: number, baseUrl: string, profile: string): Promise<void> {
+    const saved = await this.store.load().catch(() => null);
+    if (run !== this.signInRun) return;
+    this.scopeKey = { baseUrl, profile };
+    if (saved && saved.baseUrl === baseUrl && saved.profile === profile) {
+      const refs = saved.tracked.filter((ref, index, all) => all.findIndex(other => other.id === ref.id) === index);
+      // 열기 실패는 그 세션의 notice로 남고 로그인은 실패시키지 않는다.
+      await Promise.all(refs.map(ref => this.open(ref.id, { storedSource: ref.source }).catch(() => undefined)));
+      if (run !== this.signInRun) return;
+      this.focused = saved.focused && refs.some(ref => ref.id === saved.focused) ? saved.focused : undefined;
+    }
+    this.scopeReady = true;
+    this.savedScope = '';
+    this.publish();
+  }
 
   private setAuth(patch: Partial<typeof initialAuth>) {
     this.authState = { ...this.authState, ...patch };
@@ -132,6 +187,9 @@ export class SessionRegistry {
     for (const state of this.states.values()) state.detached = true;
     this.states.clear();
     this.focused = undefined;
+    this.scopeKey = undefined;
+    this.scopeReady = false;
+    this.savedScope = '';
   }
 
   async signIn(baseUrl: string, profile: string, saved: boolean): Promise<void> {
@@ -170,6 +228,7 @@ export class SessionRegistry {
       link.client.onEvent(event => this.onEvent(event)),
     );
     this.setAuth({ authenticated: true });
+    await this.restoreScope(run, gatewayBase(baseUrl), this.profile);
     // A failed first dial is not a failed sign-in: the link keeps redialing and shows its own state.
     if (this.inForeground) await link.start().catch(() => undefined);
   }
@@ -308,6 +367,7 @@ export class SessionRegistry {
     try {
       await this.auth?.logout();
       await SecureStore.deleteItemAsync(legacySelectionKey);
+      await this.store.clear();
     } catch (error) {
       this.connection = 'idle';
       this.authState = { ...initialAuth, notice: '저장된 로그인을 지우지 못했어. 다음 실행 때 다시 불러올 수 있으니 로그아웃을 한 번 더 해줘.' };
