@@ -1,6 +1,6 @@
 import { useNavigation, useRoute, type NavigationProp, type RouteProp } from '@react-navigation/native';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View, useColorScheme } from 'react-native';
+import { FlatList, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View, useColorScheme, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CharacterStage } from '../components/CharacterStage';
 import { RequestCard } from '../components/RequestCard';
@@ -19,6 +19,7 @@ export function ConversationScreen() {
   const { storedId } = useRoute<RouteProp<RootStackParamList, 'Conversation'>>().params;
   const navigation = useNavigation<NavigationProp<RootStackParamList>>();
   const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
   const { snap, stageTick, send, interrupt, leave, respondApproval, respondClarify } = useHermes();
   const session = snap.sessions[storedId];
   const [text, setText] = useState('');
@@ -92,11 +93,11 @@ export function ConversationScreen() {
       keyboardShouldPersistTaps="handled"
     />
     {docked && <View style={styles.dock}>
-      <RequestCard request={docked} sessionName={session.title?.trim() || '알 수 없는 세션'}
+      <RequestCard key={docked.wireId} request={docked} maxBodyHeight={Math.round(windowHeight * 0.45)} sessionName={session.title?.trim() || '알 수 없는 세션'}
         respondApproval={respondApproval} respondClarify={respondClarify} />
-      {mine.length > 1 && <Pressable accessibilityRole="button" onPress={() => navigation.navigate('Tabs', { screen: 'Activity' })} style={styles.more}>
-        <Text style={[typography.secondary, { color: palette.accentText }]}>{`외 ${mine.length - 1}건 · 활동 탭에서 보기`}</Text>
-      </Pressable>}
+      <Pressable accessibilityRole="button" onPress={() => navigation.navigate('Tabs', { screen: 'Activity' })} style={styles.more}>
+        <Text style={[typography.secondary, { color: palette.accentText }]}>{mine.length > 1 ? `외 ${mine.length - 1}건 · 활동 탭에서 보기` : '활동 탭에서 보기'}</Text>
+      </Pressable>
     </View>}
     <View style={[styles.composer, { borderTopColor: palette.surface2, backgroundColor: palette.surface3, paddingBottom: Math.max(insets.bottom, 8) }]}>
       {session.readOnly

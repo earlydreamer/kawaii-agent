@@ -69,7 +69,7 @@ export function ActivityScreen() {
           : <View style={styles.sessionName}>
             <Text numberOfLines={1} style={[typography.secondary, { color: palette.ink3 }]}>{request.title || UNKNOWN_SESSION}</Text>
           </View>}
-        <RequestCard request={request} sessionName={request.title || UNKNOWN_SESSION}
+        <RequestCard key={request.wireId} request={request} sessionName={request.title || UNKNOWN_SESSION}
           respondApproval={respondApproval} respondClarify={respondClarify} />
       </View>)}
 
