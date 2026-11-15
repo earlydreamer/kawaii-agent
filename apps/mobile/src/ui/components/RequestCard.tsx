@@ -14,6 +14,9 @@ const MORE_DESCRIPTION: Partial<Record<ApprovalChoice, string>> = {
 
 // 첫 탭 직후 다음 요청이 같은 자리에 그려질 수 있어, 새로 나타난 카드는 잠깐 눌림을 무시해 연속 탭이 다음 요청에 닿지 않게 한다.
 const DOUBLE_TAP_GUARD_MS = 600;
+/** 같은 목록의 카드가 공유하는 잠금 시각(ms)이다. 한 카드가 응답을 보내면 목록 전체가 잠깐 눌림을 무시한다. */
+export type TapLock = { current: number };
+export function useTapLock(): TapLock { return useRef(0); }
 const COMMAND_MAX_HEIGHT = 19 * 5 + 20;
 
 const labelOf = (choice: ApprovalChoice) => (choice === 'always' ? `${approvalLabel.always}…` : approvalLabel[choice]);
@@ -26,10 +29,12 @@ interface Props {
   respondClarify(wireId: string, answers: Record<string, string>): Promise<void>;
   /** 있으면 본문만 이 높이까지 스크롤하고 버튼 행은 아래에 고정한다. */
   maxBodyHeight?: number;
+  /** 같은 목록의 카드들이 함께 쓰는 잠금. 응답이 성공하면 이 카드가 걸고, 다음 카드가 위로 올라와도 연속 탭이 닿지 않게 한다. */
+  lock?: TapLock;
 }
 
 // 허용·질문 요청 한 건. 선택한 답·전송 중·오류는 이 카드의 로컬 상태이며 wireId가 바뀌면 지운다.
-export function RequestCard({ request, sessionName, respondApproval, respondClarify, maxBodyHeight }: Props) {
+export function RequestCard({ request, sessionName, respondApproval, respondClarify, maxBodyHeight, lock }: Props) {
   const palette = palettes[themeFor(useColorScheme())];
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
@@ -51,12 +56,12 @@ export function RequestCard({ request, sessionName, respondApproval, respondClar
   const isApproval = request.kind === 'approval';
 
   const run = async (operation: () => Promise<void>) => {
-    if (locked || Date.now() < readyAt.current) return;
+    if (locked || Date.now() < readyAt.current || (lock && Date.now() < lock.current)) return;
     const wireId = request.wireId;
     const same = () => live.current.mounted && live.current.wireId === wireId;
     setBusy(true);
     setError('');
-    try { await operation(); }
+    try { await operation(); if (lock) lock.current = Date.now() + DOUBLE_TAP_GUARD_MS; }
     catch (failure) { if (same()) setError(toUserMessage(failure)); }
     finally { if (same()) setBusy(false); }
   };

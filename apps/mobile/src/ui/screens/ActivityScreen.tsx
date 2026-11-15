@@ -3,7 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View, useColorScheme } from 'r
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { ActivityEntry } from '../../core/activity/activity-log';
 import type { CronJobRow } from '../../core/sessions/cron';
-import { RequestCard } from '../components/RequestCard';
+import { RequestCard, useTapLock } from '../components/RequestCard';
 import { useHermes } from '../hermes-provider';
 import { CRON_PROFILE_NOTICE, relativeTime } from '../inbox-model';
 import type { RootStackParamList } from '../navigation';
@@ -37,6 +37,7 @@ export function ActivityScreen() {
   const insets = useSafeAreaInsets();
   const { snap, cron, scope, open, respondApproval, respondClarify } = useHermes();
   const nowMs = Date.now();
+  const lock = useTapLock();
 
   const sessionNameByRuntime = (runtimeId?: string) => {
     const session = runtimeId ? Object.values(snap.sessions).find(candidate => candidate.runtimeId === runtimeId) : undefined;
@@ -69,7 +70,7 @@ export function ActivityScreen() {
           : <View style={styles.sessionName}>
             <Text numberOfLines={1} style={[typography.secondary, { color: palette.ink3 }]}>{request.title || UNKNOWN_SESSION}</Text>
           </View>}
-        <RequestCard key={request.wireId} request={request} sessionName={request.title || UNKNOWN_SESSION}
+        <RequestCard key={request.wireId} lock={lock} request={request} sessionName={request.title || UNKNOWN_SESSION}
           respondApproval={respondApproval} respondClarify={respondClarify} />
       </View>)}
 
