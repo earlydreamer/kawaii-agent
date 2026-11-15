@@ -218,16 +218,14 @@ export interface HomeCard {
   wireId?: string;
 }
 
-type StoredRequest = RequestView & { storedId: string };
-
-/** 허용 대기 카드: 부제는 승인이면 명령, 질문이면 첫 질문의 앞 80자다. */
-function requestCard(request: StoredRequest): HomeCard {
+/** 허용 대기 카드: 부제는 승인이면 명령, 질문이면 첫 질문의 앞 80자다. storedId가 없으면 id는 빈 문자열이다. */
+function requestCard(request: RequestView): HomeCard {
   const text = request.kind === 'approval'
     ? request.command || '명령 실행 허용이 필요해'
     : request.questions[0]?.question || '질문에 답해줘';
   return {
-    kind: 'request', heading: '허용 대기', id: request.storedId, wireId: request.wireId,
-    title: request.title ?? '알 수 없는 세션',
+    kind: 'request', heading: '허용 대기', id: request.storedId ?? '', wireId: request.wireId,
+    title: request.title || '알 수 없는 세션',
     preview: text.slice(0, 80),
   };
 }
@@ -245,13 +243,13 @@ function toCard(kind: HomeCard['kind'], heading: string, item: SessionListItem |
 }
 
 /**
- * 홈 카드: 맨 앞에 가장 오래된 허용 대기 요청 1장(storedId가 있고 stale이 아닌 것), 이어서 영역별 최근 활동 1건씩.
+ * 홈 카드: 맨 앞에 가장 오래된 stale 아닌 허용 대기 요청 1장(storedId 유무와 무관), 이어서 영역별 최근 활동 1건씩.
  * 전체는 최대 3장이다. 서버가 읽음 정보를 주지 않으므로 "최근"으로만 표시한다.
  */
 export function pickHomeCards(sessions: SessionListItem[], requests: RequestView[] = []): HomeCard[] {
   const areas = splitSessionsByArea(sessions);
   const top = (list: SessionListItem[]) => [...list].sort(sortByActivity)[0];
-  const waiting = requests.find((request): request is StoredRequest => !request.stale && !!request.storedId);
+  const waiting = requests.find(request => !request.stale);
   const cards: HomeCard[] = [
     ...(waiting ? [requestCard(waiting)] : []),
     ...toCard('conversation', '최근 대화 이어가기', top(areas.conversations)),

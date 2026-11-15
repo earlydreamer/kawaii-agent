@@ -278,8 +278,10 @@ describe('pickHomeCards 허용 대기 카드', () => {
     expect(card.preview).toBe(questions[0].question.slice(0, 80));
   });
 
-  it('storedId가 없는 요청은 카드를 만들지 않는다', () => {
-    expect(pickHomeCards([row('c1', { source: 'cli' })], [request('r1')]).map(card => card.kind)).toEqual(['conversation']);
+  it('storedId가 없는 요청도 카드를 만들고 제목이 비면 알 수 없는 세션을 쓴다', () => {
+    const cards = pickHomeCards([row('c1', { source: 'cli' })], [request('r1', { title: '' })]);
+    expect(cards.map(card => card.kind)).toEqual(['request', 'conversation']);
+    expect(cards[0]).toMatchObject({ kind: 'request', wireId: 'r1', id: '', title: '알 수 없는 세션' });
   });
 
   it('요청 카드 뒤에 기존 카드 순서를 두고 전체는 세 장을 넘지 않는다', () => {
