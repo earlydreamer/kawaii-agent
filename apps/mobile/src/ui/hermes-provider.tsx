@@ -1,10 +1,44 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AppState } from 'react-native';
-import { Conversation, initialView, type ConversationView } from '../core/conversation/conversation';
+import { SESSION_LIST_STEP, type SessionListItem } from '../../../../src/shared/session-list';
+import { gatewayBase } from '../protocol';
+import { parseCronJobs, parseCronRuns, type CronJobRow, type CronRunRow } from '../core/sessions/cron';
+import { loadScope } from '../core/sessions/persisted';
+import { hydratePins, loadPins, mergePinsWithList, pinScope, saveHydratedPins, togglePin as togglePinStored, type PinItem, type SessionPin } from '../core/sessions/pins';
+import { SessionRegistry, type RegistrySnapshot } from '../core/sessions/session-registry';
+import { fetchSessionList, nextLimit } from '../core/sessions/session-list-fetch';
+import type { SessionHints } from '../core/sessions/session-state';
 import { toUserMessage } from './error-message';
+import { deriveStage } from './stage-status';
+
+export interface ListState {
+  sessions: SessionListItem[];
+  loading: boolean;
+  /** 마지막 조회의 오류 문구다. 기존 목록은 그대로 둔다. */
+  error: string;
+  /** 한 번이라도 목록을 읽었으면 true다. */
+  loaded: boolean;
+  /** 더 불러올 수 있으면 true다. 서버가 더 있다고 했고 상한에 닿지 않았을 때만 켠다. */
+  canLoadMore: boolean;
+  /** 서버 상한(REST 500)에 닿아 더 오래된 행은 이 경로로 얻을 수 없다. */
+  serverCapped: boolean;
+}
+
+export interface RunsState { loading: boolean; error: string; list?: CronRunRow[] }
+
+export interface CronState {
+  /** null이면 아직 읽지 못했거나 프로필이 없어 읽을 수 없다. */
+  jobs: CronJobRow[] | null;
+  error: string;
+  runs: Record<string, RunsState>;
+}
+
+export interface Scope { baseUrl: string; profile: string }
 
 export interface HermesApi {
-  view: ConversationView;
+  snap: RegistrySnapshot;
+  // 무대 표정과 한 줄 상태다. 완료 4초가 지나면 스스로 대기로 돌아오도록 Provider가 다시 그린다.
+  stage: ReturnType<typeof deriveStage>;
   // 작업 중이면 true다. 버튼을 잠그는 데 쓴다. 로그인 취소는 예외로 항상 켜 둔다.
   busy: boolean;
   // 마지막 작업의 오류 문구다. 다음 작업을 시작하면 지운다.
@@ -19,20 +53,62 @@ export interface HermesApi {
   profileInput: string;
   setServerInput(value: string): void;
   setProfileInput(value: string): void;
+  // 현재 연결 스코프다. 로그인을 시작한 서버·프로필이며 로그인 전이면 null이다.
+  scope: Scope | null;
+  open(storedId: string, hints?: SessionHints): Promise<void>;
+  create(): Promise<string>;
+  send(storedId: string, text: string): Promise<void>;
+  interrupt(storedId: string): Promise<void>;
+  leave(storedId: string): void;
+  list: ListState;
+  refreshList(): Promise<void>;
+  loadMoreList(): Promise<void>;
+  cron: CronState;
+  refreshCron(): Promise<void>;
+  loadRuns(jobId: string): Promise<void>;
+  pins: SessionPin[];
+  togglePin(item: PinItem, pinned: boolean): Promise<void>;
+  // 고정 변경 같은 대화함 동작의 오류 문구다. 목록 조회 오류(list.error)와 따로 둔다.
+  actionError: string;
 }
 
 const HermesContext = createContext<HermesApi | null>(null);
 
-// Conversation 하나를 앱 수명 동안 소유하고, 앱 상태 변화에 맞춰 연결을 깨우거나 멈춘다.
+const initialSnapshot: RegistrySnapshot = {
+  auth: { phase: '대기', signingIn: false, authenticated: false, notice: '' },
+  connection: 'idle', warning: false, generation: 0, sessions: {},
+};
+const emptyList: ListState = { sessions: [], loading: false, error: '', loaded: false, canLoadMore: false, serverCapped: false };
+const emptyCron: CronState = { jobs: null, error: '', runs: {} };
+const doneWindowMs = 4000;
+const enc = encodeURIComponent;
+
+// SessionRegistry 하나를 앱 수명 동안 소유하고, 앱 상태 변화에 맞춰 연결을 깨우거나 멈춘다.
+// 목록·자동 실행·고정은 연결이 열릴 때마다 서버에서 다시 읽는다.
 export function HermesProvider({ children }: { children: ReactNode }) {
-  const [view, setView] = useState<ConversationView>(initialView);
+  const [snap, setSnap] = useState<RegistrySnapshot>(initialSnapshot);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [serverInput, setServerInput] = useState(process.env.EXPO_PUBLIC_GATEWAY_URL || '');
   const [profileInput, setProfileInput] = useState('');
-  const conversation = useRef<Conversation | null>(null);
-  if (!conversation.current) conversation.current = new Conversation(setView);
-  const current = conversation.current;
+  const [scope, setScope] = useState<Scope | null>(null);
+  const [list, setList] = useState<ListState>(emptyList);
+  const [cron, setCron] = useState<CronState>(emptyCron);
+  const [rawPins, setRawPins] = useState<SessionPin[]>([]);
+  const [actionError, setActionError] = useState('');
+  const [tick, setTick] = useState(0);
+  const registry = useRef<SessionRegistry | null>(null);
+  if (!registry.current) registry.current = new SessionRegistry(setSnap);
+  const current = registry.current;
+  const scopeRef = useRef<Scope | null>(null);
+  // 오래된 응답이 새 스코프나 새 연결의 상태를 덮지 않게 하는 세대 번호다.
+  const listEpoch = useRef(0);
+  const cronEpoch = useRef(0);
+  const listLimit = useRef(SESSION_LIST_STEP);
+  const listVia = useRef<'rest' | 'ws'>('ws');
+  // 한 번 REST 라우트가 없다고 확인된 연결은 계속 WS로 읽는다.
+  const restUnavailable = useRef(false);
+  const autoConnect = useRef(false);
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', state => {
@@ -44,8 +120,20 @@ export function HermesProvider({ children }: { children: ReactNode }) {
 
   // 재연결이 성공하면 이전 실패의 오류 문구를 지운다. 오류는 여기서 새로 만들지 않는다.
   useEffect(() => {
-    if (view.connection === 'open') setError('');
-  }, [view.connection]);
+    if (snap.connection === 'open') setError('');
+  }, [snap.connection]);
+
+  // 완료 표시는 4초 뒤에 스스로 사라져야 하므로 남은 시간만큼 기다렸다가 다시 그린다.
+  useEffect(() => {
+    const now = Date.now();
+    const remaining = Object.values(snap.sessions)
+      .filter(session => session.lastDoneAt !== undefined && now - session.lastDoneAt <= doneWindowMs)
+      .map(session => session.lastDoneAt! + doneWindowMs - now);
+    if (!remaining.length) return undefined;
+    const timer = setTimeout(() => setTick(value => value + 1), Math.min(...remaining) + 20);
+    return () => clearTimeout(timer);
+  }, [snap.sessions, tick]);
+  const stage = useMemo(() => deriveStage(snap, Date.now()), [snap, tick]);
 
   const run = useCallback(async (operation: () => Promise<void>) => {
     setBusy(true);
@@ -55,20 +143,168 @@ export function HermesProvider({ children }: { children: ReactNode }) {
     finally { setBusy(false); }
   }, []);
 
+  const resetData = useCallback(() => {
+    listEpoch.current++;
+    cronEpoch.current++;
+    listLimit.current = SESSION_LIST_STEP;
+    listVia.current = 'ws';
+    restUnavailable.current = false;
+    setList(emptyList);
+    setCron(emptyCron);
+  }, []);
+
+  const signIn = useCallback((server: string, profile: string, saved: boolean) => run(async () => {
+    const next: Scope = { baseUrl: gatewayBase(server), profile: profile.trim() };
+    scopeRef.current = next;
+    setScope(next);
+    resetData();
+    await current.signIn(server, profile, saved);
+  }), [run, current, resetData]);
+
+  // 앱을 열 때 마지막 서버·프로필을 입력칸에 채우고 저장된 로그인으로 한 번 연결해 본다. 실패해도 설정 화면에서 다시 할 수 있다.
+  useEffect(() => {
+    if (autoConnect.current) return;
+    autoConnect.current = true;
+    void loadScope().then(saved => {
+      if (!saved) return;
+      setServerInput(saved.baseUrl);
+      setProfileInput(saved.profile);
+      return signIn(saved.baseUrl, saved.profile, true);
+    });
+  }, [signIn]);
+
+  // 고정은 이 기기에만 저장하고 연결 스코프마다 따로 읽는다.
+  useEffect(() => {
+    if (!scope) { setRawPins([]); return undefined; }
+    let live = true;
+    void loadPins(pinScope(scope.baseUrl, scope.profile)).then(stored => { if (live) setRawPins(stored); }).catch(() => undefined);
+    return () => { live = false; };
+  }, [scope]);
+
+  const refreshList = useCallback(async (limitOverride?: number) => {
+    const sc = scopeRef.current;
+    if (!sc) return;
+    const mine = ++listEpoch.current;
+    const requested = limitOverride ?? listLimit.current;
+    setList(previous => ({ ...previous, loading: true }));
+    try {
+      const result = await fetchSessionList(
+        { rest: path => current.rest(path), ws: (method, params) => current.ws(method, params) },
+        { profile: sc.profile || undefined, limit: requested, restUnavailable: restUnavailable.current },
+      );
+      if (mine !== listEpoch.current) return;
+      restUnavailable.current = result.restUnavailable;
+      listLimit.current = requested;
+      listVia.current = result.via;
+      setList({
+        sessions: result.sessions, loading: false, error: '', loaded: true,
+        // shown은 마지막 요청 한도다. REST는 슬라이스 둘을 합치므로 행 수로 판단하면 안 된다.
+        canLoadMore: result.mayHaveMore && nextLimit(requested, result.via) !== null,
+        serverCapped: result.serverCapped,
+      });
+      // 데스크톱처럼 목록 REST 라우트가 있을 때만 목록 밖 고정을 단건 조회로 갱신한다.
+      if (sc.profile && !result.restUnavailable) {
+        const key = pinScope(sc.baseUrl, sc.profile);
+        const listedIds = new Set(result.sessions.map(item => item.id));
+        const sources = new Map(result.sessions.flatMap(item => (item.source ? [[item.id, item.source] as [string, string]] : [])));
+        try {
+          const updates = await hydratePins(await loadPins(key), listedIds,
+            id => current.rest(`/api/sessions/${enc(id)}?profile=${enc(sc.profile)}`), sc.profile);
+          await saveHydratedPins(key, updates, sources);
+          const stored = await loadPins(key);
+          if (mine === listEpoch.current) setRawPins(stored);
+        } catch { /* 고정 갱신 실패는 목록을 막지 않는다. 다음 조회에서 다시 시도한다. */ }
+      }
+    } catch (failure) {
+      if (mine !== listEpoch.current) return;
+      setList(previous => ({ ...previous, loading: false, error: toUserMessage(failure) }));
+    }
+  }, [current]);
+
+  const loadMoreList = useCallback(async () => {
+    const next = nextLimit(listLimit.current, listVia.current);
+    if (next === null) return;
+    await refreshList(next);
+  }, [refreshList]);
+
+  const refreshCron = useCallback(async () => {
+    const sc = scopeRef.current;
+    const mine = ++cronEpoch.current;
+    // 프로필이 없으면 자동 실행 REST를 쓰지 않는다. 화면이 안내 문구로 대신한다.
+    if (!sc || !sc.profile) { setCron(emptyCron); return; }
+    try {
+      const jobs = parseCronJobs(await current.rest(`/api/cron/jobs?profile=${enc(sc.profile)}`));
+      if (mine === cronEpoch.current) setCron({ jobs, error: '', runs: {} });
+    } catch (failure) {
+      if (mine === cronEpoch.current) setCron(previous => ({ ...previous, error: toUserMessage(failure) }));
+    }
+  }, [current]);
+
+  const loadRuns = useCallback(async (jobId: string) => {
+    const sc = scopeRef.current;
+    if (!sc || !sc.profile) return;
+    const mine = cronEpoch.current;
+    setCron(previous => ({ ...previous, runs: { ...previous.runs, [jobId]: { loading: true, error: '', list: previous.runs[jobId]?.list } } }));
+    try {
+      const payload = await current.rest(`/api/cron/jobs/${enc(jobId)}/runs?profile=${enc(sc.profile)}&limit=50`);
+      const rows = parseCronRuns(payload, sc.profile);
+      if (mine === cronEpoch.current) setCron(previous => ({ ...previous, runs: { ...previous.runs, [jobId]: { loading: false, error: '', list: rows } } }));
+    } catch (failure) {
+      if (mine === cronEpoch.current) {
+        setCron(previous => ({ ...previous, runs: { ...previous.runs, [jobId]: { loading: false, error: toUserMessage(failure), list: previous.runs[jobId]?.list } } }));
+      }
+    }
+  }, [current]);
+
+  // 연결이 열릴 때마다(앱 복귀·재연결 포함) 목록과 자동 실행을 서버에서 다시 읽는다.
+  const ready = snap.auth.authenticated && snap.connection === 'open';
+  const readyRef = useRef(false);
+  readyRef.current = ready;
+  useEffect(() => {
+    if (!ready || !scope) return;
+    void refreshList();
+    void refreshCron();
+  }, [ready, snap.generation, scope, refreshList, refreshCron]);
+
+  // 로그아웃·재로그인 필요로 인증이 풀리면 이전 계정의 목록을 남기지 않는다.
+  useEffect(() => {
+    if (!snap.auth.authenticated) resetData();
+  }, [snap.auth.authenticated, resetData]);
+
+  // 세션이 끝나면 목록의 시각·미리보기가 바뀌므로 다시 읽는다.
+  useEffect(() => current.onSessionsChanged(() => { if (readyRef.current) void refreshList(); }), [current, refreshList]);
+
+  const togglePin = useCallback(async (item: PinItem, pinned: boolean) => {
+    const sc = scopeRef.current;
+    if (!sc) return;
+    setActionError('');
+    try {
+      setRawPins(await togglePinStored(pinScope(sc.baseUrl, sc.profile), item, pinned));
+    } catch (failure) {
+      setActionError(toUserMessage(failure));
+    }
+  }, []);
+
+  const pins = useMemo(() => mergePinsWithList(rawPins, list.sessions.map(item => ({ id: item.id, title: item.title ?? undefined, preview: item.preview }))), [rawPins, list.sessions]);
+
   const api = useMemo<HermesApi>(() => ({
-    view,
-    busy,
-    error,
-    signIn: (server, profile, saved) => run(() => current.signIn(server, profile, saved)),
+    snap, stage, busy, error,
+    signIn,
     cancelLogin: () => current.cancelLogin(),
     logout: () => run(() => current.logout()),
-    reconnect: () => run(() => current.resume()),
+    reconnect: () => run(() => current.reconnect()),
     debugAuth: action => run(() => current.debugAuth(action)),
-    serverInput,
-    profileInput,
-    setServerInput,
-    setProfileInput,
-  }), [view, busy, error, run, current, serverInput, profileInput]);
+    serverInput, profileInput, setServerInput, setProfileInput,
+    scope,
+    open: (storedId, hints) => current.open(storedId, hints),
+    create: () => current.create(),
+    send: (storedId, text) => current.send(storedId, text),
+    interrupt: storedId => current.interrupt(storedId),
+    leave: storedId => current.leave(storedId),
+    list, refreshList: () => refreshList(), loadMoreList,
+    cron, refreshCron, loadRuns,
+    pins, togglePin, actionError,
+  }), [snap, stage, busy, error, signIn, run, current, serverInput, profileInput, scope, list, refreshList, loadMoreList, cron, refreshCron, loadRuns, pins, togglePin, actionError]);
 
   return <HermesContext.Provider value={api}>{children}</HermesContext.Provider>;
 }

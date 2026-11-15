@@ -1,7 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View, useColorScheme } from 'react-native';
 import { useHermes } from '../hermes-provider';
-import { homeStatus } from '../home-status';
 import { normalizeServerInput } from '../server-input';
 import { palettes, themeFor, typography, type Palette } from '../theme';
 
@@ -25,11 +24,12 @@ function Field({ palette, label, children }: { palette: Palette; label: string; 
 
 export function SettingsScreen() {
   const palette = palettes[themeFor(useColorScheme())];
-  const { view, busy, error, signIn, cancelLogin, logout, reconnect, debugAuth: debugAuthAction,
+  const { snap, stage, busy, error, signIn, cancelLogin, logout, reconnect, debugAuth: debugAuthAction,
     serverInput: server, profileInput: profile, setServerInput, setProfileInput } = useHermes();
   const [serverError, setServerError] = useState('');
-  const { line } = homeStatus(view);
-  const editable = !busy && !view.authenticated;
+  const { line } = stage;
+  const { auth, warning } = snap;
+  const editable = !busy && !auth.authenticated;
 
   // 서버 주소가 잘못되면 로그인 호출 없이 입력칸 아래에 이유를 보인다.
   const login = (saved: boolean) => {
@@ -42,8 +42,8 @@ export function SettingsScreen() {
   return <ScrollView style={{ backgroundColor: palette.canvas }} contentContainerStyle={styles.content}
     keyboardShouldPersistTaps="handled">
     <Text style={[typography.title, { color: palette.ink1 }]}>{line}</Text>
-    {!!view.notice && <Text style={[typography.secondary, { color: palette.ink2 }]}>{view.notice}</Text>}
-    {view.warning && <Text style={[typography.secondary, { color: palette.warn }]}>5분 넘게 다시 연결하지 못하고 있어. 네트워크와 VPN을 확인해줘.</Text>}
+    {!!auth.notice && <Text style={[typography.secondary, { color: palette.ink2 }]}>{auth.notice}</Text>}
+    {warning && <Text style={[typography.secondary, { color: palette.warn }]}>5분 넘게 다시 연결하지 못하고 있어. 네트워크와 VPN을 확인해줘.</Text>}
     {!!error && <Text accessibilityRole="alert" style={[typography.secondary, { color: palette.error }]}>{error}</Text>}
 
     <Field palette={palette} label="서버 주소">
@@ -61,14 +61,14 @@ export function SettingsScreen() {
         style={[styles.input, { color: palette.ink1, backgroundColor: palette.surface3, borderColor: palette.surface2 }]} />
     </Field>
 
-    {!view.authenticated && <View style={styles.actions}>
+    {!auth.authenticated && <View style={styles.actions}>
       <ActionButton palette={palette} label="로그인" disabled={busy} onPress={() => login(false)} />
       <ActionButton palette={palette} label="저장된 로그인으로 연결" disabled={busy} onPress={() => login(true)} />
     </View>}
-    {view.signingIn && <View style={styles.actions}>
+    {auth.signingIn && <View style={styles.actions}>
       <ActionButton palette={palette} label="로그인 취소" onPress={cancelLogin} />
     </View>}
-    {view.authenticated && <View style={styles.actions}>
+    {auth.authenticated && <View style={styles.actions}>
       <ActionButton palette={palette} label="다시 연결" disabled={busy} onPress={() => void reconnect()} />
       <ActionButton palette={palette} label="로그아웃" disabled={busy} onPress={() => void logout()} />
       {debugAuth && <ActionButton palette={palette} label="[검증] 강제 refresh" disabled={busy} onPress={() => void debugAuthAction('refresh')} />}
