@@ -76,7 +76,7 @@ class HermesLoopbackModule : Module() {
           if (accepted && SystemClock.elapsedRealtime() >= deadlineAt) throw java.net.SocketTimeoutException("login deadline")
           // Return to the app on its own; the link stays for browsers that block the scheme redirect.
           val html = if (accepted) {
-            "<!doctype html><meta charset=utf-8><meta http-equiv=\"refresh\" content=\"0;url=kawaiihermesprobe://login-complete\"><title>Hermes</title><p>로그인이 완료됐어. 앱으로 돌아가는 중이야.</p><a href=\"kawaiihermesprobe://login-complete\">앱으로 돌아가기</a><script>location.replace('kawaiihermesprobe://login-complete')</script>"
+            "<!doctype html><meta charset=utf-8><meta http-equiv=\"refresh\" content=\"0;url=kawaiihermes://login-complete\"><title>Hermes</title><p>로그인이 완료됐어. 앱으로 돌아가는 중이야.</p><a href=\"kawaiihermes://login-complete\">앱으로 돌아가기</a><script>location.replace('kawaiihermes://login-complete')</script>"
           } else "<!doctype html><title>Hermes</title><p>로그인 응답을 기다리는 중이야.</p>"
           val body = html.toByteArray(Charsets.UTF_8)
           socket.getOutputStream().apply {
