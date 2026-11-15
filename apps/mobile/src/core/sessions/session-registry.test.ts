@@ -33,6 +33,8 @@ class FakeSocket extends EventTarget {
   static OPEN = 1;
   static instances: FakeSocket[] = [];
   static calls: { method: string; params: Record<string, unknown> }[] = [];
+  /** 클라이언트가 서버 요청에 답해 보낸 frame(method 없음). */
+  static replies: Record<string, unknown>[] = [];
   static handlers: Record<string, Handler> = {};
   readyState = 0;
 
@@ -47,6 +49,7 @@ class FakeSocket extends EventTarget {
 
   send(raw: string) {
     const frame = JSON.parse(raw) as { id: string; method: string; params: Record<string, unknown> };
+    if (frame.method === undefined) { FakeSocket.replies.push(frame); return; }
     FakeSocket.calls.push({ method: frame.method, params: frame.params });
     queueMicrotask(() => this.reply(frame.id, frame.method, frame.params));
   }
@@ -68,6 +71,11 @@ class FakeSocket extends EventTarget {
   /** A server event for a runtime session. */
   emit(type: string, session_id: string, payload: Record<string, unknown> = {}) {
     this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ jsonrpc: '2.0', method: 'event', params: { type, session_id, payload } }) }));
+  }
+
+  /** 서버가 보내는 임의 frame(서버→클라이언트 요청 등). */
+  serverFrame(frame: Record<string, unknown>) {
+    this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ jsonrpc: '2.0', ...frame }) }));
   }
 
   close() { this.readyState = 3; this.dispatchEvent(new Event('close')); }
@@ -143,6 +151,7 @@ beforeEach(() => {
   store.clear();
   FakeSocket.instances = [];
   FakeSocket.calls = [];
+  FakeSocket.replies = [];
   FakeSocket.handlers = {};
   vi.stubGlobal('WebSocket', FakeSocket);
   vi.spyOn(JsonRpcGatewayClient.prototype, 'request');
@@ -681,5 +690,242 @@ describe('SessionRegistry 로그인·로그아웃 (Conversation 시나리오)', 
     const before = snap().generation;
     socket().serverClose();
     await vi.waitFor(() => expect(snap().generation).toBeGreaterThan(before));
+  });
+});
+
+const approvalParams = (session: string, requestId: string, extra: Record<string, unknown> = {}) =>
+  ({ session_id: session, request_id: requestId, command: 'ls', description: 'list', choices: ['once', 'session', 'always', 'deny'], ...extra });
+const clarifyParams = (session: string) => ({ session_id: session, questions: [{ qid: 'q1', question: '어느 쪽?', choices: ['a', 'b'] }] });
+const sendRequest = (id: string, method: string, params: Record<string, unknown>) => socket().serverFrame({ id, method, params });
+const replyFor = (id: string) => FakeSocket.replies.find(frame => frame.id === id);
+const resumeResult = (params: Record<string, unknown>, open?: unknown[]) => ({
+  session_id: `live-${params.session_id}`, stored_session_id: params.session_id, messages: [], info: {}, running: false,
+  ...(open ? { open_requests: open } : {}),
+});
+
+describe('SessionRegistry 허용·질문 요청', () => {
+  it('approval 요청은 목록에 들어가고 세션 이름과 표시 id를 함께 보인다', async () => {
+    const { registry, snap } = await setup();
+    await registry.open('s1', { title: '내 세션' });
+    sendRequest('srq-1', 'approval', approvalParams('live-s1', 'req-1'));
+    await vi.waitFor(() => expect(snap().requests).toHaveLength(1));
+    expect(snap().requests[0]).toMatchObject({ wireId: 'srq-1', kind: 'approval', requestId: 'req-1', storedId: 's1', title: '내 세션', stale: false });
+  });
+
+  it('찾지 못한 세션의 요청도 목록에 넣고 storedId는 비운다', async () => {
+    const { snap } = await setup();
+    sendRequest('srq-1', 'clarify', clarifyParams('live-unknown'));
+    await vi.waitFor(() => expect(snap().requests).toHaveLength(1));
+    expect(snap().requests[0].storedId).toBeUndefined();
+    expect(snap().requests[0].requestId).toBe('srq-1');
+  });
+
+  it('형태가 틀린 approval은 -32602로 답하고 목록에 넣지 않는다', async () => {
+    const { snap } = await setup();
+    sendRequest('srq-bad', 'approval', { session_id: 'live-s1', request_id: 'x', choices: [] });
+    await vi.waitFor(() => expect(replyFor('srq-bad')).toMatchObject({ error: { code: -32602, message: 'Unsupported or invalid server request' } }));
+    expect(snap().requests).toEqual([]);
+  });
+
+  it('sudo는 처리기가 false를 돌려 -32601로 두고 목록에 넣지 않는다', async () => {
+    const { snap } = await setup();
+    sendRequest('srq-sudo', 'sudo', { session_id: 'live-s1' });
+    await vi.waitFor(() => expect(replyFor('srq-sudo')).toMatchObject({ error: { code: -32601 } }));
+    expect(snap().requests).toEqual([]);
+  });
+
+  it('window-owned 요청은 NOT_SHOWN decline(4404)으로 답한다', async () => {
+    await setup();
+    socket().serverFrame({ method: 'event', params: { type: 'gateway.ready', payload: {} } });
+    await vi.waitFor(() => expect(callsOf('client.capabilities')).toHaveLength(1));
+    await frames();
+    sendRequest('srq-prev', 'preview.read', { session_id: 'live-s1' });
+    await vi.waitFor(() => expect(replyFor('srq-prev')).toMatchObject({ error: { code: 4404 } }));
+  });
+
+  it('PC가 먼저 답해 서버가 request.cancel을 보내면 그 요청만 내리고 같은 세대의 뒤늦은 복사본은 무시한다', async () => {
+    const { registry, snap } = await setup();
+    await registry.open('s1');
+    sendRequest('srq-1', 'approval', approvalParams('live-s1', 'req-1'));
+    sendRequest('srq-2', 'clarify', clarifyParams('live-s1'));
+    await vi.waitFor(() => expect(snap().requests).toHaveLength(2));
+    socket().emit('request.cancel', 'live-s1', { id: 'srq-1', method: 'approval', reason: 'answered' });
+    await vi.waitFor(() => expect(snap().requests.map(entry => entry.wireId)).toEqual(['srq-2']));
+    sendRequest('srq-1', 'approval', approvalParams('live-s1', 'req-1'));
+    await frames();
+    expect(snap().requests.map(entry => entry.wireId)).toEqual(['srq-2']);
+  });
+
+  it('approval.cancelled는 같은 세션의 request_ids에 든 approval만 내린다', async () => {
+    const { registry, snap } = await setup();
+    await registry.open('s1');
+    sendRequest('srq-1', 'approval', approvalParams('live-s1', 'req-1'));
+    sendRequest('srq-2', 'approval', approvalParams('live-s1', 'req-2'));
+    sendRequest('srq-3', 'clarify', clarifyParams('live-s1'));
+    await vi.waitFor(() => expect(snap().requests).toHaveLength(3));
+    socket().emit('approval.cancelled', 'live-s1', { stored_session_id: 's1', reason: 'timeout', cancelled_count: 1, request_ids: ['req-1', 7] });
+    await vi.waitFor(() => expect(snap().requests.map(entry => entry.wireId)).toEqual(['srq-2', 'srq-3']));
+  });
+
+  it('폰 응답은 approval {choice, all:false} frame을 보내고 목록에서 내리며 같은 세대의 같은 wire id는 무시한다', async () => {
+    const { registry, snap } = await setup();
+    await registry.open('s1');
+    sendRequest('srq-1', 'approval', approvalParams('live-s1', 'req-1'));
+    await vi.waitFor(() => expect(snap().requests).toHaveLength(1));
+    await registry.respondApproval('srq-1', 'once');
+    await vi.waitFor(() => expect(replyFor('srq-1')).toEqual({ jsonrpc: '2.0', id: 'srq-1', result: { choice: 'once', all: false } }));
+    expect(snap().requests).toEqual([]);
+    sendRequest('srq-1', 'approval', approvalParams('live-s1', 'req-1'));
+    await frames();
+    expect(snap().requests).toEqual([]);
+    await expect(registry.respondApproval('srq-1', 'deny')).rejects.toThrow('이미 처리된 요청이야.');
+  });
+
+  it('clarify 응답은 {answers:{qid: 답}}이고 빈 답은 보내지 않고 거절한다', async () => {
+    const { registry, snap } = await setup();
+    await registry.open('s1');
+    sendRequest('srq-2', 'clarify', clarifyParams('live-s1'));
+    await vi.waitFor(() => expect(snap().requests).toHaveLength(1));
+    await expect(registry.respondClarify('srq-2', { q1: ' ' })).rejects.toThrow('각 질문의 답을 입력해줘.');
+    expect(replyFor('srq-2')).toBeUndefined();
+    await registry.respondClarify('srq-2', { q1: 'a' });
+    await vi.waitFor(() => expect(replyFor('srq-2')).toEqual({ jsonrpc: '2.0', id: 'srq-2', result: { answers: { q1: 'a' } } }));
+    expect(snap().requests).toEqual([]);
+  });
+
+  it('응답한 뒤 연결이 바뀌어 같은 id가 open_requests로 다시 오면 다시 보인다', async () => {
+    const { registry, snap } = await setup();
+    await registry.open('s1');
+    sendRequest('srq-1', 'approval', approvalParams('live-s1', 'req-1'));
+    await vi.waitFor(() => expect(snap().requests).toHaveLength(1));
+    await registry.respondApproval('srq-1', 'once');
+    expect(snap().requests).toEqual([]);
+    const before = callsOf('session.resume').length;
+    FakeSocket.handlers['session.resume'] = params =>
+      resumeResult(params, [{ id: 'srq-1', method: 'approval', params: approvalParams('live-s1', 'req-1') }]);
+    socket().serverClose();
+    await vi.waitFor(() => expect(callsOf('session.resume').length).toBe(before + 1));
+    await vi.waitFor(() => expect(snap().requests.map(entry => entry.wireId)).toEqual(['srq-1']));
+    expect(snap().requests[0].stale).toBe(false);
+  });
+
+  it('재연결: 이전 요청 R1은 stale로 남았다가 open_requests에 있으면 살아남고 R2가 더해진다', async () => {
+    const { registry, snap } = await setup();
+    await registry.open('s1');
+    sendRequest('srq-1', 'approval', approvalParams('live-s1', 'req-1'));
+    await vi.waitFor(() => expect(snap().requests).toHaveLength(1));
+    const before = callsOf('session.resume').length;
+    FakeSocket.handlers['session.resume'] = params => resumeResult(params, [
+      { id: 'srq-1', method: 'approval', params: approvalParams('live-s1', 'req-1') },
+      { id: 'srq-2', method: 'approval', params: approvalParams('live-s1', 'req-2') },
+    ]);
+    socket().serverClose();
+    await vi.waitFor(() => expect(callsOf('session.resume').length).toBe(before + 1));
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    expect(snap().requests.map(entry => [entry.wireId, entry.stale])).toEqual([['srq-1', false], ['srq-2', false]]);
+  });
+
+  it('재연결: open_requests가 빈 배열이면 이전 요청은 내려간다', async () => {
+    const { registry, snap } = await setup();
+    await registry.open('s1');
+    sendRequest('srq-1', 'approval', approvalParams('live-s1', 'req-1'));
+    await vi.waitFor(() => expect(snap().requests).toHaveLength(1));
+    const before = callsOf('session.resume').length;
+    FakeSocket.handlers['session.resume'] = params => resumeResult(params, []);
+    socket().serverClose();
+    await vi.waitFor(() => expect(callsOf('session.resume').length).toBe(before + 1));
+    await vi.waitFor(() => expect(snap().requests).toEqual([]));
+  });
+
+  it('재연결: open_requests가 없으면 대조하지 않아 stale 요청이 그대로 남는다', async () => {
+    const { registry, snap } = await setup();
+    await registry.open('s1');
+    sendRequest('srq-1', 'approval', approvalParams('live-s1', 'req-1'));
+    await vi.waitFor(() => expect(snap().requests).toHaveLength(1));
+    const before = callsOf('session.resume').length;
+    socket().serverClose();
+    await vi.waitFor(() => expect(callsOf('session.resume').length).toBe(before + 1));
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    expect(snap().requests.map(entry => [entry.wireId, entry.stale])).toEqual([['srq-1', true]]);
+  });
+
+  it('재연결: resume 중 도착한 live 요청은 open_requests에 없어도 내리지 않는다', async () => {
+    const { registry, snap } = await setup();
+    await registry.open('s1');
+    const before = callsOf('session.resume').length;
+    FakeSocket.handlers['session.resume'] = params => {
+      // 응답이 만들어지는 시점 = resume 대기 중에 live 요청이 들어온다.
+      queueMicrotask(() => sendRequest('srq-live', 'approval', approvalParams(`live-${params.session_id}`, 'req-live')));
+      return resumeResult(params, []);
+    };
+    socket().serverClose();
+    await vi.waitFor(() => expect(callsOf('session.resume').length).toBe(before + 1));
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    expect(snap().requests.map(entry => entry.wireId)).toEqual(['srq-live']);
+  });
+
+  it('요청이 걸린 세션은 leave 뒤에도 추적하고, 요청이 사라진 뒤 leave하면 풀린다', async () => {
+    const { registry, snap } = await setup();
+    await registry.open('s1');
+    sendRequest('srq-1', 'approval', approvalParams('live-s1', 'req-1'));
+    await vi.waitFor(() => expect(snap().requests).toHaveLength(1));
+    registry.leave('s1');
+    expect(registry.tracked).toEqual(['s1']);
+    await registry.respondApproval('srq-1', 'deny');
+    registry.leave('s1');
+    expect(registry.tracked).toEqual([]);
+  });
+
+  it('요청이 있으면 복원 뒤에도 추적에서 내리지 않는다', async () => {
+    const { registry, snap } = await setup();
+    await registry.open('s1');
+    registry.leave('s1');
+    sendRequest('srq-1', 'approval', approvalParams('live-s1', 'req-1'));
+    await vi.waitFor(() => expect(registry.tracked).toEqual(['s1']));
+    const before = callsOf('session.resume').length;
+    FakeSocket.handlers['session.resume'] = params =>
+      resumeResult(params, [{ id: 'srq-1', method: 'approval', params: approvalParams('live-s1', 'req-1') }]);
+    socket().serverClose();
+    await vi.waitFor(() => expect(callsOf('session.resume').length).toBe(before + 1));
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    expect(registry.tracked).toEqual(['s1']);
+  });
+
+  it('추적에서 내려간 세션에 요청이 오면 다시 추적한다', async () => {
+    const { registry, snap } = await setup();
+    await registry.open('s1');
+    registry.leave('s1');
+    expect(registry.tracked).toEqual([]);
+    sendRequest('srq-1', 'clarify', clarifyParams('live-s1'));
+    await vi.waitFor(() => expect(registry.tracked).toEqual(['s1']));
+    expect(snap().requests).toHaveLength(1);
+  });
+
+  it('추적하지 않는 세션의 stale 요청은 restoreAll이 끝날 때 내린다', async () => {
+    const { snap } = await setup();
+    sendRequest('srq-x', 'approval', approvalParams('live-nobody', 'req-x'));
+    await vi.waitFor(() => expect(snap().requests).toHaveLength(1));
+    socket().serverClose();
+    await vi.waitFor(() => expect(snap().requests).toEqual([]));
+  });
+
+  it('로그아웃하면 요청 목록을 비운다', async () => {
+    const { registry, snap } = await setup();
+    await registry.open('s1');
+    sendRequest('srq-1', 'approval', approvalParams('live-s1', 'req-1'));
+    await vi.waitFor(() => expect(snap().requests).toHaveLength(1));
+    await registry.logout();
+    expect(snap().requests).toEqual([]);
+  });
+
+  it('소켓이 열려 있지 않을 때 응답은 보내지 않고 거절하며 요청은 남는다', async () => {
+    const { registry, snap } = await setup();
+    await registry.open('s1');
+    sendRequest('srq-1', 'approval', approvalParams('live-s1', 'req-1'));
+    await vi.waitFor(() => expect(snap().requests).toHaveLength(1));
+    registry.suspend();
+    await expect(registry.respondApproval('srq-1', 'once')).rejects.toThrow('연결이 바뀌어 답을 보내지 못했어.');
+    expect(replyFor('srq-1')).toBeUndefined();
+    expect(snap().requests).toHaveLength(1);
   });
 });

@@ -53,6 +53,13 @@ export interface SessionHost {
   ended(state: SessionState): void;
   /** 지금 화면이 보고 있는 세션. */
   focused(): string | undefined;
+  /** 허용·질문 대기 요청. resume 대조와 추적 해제 판단에 쓴다. */
+  requests: {
+    mark(): number;
+    reconcile(runtimeId: string, openIds: string[] | undefined, mark: number): void;
+    /** 이 runtime id의 요청이 하나라도 있다(stale 포함). */
+    has(runtimeId: string): boolean;
+  };
 }
 
 const record = (value: unknown): Record<string, unknown> =>
@@ -171,13 +178,19 @@ export class SessionState {
       if (!current()) return;
       this.opening = true;
       this.buffered = [];
+      const mark = this.host.requests.mark();
       const result = await this.requestResume(client, current);
       if (!current()) return;
       this.applyResume(result);
+      // 대조는 이번 resume이 아직 유효할 때만 한다(이전 세대 결과가 요청을 내리면 안 된다).
+      const open = (result as { open_requests?: unknown }).open_requests;
+      this.host.requests.reconcile(result.session_id, Array.isArray(open)
+        ? open.flatMap(entry => (typeof (entry as { id?: unknown } | null)?.id === 'string' ? [(entry as { id: string }).id] : []))
+        : undefined, mark);
       this.ready = true;
       await this.refreshHistory(client, generation);
       // 복원한 세션이 이미 끝났고 화면도 보고 있지 않으면 추적에서 내린다(snapshot은 남는다).
-      if (current() && !this.snap.running && this.host.focused() !== this.storedId) {
+      if (current() && !this.snap.running && this.host.focused() !== this.storedId && !this.hasRequests()) {
         this.release();
         this.host.changed();
       }
@@ -358,6 +371,18 @@ export class SessionState {
     } catch {
       this.set({ notice: '중단 요청을 보내지 못했어. 상태를 확인해줘.' });
     }
+  }
+
+  /** 요청이 와서 추적에서 내려가 있던 세션을 다시 추적한다(A1 message.start 재추적과 같은 규칙). 바뀌었으면 true. */
+  retrackForRequest(): boolean {
+    if (this.wantsResume || this.refused || this.snap.readOnly) return false;
+    this.wantsResume = true;
+    return true;
+  }
+
+  /** 이 세션에 허용·질문 요청이 걸려 있다. 걸려 있는 동안은 추적을 풀지 않는다. */
+  hasRequests(): boolean {
+    return this.snap.runtimeId !== undefined && this.host.requests.has(this.snap.runtimeId);
   }
 
   /** 추적(복원 대상)에서만 내린다. 스냅샷은 남겨 완료·실패·불확실 표시가 계속 보인다. 다시 open하면 resume한다. */

@@ -8,12 +8,21 @@ import type { GatewayEvent, SessionCreateResult } from '../../../../../vendor/he
 import { gatewayBase } from '../../protocol';
 import { AuthOwner } from '../auth/auth-owner';
 import { systemLoginBrowser } from '../auth/login-browser';
+import type { ServerRequest } from '../../../../../vendor/hermes-shared/src/json-rpc-channel';
 import { ConnectionOwner, type LinkState } from '../connection/connection-owner';
+import { type PendingRequest, RequestBook } from '../requests/request-book';
+import { type ApprovalChoice, approvalResult, clarifyResult, parseServerRequest } from '../requests/server-request';
 import { CronAuthority } from './cron-authority';
 import { clearScope, loadScope, type SessionScope, saveScope } from './persisted';
 import { type SessionHints, SessionState, type SessionHost, type SessionSnapshot } from './session-state';
 
 export type { SessionSnapshot } from './session-state';
+
+/** 대기 요청 한 건과 그 세션의 표시용 값. 세션을 찾지 못하면 storedId·title이 없다. */
+export interface RequestView extends PendingRequest {
+  storedId?: string;
+  title?: string;
+}
 
 export interface RegistrySnapshot {
   auth: { phase: string; signingIn: boolean; authenticated: boolean; notice: string };
@@ -22,6 +31,8 @@ export interface RegistrySnapshot {
   generation: number;
   focused?: string;
   sessions: Record<string, SessionSnapshot>;
+  /** 허용·질문 대기 요청, 오래된 것부터. */
+  requests: RequestView[];
 }
 
 /** 마지막 연결 스코프 저장소. 테스트는 메모리 구현을 주입한다. */
@@ -73,6 +84,7 @@ export class SessionRegistry {
   private readonly listeners = new Set<() => void>();
   private detach: (() => void)[] = [];
   private readonly cron: CronAuthority;
+  private readonly requests: RequestBook;
   private readonly host: SessionHost;
   private readonly store: ScopeStorage;
   /** 저장 대상 스코프. 로그인이 끝나 복원 판정이 끝난 뒤에만 채운다. */
@@ -86,6 +98,7 @@ export class SessionRegistry {
       detail: (id, profile) => this.rest(`/api/sessions/${encodeURIComponent(id)}?profile=${encodeURIComponent(profile)}`),
       generation: () => this.generation,
     });
+    this.requests = new RequestBook({ now: () => (this.deps.now ?? Date.now)(), changed: () => this.publish() });
     this.host = {
       client: () => (this.link?.state === 'open' ? this.link.client : undefined),
       scope: () => (this.profile ? { profile: this.profile } : {}),
@@ -97,6 +110,11 @@ export class SessionRegistry {
       changed: () => this.publish(),
       ended: state => this.onEnded(state),
       focused: () => this.focused,
+      requests: {
+        mark: () => this.requests.mark(),
+        reconcile: (runtimeId, openIds, mark) => { this.requests.reconcile(runtimeId, openIds, mark); },
+        has: runtimeId => this.requests.list().some(entry => entry.runtimeSessionId === runtimeId),
+      },
     };
   }
 
@@ -123,8 +141,12 @@ export class SessionRegistry {
   private snapshot(): RegistrySnapshot {
     const sessions: Record<string, SessionSnapshot> = {};
     for (const [id, state] of this.states) sessions[id] = state.snapshot;
+    const requests = this.requests.list().map((entry): RequestView => {
+      const state = [...this.states.values()].find(candidate => candidate.runtimeId === entry.runtimeSessionId);
+      return { ...entry, ...(state ? { storedId: state.storedId, ...(state.snapshot.title ? { title: state.snapshot.title } : {}) } : {}) };
+    });
     return { auth: { ...this.authState }, connection: this.connection, warning: this.warning,
-      generation: this.generation, focused: this.focused, sessions };
+      generation: this.generation, focused: this.focused, sessions, requests };
   }
 
   private publish() {
@@ -191,6 +213,7 @@ export class SessionRegistry {
     this.scopeKey = undefined;
     this.scopeReady = false;
     this.savedScope = '';
+    this.requests.clear();
   }
 
   async signIn(baseUrl: string, profile: string, saved: boolean): Promise<void> {
@@ -224,6 +247,7 @@ export class SessionRegistry {
     checkCurrent();
     const link = this.deps.link(auth);
     this.link = link;
+    link.setRequestHandler(request => this.onRequest(request));
     this.detach.push(
       link.onState((state, warning) => this.onLink(state, warning)),
       link.client.onEvent(event => this.onEvent(event)),
@@ -253,6 +277,7 @@ export class SessionRegistry {
     if (state === 'open') {
       this.warning = false;
       this.newGeneration(true);
+      this.requests.newGeneration(this.generation);
       this.setAuth({ phase: '연결·복원 중', notice: '' });
       void this.restoreAll();
     } else if (state === 'reconnecting') {
@@ -270,7 +295,25 @@ export class SessionRegistry {
   private async restoreAll(): Promise<void> {
     const generation = this.generation;
     await Promise.all([...this.states.values()].map(state => state.restore()));
-    if (generation === this.generation) this.setAuth({ phase: '준비' });
+    if (generation !== this.generation) return;
+    // 추적 상태가 없는 세션의 stale 요청은 다시 전달될 길이 없으니 내린다.
+    this.requests.dropStale(new Set([...this.states.values()].flatMap(state => (state.wantsResume && state.runtimeId ? [state.runtimeId] : []))));
+    this.setAuth({ phase: '준비' });
+  }
+
+  /** approval·clarify만 받는다. 형태가 틀리면 -32602, 그 밖의 method는 false로 돌려 공식 기본값(-32601)에 맡긴다. */
+  private onRequest(request: ServerRequest): boolean {
+    if (request.method !== 'approval' && request.method !== 'clarify') return false;
+    const parsed = parseServerRequest(request.id, request.method, request.params);
+    if (!parsed) {
+      request.fail(-32602, 'Unsupported or invalid server request');
+      return true;
+    }
+    if (this.requests.add(request, parsed, this.generation)) {
+      const owner = [...this.states.values()].find(state => state.runtimeId === parsed.runtimeSessionId);
+      if (owner?.retrackForRequest()) this.publish();
+    }
+    return true;
   }
 
   private onEvent(event: GatewayEvent) {
@@ -279,12 +322,19 @@ export class SessionRegistry {
       if (owner) void owner.restore();
       return;
     }
+    const payload = event.payload && typeof event.payload === 'object' ? event.payload as Record<string, unknown> : {};
+    if (event.type === 'request.cancel' && event.session_id) {
+      if (typeof payload.id === 'string' && typeof payload.method === 'string') this.requests.cancel(payload.id, payload.method, event.session_id);
+    } else if (event.type === 'approval.cancelled' && event.session_id) {
+      const ids = Array.isArray(payload.request_ids) ? payload.request_ids.filter((id): id is string => typeof id === 'string') : [];
+      this.requests.cancelApprovals(event.session_id, ids);
+    }
     for (const state of this.states.values()) state.receive(event);
   }
 
   private onEnded(state: SessionState) {
     for (const listener of this.listeners) listener();
-    if (this.focused !== state.storedId && !state.snapshot.running && this.states.get(state.storedId) === state) {
+    if (this.focused !== state.storedId && !state.snapshot.running && !state.hasRequests() && this.states.get(state.storedId) === state) {
       state.release();
       this.publish();
     }
@@ -358,8 +408,21 @@ export class SessionRegistry {
   leave(storedId: string) {
     if (this.focused === storedId) this.focused = undefined;
     const state = this.states.get(storedId);
-    if (state && !state.snapshot.running) state.release();
+    if (state && !state.snapshot.running && !state.hasRequests()) state.release();
     this.publish();
+  }
+
+  /** 허용·질문 요청에 답한다. 전송 전 검사와 거절 문구는 RequestBook이 정한다. */
+  async respondApproval(wireId: string, choice: ApprovalChoice): Promise<void> {
+    const entry = this.requests.list().find(candidate => candidate.wireId === wireId);
+    if (!entry || entry.kind !== 'approval') throw new Error('이미 처리된 요청이야.');
+    this.requests.respond(wireId, approvalResult(choice), this.generation, this.link?.state === 'open');
+  }
+
+  async respondClarify(wireId: string, answers: Record<string, string>): Promise<void> {
+    const entry = this.requests.list().find(candidate => candidate.wireId === wireId);
+    if (!entry || entry.kind !== 'clarify') throw new Error('이미 처리된 요청이야.');
+    this.requests.respond(wireId, clarifyResult(entry.questions, answers), this.generation, this.link?.state === 'open');
   }
 
   onSessionsChanged(listener: () => void): () => void {

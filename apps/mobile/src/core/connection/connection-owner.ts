@@ -1,6 +1,7 @@
 import { Platform } from 'react-native';
 import { JsonRpcGatewayClient } from '../../../../../vendor/hermes-shared/src/json-rpc-gateway';
 import { isStableOpen, reconnectBackoffDelayMs } from '../../../../../vendor/hermes-shared/src/reconnect-backoff';
+import type { ServerRequest } from '../../../../../vendor/hermes-shared/src/json-rpc-channel';
 import { isGatewayReauthRequired } from '../../../../../vendor/hermes-shared/src/websocket-url';
 
 export type LinkState = 'idle' | 'connecting' | 'open' | 'reconnecting' | 'reauth-required';
@@ -20,6 +21,8 @@ const windowOwnedRequests = new Set(['preview.act', 'preview.read', 'terminal.re
 export class ConnectionOwner {
   readonly client: JsonRpcGatewayClient;
   unhandledRequests = 0;
+  /** approval·clarify를 받아 처리했으면 true. false나 미등록이면 공식 기본값(-32601)으로 둔다. */
+  private requestHandler?: (request: ServerRequest) => boolean;
   private ticket = '';
   private active = false;
   private attempt = 0;
@@ -40,10 +43,14 @@ export class ConnectionOwner {
     // as withdrawn or skipped. A unanimous decline would settle approval/secret/sudo with the
     // NOT_SHOWN JSON as the answer (tui_gateway/server_requests.py _decline), so never decline those.
     this.client.onRequest(request => {
+      if (windowOwnedRequests.has(request.method)) {
+        this.unhandledRequests++;
+        request.decline?.(declineMessage);
+        return true;
+      }
+      if (this.requestHandler?.(request)) return true;
       this.unhandledRequests++;
-      if (!windowOwnedRequests.has(request.method)) return false;
-      request.decline?.(declineMessage);
-      return true;
+      return false;
     });
     this.client.onState(state => {
       if (state === 'open') {
@@ -57,6 +64,9 @@ export class ConnectionOwner {
   }
 
   get state(): LinkState { return this.link; }
+
+  /** window-owned가 아닌 요청을 먼저 받을 처리기. 처리하면 true, 아니면 false(-32601). */
+  setRequestHandler(handler?: (request: ServerRequest) => boolean) { this.requestHandler = handler; }
 
   onState(listener: (link: LinkState, warning: boolean) => void): () => void {
     this.listeners.add(listener);

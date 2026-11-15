@@ -79,7 +79,7 @@ const HermesContext = createContext<HermesApi | null>(null);
 
 const initialSnapshot: RegistrySnapshot = {
   auth: { phase: '대기', signingIn: false, authenticated: false, notice: '' },
-  connection: 'idle', warning: false, generation: 0, sessions: {},
+  connection: 'idle', warning: false, generation: 0, sessions: {}, requests: [],
 };
 const emptyList: ListState = { sessions: [], loading: false, error: '', loaded: false, canLoadMore: false, serverCapped: false };
 const emptyCron: CronState = { jobs: null, error: '', runs: {} };

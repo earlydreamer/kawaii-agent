@@ -11,6 +11,7 @@ const reg = (change: Partial<RegistrySnapshot> = {}): RegistrySnapshot => ({
   warning: false,
   generation: 1,
   sessions: {},
+  requests: [],
   ...change,
 });
 

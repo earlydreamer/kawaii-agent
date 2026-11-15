@@ -262,7 +262,35 @@ describe('ConnectionOwner', () => {
     owner.stop();
   });
 
-  it('Y05-a: 5초 안에 반복해서 끊기면 실패 기준 시각이 초기화되지 않아 5분 뒤 reconnecting warning이 true가 된다', async () => {
+  it('요청 처리기가 true를 돌려주면 -32601을 보내지 않고 unhandledRequests도 늘지 않는다', async () => {
+    const { owner, socket } = await openDecliningLink();
+    const seen: string[] = [];
+    owner.setRequestHandler(request => { seen.push(request.method); return true; });
+
+    socket.serverFrame({ jsonrpc: '2.0', id: 'srv-approval-2', method: 'approval', params: { session_id: 's1' } });
+
+    expect(seen).toEqual(['approval']);
+    expect(owner.unhandledRequests).toBe(0);
+    expect(socket.sent.find(frame => frame.id === 'srv-approval-2')).toBeUndefined();
+    owner.stop();
+  });
+
+  it('요청 처리기가 false를 돌려주면 공식 -32601로 두고 unhandledRequests가 늘며, window-owned는 처리기를 거치지 않는다', async () => {
+    const { owner, socket } = await openDecliningLink();
+    const seen: string[] = [];
+    owner.setRequestHandler(request => { seen.push(request.method); return false; });
+
+    socket.serverFrame({ jsonrpc: '2.0', id: 'srv-sudo-1', method: 'sudo', params: { session_id: 's1' } });
+    socket.serverFrame({ jsonrpc: '2.0', id: 'srv-preview-2', method: 'preview.read', params: { session_id: 's1' } });
+
+    expect(seen).toEqual(['sudo']);
+    expect(owner.unhandledRequests).toBe(2);
+    expect(socket.sent.find(frame => frame.id === 'srv-sudo-1')).toMatchObject({ error: { code: -32601 } });
+    expect(socket.sent.find(frame => frame.id === 'srv-preview-2')).toMatchObject({ error: { code: 4404 } });
+    owner.stop();
+  });
+
+  it('Y05-a:5초 안에 반복해서 끊기면 실패 기준 시각이 초기화되지 않아 5분 뒤 reconnecting warning이 true가 된다', async () => {
     const owner = new ConnectionOwner(makeSource());
     const warnings: { warning: boolean; at: number }[] = [];
     const started = Date.now();
