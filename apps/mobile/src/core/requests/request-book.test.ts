@@ -283,6 +283,40 @@ describe('RequestBook.dropStale', () => {
   });
 });
 
+describe('대조로 내린 요청의 재전달', () => {
+  it('reconcile로 내린 wire id는 같은 세대에서 다시 add하면 받는다', () => {
+    const { book } = setup();
+    const a = makeRequest('w1', 'approval', approvalParams('rt-1', 'r1'));
+    book.add(a.request, a.parsed, 1);
+    book.reconcile('rt-1', [], book.mark());
+    expect(book.list()).toEqual([]);
+
+    expect(book.add(a.request, a.parsed, 1)).toBe(true);
+    expect(book.list().map((entry) => entry.wireId)).toEqual(['w1']);
+  });
+
+  it('dropStale로 내린 wire id는 같은 세대에서 다시 add하면 받는다', () => {
+    const { book } = setup();
+    const a = makeRequest('w1', 'approval', approvalParams('rt-1', 'r1'));
+    book.add(a.request, a.parsed, 1);
+    book.newGeneration(2);
+    book.dropStale(new Set());
+    expect(book.list()).toEqual([]);
+
+    expect(book.add(a.request, a.parsed, 2)).toBe(true);
+    expect(book.list().map((entry) => entry.wireId)).toEqual(['w1']);
+  });
+
+  it('cancelApprovals로 내린 wire id는 계속 무시한다', () => {
+    const { book } = setup();
+    const a = makeRequest('w1', 'approval', approvalParams('rt-1', 'r1'));
+    book.add(a.request, a.parsed, 1);
+    book.cancelApprovals('rt-1', ['r1']);
+
+    expect(book.add(a.request, a.parsed, 1)).toBe(false);
+  });
+});
+
 describe('RequestBook.newGeneration', () => {
   it('이전 세대 요청을 stale로 표시하고 changed를 한 번 부른다', () => {
     const { book, changed } = setup();

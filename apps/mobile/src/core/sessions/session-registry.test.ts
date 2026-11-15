@@ -909,6 +909,19 @@ describe('SessionRegistry 허용·질문 요청', () => {
     await vi.waitFor(() => expect(snap().requests).toEqual([]));
   });
 
+  it('세션 상태가 없어 dropStale로 내린 요청도 그 세션을 열어 resume이 다시 전달하면 보인다', async () => {
+    const { registry, snap } = await setup();
+    sendRequest('srq-x', 'approval', approvalParams('live-s9', 'req-x'));
+    await vi.waitFor(() => expect(snap().requests).toHaveLength(1));
+    socket().serverClose();
+    await vi.waitFor(() => expect(snap().requests).toEqual([]));
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    FakeSocket.handlers['session.resume'] = params =>
+      resumeResult(params, [{ id: 'srq-x', method: 'approval', params: approvalParams('live-s9', 'req-x') }]);
+    await registry.open('s9');
+    await vi.waitFor(() => expect(snap().requests.map(entry => [entry.wireId, entry.storedId, entry.stale])).toEqual([['srq-x', 's9', false]]));
+  });
+
   it('로그아웃하면 요청 목록을 비운다', async () => {
     const { registry, snap } = await setup();
     await registry.open('s1');

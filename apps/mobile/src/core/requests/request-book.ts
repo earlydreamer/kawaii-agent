@@ -105,7 +105,7 @@ export class RequestBook {
     const removed = this.removeWhere((stored) =>
       stored.entry.kind === 'approval'
       && stored.entry.runtimeSessionId === runtimeSessionId
-      && ids.has(stored.entry.requestId));
+      && ids.has(stored.entry.requestId), true);
     return removed;
   }
 
@@ -120,7 +120,7 @@ export class RequestBook {
     const open = new Set(openIds);
     return this.removeWhere((stored) =>
       stored.entry.runtimeSessionId === runtimeSessionId
-      && (stored.entry.stale || (stored.entry.seq <= mark && !open.has(stored.entry.wireId))));
+      && (stored.entry.stale || (stored.entry.seq <= mark && !open.has(stored.entry.wireId))), false);
   }
 
   /** 새 연결 세대: 이전 세대 요청을 stale로, 응답·종료 기억을 비운다. */
@@ -137,7 +137,7 @@ export class RequestBook {
 
   /** stale이고 지정한 세션 집합에 없는 요청을 내린다(restoreAll 뒤). */
   dropStale(keepSessions: Set<string>): PendingRequest[] {
-    return this.removeWhere((stored) => stored.entry.stale && !keepSessions.has(stored.entry.runtimeSessionId));
+    return this.removeWhere((stored) => stored.entry.stale && !keepSessions.has(stored.entry.runtimeSessionId), false);
   }
 
   respond(wireId: string, result: Record<string, unknown>, generation: number, linkOpen: boolean): void {
@@ -164,12 +164,13 @@ export class RequestBook {
     this.deps.changed();
   }
 
-  private removeWhere(predicate: (stored: Stored) => boolean): PendingRequest[] {
+  /** settle이 참일 때만 같은 세대의 재전달을 무시하도록 기억한다. 대조로 내린 요청은 다시 전달되면 받아야 한다. */
+  private removeWhere(predicate: (stored: Stored) => boolean, settle: boolean): PendingRequest[] {
     const removed: PendingRequest[] = [];
     for (const [wireId, stored] of this.items) {
       if (!predicate(stored)) continue;
       this.items.delete(wireId);
-      this.settled.add(wireId);
+      if (settle) this.settled.add(wireId);
       removed.push({ ...stored.entry });
     }
     if (removed.length > 0) this.deps.changed();
