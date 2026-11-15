@@ -41,6 +41,11 @@ export interface CronAuthorityDeps {
 const finiteNumber = (value: unknown): number | undefined =>
   typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 
+/**
+ * 호출자 계약: 프로필이 바뀌면 generation을 올리고 `reset()`을 호출해야 한다.
+ * 그렇지 않으면 이전 프로필의 판정과 cron 기억이 새 프로필에 남는다.
+ * `requireWritable`은 매번 호출자가 준 목록·저장소 힌트를 받아 게이트하므로 전송 전 호출 순서에 의존하지 않는다.
+ */
 export class CronAuthority {
   private readonly verdicts = new Map<string, boolean>();
   private readonly knownCron = new Set<string>();
@@ -49,7 +54,10 @@ export class CronAuthority {
 
   constructor(private readonly deps: CronAuthorityDeps) {}
 
-  /** 세션 id가 cron 실행인지 본다. 목록·저장소 힌트나 이전 관찰도 근거가 된다. */
+  /**
+   * 세션 id가 cron 실행인지 본다. 부작용이 있다: 힌트가 cron이면 id를 기억해 이후 판정에서도 게이트한다.
+   * 목록·저장소 힌트나 이전 관찰도 근거가 된다.
+   */
   isKnownCron(id: string, hints: { listedSource?: string; storedSource?: string }): boolean {
     // 목록·저장소가 cron이라고 말한 id는 이후 requireWritable이 게이트하도록 기억한다(fail closed).
     if (hints.listedSource === 'cron' || hints.storedSource === 'cron') this.knownCron.add(id);
@@ -61,8 +69,13 @@ export class CronAuthority {
    * 쓰기 가능하면 resolve한다. 읽기 전용이면 ReadOnlyCronError, 판정 불가면 CronAuthorityFailure를 던진다.
    * 세대가 바뀌었거나 더 최근 확인이 끝났으면 이 호출의 결과는 버린다.
    */
-  async requireWritable(id: string, profile: string | undefined, generation: number): Promise<void> {
-    if (!this.isKnownCron(id, {})) return;
+  async requireWritable(
+    id: string,
+    profile: string | undefined,
+    generation: number,
+    hints: { listedSource?: string; storedSource?: string },
+  ): Promise<void> {
+    if (!this.isKnownCron(id, hints)) return;
     const request = ++this.requestSeq;
     this.revisions.set(id, request);
     const latest = () => this.revisions.get(id) === request;
