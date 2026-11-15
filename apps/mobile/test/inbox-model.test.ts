@@ -2,10 +2,16 @@ import { describe, expect, it } from 'vitest';
 import type { SessionListItem } from '../../../src/shared/session-list';
 import type { CronJobRow } from '../src/core/sessions/cron';
 import type { SessionPin } from '../src/core/sessions/pins';
+import type { RequestView } from '../src/core/sessions/session-registry';
 import type { SessionSnapshot } from '../src/core/sessions/session-state';
 import { buildInbox, pickHomeCards, relativeTime, visibleMessages, type InboxItem, type InboxSection } from '../src/ui/inbox-model';
 
 const row = (id: string, change: Partial<SessionListItem> = {}): SessionListItem => ({ id, title: `제목 ${id}`, lastActive: 1000, ...change });
+
+const request = (wireId: string, change: Partial<RequestView> = {}): RequestView => ({
+  wireId, kind: 'approval', runtimeSessionId: `rt-${wireId}`, requestId: wireId, choices: ['once', 'deny'], questions: [],
+  receivedAt: 1, generation: 1, seq: 1, stale: false, sending: false, ...change,
+});
 
 const job = (id: string, change: Partial<CronJobRow> = {}): CronJobRow => ({
   id, name: `잡 ${id}`, enabled: true, state: 'scheduled', running: false, ...change,
@@ -222,6 +228,65 @@ describe('pickHomeCards', () => {
 
   it('cron_output 행은 카드로 만들지 않는다', () => {
     expect(pickHomeCards([row('cron_output:1', { source: 'cron_output' })])).toEqual([]);
+  });
+});
+
+describe('buildInbox 허용 대기 배지', () => {
+  it('storedId가 맞는 stale 아닌 요청이 있으면 허용 대기를 실행 중보다 앞에 단다', () => {
+    const sections = buildInbox([row('a', { source: 'cli' })], null, [], { a: snap('a', { running: true }) }, 'all', { profile: '', requests: [request('r1', { storedId: 'a' })] });
+    expect(session(sections[0].data[0]).badges).toEqual(['허용 대기', '실행 중']);
+  });
+
+  it('stale 요청은 배지를 달지 않는다', () => {
+    const sections = buildInbox([row('a', { source: 'cli' })], null, [], {}, 'all', { profile: '', requests: [request('r1', { storedId: 'a', stale: true })] });
+    expect(session(sections[0].data[0]).badges).toEqual([]);
+  });
+
+  it('storedId가 없는 요청은 어떤 행에도 배지를 달지 않는다', () => {
+    const sections = buildInbox([row('a', { source: 'cli' })], null, [], {}, 'all', { profile: '', requests: [request('r1')] });
+    expect(session(sections[0].data[0]).badges).toEqual([]);
+  });
+
+  it('목록 밖 고정 행에도 허용 대기를 앞에 단다', () => {
+    const sections = buildInbox([], null, [pin('gone', { title: '대화', missing: true })], {}, 'all', { profile: '', requests: [request('r1', { storedId: 'gone' })] });
+    expect(session(find(sections, '고정 (목록 밖)').data[0]).badges).toEqual(['허용 대기', '찾을 수 없음']);
+  });
+});
+
+describe('pickHomeCards 허용 대기 카드', () => {
+  it('가장 오래된 stale 아닌 요청 하나를 맨 앞 카드로 두고 세션 이름과 명령을 보인다', () => {
+    const cards = pickHomeCards([row('c1', { source: 'cli' })], [
+      request('r0', { storedId: 'c1', stale: true, command: '오래된 명령' }),
+      request('r1', { storedId: 'c1', title: '배포 대화', command: 'npm test' }),
+      request('r2', { storedId: 'c1', command: '두 번째' }),
+    ]);
+    expect(cards[0]).toMatchObject({ kind: 'request', heading: '허용 대기', wireId: 'r1', id: 'c1', title: '배포 대화', preview: 'npm test' });
+    expect(cards.filter(card => card.kind === 'request')).toHaveLength(1);
+  });
+
+  it('명령이 없는 승인은 명령 실행 허용이 필요해를, 긴 명령은 앞 80자를 보인다', () => {
+    const [none] = pickHomeCards([row('c1', { source: 'cli' })], [request('r1', { storedId: 'c1' })]);
+    expect(none.preview).toBe('명령 실행 허용이 필요해');
+    const [long] = pickHomeCards([row('c1', { source: 'cli' })], [request('r1', { storedId: 'c1', command: 'x'.repeat(100) })]);
+    expect(long.preview).toBe('x'.repeat(80));
+  });
+
+  it('질문 요청은 첫 질문 앞 80자를 보이고 제목이 없으면 알 수 없는 세션이다', () => {
+    const questions = [{ qid: 'q1', question: '배포할 브랜치는?'.padEnd(100, '가'), choices: [], multiSelect: false }];
+    const [card] = pickHomeCards([row('c1', { source: 'cli' })], [request('r1', { storedId: 'c1', kind: 'clarify', choices: [], questions })]);
+    expect(card).toMatchObject({ kind: 'request', title: '알 수 없는 세션' });
+    expect(card.preview).toBe(questions[0].question.slice(0, 80));
+  });
+
+  it('storedId가 없는 요청은 카드를 만들지 않는다', () => {
+    expect(pickHomeCards([row('c1', { source: 'cli' })], [request('r1')]).map(card => card.kind)).toEqual(['conversation']);
+  });
+
+  it('요청 카드 뒤에 기존 카드 순서를 두고 전체는 세 장을 넘지 않는다', () => {
+    const cards = pickHomeCards([
+      row('c1', { source: 'cli', lastActive: 9 }), row('x1', { source: 'cron', lastActive: 9 }), row('t1', { source: 'telegram', lastActive: 9 }),
+    ], [request('r1', { storedId: 'c1' })]);
+    expect(cards.map(card => card.kind)).toEqual(['request', 'conversation', 'cron']);
   });
 });
 

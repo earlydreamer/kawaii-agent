@@ -20,7 +20,7 @@ export function HomeScreen() {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const connected = snap.auth.authenticated && snap.connection === 'open';
-  const cards = useMemo(() => (snap.auth.authenticated ? pickHomeCards(list.sessions) : []), [snap.auth.authenticated, list.sessions]);
+  const cards = useMemo(() => (snap.auth.authenticated ? pickHomeCards(list.sessions, snap.requests) : []), [snap.auth.authenticated, list.sessions, snap.requests]);
   const nowMs = Date.now();
 
   const openCard = (card: HomeCard) => {

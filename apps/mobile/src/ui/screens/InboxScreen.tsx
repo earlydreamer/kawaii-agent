@@ -35,8 +35,8 @@ export function InboxScreen() {
     () => new Set(Object.values(cron.runs).flatMap(state => state.list?.map(run => run.id) ?? [])),
     [cron.runs]);
   const sections = useMemo(
-    () => buildInbox(list.sessions, cron.jobs, pins, snap.sessions, filter, { profile, loadedRunIds }),
-    [list.sessions, cron.jobs, pins, snap.sessions, filter, profile, loadedRunIds]);
+    () => buildInbox(list.sessions, cron.jobs, pins, snap.sessions, filter, { profile, loadedRunIds, requests: snap.requests }),
+    [list.sessions, cron.jobs, pins, snap.sessions, snap.requests, filter, profile, loadedRunIds]);
 
   // 펼친 잡의 실행 이력은 목록이 새로 바뀌어 비워졌을 때만 다시 읽는다.
   useEffect(() => {

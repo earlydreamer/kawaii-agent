@@ -7,6 +7,7 @@ import { groupTelegramSessions, sessionSourceLabel, sortByActivity, splitSession
 import type { SessionListItem } from '../../../../src/shared/session-list';
 import type { CronJobRow } from '../core/sessions/cron';
 import type { SessionPin } from '../core/sessions/pins';
+import type { RequestView } from '../core/sessions/session-registry';
 import type { SessionSnapshot } from '../core/sessions/session-state';
 
 export type InboxFilter = 'all' | 'conversation' | 'telegram' | 'cron';
@@ -56,15 +57,20 @@ export interface InboxOptions {
   profile: string;
   /** 잡 아래에서 이미 읽은 실행 id. 이 행은 최근 실행 세션에서 뺀다. */
   loadedRunIds?: Set<string>;
+  /** 대기 중인 허용·질문 요청. storedId가 맞는 stale 아닌 요청만 행 배지로 쓴다. */
+  requests?: RequestView[];
 }
+
+type BadgeLookup = (id: string) => string[];
 
 // 데스크톱 cron 실행 저장 ID(`cron_<잡 id>_YYYYMMDD_HHMMSS`)에서 잡 id를 읽는다.
 const cronJobIdOf = (id: string): string | undefined => /^cron_(.+)_\d{8}_\d{6}$/.exec(id.trim())?.[1];
 
-/** registry가 추적하는 세션의 상태를 배지로 옮긴다. 허용 대기 배지는 A2에서 붙인다. */
-function registryBadges(snapshot?: SessionSnapshot): string[] {
-  if (!snapshot) return [];
+/** registry가 추적하는 세션의 상태를 배지로 옮긴다. 허용 대기는 실행 중보다 앞에 둔다. */
+function registryBadges(snapshot: SessionSnapshot | undefined, waiting: boolean): string[] {
   const badges: string[] = [];
+  if (waiting) badges.push('허용 대기');
+  if (!snapshot) return badges;
   if (snapshot.running) badges.push('실행 중');
   if (snapshot.failed) badges.push('실패');
   if (snapshot.uncertain) badges.push('전송 확인 필요');
@@ -73,7 +79,7 @@ function registryBadges(snapshot?: SessionSnapshot): string[] {
 
 const titleOf = (item: SessionListItem): string => (item.title?.trim() ? item.title : item.preview?.trim() ? item.preview : UNTITLED);
 
-function listedRow(item: SessionListItem, pinned: boolean, registry: Record<string, SessionSnapshot>, depth: number): SessionItem {
+function listedRow(item: SessionListItem, pinned: boolean, badgesFor: BadgeLookup, depth: number): SessionItem {
   const output = isSyntheticCronOutput(item.id, item.source);
   const title = item.title?.trim() ? item.title : undefined;
   return {
@@ -84,15 +90,15 @@ function listedRow(item: SessionListItem, pinned: boolean, registry: Record<stri
     ...(item.source ? { source: item.source } : {}),
     ...(sessionSourceLabel(item.source) ? { sourceLabel: sessionSourceLabel(item.source) } : {}),
     ...((item.lastActive ?? item.startedAt) !== undefined ? { lastActive: item.lastActive ?? item.startedAt } : {}),
-    badges: registryBadges(registry[item.id]),
+    badges: badgesFor(item.id),
     pinned, missing: false, cron: item.source === 'cron',
     pressable: !output, pinnable: !output,
   };
 }
 
-function unlistedPinRow(pin: SessionPin, registry: Record<string, SessionSnapshot>): SessionItem {
+function unlistedPinRow(pin: SessionPin, badgesFor: BadgeLookup): SessionItem {
   const output = isSyntheticCronOutput(pin.id, pin.source);
-  const badges = [...registryBadges(registry[pin.id])];
+  const badges = [...badgesFor(pin.id)];
   if (pin.missing) badges.push('찾을 수 없음');
   return {
     kind: 'session', key: `pin:${pin.id}`, depth: 0,
@@ -106,15 +112,15 @@ function unlistedPinRow(pin: SessionPin, registry: Record<string, SessionSnapsho
 }
 
 /** 고정 행을 앞에 두고 나머지는 최근 활동순으로 둔다. */
-function rowsWithPinsFirst(list: SessionListItem[], pinnedIds: Set<string>, registry: Record<string, SessionSnapshot>): SessionItem[] {
+function rowsWithPinsFirst(list: SessionListItem[], pinnedIds: Set<string>, badgesFor: BadgeLookup): SessionItem[] {
   const sorted = [...list].sort(sortByActivity);
   const pinned = sorted.filter(item => pinnedIds.has(item.id));
   const rest = sorted.filter(item => !pinnedIds.has(item.id));
-  return [...pinned, ...rest].map(item => listedRow(item, pinnedIds.has(item.id), registry, 0));
+  return [...pinned, ...rest].map(item => listedRow(item, pinnedIds.has(item.id), badgesFor, 0));
 }
 
-function telegramItems(list: SessionListItem[], pinnedIds: Set<string>, registry: Record<string, SessionSnapshot>): InboxItem[] {
-  const pinned = [...list].filter(item => pinnedIds.has(item.id)).sort(sortByActivity).map(item => listedRow(item, true, registry, 0));
+function telegramItems(list: SessionListItem[], pinnedIds: Set<string>, badgesFor: BadgeLookup): InboxItem[] {
+  const pinned = [...list].filter(item => pinnedIds.has(item.id)).sort(sortByActivity).map(item => listedRow(item, true, badgesFor, 0));
   const items: InboxItem[] = [...pinned];
   for (const bot of groupTelegramSessions(list.filter(item => !pinnedIds.has(item.id)))) {
     const botKey = bot.transportProfile ?? '';
@@ -127,7 +133,7 @@ function telegramItems(list: SessionListItem[], pinnedIds: Set<string>, registry
           kind: 'header', key: `tg-thread:${roomKey}/${thread.key}`, depth: 2,
           title: thread.threadId ? (thread.label ? `토픽: ${thread.label}` : '토픽') : '토픽 없음',
         });
-        for (const item of thread.sessions) items.push(listedRow(item, false, registry, 3));
+        for (const item of thread.sessions) items.push(listedRow(item, false, badgesFor, 3));
       }
     }
   }
@@ -147,6 +153,9 @@ export function buildInbox(
   options: InboxOptions,
 ): InboxSection[] {
   const pinnedIds = new Set(pins.map(pin => pin.id));
+  // storedId가 없는 요청은 행과 맞출 수 없으므로 무대에만 쓰고 배지에서는 뺀다.
+  const waitingIds = new Set((options.requests ?? []).flatMap(request => !request.stale && request.storedId ? [request.storedId] : []));
+  const badgesFor: BadgeLookup = id => registryBadges(registry[id], waitingIds.has(id));
   const listedIds = new Set(sessions.map(item => item.id));
   const areas = splitSessionsByArea(sessions);
   const show = (area: InboxFilter) => filter === 'all' || filter === area;
@@ -157,18 +166,18 @@ export function buildInbox(
     .filter(pin => !listedIds.has(pin.id))
     .filter(pin => filter === 'all' || (pin.source === 'cron' ? filter === 'cron' : filter === 'conversation'));
   if (orphanPins.length) {
-    out.push({ key: 'pins', title: '고정 (목록 밖)', data: orphanPins.map(pin => unlistedPinRow(pin, registry)) });
+    out.push({ key: 'pins', title: '고정 (목록 밖)', data: orphanPins.map(pin => unlistedPinRow(pin, badgesFor)) });
   }
 
   if (show('conversation') && areas.conversations.length) {
-    out.push({ key: 'conversation', title: '내 대화', data: rowsWithPinsFirst(areas.conversations, pinnedIds, registry) });
+    out.push({ key: 'conversation', title: '내 대화', data: rowsWithPinsFirst(areas.conversations, pinnedIds, badgesFor) });
   }
   if (show('telegram') && areas.telegram.length) {
-    out.push({ key: 'telegram', title: 'Telegram', data: telegramItems(areas.telegram, pinnedIds, registry) });
+    out.push({ key: 'telegram', title: 'Telegram', data: telegramItems(areas.telegram, pinnedIds, badgesFor) });
   }
   if (filter === 'all') {
-    if (areas.messaging.length) out.push({ key: 'messaging', title: '그 외 메신저', data: rowsWithPinsFirst(areas.messaging, pinnedIds, registry) });
-    if (areas.api.length) out.push({ key: 'api', title: 'API 요청', data: rowsWithPinsFirst(areas.api, pinnedIds, registry) });
+    if (areas.messaging.length) out.push({ key: 'messaging', title: '그 외 메신저', data: rowsWithPinsFirst(areas.messaging, pinnedIds, badgesFor) });
+    if (areas.api.length) out.push({ key: 'api', title: 'API 요청', data: rowsWithPinsFirst(areas.api, pinnedIds, badgesFor) });
   }
   if (show('cron')) {
     const jobItems: InboxItem[] = cronJobs
@@ -189,22 +198,38 @@ export function buildInbox(
       const jobId = cronJobIdOf(item.id);
       return !loaded.has(item.id) && !(jobId !== undefined && jobIds.has(jobId));
     });
-    if (unmapped.length) out.push({ key: 'cron-runs', title: '최근 실행 세션', data: rowsWithPinsFirst(unmapped, pinnedIds, registry) });
+    if (unmapped.length) out.push({ key: 'cron-runs', title: '최근 실행 세션', data: rowsWithPinsFirst(unmapped, pinnedIds, badgesFor) });
   }
   if (filter === 'all' && areas.other.length) {
-    out.push({ key: 'other', title: '기타', data: rowsWithPinsFirst(areas.other, pinnedIds, registry) });
+    out.push({ key: 'other', title: '기타', data: rowsWithPinsFirst(areas.other, pinnedIds, badgesFor) });
   }
   return out;
 }
 
 export interface HomeCard {
-  kind: 'conversation' | 'cron' | 'telegram';
+  kind: 'conversation' | 'cron' | 'telegram' | 'request';
   heading: string;
   id: string;
   title: string;
   preview?: string;
   source?: string;
   lastActive?: number;
+  /** kind가 request일 때 그 허용·질문 요청의 wire id. 활동 탭으로 보낼 때 쓴다. */
+  wireId?: string;
+}
+
+type StoredRequest = RequestView & { storedId: string };
+
+/** 허용 대기 카드: 부제는 승인이면 명령, 질문이면 첫 질문의 앞 80자다. */
+function requestCard(request: StoredRequest): HomeCard {
+  const text = request.kind === 'approval'
+    ? request.command || '명령 실행 허용이 필요해'
+    : request.questions[0]?.question || '질문에 답해줘';
+  return {
+    kind: 'request', heading: '허용 대기', id: request.storedId, wireId: request.wireId,
+    title: request.title ?? '알 수 없는 세션',
+    preview: text.slice(0, 80),
+  };
 }
 
 function toCard(kind: HomeCard['kind'], heading: string, item: SessionListItem | undefined): HomeCard[] {
@@ -219,15 +244,21 @@ function toCard(kind: HomeCard['kind'], heading: string, item: SessionListItem |
   }];
 }
 
-/** 홈 카드: 영역별 최근 활동 1건씩 최대 3장. 서버가 읽음 정보를 주지 않으므로 "최근"으로만 표시한다. */
-export function pickHomeCards(sessions: SessionListItem[]): HomeCard[] {
+/**
+ * 홈 카드: 맨 앞에 가장 오래된 허용 대기 요청 1장(storedId가 있고 stale이 아닌 것), 이어서 영역별 최근 활동 1건씩.
+ * 전체는 최대 3장이다. 서버가 읽음 정보를 주지 않으므로 "최근"으로만 표시한다.
+ */
+export function pickHomeCards(sessions: SessionListItem[], requests: RequestView[] = []): HomeCard[] {
   const areas = splitSessionsByArea(sessions);
   const top = (list: SessionListItem[]) => [...list].sort(sortByActivity)[0];
-  return [
+  const waiting = requests.find((request): request is StoredRequest => !request.stale && !!request.storedId);
+  const cards: HomeCard[] = [
+    ...(waiting ? [requestCard(waiting)] : []),
     ...toCard('conversation', '최근 대화 이어가기', top(areas.conversations)),
     ...toCard('cron', '최근 자동 실행', top(areas.cron)),
     ...toCard('telegram', '최근 Telegram 대화', top(areas.telegram)),
   ];
+  return cards.slice(0, 3);
 }
 
 /** 목록·카드의 상대 시각. 서버 시각이 없으면 빈 문자열이다. */
