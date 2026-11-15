@@ -1,3 +1,4 @@
+import type { ApprovalChoice } from '../core/requests/server-request';
 import type { SessionRegistry } from '../core/sessions/session-registry';
 import type { SessionHints } from '../core/sessions/session-state';
 
@@ -11,5 +12,7 @@ export function makeHermesActions(registry: SessionRegistry) {
     send: (storedId: string, text: string) => registry.send(storedId, text),
     interrupt: (storedId: string) => registry.interrupt(storedId),
     leave: (storedId: string) => registry.leave(storedId),
+    respondApproval: (wireId: string, choice: ApprovalChoice) => registry.respondApproval(wireId, choice),
+    respondClarify: (wireId: string, answers: Record<string, string>) => registry.respondClarify(wireId, answers),
   };
 }

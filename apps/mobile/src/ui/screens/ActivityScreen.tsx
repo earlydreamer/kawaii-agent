@@ -1,14 +1,110 @@
-import { StyleSheet, Text, View, useColorScheme } from 'react-native';
+import { useNavigation, type NavigationProp } from '@react-navigation/native';
+import { Pressable, ScrollView, StyleSheet, Text, View, useColorScheme } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import type { ActivityEntry } from '../../core/activity/activity-log';
+import type { CronJobRow } from '../../core/sessions/cron';
+import { RequestCard } from '../components/RequestCard';
+import { useHermes } from '../hermes-provider';
+import { CRON_PROFILE_NOTICE, relativeTime } from '../inbox-model';
+import type { RootStackParamList } from '../navigation';
 import { palettes, themeFor, typography } from '../theme';
 
-// 활동 요청은 다음 단계에서 연결한다. 지금은 빈 상태 문구만 둔다.
+const UNKNOWN_SESSION = '알 수 없는 세션';
+const ACTIVITY_NOTICE = '앱이 연결된 동안 받은 활동만 보여.';
+const MAX_JOBS = 5;
+
+function kindLabel(entry: ActivityEntry): string {
+  switch (entry.kind) {
+    case 'tool.start': return '도구 시작';
+    case 'tool.complete': return entry.failed ? '도구 완료 · 오류' : '도구 완료';
+    case 'turn': return entry.status === 'complete' ? '턴 완료' : entry.status === 'interrupted' ? '턴 중단' : entry.status === 'error' ? '턴 실패' : entry.status ?? '턴';
+    case 'error': return '서버 오류';
+    case 'request.answered': return '응답 보냄';
+    case 'request.ended': return '요청 종료';
+  }
+}
+
+// 서버 cron 잡의 lastRunAt 문자열을 ms로 바꾼다. 읽지 못하면 없는 값으로 본다.
+const runMs = (job: CronJobRow): number | undefined => {
+  if (!job.lastRunAt) return undefined;
+  const ms = Date.parse(job.lastRunAt);
+  return Number.isNaN(ms) ? undefined : ms;
+};
+
 export function ActivityScreen() {
   const palette = palettes[themeFor(useColorScheme())];
-  return <View style={[styles.screen, { backgroundColor: palette.canvas }]}>
-    <Text style={[typography.secondary, { color: palette.ink3 }]}>허용·질문 요청이 여기에 모여.</Text>
-  </View>;
+  const navigation = useNavigation<NavigationProp<RootStackParamList>>();
+  const insets = useSafeAreaInsets();
+  const { snap, cron, scope, open, respondApproval, respondClarify } = useHermes();
+  const nowMs = Date.now();
+
+  const sessionNameByRuntime = (runtimeId?: string) => {
+    const session = runtimeId ? Object.values(snap.sessions).find(candidate => candidate.runtimeId === runtimeId) : undefined;
+    return session?.title?.trim() || UNKNOWN_SESSION;
+  };
+
+  const openConversation = (storedId: string, title?: string) => {
+    void open(storedId, title ? { title } : undefined).catch(() => undefined);
+    navigation.navigate('Conversation', { storedId });
+  };
+
+  const jobs = [...(cron.jobs ?? [])]
+    .sort((a, b) => (runMs(b) ?? -Infinity) - (runMs(a) ?? -Infinity))
+    .slice(0, MAX_JOBS);
+  const hasProfile = !!scope?.profile;
+
+  const heading = (text: string) => <Text accessibilityRole="header" style={[typography.eyebrow, styles.heading, { color: palette.ink3 }]}>{text}</Text>;
+
+  return <ScrollView style={{ backgroundColor: palette.canvas }}
+    contentContainerStyle={[styles.content, { paddingTop: insets.top + 16 }]} keyboardShouldPersistTaps="handled">
+    {heading('대기 중인 요청')}
+    {snap.requests.length === 0
+      ? <Text style={[typography.secondary, { color: palette.ink3 }]}>대기 중인 요청이 없어.</Text>
+      : snap.requests.map(request => <View key={request.wireId} style={styles.request}>
+        {request.storedId
+          ? <Pressable accessibilityRole="button" accessibilityLabel={`${request.title || UNKNOWN_SESSION} 대화 열기`}
+            onPress={() => openConversation(request.storedId!, request.title)} style={styles.sessionName}>
+            <Text numberOfLines={1} style={[typography.secondary, { color: palette.accentText }]}>{request.title || UNKNOWN_SESSION}</Text>
+          </Pressable>
+          : <View style={styles.sessionName}>
+            <Text numberOfLines={1} style={[typography.secondary, { color: palette.ink3 }]}>{request.title || UNKNOWN_SESSION}</Text>
+          </View>}
+        <RequestCard request={request} sessionName={request.title || UNKNOWN_SESSION}
+          respondApproval={respondApproval} respondClarify={respondClarify} />
+      </View>)}
+
+    {heading('자동 실행')}
+    {!hasProfile
+      ? <Text style={[typography.secondary, { color: palette.ink3 }]}>{CRON_PROFILE_NOTICE}</Text>
+      : jobs.map(job => {
+        const ms = runMs(job);
+        return <View key={job.id} style={[styles.row, { borderBottomColor: palette.surface2 }]}>
+          <Text numberOfLines={1} style={[typography.body, { color: palette.ink1 }]}>{job.name}</Text>
+          <Text style={[typography.caption, { color: palette.ink3 }]}>
+            {[ms !== undefined ? relativeTime(ms, nowMs) : '', job.lastStatus ?? ''].filter(Boolean).join(' · ')}
+          </Text>
+        </View>;
+      })}
+
+    {heading('최근 활동')}
+    <Text style={[typography.caption, { color: palette.ink3 }]}>{ACTIVITY_NOTICE}</Text>
+    {snap.activity.map(entry => <View key={entry.key} style={[styles.row, { borderBottomColor: palette.surface2 }]}>
+      <Text style={[typography.secondary, { color: entry.failed || entry.kind === 'error' ? palette.error : palette.ink1 }]}>
+        {[kindLabel(entry), entry.tool].filter(Boolean).join(' · ')}
+      </Text>
+      <Text style={[typography.caption, { color: palette.ink3 }]}>
+        {[sessionNameByRuntime(entry.runtimeSessionId), relativeTime(entry.at, nowMs),
+          entry.durationS !== undefined ? `${entry.durationS.toFixed(1)}초` : ''].filter(Boolean).join(' · ')}
+      </Text>
+      {!!entry.detail && <Text numberOfLines={2} style={[typography.caption, { color: palette.ink2 }]}>{entry.detail}</Text>}
+    </View>)}
+  </ScrollView>;
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 16 },
+  content: { paddingHorizontal: 16, paddingBottom: 32, gap: 8 },
+  heading: { marginTop: 12 },
+  request: { gap: 4 },
+  sessionName: { minHeight: 44, justifyContent: 'center' },
+  row: { gap: 2, paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth },
 });

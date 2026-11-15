@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AppState } from 'react-native';
 import { SESSION_LIST_STEP, type SessionListItem } from '../../../../src/shared/session-list';
+import type { ApprovalChoice } from '../core/requests/server-request';
 import { gatewayBase } from '../protocol';
 import { parseCronJobs, parseCronRuns, type CronJobRow, type CronRunRow } from '../core/sessions/cron';
 import { loadScope } from '../core/sessions/persisted';
@@ -63,6 +64,9 @@ export interface HermesApi {
   send(storedId: string, text: string): Promise<void>;
   interrupt(storedId: string): Promise<void>;
   leave(storedId: string): void;
+  // 거절하면 Korean Error를 던진다. 자동 재시도는 하지 않는다.
+  respondApproval(wireId: string, choice: ApprovalChoice): Promise<void>;
+  respondClarify(wireId: string, answers: Record<string, string>): Promise<void>;
   list: ListState;
   refreshList(): Promise<void>;
   loadMoreList(): Promise<void>;

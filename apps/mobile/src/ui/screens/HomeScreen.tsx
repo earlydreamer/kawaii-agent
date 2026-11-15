@@ -24,6 +24,8 @@ export function HomeScreen() {
   const nowMs = Date.now();
 
   const openCard = (card: HomeCard) => {
+    // 요청 카드의 id는 비어 있을 수 있어 대화를 열지 않고 활동 탭으로 보낸다.
+    if (card.kind === 'request') { navigation.navigate('Tabs', { screen: 'Activity' }); return; }
     void open(card.id, { ...(card.source ? { listedSource: card.source } : {}), title: card.title }).catch(() => undefined);
     navigation.navigate('Conversation', { storedId: card.id });
   };
@@ -65,7 +67,7 @@ export function HomeScreen() {
     </View>
     <Text style={[typography.body, styles.greeting, { color: palette.ink1 }]}>안녕! 오늘은 뭘 할까?</Text>
     {cards.length > 0 && <View style={styles.cards}>
-      {cards.map(card => <Pressable key={card.kind} accessibilityRole="button" accessibilityLabel={`${card.heading}, ${card.title}`}
+      {cards.map(card => <Pressable key={card.kind === 'request' ? `request:${card.wireId}` : card.kind} accessibilityRole="button" accessibilityLabel={`${card.heading}, ${card.title}`}
         onPress={() => openCard(card)}
         style={({ pressed }) => [styles.card, { backgroundColor: pressed ? palette.accentTint : palette.surface3, borderColor: palette.surface2 }]}>
         <Text style={[typography.eyebrow, { color: palette.ink3 }]}>{card.heading}</Text>

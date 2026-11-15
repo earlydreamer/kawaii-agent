@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View, useColorScheme } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CharacterStage } from '../components/CharacterStage';
+import { RequestCard } from '../components/RequestCard';
 import { useHermes } from '../hermes-provider';
 import { visibleMessages, type VisibleMessage } from '../inbox-model';
 import type { RootStackParamList } from '../navigation';
@@ -18,7 +19,7 @@ export function ConversationScreen() {
   const { storedId } = useRoute<RouteProp<RootStackParamList, 'Conversation'>>().params;
   const navigation = useNavigation<NavigationProp<RootStackParamList>>();
   const insets = useSafeAreaInsets();
-  const { snap, stageTick, send, interrupt, leave } = useHermes();
+  const { snap, stageTick, send, interrupt, leave, respondApproval, respondClarify } = useHermes();
   const session = snap.sessions[storedId];
   const [text, setText] = useState('');
   const listRef = useRef<FlatList<VisibleMessage>>(null);
@@ -36,10 +37,16 @@ export function ConversationScreen() {
   }, [navigation, session?.title]);
 
   const messages = useMemo(() => visibleMessages(session?.messages ?? []), [session?.messages]);
+  // 이 대화의 요청만 무대와 도킹 카드에 반영한다(storedId 또는 runtime id가 같은 것).
+  const runtimeId = session?.runtimeId;
+  const mine = useMemo(
+    () => snap.requests.filter(request => request.storedId === storedId || (!!runtimeId && request.runtimeSessionId === runtimeId)),
+    [snap.requests, storedId, runtimeId]);
   const stage = useMemo(
-    () => deriveStage({ ...snap, sessions: session ? { [storedId]: session } : {} }, Date.now()),
+    () => deriveStage({ ...snap, sessions: session ? { [storedId]: session } : {}, requests: mine }, Date.now()),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [snap, session, storedId, stageTick]);
+    [snap, session, storedId, mine, stageTick]);
+  const docked = mine[0];
 
   if (!session) {
     return <View style={[styles.empty, { backgroundColor: palette.canvas }]}>
@@ -84,6 +91,13 @@ export function ConversationScreen() {
       onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: false })}
       keyboardShouldPersistTaps="handled"
     />
+    {docked && <View style={styles.dock}>
+      <RequestCard request={docked} sessionName={session.title?.trim() || '알 수 없는 세션'}
+        respondApproval={respondApproval} respondClarify={respondClarify} />
+      {mine.length > 1 && <Pressable accessibilityRole="button" onPress={() => navigation.navigate('Tabs', { screen: 'Activity' })} style={styles.more}>
+        <Text style={[typography.secondary, { color: palette.accentText }]}>{`외 ${mine.length - 1}건 · 활동 탭에서 보기`}</Text>
+      </Pressable>}
+    </View>}
     <View style={[styles.composer, { borderTopColor: palette.surface2, backgroundColor: palette.surface3, paddingBottom: Math.max(insets.bottom, 8) }]}>
       {session.readOnly
         ? <Text style={[typography.secondary, { color: palette.ink3 }]}>{READ_ONLY_TEXT}</Text>
@@ -115,6 +129,8 @@ const styles = StyleSheet.create({
   bubble: { borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8, maxWidth: '85%' },
   user: { alignSelf: 'flex-end' },
   assistant: { alignSelf: 'flex-start' },
+  dock: { paddingHorizontal: 12, paddingTop: 8, gap: 4 },
+  more: { minHeight: 44, justifyContent: 'center' },
   composer: { borderTopWidth: StyleSheet.hairlineWidth, paddingHorizontal: 12, paddingTop: 8 },
   inputRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8 },
   input: { flex: 1, borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 8, fontSize: 16, maxHeight: 120 },
