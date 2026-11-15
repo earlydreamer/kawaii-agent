@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { HttpError } from '../auth/auth-owner';
-import { hydratePins, loadPins, mergePinsWithList, pinScope, savePins, togglePin, type SessionPin } from './pins';
+import { hydratePins, loadPins, mergePinsWithList, pinScope, saveHydratedPins, togglePin, type SessionPin } from './pins';
 
 const store = vi.hoisted(() => new Map<string, string>());
 
@@ -23,6 +23,9 @@ const A = pinScope('https://a.example', 'p1');
 const B = pinScope('https://b.example', 'p1');
 
 beforeEach(() => { store.clear(); });
+
+/** 테스트용: 저장된 스코프 맵을 직접 기록한다. */
+const seed = (scope: string, pins: SessionPin[]) => store.set(KEY, JSON.stringify({ [scope]: pins }));
 
 describe('스코프별 저장', () => {
   it('스코프마다 고정 목록이 분리된다', async () => {
@@ -70,8 +73,7 @@ describe('스코프별 저장', () => {
   });
 
   it('스코프당 50개를 넘기면 거부하고 저장하지 않는다', async () => {
-    const full: SessionPin[] = Array.from({ length: 50 }, (_, i) => ({ id: `s${i}`, pinnedAt: i }));
-    await savePins(A, full);
+    seed(A, Array.from({ length: 50 }, (_, i) => ({ id: `s${i}`, pinnedAt: i })));
 
     await expect(togglePin(A, { id: 'extra' }, true, 1))
       .rejects.toThrow('고정은 스코프당 50개까지야. 먼저 다른 고정을 해제해 줘.');
@@ -110,74 +112,93 @@ describe('mergePinsWithList', () => {
 describe('hydratePins', () => {
   const profile = 'p1';
 
-  it('목록 밖 고정은 단건 조회로 제목·미리보기를 갱신한다', async () => {
-    const detail = vi.fn(async () => ({ id: 'off', profile: 'p1', title: '새 제목', preview: '새 미리보기' }));
-    const pins: SessionPin[] = [{ id: 'off', title: '옛', pinnedAt: 5 }];
+  it('목록 밖 고정만 단건 조회해 원래 id 키의 갱신값으로 돌려준다', async () => {
+    const detail = vi.fn(async (id: string) => (id === 'off' ? { id: 'off', profile: 'p1', title: '새 제목', preview: '새 미리보기' } : {}));
+    const pins: SessionPin[] = [{ id: 'off', title: '옛', pinnedAt: 5 }, { id: 'listed', pinnedAt: 6 }];
 
-    const result = await hydratePins(pins, new Set(), detail, profile);
+    const updates = await hydratePins(pins, new Set(['listed']), detail, profile);
 
+    expect(detail).toHaveBeenCalledTimes(1);
     expect(detail).toHaveBeenCalledWith('off');
-    expect(result).toEqual([{ id: 'off', title: '새 제목', preview: '새 미리보기', pinnedAt: 5 }]);
-  });
-
-  it('목록에 있는 고정은 단건 조회하지 않는다', async () => {
-    const detail = vi.fn(async () => ({}));
-    await hydratePins([{ id: 'listed', pinnedAt: 1 }], new Set(['listed']), detail, profile);
-    expect(detail).not.toHaveBeenCalled();
+    expect(updates.get('off')).toEqual({ id: 'off', title: '새 제목', preview: '새 미리보기', pinnedAt: 5 });
+    expect(updates.has('listed')).toBe(false);
   });
 
   it('응답 id가 다르면(압축 tip) 그 id로 옮기되 pinnedAt은 유지한다', async () => {
-    const detail = async () => ({ id: 'tip', profile: 'p1' });
-    const result = await hydratePins([{ id: 'old', pinnedAt: 7 }], new Set(), detail, profile);
-    expect(result).toEqual([{ id: 'tip', pinnedAt: 7 }]);
+    const updates = await hydratePins([{ id: 'old', pinnedAt: 7 }], new Set(), async () => ({ id: 'tip', profile: 'p1' }), profile);
+    expect(updates.get('old')).toEqual({ id: 'tip', pinnedAt: 7 });
   });
 
-  it('이전된 id가 기존 고정과 겹치면 먼저 저장된 항목을 살리고 나머지는 버린다', async () => {
-    const detail = async (id: string) => (id === 'old' ? { id: 'tip' } : {});
-    const pins: SessionPin[] = [
-      { id: 'tip', title: '먼저 저장', pinnedAt: 1 },
-      { id: 'old', title: '나중', pinnedAt: 2 },
-    ];
+  it('404·410이면 missing: true로 표시하고, 다른 오류와 profile 불일치는 갱신하지 않는다', async () => {
+    const gone = await hydratePins([{ id: 'gone', pinnedAt: 1 }], new Set(), async () => { throw new HttpError(404); }, profile);
+    expect(gone.get('gone')).toEqual({ id: 'gone', pinnedAt: 1, missing: true });
+    const gone410 = await hydratePins([{ id: 'gone', pinnedAt: 1 }], new Set(), async () => { throw new HttpError(410); }, profile);
+    expect(gone410.get('gone')).toEqual({ id: 'gone', pinnedAt: 1, missing: true });
 
-    const result = await hydratePins(pins, new Set(['tip']), detail, profile);
+    const other = await hydratePins([{ id: 'x', pinnedAt: 1 }], new Set(), async () => { throw new HttpError(503); }, profile);
+    expect(other.has('x')).toBe(false);
 
-    expect(result).toEqual([{ id: 'tip', title: '먼저 저장', pinnedAt: 1 }]);
+    const mismatch = await hydratePins([{ id: 'x', pinnedAt: 1 }], new Set(), async () => ({ id: 'x', profile: 'other', title: '다른' }), profile);
+    expect(mismatch.has('x')).toBe(false);
   });
 
-  it('404·410이면 지우지 않고 missing: true로 표시한다', async () => {
-    for (const status of [404, 410]) {
-      const detail = async () => { throw new HttpError(status); };
-      const result = await hydratePins([{ id: 'gone', pinnedAt: 1 }], new Set(), detail, profile);
-      expect(result).toEqual([{ id: 'gone', pinnedAt: 1, missing: true }]);
-    }
+  it('단건 응답이 cron이면 cron 출처를 이어받는다', async () => {
+    const updates = await hydratePins([{ id: 'job', pinnedAt: 1 }], new Set(), async () => ({ id: 'job', profile: 'p1', source: 'cron' }), profile);
+    expect(updates.get('job')).toEqual({ id: 'job', source: 'cron', pinnedAt: 1 });
   });
 
-  it('다른 오류는 고정을 그대로 둔다', async () => {
-    const pin: SessionPin = { id: 'x', pinnedAt: 1 };
-    const detail = async () => { throw new HttpError(503); };
-    expect(await hydratePins([pin], new Set(), detail, profile)).toEqual([pin]);
-  });
-
-  it('응답 profile이 다르면 고정을 바꾸지 않는다', async () => {
-    const pin: SessionPin = { id: 'x', title: '원래', pinnedAt: 1 };
-    const detail = async () => ({ id: 'x', profile: 'other', title: '다른 프로필' });
-    expect(await hydratePins([pin], new Set(), detail, profile)).toEqual([pin]);
-  });
-
-  it('profile이 없으면 단건 조회 없이 고정을 그대로 돌려준다', async () => {
+  it('profile이 없으면 단건 조회 없이 빈 갱신 맵을 돌려준다', async () => {
     const detail = vi.fn(async () => ({}));
-    const pins: SessionPin[] = [{ id: 'x', pinnedAt: 1 }];
+    const updates = await hydratePins([{ id: 'x', pinnedAt: 1 }], new Set(), detail, undefined);
 
-    expect(await hydratePins(pins, new Set(), detail, undefined)).toEqual(pins);
+    expect(updates.size).toBe(0);
     expect(detail).not.toHaveBeenCalled();
   });
+});
 
-  it('cron 출처는 단건 응답이나 목록 출처에서 이어받는다', async () => {
-    const detail = async () => ({ id: 'job', profile: 'p1', source: 'cron' });
-    const result = await hydratePins([{ id: 'job', pinnedAt: 1 }], new Set(), detail, profile);
-    expect(result[0].source).toBe('cron');
+describe('saveHydratedPins', () => {
+  const profile = 'p1';
 
-    const listed = await hydratePins([{ id: 'l', pinnedAt: 1 }], new Set(['l']), async () => ({}), profile, new Map([['l', 'cron']]));
-    expect(listed[0].source).toBe('cron');
+  it('조회 중 해제한 고정은 되살리지 않고, 조회 중 새로 고정한 항목은 지우지 않는다', async () => {
+    seed(A, [{ id: 'keep', pinnedAt: 1 }, { id: 'drop', pinnedAt: 2 }]);
+    const gate: { resolve?: (value: unknown) => void } = {};
+    const detail = (id: string) => (id === 'keep'
+      ? new Promise(resolve => { gate.resolve = resolve; }).then(() => ({ id: 'keep', profile: 'p1', title: '새 제목' }))
+      : Promise.resolve({}));
+
+    const pins = await loadPins(A);
+    const pending = hydratePins(pins, new Set(), detail, profile);
+    // 조회가 끝나기 전에 사용자가 drop을 해제하고 new를 고정한다.
+    await togglePin(A, { id: 'drop' }, false);
+    await togglePin(A, { id: 'new' }, true, 3);
+    gate.resolve?.(undefined);
+    const updates = await pending;
+    await saveHydratedPins(A, updates);
+
+    const saved = await loadPins(A);
+    expect(saved.map(pin => pin.id)).toEqual(['keep', 'new']);
+    expect(saved[0]).toEqual({ id: 'keep', title: '새 제목', pinnedAt: 1 });
+  });
+
+  it('응답 id가 다르면 현재 목록에서 그 id로 옮기고, 겹치면 먼저 저장된 항목을 살린다', async () => {
+    seed(A, [{ id: 'tip', title: '먼저 저장', pinnedAt: 1 }, { id: 'old', title: '나중', pinnedAt: 2 }]);
+    const updates = await hydratePins(await loadPins(A), new Set(['tip']), async (id) => (id === 'old' ? { id: 'tip' } : {}), profile);
+
+    await saveHydratedPins(A, updates);
+
+    expect(await loadPins(A)).toEqual([{ id: 'tip', title: '먼저 저장', pinnedAt: 1 }]);
+  });
+
+  it('목록 출처가 cron이면 cron으로 표시한다', async () => {
+    seed(A, [{ id: 'l', pinnedAt: 1 }]);
+    await saveHydratedPins(A, new Map(), new Map([['l', 'cron']]));
+    expect(await loadPins(A)).toEqual([{ id: 'l', source: 'cron', pinnedAt: 1 }]);
+  });
+
+  it('바뀐 것이 없으면 저장하지 않는다', async () => {
+    seed(A, [{ id: 'a', pinnedAt: 1 }]);
+    const before = store.get(KEY);
+    await saveHydratedPins(A, new Map());
+    expect(store.get(KEY)).toBe(before);
   });
 });
