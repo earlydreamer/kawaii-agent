@@ -3,7 +3,7 @@ import { applyDisplayEvent } from "../../shared/display-messages";
 import { randomUUID } from "node:crypto";
 import type { DeliveryStatus, HarnessEvent } from "../../shared/events";
 import type { SteerResult } from "../../shared/ipc";
-import { admitSegmentDelta, admitSegmentSeal, segmentStamp, type SegmentCursor } from "./stream-segments";
+import { admitSegmentDelta, admitSegmentSeal, segmentStamp, type SegmentCursor } from "../../shared/stream-segments";
 import type { ApprovalChoice, HermesMessage, MessageImage } from "../../shared/protocol";
 import type { GatewayImage } from "./gateway-image";
 import type { GatewayFile } from "./gateway-file";
@@ -75,7 +75,7 @@ export class GatewayConversation {
   private readonly filePaths = new Set<string>();
   /** `${storedId}:${userRowId}` → 앱 실행 ID. */
   private readonly runByUserRow = new Map<string, string>();
-  // v0.22.7 응답 식별자: 이미 반영한 조각과 이미 시작한 턴의 재전송을 거른다(stream-segments.ts).
+  // v0.22.7 응답 식별자: 이미 반영한 조각과 이미 시작한 턴의 재전송을 거른다(shared/stream-segments.ts).
   private segmentCursor?: SegmentCursor;
   private streamTurnId?: string;
 
