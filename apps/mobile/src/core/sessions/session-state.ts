@@ -34,6 +34,8 @@ export const promptSubmitTimeoutMs = 1_800_000;
 export const CRON_OUTPUT_NOTICE = '이 항목은 대화 세션이 아닌 예약 실행 출력이야. 실행 이력의 미리보기에서 확인해줘.';
 const RESTORE_FAILED_NOTICE = '복원하지 못했어. 다시 연결해줘. 메시지는 자동 재전송하지 않아.';
 const SUBMIT_REJECTED_NOTICE = '서버가 메시지를 받지 않았어. 입력을 확인하고 다시 시도해줘.';
+const OWNER_UNCONFIRMED_NOTICE = '소유자가 메시지 접수를 확인하지 못했어. 이미 큐에 들어갔을 수 있으니 대화 기록을 먼저 확인해. 자동으로 재전송하지 않았어.';
+const CAP_NOTICE = '동시에 실행할 수 있는 세션 수를 채웠어. 다른 세션의 실행이 끝난 뒤 다시 시도해.';
 const SUBMIT_UNCERTAIN_NOTICE = '전송 결과를 확인하지 못했어. 자동 재전송하지 않으니 복원 후 이력을 확인해줘.';
 
 /** 레지스트리가 세션에 빌려주는 연결·인증 접근. */
@@ -273,7 +275,7 @@ export class SessionState {
       const text = typeof payload.text === 'string' ? payload.text : '';
       this.set({ streaming: '', running: true, ...(text ? { messages: [...this.snap.messages, { role: 'assistant', text }] } : {}) });
     } else if (event.type === 'message.complete') {
-      const status = payload.status;
+      const status = typeof payload.status === 'string' && payload.status ? payload.status : 'complete';
       this.set({ running: false,
         ...(status === 'complete' ? { lastDoneAt: this.host.now() } : {}),
         ...(status === 'error' ? { failed: true } : {}) });
@@ -305,9 +307,15 @@ export class SessionState {
     try {
       await client.request('prompt.submit', { session_id: runtimeId, ...this.host.scope(), text, surface: 'gui' }, promptSubmitTimeoutMs);
     } catch (error) {
+      const reason = error instanceof JsonRpcGatewayError ? (error.data as { reason?: unknown } | undefined)?.reason : undefined;
+      if (error instanceof JsonRpcGatewayError && error.code === 4090 && reason === 'SESSION_OWNER_UNCONFIRMED') {
+        // 소유자가 접수를 확인하지 못한 4090은 큐에 들어갔을 수 있어 거절이 아니라 불확실이다(데스크톱과 같음).
+        this.set({ running: false, uncertain: true, notice: OWNER_UNCONFIRMED_NOTICE });
+        throw new Error('전송 결과 미확인');
+      }
       if (error instanceof JsonRpcGatewayError && typeof error.code === 'number') {
-        // 서버가 명시적으로 거절했다. 원문은 비밀을 담을 수 있어 고정 문구만 보인다.
-        this.set({ running: false, notice: SUBMIT_REJECTED_NOTICE });
+        // 서버가 명시적으로 거절했다. 4090(동시 실행 상한)만 서버의 정적 안내문을 쓰고, 나머지는 고정 문구다.
+        this.set({ running: false, notice: error.code === 4090 ? (error.message && error.message !== 'Hermes RPC failed' ? error.message : CAP_NOTICE) : SUBMIT_REJECTED_NOTICE });
         throw new Error('전송 거절');
       }
       // ACK가 접수 뒤에 사라졌을 수 있다: 재전송하지 않고 복원이 진실을 보인다.
@@ -328,6 +336,9 @@ export class SessionState {
       this.set({ notice: '중단 요청을 보내지 못했어. 상태를 확인해줘.' });
     }
   }
+
+  /** 추적(복원 대상)에서만 내린다. 스냅샷은 남겨 완료·실패·불확실 표시가 계속 보인다. 다시 open하면 resume한다. */
+  release() { this.wantsResume = false; this.ready = false; this.resumeRun++; }
 
   setNotice(notice: string) { this.set({ notice }); }
 }

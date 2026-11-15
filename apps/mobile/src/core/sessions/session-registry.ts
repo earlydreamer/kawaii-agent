@@ -225,16 +225,9 @@ export class SessionRegistry {
   private onEnded(state: SessionState) {
     for (const listener of this.listeners) listener();
     if (this.focused !== state.storedId && !state.snapshot.running && this.states.get(state.storedId) === state) {
-      this.untrack(state.storedId);
+      state.release();
+      this.publish();
     }
-  }
-
-  private untrack(storedId: string) {
-    const state = this.states.get(storedId);
-    if (!state) return;
-    state.detached = true;
-    this.states.delete(storedId);
-    this.publish();
   }
 
   /** App returned to the foreground: reconnect only if the socket is not already open. */
@@ -301,8 +294,8 @@ export class SessionRegistry {
   leave(storedId: string) {
     if (this.focused === storedId) this.focused = undefined;
     const state = this.states.get(storedId);
-    if (state && !state.snapshot.running) this.untrack(storedId);
-    else this.publish();
+    if (state && !state.snapshot.running) state.release();
+    this.publish();
   }
 
   onSessionsChanged(listener: () => void): () => void {

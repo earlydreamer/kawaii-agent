@@ -57,9 +57,9 @@ class FakeSocket extends EventTarget {
       const result = handler(params);
       this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ jsonrpc: '2.0', id, result }) }));
     } catch (error) {
-      const code = (error as { code?: number }).code ?? -32000;
+      const { code = -32000, serverMessage = 'fake failure secret-token', data } = error as { code?: number; serverMessage?: string; data?: unknown };
       this.dispatchEvent(new MessageEvent('message', {
-        data: JSON.stringify({ jsonrpc: '2.0', id, error: { code, message: 'fake failure secret-token' } }),
+        data: JSON.stringify({ jsonrpc: '2.0', id, error: { code, message: serverMessage, data } }),
       }));
     }
   }
@@ -234,11 +234,13 @@ describe('SessionRegistry 이벤트 라우팅과 스트리밍', () => {
     socket().emit('message.start', 'live-s1');
     await vi.waitFor(() => expect(snap().sessions.s1.running).toBe(true));
     registry.leave('s2');
-    expect(snap().sessions.s2).toBeUndefined();
+    expect(snap().sessions.s2).toBeDefined();
     expect(registry.tracked).toEqual(['s1']);
     // s1은 focused가 아니고 실행 중이라 남아 있다가, 끝나면 해제된다.
     socket().emit('message.complete', 'live-s1', { status: 'complete' });
-    await vi.waitFor(() => expect(snap().sessions.s1).toBeUndefined());
+    await vi.waitFor(() => expect(registry.tracked).toEqual([]));
+    // 끝난 세션은 snapshot에 남아 완료 표시를 보인다.
+    expect(snap().sessions.s1.lastDoneAt).toBe(1_000);
 
     await registry.open('s3');
     socket().emit('message.start', 'live-s3');
@@ -250,6 +252,30 @@ describe('SessionRegistry 이벤트 라우팅과 스트리밍', () => {
 });
 
 describe('SessionRegistry 복원', () => {
+  it('끝나서 추적에서 내린 세션과 leave한 불확실 세션은 snapshot에 남고 재연결 때 resume하지 않으며 다시 open하면 resume한다', async () => {
+    const { registry, snap } = await setup();
+    await registry.open('s1');
+    await registry.open('s2');
+    socket().emit('message.start', 'live-s1');
+    await vi.waitFor(() => expect(snap().sessions.s1.running).toBe(true));
+    socket().emit('message.complete', 'live-s1', { status: 'complete' });
+    await vi.waitFor(() => expect(registry.tracked).toEqual(['s2']));
+    expect(snap().sessions.s1.lastDoneAt).toBe(1_000);
+    FakeSocket.handlers['prompt.submit'] = () => { socket().serverClose(); return { status: 'streaming' }; };
+    await registry.send('s2', 'x').catch(() => undefined);
+    expect(snap().sessions.s2.uncertain).toBe(true);
+    registry.leave('s2');
+    expect(registry.tracked).toEqual([]);
+    expect(snap().sessions.s2.uncertain).toBe(true);
+    delete FakeSocket.handlers['prompt.submit'];
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    await frames();
+    expect(callsOf('session.resume')).toHaveLength(2);
+    await registry.open('s1');
+    expect(callsOf('session.resume')).toHaveLength(3);
+    expect(registry.tracked).toEqual(['s1']);
+  });
+
   it('소켓이 다시 열리면 추적 중인 모든 세션을 resume하고 이력을 다시 읽는다', async () => {
     const { registry, snap } = await setup();
     await registry.open('s1');
@@ -292,7 +318,7 @@ describe('SessionRegistry 복원', () => {
 
 describe('SessionRegistry 전송', () => {
   it('서버 오류 응답은 running을 끄고 고정 안내를 남기며, 서버 원문은 노출하지 않고 재전송하지 않는다', async () => {
-    FakeSocket.handlers['prompt.submit'] = () => { throw Object.assign(new Error('x'), { code: 4090 }); };
+    FakeSocket.handlers['prompt.submit'] = () => { throw Object.assign(new Error('x'), { code: 4001 }); };
     const { registry, session } = await setup();
     await registry.open('s1');
     await expect(registry.send('s1', 'hi')).rejects.toThrow();
@@ -300,6 +326,32 @@ describe('SessionRegistry 전송', () => {
     expect(session('s1').notice).not.toContain('secret-token');
     expect(session('s1').notice).not.toBe('');
     expect(callsOf('prompt.submit')).toHaveLength(1);
+  });
+
+  it('4090 SESSION_OWNER_UNCONFIRMED는 거절이 아니라 불확실이다', async () => {
+    FakeSocket.handlers['prompt.submit'] = () => { throw Object.assign(new Error('x'), { code: 4090, data: { reason: 'SESSION_OWNER_UNCONFIRMED' } }); };
+    const { registry, session } = await setup();
+    await registry.open('s1');
+    await expect(registry.send('s1', 'hi')).rejects.toThrow('전송 결과 미확인');
+    expect(session('s1')).toMatchObject({ running: false, uncertain: true,
+      notice: '소유자가 메시지 접수를 확인하지 못했어. 이미 큐에 들어갔을 수 있으니 대화 기록을 먼저 확인해. 자동으로 재전송하지 않았어.' });
+    expect(callsOf('prompt.submit')).toHaveLength(1);
+  });
+
+  it('그 밖의 4090(동시 실행 상한)은 서버 안내문을 notice로 보인다', async () => {
+    FakeSocket.handlers['prompt.submit'] = () => { throw Object.assign(new Error('x'), { code: 4090, serverMessage: '동시 실행 상한이야.' }); };
+    const { registry, session } = await setup();
+    await registry.open('s1');
+    await expect(registry.send('s1', 'hi')).rejects.toThrow();
+    expect(session('s1')).toMatchObject({ running: false, uncertain: false, notice: '동시 실행 상한이야.' });
+  });
+
+  it('status가 없는 message.complete는 완료로 본다', async () => {
+    const { registry, session } = await setup();
+    await registry.open('s1');
+    socket().emit('message.complete', 'live-s1', {});
+    await vi.waitFor(() => expect(session('s1').lastDoneAt).toBe(1_000));
+    expect(session('s1').failed).toBe(false);
   });
 
   it('timeout·단절은 running을 끄고 uncertain으로 두며 재전송하지 않는다', async () => {
