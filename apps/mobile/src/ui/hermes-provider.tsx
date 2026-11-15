@@ -9,6 +9,7 @@ import { SessionRegistry, type RegistrySnapshot } from '../core/sessions/session
 import { fetchSessionList, nextLimit } from '../core/sessions/session-list-fetch';
 import type { SessionHints } from '../core/sessions/session-state';
 import { toUserMessage } from './error-message';
+import { makeHermesActions } from './hermes-actions';
 import { deriveStage } from './stage-status';
 
 export interface ListState {
@@ -39,6 +40,8 @@ export interface HermesApi {
   snap: RegistrySnapshot;
   // 무대 표정과 한 줄 상태다. 완료 4초가 지나면 스스로 대기로 돌아오도록 Provider가 다시 그린다.
   stage: ReturnType<typeof deriveStage>;
+  // 완료 표시가 만료될 때마다 바뀌는 값이다. 세션별 무대를 따로 계산하는 화면이 의존성에 넣는다.
+  stageTick: number;
   // 작업 중이면 true다. 버튼을 잠그는 데 쓴다. 로그인 취소는 예외로 항상 켜 둔다.
   busy: boolean;
   // 마지막 작업의 오류 문구다. 다음 작업을 시작하면 지운다.
@@ -208,8 +211,14 @@ export function HermesProvider({ children }: { children: ReactNode }) {
         const listedIds = new Set(result.sessions.map(item => item.id));
         const sources = new Map(result.sessions.flatMap(item => (item.source ? [[item.id, item.source] as [string, string]] : [])));
         try {
-          const updates = await hydratePins(await loadPins(key), listedIds,
-            id => current.rest(`/api/sessions/${enc(id)}?profile=${enc(sc.profile)}`), sc.profile);
+          const pinsBefore = await loadPins(key);
+          // 서버·프로필이 바뀌었으면 이전 스코프 키에 새 서버의 조회 결과를 쓰지 않는다.
+          if (mine !== listEpoch.current) return;
+          const updates = await hydratePins(pinsBefore, listedIds, id => {
+            if (mine !== listEpoch.current) return Promise.reject(new Error('스코프가 바뀌었어.'));
+            return current.rest(`/api/sessions/${enc(id)}?profile=${enc(sc.profile)}`);
+          }, sc.profile);
+          if (mine !== listEpoch.current) return;
           await saveHydratedPins(key, updates, sources);
           const stored = await loadPins(key);
           if (mine === listEpoch.current) setRawPins(stored);
@@ -287,24 +296,22 @@ export function HermesProvider({ children }: { children: ReactNode }) {
 
   const pins = useMemo(() => mergePinsWithList(rawPins, list.sessions.map(item => ({ id: item.id, title: item.title ?? undefined, preview: item.preview }))), [rawPins, list.sessions]);
 
+  // 레지스트리 메서드는 스냅샷과 무관하게 정체성을 유지한다.
+  const actions = useMemo(() => makeHermesActions(current), [current]);
+
   const api = useMemo<HermesApi>(() => ({
-    snap, stage, busy, error,
+    snap, stage, stageTick: tick, busy, error,
     signIn,
-    cancelLogin: () => current.cancelLogin(),
+    ...actions,
     logout: () => run(() => current.logout()),
     reconnect: () => run(() => current.reconnect()),
     debugAuth: action => run(() => current.debugAuth(action)),
     serverInput, profileInput, setServerInput, setProfileInput,
     scope,
-    open: (storedId, hints) => current.open(storedId, hints),
-    create: () => current.create(),
-    send: (storedId, text) => current.send(storedId, text),
-    interrupt: storedId => current.interrupt(storedId),
-    leave: storedId => current.leave(storedId),
     list, refreshList: () => refreshList(), loadMoreList,
     cron, refreshCron, loadRuns,
     pins, togglePin, actionError,
-  }), [snap, stage, busy, error, signIn, run, current, serverInput, profileInput, scope, list, refreshList, loadMoreList, cron, refreshCron, loadRuns, pins, togglePin, actionError]);
+  }), [snap, stage, tick, busy, error, signIn, run, current, actions, serverInput, profileInput, scope, list, refreshList, loadMoreList, cron, refreshCron, loadRuns, pins, togglePin, actionError]);
 
   return <HermesContext.Provider value={api}>{children}</HermesContext.Provider>;
 }

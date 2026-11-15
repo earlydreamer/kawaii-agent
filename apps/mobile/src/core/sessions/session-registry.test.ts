@@ -396,7 +396,17 @@ describe('SessionRegistry 전송', () => {
     await registry.open('s1');
     socket().serverClose();
     expect(snap().connection).toBe('reconnecting');
-    await registry.send('s1', 'while reconnecting');
+    await expect(registry.send('s1', 'while reconnecting')).rejects.toThrow('세션 준비 전');
+    expect(callsOf('prompt.submit')).toHaveLength(0);
+  });
+
+  it('아직 열리지 않은 세션에 send하면 notice를 남기고 거절하며 prompt.submit을 보내지 않는다', async () => {
+    const { registry, session } = await setup();
+    FakeSocket.handlers['session.resume'] = () => new Promise(() => undefined);
+    void registry.open('s1');
+    await vi.waitFor(() => expect(callsOf('session.resume')).toHaveLength(1));
+    await expect(registry.send('s1', 'too early')).rejects.toThrow('세션 준비 전');
+    expect(session('s1').notice).toBe('아직 대화를 여는 중이야. 잠시 뒤 다시 보내줘.');
     expect(callsOf('prompt.submit')).toHaveLength(0);
   });
 
@@ -432,7 +442,8 @@ describe('SessionRegistry cron', () => {
       expect.objectContaining({ role: 'user', text: 'go', row_id: 1, timestamp: 1700000000 }),
       expect.objectContaining({ role: 'assistant', text: 'done', row_id: 2, timestamp: 1700000100 }),
     ]);
-    await expect(registry.send(cronId, 'hi')).resolves.toBeUndefined();
+    await expect(registry.send(cronId, 'hi')).rejects.toThrow('읽기 전용 세션');
+    expect(session(cronId).notice).toBe('자동 실행 결과는 읽기만 할 수 있어.');
     expect(callsOf('prompt.submit')).toHaveLength(0);
     expect(registry.tracked).toEqual([]);
   });

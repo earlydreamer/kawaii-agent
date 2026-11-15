@@ -294,7 +294,16 @@ export class SessionState {
   async send(text: string): Promise<void> {
     const client = this.host.client();
     const runtimeId = this.snap.runtimeId;
-    if (!client || !runtimeId || !this.ready || this.snap.running || !text.trim()) return;
+    if (this.snap.running || !text.trim()) return;
+    // 조용히 버리면 화면이 입력을 지운 채 메시지가 사라진다. 거절을 알리고 prompt.submit은 보내지 않는다.
+    if (this.snap.readOnly) {
+      this.set({ notice: '자동 실행 결과는 읽기만 할 수 있어.' });
+      throw new Error('읽기 전용 세션');
+    }
+    if (!client || !runtimeId || !this.ready) {
+      this.set({ notice: '아직 대화를 여는 중이야. 잠시 뒤 다시 보내줘.' });
+      throw new Error('세션 준비 전');
+    }
     const generation = this.host.generation();
     try {
       await this.host.cron.requireWritable(this.storedId, this.host.scope().profile, generation, this.hints);

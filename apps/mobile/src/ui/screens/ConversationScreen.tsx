@@ -18,7 +18,7 @@ export function ConversationScreen() {
   const { storedId } = useRoute<RouteProp<RootStackParamList, 'Conversation'>>().params;
   const navigation = useNavigation<NavigationProp<RootStackParamList>>();
   const insets = useSafeAreaInsets();
-  const { snap, send, interrupt, leave } = useHermes();
+  const { snap, stageTick, send, interrupt, leave } = useHermes();
   const session = snap.sessions[storedId];
   const [text, setText] = useState('');
   const listRef = useRef<FlatList<VisibleMessage>>(null);
@@ -27,7 +27,9 @@ export function ConversationScreen() {
   latest.current = snap;
 
   // 화면을 떠나면 이 세션의 추적을 놓는다. 실행 중이면 registry가 계속 추적한다.
-  useEffect(() => () => leave(storedId), [leave, storedId]);
+  const leaveRef = useRef(leave);
+  leaveRef.current = leave;
+  useEffect(() => () => leaveRef.current(storedId), [storedId]);
 
   useEffect(() => {
     navigation.setOptions({ title: session?.title?.trim() || '대화' });
@@ -36,7 +38,8 @@ export function ConversationScreen() {
   const messages = useMemo(() => visibleMessages(session?.messages ?? []), [session?.messages]);
   const stage = useMemo(
     () => deriveStage({ ...snap, sessions: session ? { [storedId]: session } : {} }, Date.now()),
-    [snap, session, storedId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [snap, session, storedId, stageTick]);
 
   if (!session) {
     return <View style={[styles.empty, { backgroundColor: palette.canvas }]}>
