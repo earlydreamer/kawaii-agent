@@ -5,7 +5,7 @@ import type { Face } from './character';
 const doneWindowMs = 4000;
 
 // 무대 표정과 한 줄 상태를 여러 세션 스냅샷에서 계산한다. 우선순위는 로그인 중 > 다시 로그인 > 연결 필요 > 연결 중 > 연결 안 됨 > 실패 > 작업 중 > 끝남 > 대기다.
-// 연결 전 분기는 homeStatus와 같은 결과를 낸다. 허용 대기 분기는 A2에서 추가한다.
+// 연결 전 분기는 단일 세션 시절 홈 무대와 같은 결과를 낸다. 허용 대기 분기는 A2에서 추가한다.
 export function deriveStage(snap: RegistrySnapshot, nowMs: number): { face: Face; line: string; runningCount: number } {
   const sessions = Object.values(snap.sessions);
   const runningCount = sessions.filter(s => s.running).length;

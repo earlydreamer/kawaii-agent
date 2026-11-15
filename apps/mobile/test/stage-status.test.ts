@@ -1,9 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { ConversationView } from '../src/core/conversation/conversation';
 import type { RegistrySnapshot } from '../src/core/sessions/session-registry';
 import type { SessionSnapshot } from '../src/core/sessions/session-state';
 import { deriveStage } from '../src/ui/stage-status';
-import { homeStatus } from '../src/ui/home-status';
 
 const NOW = 100_000;
 
@@ -22,13 +20,6 @@ const sess = (storedId: string, change: Partial<SessionSnapshot> = {}): SessionS
 
 const withSessions = (...list: SessionSnapshot[]): RegistrySnapshot =>
   reg({ sessions: Object.fromEntries(list.map(s => [s.storedId, s])) });
-
-// homeStatus 비교용: 같은 연결 상태를 ConversationView로 옮긴다.
-const toView = (snap: RegistrySnapshot): ConversationView => ({
-  phase: snap.auth.phase, connection: snap.connection, warning: snap.warning, signingIn: snap.auth.signingIn,
-  authenticated: snap.auth.authenticated, session: false, messages: [], streaming: '', running: false, notice: '',
-  stats: { opens: 0, resumes: 0, replayed: 0, deltas: 0, completions: 0, background: 0, unknownRequests: 0 },
-});
 
 describe('deriveStage 연결 전 상태', () => {
   it('로그인 중이면 로그인 중을 보인다', () => {
@@ -63,20 +54,23 @@ describe('deriveStage 연결 전 상태', () => {
     expect(deriveStage({ ...snap, connection: 'idle' }, NOW).runningCount).toBe(2);
   });
 
-  it('기존 homeStatus와 연결 전 모든 조합이 같은 결과를 낸다', () => {
-    const phases = ['대기', '다시 로그인 필요'];
-    const links = ['idle', 'connecting', 'open', 'reconnecting', 'reauth-required'] as const;
-    let compared = 0;
-    for (const phase of phases) for (const signingIn of [true, false]) for (const authenticated of [true, false])
-      for (const connection of links) for (const warning of [true, false]) {
-        const snap = reg({ auth: { phase, signingIn, authenticated, notice: '' }, connection, warning });
-        const connected = !signingIn && phase !== '다시 로그인 필요' && connection !== 'reauth-required' && authenticated && connection === 'open';
-        if (connected) continue;
-        const { face, line } = deriveStage(snap, NOW);
-        expect({ face, line }).toEqual(homeStatus(toView(snap)));
-        compared++;
-      }
-    expect(compared).toBeGreaterThan(0);
+  it('로그인 전 연결 상태 조합이 고정된 표정과 문구를 낸다', () => {
+    const auth = (signingIn: boolean, authenticated: boolean, phase = '대기') => ({ phase, signingIn, authenticated, notice: '' });
+    const cases: [RegistrySnapshot, { face: string; line: string }][] = [
+      [reg({ auth: auth(true, false), connection: 'idle' }), { face: 'thinking', line: '로그인 중' }],
+      [reg({ auth: auth(true, true), connection: 'open' }), { face: 'thinking', line: '로그인 중' }],
+      [reg({ auth: auth(false, true, '다시 로그인 필요') }), { face: 'error', line: '다시 로그인 필요' }],
+      [reg({ connection: 'reauth-required' }), { face: 'error', line: '다시 로그인 필요' }],
+      [reg({ auth: auth(false, false), connection: 'open' }), { face: 'sleepy', line: '연결 필요' }],
+      [reg({ connection: 'connecting' }), { face: 'thinking', line: '연결 중' }],
+      [reg({ connection: 'reconnecting' }), { face: 'thinking', line: '연결 중' }],
+      [reg({ connection: 'reconnecting', warning: true }), { face: 'thinking', line: '연결이 오래 끊겨 있어' }],
+      [reg({ connection: 'idle' }), { face: 'sleepy', line: '연결 안 됨' }],
+    ];
+    for (const [snap, expected] of cases) {
+      const { face, line } = deriveStage(snap, NOW);
+      expect({ face, line }).toEqual(expected);
+    }
   });
 });
 

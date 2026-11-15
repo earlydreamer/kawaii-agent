@@ -66,7 +66,7 @@ Windows의 긴 worktree 경로에서는 Ninja의 디렉터리 생성과 CMake ma
 - `auth/native-access-token.ts`: Desktop의 native token coordinator를 그대로 옮겼다(출처 SHA는 파일 머리). refresh는 서버별 한 번만 진행하고, `/auth/native/refresh`의 401만 재로그인으로 처리한다.
 - `auth/auth-owner.ts`: API·ticket이 401이면 강제 refresh 1번 뒤 재시도, 403이면 재로그인. 로그인은 앱 안 취소 버튼과 5분 기한이 있다. Android는 Custom Tabs(`expo-web-browser`), iOS는 loopback 모듈의 Safari sheet를 연다. iOS Keychain은 `WHEN_UNLOCKED_THIS_DEVICE_ONLY`.
 - `connection/connection-owner.ts`: 연결마다 ticket을 새로 발급한다(subprotocol). 앱이 닫지 않은 연결이 끊기면 공식 `reconnectBackoffDelayMs`로 다시 연결하고, 5분 넘게 실패하면 경고한다. server request는 Desktop과 같은 기준으로 나눈다. window-owned 요청(`preview.*`, `terminal.read`, `theme.apply`, `window.read`, `tour`)에만 `decline()`(NOT_SHOWN)으로 답하고, 나머지는 공식 기본값 `-32601`로 넘긴다. 모든 client가 decline하면 서버가 NOT_SHOWN JSON을 승인·secret·sudo의 답으로 확정하기 때문이다.
-- `conversation/conversation.ts`: `prompt.submit` timeout은 Desktop과 같은 30분. ACK가 불확실한 prompt는 자동 재전송하지 않는다. profile은 RPC 파라미터로만 보낸다(`/api/ws`는 profile query를 읽지 않는다).
+- `sessions/session-state.ts`: `prompt.submit` timeout은 Desktop과 같은 30분. ACK가 불확실한 prompt는 자동 재전송하지 않는다. profile은 RPC 파라미터로만 보낸다(`/api/ws`는 profile query를 읽지 않는다).
 
 검증 빌드에서만 `EXPO_PUBLIC_DEBUG_AUTH=1`을 `.env.local`에 넣으면 설정 화면에 `[검증] 강제 refresh`와 `[검증] refresh token 무효화` 버튼이 나온다. A0에서 이 버튼은 검증 화면이 제거된 뒤 설정 화면으로 옮겨졌다. 실기 인수 C04(refresh 성공·저장)와 C05(refresh 거절→재로그인)를 서버 설정을 바꾸지 않고 실제 서버 경로로 확인하기 위한 것이다. 제품 빌드에서는 이 값을 넣지 않는다.
 
