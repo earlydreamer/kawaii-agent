@@ -221,6 +221,10 @@ describe('SessionRegistry 이벤트 라우팅과 스트리밍', () => {
       socket().emit('message.complete', `live-${id}`, { status });
       await vi.waitFor(() => expect(session(id).running).toBe(false));
     }
+    expect(session('s1').lastDoneAt).toBe(1_000);
+    expect(session('s1').failed).toBe(false);
+    expect(session('s2').failed).toBe(true);
+    expect(session('s2').lastDoneAt).toBeUndefined();
     expect(session('s3').failed).toBe(false);
     expect(session('s3').lastDoneAt).toBeUndefined();
   });
@@ -238,9 +242,12 @@ describe('SessionRegistry 이벤트 라우팅과 스트리밍', () => {
     expect(session('s1').lastDoneAt).toBeUndefined();
     socket().emit('message.complete', 'live-s1', { status: 'complete' });
     await vi.waitFor(() => expect(session('s1').lastDoneAt).toBe(1_000));
-    expect(session('s1').failed).toBe(true);
-    await registry.send('s1', 'next');
+    // 가장 최근 턴의 결과가 이긴다: 뒤의 complete가 실패 표시를 지운다.
     expect(session('s1').failed).toBe(false);
+    socket().emit('message.complete', 'live-s1', { status: 'error' });
+    await vi.waitFor(() => expect(session('s1').failed).toBe(true));
+    socket().emit('message.start', 'live-s1', { turn_id: 'tn' });
+    await vi.waitFor(() => expect(session('s1').failed).toBe(false));
   });
 
   it('실행이 끝났는데 focused가 아닌 세션은 추적을 해제하고, leave는 실행 중이 아닌 세션만 해제한다', async () => {
@@ -294,6 +301,7 @@ describe('SessionRegistry 복원', () => {
 
   it('소켓이 다시 열리면 추적 중인 모든 세션을 resume하고 이력을 다시 읽는다', async () => {
     const { registry, snap } = await setup();
+    FakeSocket.handlers['session.history'] = () => ({ count: 1, messages: [{ role: 'assistant', text: 'server truth' }] });
     await registry.open('s1');
     await registry.open('s2');
     expect(callsOf('session.resume')).toHaveLength(2);
@@ -301,6 +309,47 @@ describe('SessionRegistry 복원', () => {
     await vi.waitFor(() => expect(callsOf('session.resume')).toHaveLength(4));
     await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
     expect(callsOf('session.resume').slice(2).map(call => call.params.session_id).sort()).toEqual(['s1', 's2']);
+    expect(snap().sessions.s1.messages).toEqual([{ role: 'assistant', text: 'server truth' }]);
+  });
+
+  it('release 중 진행 중이던 resume 뒤에도 그 runtime id의 이벤트를 버퍼에 쌓지 않고 반영한다', async () => {
+    const { registry, session } = await setup();
+    await registry.open('s1');
+    registry.leave('s1');
+    const opening = registry.open('s1');
+    registry.leave('s1'); // resume 응답 전에 떠남
+    await opening;
+    socket().emit('message.delta', 'live-s1', { text: 'live' });
+    await vi.waitFor(() => expect(session('s1').streaming).toBe('live'));
+  });
+
+  it('추적에서 내린 세션이 새 턴 message.start를 받으면 다시 추적하고, 재연결 뒤 복원되어 complete가 실행 중을 지운다', async () => {
+    const { registry, snap } = await setup();
+    await registry.open('s1');
+    registry.leave('s1');
+    expect(registry.tracked).toEqual([]);
+    socket().emit('message.start', 'live-s1', { turn_id: 'pc-turn' });
+    await vi.waitFor(() => expect(registry.tracked).toEqual(['s1']));
+    const before = callsOf('session.resume').length;
+    FakeSocket.handlers['session.resume'] = params => ({ session_id: `live-${params.session_id}`, stored_session_id: params.session_id,
+      messages: [], info: {}, running: true, inflight: { streaming: true, assistant: '' } });
+    socket().serverClose();
+    await vi.waitFor(() => expect(callsOf('session.resume').length).toBe(before + 1));
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    socket().emit('message.complete', 'live-s1', { status: 'complete' });
+    await vi.waitFor(() => expect(snap().sessions.s1.running).toBe(false));
+  });
+
+  it('다시 열 때 source 힌트와 title을 갱신해 저장 값에도 반영한다', async () => {
+    const auth = fakeAuth();
+    auth.request.mockImplementation(async (path: string) => (path.startsWith('/api/sessions/c1?') ? { profile: 'p', source: 'cron', ended_at: 1 } : {}));
+    const scope = fakeScope(null);
+    const { registry, session } = await setup('p', auth, scope);
+    await registry.open('c1');
+    expect(session('c1').source).toBeUndefined();
+    await registry.open('c1', { listedSource: 'cron', title: '아침 점검' });
+    expect(session('c1').title).toBe('아침 점검');
+    await vi.waitFor(() => expect(scope.value()?.tracked).toEqual([{ id: 'c1', source: 'cron' }]));
   });
 
   it('barrier가 false면 그 세션 resume은 건너뛴다', async () => {
@@ -520,8 +569,10 @@ describe('SessionRegistry 보관 스코프', () => {
     const { registry, snap } = await setup('p', auth, scope);
     expect(auth.request).toHaveBeenCalledWith('/api/sessions/s1?profile=p');
     await vi.waitFor(() => expect(callsOf('session.resume')).toHaveLength(2));
-    expect([...registry.tracked].sort()).toEqual(['s1', 's2']);
-    expect(snap().focused).toBe('s2');
+    // 복원한 세션이 끝나 있고 화면도 보지 않으면 추적에서 내린다. focused는 되살리지 않는다.
+    await vi.waitFor(() => expect(registry.tracked).toEqual([]));
+    expect(snap().focused).toBeUndefined();
+    expect(Object.keys(snap().sessions).sort()).toEqual(['s1', 's2']);
   });
 
   it('복원하지 못한 세션은 그 세션 notice가 되고 signIn은 실패하지 않는다', async () => {

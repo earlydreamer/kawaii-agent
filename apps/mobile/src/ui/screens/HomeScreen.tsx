@@ -24,7 +24,7 @@ export function HomeScreen() {
   const nowMs = Date.now();
 
   const openCard = (card: HomeCard) => {
-    void open(card.id, card.source ? { listedSource: card.source } : {}).catch(() => undefined);
+    void open(card.id, { ...(card.source ? { listedSource: card.source } : {}), title: card.title }).catch(() => undefined);
     navigation.navigate('Conversation', { storedId: card.id });
   };
 

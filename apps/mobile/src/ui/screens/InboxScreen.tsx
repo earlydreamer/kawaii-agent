@@ -43,9 +43,9 @@ export function InboxScreen() {
     for (const jobId of expanded) if (!cron.runs[jobId]) void loadRuns(jobId);
   }, [expanded, cron.runs, loadRuns]);
 
-  const openSession = useCallback((id: string, source?: string) => {
+  const openSession = useCallback((id: string, source?: string, title?: string) => {
     // 열기는 기다리지 않는다. 실패와 읽기 전용 판정은 대화 화면이 그 세션의 안내로 보인다.
-    void open(id, source ? { listedSource: source } : {}).catch(() => undefined);
+    void open(id, { ...(source ? { listedSource: source } : {}), ...(title ? { title } : {}) }).catch(() => undefined);
     navigation.navigate('Conversation', { storedId: id });
   }, [open, navigation]);
 
@@ -73,7 +73,7 @@ export function InboxScreen() {
       accessibilityHint={item.pressable ? (item.pinnable ? '누르면 열고 길게 누르면 고정을 바꿔.' : '누르면 열어.') : undefined}
       accessibilityState={{ disabled: !item.pressable }}
       disabled={!item.pressable && !item.pinnable}
-      onPress={item.pressable ? () => openSession(item.id, item.source) : undefined}
+      onPress={item.pressable ? () => openSession(item.id, item.source, item.title) : undefined}
       onLongPress={item.pinnable ? () => void togglePin({ id: item.id, source: item.source, title: item.title, preview: item.preview }, !item.pinned) : undefined}
       style={({ pressed }) => [styles.row, { marginLeft: item.depth * 12, backgroundColor: pressed ? palette.accentTint : palette.surface3, borderColor: palette.surface2 }]}>
       <View style={styles.rowTop}>

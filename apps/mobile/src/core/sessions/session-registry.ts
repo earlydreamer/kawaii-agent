@@ -96,6 +96,7 @@ export class SessionRegistry {
       sleep: ms => (this.deps.sleep ?? (wait => new Promise<void>(resolve => setTimeout(resolve, wait))))(ms),
       changed: () => this.publish(),
       ended: state => this.onEnded(state),
+      focused: () => this.focused,
     };
   }
 
@@ -157,9 +158,9 @@ export class SessionRegistry {
     if (saved && saved.baseUrl === baseUrl && saved.profile === profile) {
       const refs = saved.tracked.filter((ref, index, all) => all.findIndex(other => other.id === ref.id) === index);
       // 열기 실패는 그 세션의 notice로 남고 로그인은 실패시키지 않는다.
-      await Promise.all(refs.map(ref => this.open(ref.id, { storedSource: ref.source }).catch(() => undefined)));
+      // focused는 되살리지 않는다: 화면이 그 세션으로 가지 않으면 추적이 영영 남기 때문이다.
+      await Promise.all(refs.map(ref => this.openState(ref.id, { storedSource: ref.source }).catch(() => undefined)));
       if (run !== this.signInRun) return;
-      this.focused = saved.focused && refs.some(ref => ref.id === saved.focused) ? saved.focused : undefined;
     }
     this.scopeReady = true;
     this.savedScope = '';
@@ -314,12 +315,16 @@ export class SessionRegistry {
   }
 
   async open(storedId: string, hints: SessionHints = {}): Promise<void> {
+    this.focused = storedId;
+    await this.openState(storedId, hints);
+  }
+
+  private async openState(storedId: string, hints: SessionHints): Promise<void> {
     let state = this.states.get(storedId);
     if (!state) {
       state = new SessionState(storedId, this.host, hints);
       this.states.set(storedId, state);
     }
-    this.focused = storedId;
     this.publish();
     await state.open(hints);
   }

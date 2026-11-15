@@ -8,7 +8,7 @@ import { HttpError } from '../auth/auth-owner';
 
 export type CronAuthorityError = 'auth' | 'invalid';
 
-const READ_ONLY_MESSAGE = '이 예약 실행은 읽기 전용이야. 스케줄러 소유나 정상 종료를 확인하지 못했어. 작업 이력에서 내용을 확인해줘.';
+const READ_ONLY_MESSAGE = '이 예약 실행은 읽기 전용이야. 스케줄러 소유나 정상 종료를 확인하지 못했어.';
 const AUTH_MESSAGE = '예약 실행 상태를 읽을 권한이 없어. 로그인을 확인해줘.';
 const INVALID_MESSAGE = '예약 실행 응답의 대상과 형식을 확인하지 못했어. 다시 불러와줘.';
 const CONNECTION_MESSAGE = '예약 실행 상태를 확인하는 동안 연결이 바뀌었어. 다시 확인해줘.';

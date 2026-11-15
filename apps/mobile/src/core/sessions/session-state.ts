@@ -27,7 +27,7 @@ export interface SessionSnapshot {
   lastDoneAt?: number;
 }
 
-export interface SessionHints { listedSource?: string; storedSource?: string }
+export interface SessionHints { listedSource?: string; storedSource?: string; title?: string }
 
 /** Desktop PROMPT_SUBMIT_REQUEST_TIMEOUT_MS: the ACK of a long turn can take minutes. */
 export const promptSubmitTimeoutMs = 1_800_000;
@@ -51,6 +51,8 @@ export interface SessionHost {
   changed(): void;
   /** 실행이 끝났다(목록 갱신 요청·추적 해제 판단). */
   ended(state: SessionState): void;
+  /** 지금 화면이 보고 있는 세션. */
+  focused(): string | undefined;
 }
 
 const record = (value: unknown): Record<string, unknown> =>
@@ -108,6 +110,10 @@ export class SessionState {
     this.hints = { listedSource: hints.listedSource ?? this.hints.listedSource, storedSource: hints.storedSource ?? this.hints.storedSource };
     const id = this.storedId;
     const source = this.hints.listedSource ?? this.hints.storedSource;
+    const title = hints.title?.trim();
+    if ((source && source !== this.snap.source) || (title && title !== this.snap.title)) {
+      this.set({ ...(source ? { source } : {}), ...(title ? { title } : {}) });
+    }
     if (isSyntheticCronOutput(id, source)) {
       this.refused = true;
       this.wantsResume = false;
@@ -170,6 +176,11 @@ export class SessionState {
       this.applyResume(result);
       this.ready = true;
       await this.refreshHistory(client, generation);
+      // 복원한 세션이 이미 끝났고 화면도 보고 있지 않으면 추적에서 내린다(snapshot은 남는다).
+      if (current() && !this.snap.running && this.host.focused() !== this.storedId) {
+        this.release();
+        this.host.changed();
+      }
     } catch {
       if (current()) this.set({ notice: RESTORE_FAILED_NOTICE });
     } finally {
@@ -254,7 +265,9 @@ export class SessionState {
       const turnId = typeof payload.turn_id === 'string' ? payload.turn_id : '';
       if (turnId && turnId === this.streamTurnId) return;
       if (turnId) this.streamTurnId = turnId;
-      this.set({ running: true, ...(!this.snap.running ? { streaming: '' } : {}) });
+      // 새 턴의 시작: 이전 실패 표시는 지우고, 추적에서 내린 세션이면 다시 추적한다(PC에서 시작한 턴 등).
+      if (!this.wantsResume && !this.refused && !this.snap.readOnly) this.wantsResume = true;
+      this.set({ running: true, failed: false, ...(!this.snap.running ? { streaming: '' } : {}) });
     } else if (event.type === 'message.delta') {
       let text = typeof payload.text === 'string' ? payload.text : '';
       const stamp = segmentStamp(payload);
@@ -278,7 +291,8 @@ export class SessionState {
       const status = typeof payload.status === 'string' && payload.status ? payload.status : 'complete';
       this.set({ running: false,
         ...(status === 'complete' ? { lastDoneAt: this.host.now() } : {}),
-        ...(status === 'error' ? { failed: true } : {}) });
+        // 가장 최근 턴의 결과가 이긴다: error만 실패를 남기고 complete·interrupted는 지운다.
+        failed: status === 'error' });
       const client = this.host.client();
       const finish = () => { if (!this.detached) this.host.ended(this); };
       if (client) {
@@ -347,7 +361,7 @@ export class SessionState {
   }
 
   /** 추적(복원 대상)에서만 내린다. 스냅샷은 남겨 완료·실패·불확실 표시가 계속 보인다. 다시 open하면 resume한다. */
-  release() { this.wantsResume = false; this.ready = false; this.resumeRun++; }
+  release() { this.wantsResume = false; this.ready = false; this.resumeRun++; this.opening = false; this.buffered = []; }
 
   setNotice(notice: string) { this.set({ notice }); }
 }

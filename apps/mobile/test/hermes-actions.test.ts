@@ -15,9 +15,4 @@ describe('makeHermesActions', () => {
     expect(registry.leave).toHaveBeenCalledWith('s1');
     expect(registry.send).toHaveBeenCalledWith('s1', 'hi');
   });
-
-  it('호출 쪽이 registry당 한 번만 만들어 두면 함수 정체성이 유지된다', () => {
-    const actions = makeHermesActions(fake());
-    expect(actions.leave).toBe(actions.leave);
-  });
 });
