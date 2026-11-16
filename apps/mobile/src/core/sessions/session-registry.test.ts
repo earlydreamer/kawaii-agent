@@ -169,6 +169,21 @@ afterEach(async () => {
 });
 
 describe('SessionRegistry 이벤트 라우팅과 스트리밍', () => {
+  it('대량 delta 뒤에도 내용과 완료 상태를 보존하고 알림은 한 번만 낸다', async () => {
+    const { registry, session } = await setup();
+    const notice = vi.fn(); registry.onNotice(notice);
+    const listChanged = vi.fn(); registry.onSessionsChanged(listChanged);
+    await registry.open('s1');
+    socket().emit('message.start', 'live-s1');
+    for (let i = 0; i < 1000; i++) socket().emit('message.delta', 'live-s1', { text: 'x' });
+    expect(session('s1').streaming).toBe('x'.repeat(1000));
+    expect(session('s1').running).toBe(true);
+    socket().emit('message.complete', 'live-s1', { status: 'complete' });
+    await vi.waitFor(() => expect(session('s1').running).toBe(false));
+    expect(notice).toHaveBeenCalledOnce();
+    expect(notice).toHaveBeenCalledWith({ kind: 'complete', storedId: 's1' });
+    await vi.waitFor(() => expect(listChanged).toHaveBeenCalledOnce());
+  });
   it('이벤트는 runtime id로 해당 세션에만 반영하고 두 세션이 동시에 running일 수 있다', async () => {
     const { registry, session } = await setup();
     await registry.open('s1');

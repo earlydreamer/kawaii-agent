@@ -18,7 +18,7 @@ const same = (a: NotificationScope | null, b: NotificationScope | null) => !!a &
 /** UI와 Android headless task가 같은 인증·연결·구독 소유자를 쓴다. */
 class AppRuntime {
   private snapshotValue = initialSnapshot;
-  private readonly listeners = new Set<() => void>();
+  private readonly listeners = new Set<(snapshot: RegistrySnapshot) => void>();
   private readonly modeListeners = new Set<() => void>();
   private foregroundValue = AppState.currentState === 'active';
   private noticeScope: NotificationScope | null = null;
@@ -27,7 +27,7 @@ class AppRuntime {
   effectiveProfile = '';
   readonly registry = new SessionRegistry(snapshot => {
     this.snapshotValue = snapshot;
-    for (const listener of this.listeners) listener();
+    for (const listener of this.listeners) listener(snapshot);
     if (!snapshot.auth.authenticated && ['on', 'starting'].includes(this.alwaysOn?.status.mode)) void this.changeNotificationScope(null);
   });
   readonly ntfy = new NtfySubscriber({
@@ -73,7 +73,12 @@ class AppRuntime {
       else if (state === 'background' && this.alwaysOn.status.mode !== 'on') this.registry.suspend();
     });
   }
-  subscribe = (listener: () => void) => { this.listeners.add(listener); return () => this.listeners.delete(listener); };
+  subscribe = (listener: (snapshot: RegistrySnapshot) => void) => {
+    this.listeners.add(listener);
+    // 렌더와 effect 구독 사이에 받은 이벤트도 놓치지 않는다.
+    listener(this.snapshotValue);
+    return () => { this.listeners.delete(listener); };
+  };
   getSnapshot = () => this.snapshotValue;
   subscribeMode = (listener: () => void) => { this.modeListeners.add(listener); return () => this.modeListeners.delete(listener); };
   getMode = (): AlwaysOnStatus => this.alwaysOn.status;

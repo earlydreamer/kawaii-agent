@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { SESSION_LIST_STEP, type SessionListItem } from '../../../../src/shared/session-list';
 import type { Attachment } from '../core/attachments/attachment';
 import type { FileAccess } from '../core/attachments/file-preview';
@@ -99,7 +99,8 @@ const inflightDrafts = new InflightDrafts();
 // SessionRegistry 하나를 앱 수명 동안 소유하고, 앱 상태 변화에 맞춰 연결을 깨우거나 멈춘다.
 // 목록·자동 실행·고정은 연결이 열릴 때마다 서버에서 다시 읽는다.
 export function HermesProvider({ children }: { children: ReactNode }) {
-  const snap = useSyncExternalStore(appRuntime.subscribe, appRuntime.getSnapshot);
+  const [snap, setSnap] = useState<RegistrySnapshot>(appRuntime.getSnapshot);
+  useEffect(() => appRuntime.subscribe(setSnap), []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [serverInput, setServerInput] = useState(appRuntime.loginScope?.baseUrl ?? process.env.EXPO_PUBLIC_GATEWAY_URL ?? '');
