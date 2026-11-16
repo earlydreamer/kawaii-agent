@@ -788,6 +788,15 @@ describe('SessionRegistry 이력 이미지 경계', () => {
     expect(auth.request).toHaveBeenLastCalledWith('/api/fs/read-data-url?path=%2Fserver%2Fqa.png');
     await expect(registry.readHistoryImage('s1', '/hidden.png')).rejects.toThrow();
   });
+  it('파일 context 뒤 이미지 표식에 한 줄이 더 이어진 이력도 같은 경로만 조회한다', async () => {
+    const text = '@file:/server/input.txt\n\nQA mixed\n\n--- Attached Context ---\n📄 @file:/server/input.txt (40 bytes)\n```text\n[Image attached at: /hidden.png]\n[screenshot]\n```\n\n[Image attached at: /server/qa.png]\n[screenshot]\n이어지는 서버 문장';
+    FakeSocket.handlers['session.history'] = () => ({ messages: [{ role: 'user', text }] });
+    const { registry, auth } = await setup();
+    await registry.open('s1');
+    auth.request.mockResolvedValueOnce({ dataUrl: 'value' });
+    await expect(registry.readHistoryImage('s1', '/server/qa.png')).resolves.toEqual({ dataUrl: 'value' });
+    await expect(registry.readHistoryImage('s1', '/hidden.png')).rejects.toThrow();
+  });
   it('선택된 세션의 사용자 이미지 참조만 읽고 대화 전환 후 늦은 응답을 폐기한다', async () => {
     FakeSocket.handlers['session.history'] = () => ({ messages: [
       { role: 'user', text: '@image:"/서버/그림 a.png"' },
