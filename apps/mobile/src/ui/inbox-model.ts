@@ -179,6 +179,12 @@ export function buildInbox(
   }
   const listedIds = new Set(sessions.map(item => item.id));
   const areas = splitSessionsByArea(sessions);
+  // 범위가 확인된 워치 대화가 기타 출처로 돌아와도 원본 행을 내 대화에 둔다.
+  if (options.watchId) {
+    const watchRows = areas.other.filter(item => item.id === options.watchId);
+    areas.other = areas.other.filter(item => item.id !== options.watchId);
+    areas.conversations.push(...watchRows);
+  }
   const show = (area: InboxFilter) => filter === 'all' || filter === area;
   const out: InboxSection[] = [];
 
