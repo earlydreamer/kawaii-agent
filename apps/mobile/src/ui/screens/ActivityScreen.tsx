@@ -5,11 +5,10 @@ import type { ActivityEntry } from '../../core/activity/activity-log';
 import type { CronJobRow } from '../../core/sessions/cron';
 import { RequestCard, useTapLock } from '../components/RequestCard';
 import { useHermes } from '../hermes-provider';
-import { CRON_PROFILE_NOTICE, relativeTime } from '../inbox-model';
+import { CRON_PROFILE_NOTICE, relativeTime, sessionDisplayName } from '../inbox-model';
 import type { RootStackParamList } from '../navigation';
 import { palettes, themeFor, typography } from '../theme';
 
-const UNKNOWN_SESSION = '알 수 없는 세션';
 const ACTIVITY_NOTICE = '앱이 연결된 동안 받은 활동만 보여.';
 const MAX_JOBS = 5;
 
@@ -35,13 +34,13 @@ export function ActivityScreen() {
   const palette = palettes[themeFor(useColorScheme())];
   const navigation = useNavigation<NavigationProp<RootStackParamList>>();
   const insets = useSafeAreaInsets();
-  const { snap, cron, scope, open, respondApproval, respondClarify } = useHermes();
+  const { snap, list, cron, scope, open, respondApproval, respondClarify } = useHermes();
   const nowMs = Date.now();
   const lock = useTapLock();
 
   const sessionNameByRuntime = (runtimeId?: string) => {
     const session = runtimeId ? Object.values(snap.sessions).find(candidate => candidate.runtimeId === runtimeId) : undefined;
-    return session?.title?.trim() || UNKNOWN_SESSION;
+    return sessionDisplayName(session?.storedId, session?.title, list.sessions);
   };
 
   const openConversation = (storedId: string, title?: string) => {
@@ -61,18 +60,21 @@ export function ActivityScreen() {
     {heading('대기 중인 요청')}
     {snap.requests.length === 0
       ? <Text style={[typography.secondary, { color: palette.ink3 }]}>대기 중인 요청이 없어.</Text>
-      : snap.requests.map(request => <View key={request.wireId} style={styles.request}>
-        {request.storedId
-          ? <Pressable accessibilityRole="button" accessibilityLabel={`${request.title || UNKNOWN_SESSION} 대화 열기`}
-            onPress={() => openConversation(request.storedId!, request.title)} style={styles.sessionName}>
-            <Text numberOfLines={1} style={[typography.secondary, { color: palette.accentText }]}>{request.title || UNKNOWN_SESSION}</Text>
-          </Pressable>
-          : <View style={styles.sessionName}>
-            <Text numberOfLines={1} style={[typography.secondary, { color: palette.ink3 }]}>{request.title || UNKNOWN_SESSION}</Text>
-          </View>}
-        <RequestCard key={request.wireId} lock={lock} request={request} sessionName={request.title || UNKNOWN_SESSION}
-          respondApproval={respondApproval} respondClarify={respondClarify} />
-      </View>)}
+      : snap.requests.map(request => {
+        const name = sessionDisplayName(request.storedId, request.title, list.sessions);
+        return <View key={request.wireId} style={styles.request}>
+          {request.storedId
+            ? <Pressable accessibilityRole="button" accessibilityLabel={`${name} 대화 열기`}
+              onPress={() => openConversation(request.storedId!, request.title)} style={styles.sessionName}>
+              <Text numberOfLines={1} style={[typography.secondary, { color: palette.accentText }]}>{name}</Text>
+            </Pressable>
+            : <View style={styles.sessionName}>
+              <Text numberOfLines={1} style={[typography.secondary, { color: palette.ink3 }]}>{name}</Text>
+            </View>}
+          <RequestCard key={request.wireId} lock={lock} request={request} sessionName={name}
+            respondApproval={respondApproval} respondClarify={respondClarify} />
+        </View>;
+      })}
 
     {heading('자동 실행')}
     {!hasProfile

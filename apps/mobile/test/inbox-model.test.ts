@@ -4,7 +4,7 @@ import type { CronJobRow } from '../src/core/sessions/cron';
 import type { SessionPin } from '../src/core/sessions/pins';
 import type { RequestView } from '../src/core/sessions/session-registry';
 import type { SessionSnapshot } from '../src/core/sessions/session-state';
-import { buildInbox, pickHomeCards, relativeTime, visibleMessages, type InboxItem, type InboxSection } from '../src/ui/inbox-model';
+import { buildInbox, pickHomeCards, relativeTime, sessionDisplayName, visibleMessages, type InboxItem, type InboxSection } from '../src/ui/inbox-model';
 
 const row = (id: string, change: Partial<SessionListItem> = {}): SessionListItem => ({ id, title: `제목 ${id}`, lastActive: 1000, ...change });
 
@@ -284,10 +284,10 @@ describe('pickHomeCards 허용 대기 카드', () => {
     expect(long.preview).toBe('x'.repeat(80));
   });
 
-  it('질문 요청은 첫 질문 앞 80자를 보이고 제목이 없으면 알 수 없는 세션이다', () => {
+  it('질문 요청은 첫 질문 앞 80자를 보이고 세션을 알면 제목이 없어도 제목 없는 대화다', () => {
     const questions = [{ qid: 'q1', question: '배포할 브랜치는?'.padEnd(100, '가'), choices: [], multiSelect: false }];
-    const [card] = pickHomeCards([row('c1', { source: 'cli' })], [request('r1', { storedId: 'c1', kind: 'clarify', choices: [], questions })]);
-    expect(card).toMatchObject({ kind: 'request', title: '알 수 없는 세션' });
+    const [card] = pickHomeCards([], [request('r1', { storedId: 'c1', kind: 'clarify', choices: [], questions })]);
+    expect(card).toMatchObject({ kind: 'request', title: '제목 없는 대화' });
     expect(card.preview).toBe(questions[0].question.slice(0, 80));
   });
 
@@ -295,6 +295,20 @@ describe('pickHomeCards 허용 대기 카드', () => {
     const cards = pickHomeCards([row('c1', { source: 'cli' })], [request('r1', { title: '' })]);
     expect(cards.map(card => card.kind)).toEqual(['request', 'conversation']);
     expect(cards[0]).toMatchObject({ kind: 'request', wireId: 'r1', id: '', title: '알 수 없는 세션' });
+  });
+
+  it('세션을 아는 요청의 제목이 비면 목록이 나중에 준 제목을 쓰고 없으면 제목 없는 대화를 쓴다', () => {
+    const listed = [row('c1', { source: 'cli', title: 'Phone app connection test' })];
+    expect(pickHomeCards(listed, [request('r1', { storedId: 'c1' })])[0].title).toBe('Phone app connection test');
+    expect(pickHomeCards(listed, [request('r1', { storedId: 'c1', title: '직접 연 제목' })])[0].title).toBe('직접 연 제목');
+    expect(pickHomeCards([row('c1', { source: 'cli', title: null })], [request('r1', { storedId: 'c1', title: ' ' })])[0].title).toBe('제목 없는 대화');
+  });
+
+  it('세션을 아는 요청의 제목이 비면 목록이 나중에 준 제목을 쓰고 없으면 제목 없는 대화를 쓴다', () => {
+    const listed = [row('c1', { source: 'cli', title: 'Phone app connection test' })];
+    expect(pickHomeCards(listed, [request('r1', { storedId: 'c1' })])[0].title).toBe('Phone app connection test');
+    expect(pickHomeCards(listed, [request('r1', { storedId: 'c1', title: '직접 연 제목' })])[0].title).toBe('직접 연 제목');
+    expect(pickHomeCards([row('c1', { source: 'cli', title: null })], [request('r1', { storedId: 'c1', title: ' ' })])[0].title).toBe('제목 없는 대화');
   });
 
   it('요청 카드 뒤에 기존 카드 순서를 두고 전체는 세 장을 넘지 않는다', () => {
@@ -331,5 +345,34 @@ describe('visibleMessages', () => {
     ]);
     expect(list.map(entry => [entry.role, entry.text])).toEqual([['user', '안녕'], ['assistant', '반가워'], ['assistant', '본문만 있음']]);
     expect(new Set(list.map(entry => entry.key)).size).toBe(3);
+  });
+});
+
+describe('sessionDisplayName', () => {
+  it('제목이 있으면 그대로 쓴다', () => {
+    expect(sessionDisplayName('c1', ' 배포 점검 ')).toBe('배포 점검');
+  });
+
+  it('세션을 알면 제목이 없거나 비어 있어도 제목 없는 대화다', () => {
+    expect(sessionDisplayName('c1', undefined)).toBe('제목 없는 대화');
+    expect(sessionDisplayName('c1', null)).toBe('제목 없는 대화');
+    expect(sessionDisplayName('c1', '  ')).toBe('제목 없는 대화');
+  });
+
+  it('세션을 모르면 알 수 없는 세션이다', () => {
+    expect(sessionDisplayName(undefined, undefined)).toBe('알 수 없는 세션');
+    expect(sessionDisplayName(undefined, '  ')).toBe('알 수 없는 세션');
+  });
+
+  it('열 때 받은 자리표시 제목은 목록의 제목이나 미리보기로 바꾼다', () => {
+    const list = [row('c1', { title: 'Phone app connection test' }), row('c2', { title: null, preview: '안녕' })];
+    expect(sessionDisplayName('c1', '제목 없는 대화', list)).toBe('Phone app connection test');
+    expect(sessionDisplayName('c1', undefined, list)).toBe('Phone app connection test');
+    expect(sessionDisplayName('c2', undefined, list)).toBe('안녕');
+    expect(sessionDisplayName('c3', '제목 없는 대화', list)).toBe('제목 없는 대화');
+  });
+
+  it('세션 자신의 제목이 목록보다 앞선다', () => {
+    expect(sessionDisplayName('c1', '내가 붙인 이름', [row('c1', { title: '목록 제목' })])).toBe('내가 붙인 이름');
   });
 });

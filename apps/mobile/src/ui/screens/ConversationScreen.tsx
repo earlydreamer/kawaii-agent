@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CharacterStage } from '../components/CharacterStage';
 import { RequestCard, useTapLock } from '../components/RequestCard';
 import { useHermes } from '../hermes-provider';
-import { visibleMessages, type VisibleMessage } from '../inbox-model';
+import { sessionDisplayName, visibleMessages, type VisibleMessage } from '../inbox-model';
 import type { RootStackParamList } from '../navigation';
 import { deriveStage } from '../stage-status';
 import { palettes, themeFor, typography } from '../theme';
@@ -21,7 +21,7 @@ export function ConversationScreen() {
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const lock = useTapLock();
-  const { snap, stageTick, send, interrupt, leave, respondApproval, respondClarify } = useHermes();
+  const { snap, list, stageTick, send, interrupt, leave, respondApproval, respondClarify } = useHermes();
   const session = snap.sessions[storedId];
   const [text, setText] = useState('');
   const listRef = useRef<FlatList<VisibleMessage>>(null);
@@ -94,7 +94,7 @@ export function ConversationScreen() {
       keyboardShouldPersistTaps="handled"
     />
     {docked && <View style={styles.dock}>
-      <RequestCard key={docked.wireId} lock={lock} request={docked} maxBodyHeight={Math.round(windowHeight * 0.45)} sessionName={session.title?.trim() || '알 수 없는 세션'}
+      <RequestCard key={docked.wireId} lock={lock} request={docked} maxBodyHeight={Math.round(windowHeight * 0.45)} sessionName={sessionDisplayName(storedId, session.title, list.sessions)}
         respondApproval={respondApproval} respondClarify={respondClarify} />
       <Pressable accessibilityRole="button" onPress={() => navigation.navigate('Tabs', { screen: 'Activity' })} style={styles.more}>
         <Text style={[typography.secondary, { color: palette.accentText }]}>{mine.length > 1 ? `외 ${mine.length - 1}건 · 활동 탭에서 보기` : '활동 탭에서 보기'}</Text>

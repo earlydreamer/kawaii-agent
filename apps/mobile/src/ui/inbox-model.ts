@@ -21,6 +21,7 @@ export const inboxFilters: { value: InboxFilter; label: string }[] = [
 
 export const CRON_PROFILE_NOTICE = '프로필을 지정하면 자동 실행을 볼 수 있어.';
 const UNTITLED = '제목 없는 대화';
+const UNKNOWN_SESSION = '알 수 없는 세션';
 
 interface ItemBase { key: string; depth: number }
 export interface SessionItem extends ItemBase {
@@ -78,6 +79,18 @@ function registryBadges(snapshot: SessionSnapshot | undefined, waiting: boolean)
 }
 
 const titleOf = (item: SessionListItem): string => (item.title?.trim() ? item.title : item.preview?.trim() ? item.preview : UNTITLED);
+
+/**
+ * 요청 카드·활동 항목·도킹 카드가 쓰는 세션 이름. 세션을 알면(storedId 있음) 제목이 없어도 대화함과 같은 `제목 없는 대화`이고,
+ * 세션을 모를 때만 `알 수 없는 세션`이다. 열 때 넘긴 자리표시 제목은 제목이 아니므로, 목록이 나중에 준 제목·미리보기가 있으면 그것을 쓴다.
+ */
+export function sessionDisplayName(storedId: string | undefined, title: string | null | undefined, list: readonly SessionListItem[] = []): string {
+  const own = title?.trim();
+  if (own && own !== UNTITLED) return own;
+  if (!storedId) return UNKNOWN_SESSION;
+  const listed = list.find(item => item.id === storedId);
+  return listed?.title?.trim() || listed?.preview?.trim() || UNTITLED;
+}
 
 function listedRow(item: SessionListItem, pinned: boolean, badgesFor: BadgeLookup, depth: number): SessionItem {
   const output = isSyntheticCronOutput(item.id, item.source);
@@ -219,13 +232,13 @@ export interface HomeCard {
 }
 
 /** 허용 대기 카드: 부제는 승인이면 명령, 질문이면 첫 질문의 앞 80자다. storedId가 없으면 id는 빈 문자열이다. */
-function requestCard(request: RequestView): HomeCard {
+function requestCard(request: RequestView, list: readonly SessionListItem[]): HomeCard {
   const text = request.kind === 'approval'
     ? request.command || '명령 실행 허용이 필요해'
     : request.questions[0]?.question || '질문에 답해줘';
   return {
     kind: 'request', heading: '허용 대기', id: request.storedId ?? '', wireId: request.wireId,
-    title: request.title || '알 수 없는 세션',
+    title: sessionDisplayName(request.storedId, request.title, list),
     preview: text.slice(0, 80),
   };
 }
@@ -251,7 +264,7 @@ export function pickHomeCards(sessions: SessionListItem[], requests: RequestView
   const top = (list: SessionListItem[]) => [...list].sort(sortByActivity)[0];
   const waiting = requests.find(request => !request.stale);
   const cards: HomeCard[] = [
-    ...(waiting ? [requestCard(waiting)] : []),
+    ...(waiting ? [requestCard(waiting, sessions)] : []),
     ...toCard('conversation', '최근 대화 이어가기', top(areas.conversations)),
     ...toCard('cron', '최근 자동 실행', top(areas.cron)),
     ...toCard('telegram', '최근 Telegram 대화', top(areas.telegram)),

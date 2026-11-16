@@ -23,7 +23,7 @@ const labelOf = (choice: ApprovalChoice) => (choice === 'always' ? `${approvalLa
 
 interface Props {
   request: RequestView;
-  /** 부제에 쓰는 세션 이름. 모르면 `알 수 없는 세션`이다. */
+  /** 부제에 쓰는 세션 이름. `sessionDisplayName`이 정한 값이다. */
   sessionName: string;
   respondApproval(wireId: string, choice: ApprovalChoice): Promise<void>;
   respondClarify(wireId: string, answers: Record<string, string>): Promise<void>;
