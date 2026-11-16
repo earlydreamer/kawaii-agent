@@ -34,9 +34,10 @@ class HermesWearServiceModule : Module() {
       }
     }
     AsyncFunction("stop") {
-      val context = appContext.reactContext ?: return@AsyncFunction
+      val context = appContext.reactContext ?: return@AsyncFunction null
       WearServiceState.stopped()
       context.stopService(Intent(context, HermesForegroundService::class.java))
+      null
     }
     Function("status") { state() }
     Function("headlessReady") {
