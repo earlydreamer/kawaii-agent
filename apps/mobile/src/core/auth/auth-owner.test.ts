@@ -131,6 +131,61 @@ describe('AuthOwner', () => {
     expect(setCalls).toHaveLength(0);
   });
 
+  describe('저장된 로그인이 깨졌을 때', () => {
+    it.each([
+      ['깨진 JSON', '{"baseUrl":'],
+      ['JSON null', 'null'],
+      ['access token 없음', JSON.stringify({ baseUrl: BASE, tokens: { refreshToken: 'r', expiresAt: 1, provider: 'github' } })],
+      ['빈 access token', JSON.stringify({ baseUrl: BASE, tokens: { accessToken: '', refreshToken: 'r' } })],
+      ['tokens 누락', JSON.stringify({ baseUrl: BASE })],
+    ])('%s이면 저장된 로그인이 없는 것으로 보고 false를 돌려준다', async (_name, raw) => {
+      store.set(KEY, raw);
+      const auth = new AuthOwner(BASE, fakeBrowser().browser);
+
+      await expect(auth.loadSaved()).resolves.toBe(false);
+      expect(auth.current).toBe('signed-out');
+      expect(setCalls).toHaveLength(0);
+    });
+
+    it('깨진 항목은 브라우저 로그인이 덮어써서 복구된다', async () => {
+      store.set(KEY, '{"baseUrl":');
+      const { browser, finish } = fakeBrowser();
+      route({
+        '/api/status': () => json(200, { auth_flows: ['native_pkce'] }),
+        '/auth/native/token': () => json(200, tokenBody('a-recovered')),
+      });
+      const auth = new AuthOwner(BASE, browser);
+
+      await expect(auth.loadSaved()).resolves.toBe(false);
+      const login = auth.login();
+      await vi.waitFor(() => expect(browser.open).toHaveBeenCalledTimes(1));
+      finish({ code: 'code-1', state: new URL(String(browser.open.mock.calls[0][0])).searchParams.get('state') ?? '' });
+      await login;
+      expect(auth.current).toBe('ready');
+      expect(JSON.parse(store.get(KEY) ?? '').tokens.accessToken).toBe('a-recovered');
+      const next = new AuthOwner(BASE, fakeBrowser().browser);
+      await expect(next.loadSaved()).resolves.toBe(true);
+    });
+
+    it('저장소 읽기 실패는 없는 것으로 보지 않고 그대로 던진다', async () => {
+      const spy = vi.spyOn(SecureStore, 'getItemAsync').mockRejectedValueOnce(new Error('keychain busy'));
+      const auth = new AuthOwner(BASE, fakeBrowser().browser);
+
+      await expect(auth.loadSaved()).rejects.toThrow('keychain busy');
+      expect(auth.current).toBe('signed-out');
+      spy.mockRestore();
+    });
+
+    it('정상 항목을 다시 쓰다 저장소 쓰기가 실패하면 그대로 던진다', async () => {
+      store.set(KEY, JSON.stringify({ baseUrl: BASE, tokens: { accessToken: 'a-saved', refreshToken: 'r', expiresAt: nowSec() + 3600, provider: 'github' } }));
+      writes.failing = true;
+      const auth = new AuthOwner(BASE, fakeBrowser().browser);
+
+      await expect(auth.loadSaved()).rejects.toThrow('저장 실패');
+      expect(auth.current).toBe('signed-out');
+    });
+  });
+
   it('만료 임박 token은 요청 전에 한 번 refresh하고 새 token으로 원래 요청을 보내며 저장소를 갱신한다', async () => {
     const auth = await savedAuth(30);
     route({

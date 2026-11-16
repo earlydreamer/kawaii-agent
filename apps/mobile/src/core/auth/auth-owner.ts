@@ -111,13 +111,24 @@ export class AuthOwner {
     }
   }
 
+  /**
+   * 이 서버에 저장된 로그인을 읽는다. 저장값이 결정적으로 해석되지 않으면(깨진 JSON, 형태 오류, access token 없음)
+   * 저장된 로그인이 없는 것으로 보고 false를 돌려준다. 그래야 브라우저 로그인이 그 항목을 덮어써 복구된다.
+   * SecureStore 읽기·쓰기 실패는 일시적일 수 있으므로 그대로 던진다.
+   */
   async loadSaved(): Promise<boolean> {
     const raw = await SecureStore.getItemAsync(storageKey);
     if (!raw) return false;
-    const stored = JSON.parse(raw) as { baseUrl: string; tokens: unknown };
-    if (stored.baseUrl !== this.baseUrl) return false;
+    let saved: Tokens;
+    try {
+      const stored = JSON.parse(raw) as { baseUrl?: unknown; tokens?: unknown } | null;
+      if (!stored || typeof stored !== 'object' || stored.baseUrl !== this.baseUrl) return false;
+      saved = parseStoredTokens(stored.tokens);
+    } catch {
+      return false;
+    }
     // Rewrite once so an item saved before the device-only option takes it now.
-    await this.replaceTokens(parseStoredTokens(stored.tokens));
+    await this.replaceTokens(saved);
     this.setState('ready');
     return true;
   }
