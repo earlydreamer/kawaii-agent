@@ -60,6 +60,15 @@ describe('buildInbox 섹션', () => {
     expect(titles(buildInbox(mixed, [job('j1')], [], {}, 'cron', { profile: 'p' }))).toEqual(['자동 실행', '최근 실행 세션']);
   });
 
+  it('gui 출처 세션은 내 대화 칩과 섹션에 들어가고 기타로 가지 않는다', () => {
+    const rows = [row('g1', { source: 'gui' }), row('o1', { source: 'mystery' })];
+    const conversation = buildInbox(rows, null, [], {}, 'conversation', { profile: '' });
+    expect(titles(conversation)).toEqual(['내 대화']);
+    expect(sessionIds(conversation[0])).toEqual(['g1']);
+    expect(session(conversation[0].data[0])).toMatchObject({ sourceLabel: '앱', source: 'gui' });
+    expect(sessionIds(find(buildInbox(rows, null, [], {}, 'all', { profile: '' }), '기타'))).toEqual(['o1']);
+  });
+
   it('행은 최근 활동순이다', () => {
     const sections = buildInbox([row('old', { source: 'cli', lastActive: 1 }), row('new', { source: 'cli', lastActive: 9 })], null, [], {}, 'all', { profile: '' });
     expect(sessionIds(sections[0])).toEqual(['new', 'old']);
@@ -219,6 +228,10 @@ describe('pickHomeCards', () => {
       ['최근 대화 이어가기', 'c-new'], ['최근 자동 실행', 'x1'], ['최근 Telegram 대화', 't1'],
     ]);
     expect(cards[1]).toMatchObject({ title: '아침 요약', source: 'cron' });
+  });
+
+  it('gui 출처 세션도 최근 대화 카드가 된다', () => {
+    expect(pickHomeCards([row('g1', { source: 'gui' })]).map(card => [card.heading, card.id])).toEqual([['최근 대화 이어가기', 'g1']]);
   });
 
   it('데이터가 없는 카드는 숨긴다', () => {

@@ -16,6 +16,9 @@ describe("sessionArea", () => {
     expect(sessionArea(item({ source: "webhook" }))).toBe("api");
     expect(sessionArea(item({ source: "cli" }))).toBe("conversation");
     expect(sessionArea(item({ source: "desktop" }))).toBe("conversation");
+    // 이 앱이 session.create로 만든 세션은 gui로 돌아온다. 백엔드는 desktop과 같은 표면으로 본다.
+    expect(sessionArea(item({ source: "gui" }))).toBe("conversation");
+    expect(sessionArea(item({ source: " GUI " }))).toBe("conversation");
     expect(sessionArea(item({ source: "tui" }))).toBe("conversation");
     expect(sessionArea(item({ source: "discord" }))).toBe("messaging");
     expect(sessionArea(item({ source: "slack" }))).toBe("messaging");
@@ -94,6 +97,7 @@ describe("sessionSourceLabel", () => {
   it("translates known sources and keeps unknown ids as-is", () => {
     expect(sessionSourceLabel("api_server")).toBe("API");
     expect(sessionSourceLabel("telegram")).toBe("Telegram");
+    expect(sessionSourceLabel("gui")).toBe("앱");
     expect(sessionSourceLabel("from-future")).toBe("from-future");
     expect(sessionSourceLabel(undefined)).toBeUndefined();
   });
