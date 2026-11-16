@@ -49,6 +49,10 @@ export interface RegistrySnapshot {
   activity: ActivityEntry[];
 }
 
+/** 알림에 필요한 식별자만 내보낸다. 명령·질문·서버 응답 본문은 전달하지 않는다. */
+export type RegistryNotice = { kind: 'request'; storedId: string; wireId: string }
+  | { kind: 'complete' | 'error'; storedId: string };
+
 /** 활동 기록용 요청 문구. 승인은 명령, 질문은 첫 질문을 120자까지 쓴다. */
 function requestDetail(entry: ParsedRequest): string {
   if (entry.kind === 'approval') return entry.command ? entry.command.slice(0, 120) : '명령 실행 허용';
@@ -92,6 +96,12 @@ const legacySelectionKey = 'kawaii-hermes-probe-session';
 
 export class SessionRegistry {
   private auth?: AuthOwner;
+  private observedCredentialOwner: string | null = null;
+  get credentialOwner(): string | null {
+    const owner = this.auth?.notificationOwner ?? null;
+    return owner && owner === this.observedCredentialOwner ? owner : null;
+  }
+  get notificationOwner(): string | null { return this.authState.authenticated ? this.credentialOwner : null; }
   private link?: ConnectionOwner;
   private profile = '';
   private generation = 0;
@@ -103,6 +113,7 @@ export class SessionRegistry {
   private focused?: string;
   private readonly states = new Map<string, SessionState>();
   private readonly listeners = new Set<() => void>();
+  private readonly noticeListeners = new Set<(notice: RegistryNotice) => void>();
   private detach: (() => void)[] = [];
   private readonly cron: CronAuthority;
   private readonly requests: RequestBook;
@@ -153,6 +164,23 @@ export class SessionRegistry {
       return this.auth.request(path);
     };
   }
+
+  /** 설정의 REST mutation도 호출 전후 같은 인증 소유자인지 확인한다. */
+  async messagingRequest(path: string, init?: RequestInit): Promise<unknown> {
+    const auth = this.auth;
+    const run = this.signInRun;
+    if (!auth || !this.authState.authenticated) throw new Error('로그인이 필요해.');
+    const result = await auth.request(path, init);
+    if (auth !== this.auth || run !== this.signInRun || !this.authState.authenticated) throw new Error('연결 범위가 바뀌었어.');
+    return result;
+  }
+
+  onNotice(listener: (notice: RegistryNotice) => void): () => void {
+    this.noticeListeners.add(listener);
+    return () => { this.noticeListeners.delete(listener); };
+  }
+
+  private notice(value: RegistryNotice) { for (const listener of this.noticeListeners) listener(value); }
 
   get ws(): (method: string, params: object) => Promise<unknown> {
     return (method, params) => {
@@ -234,6 +262,7 @@ export class SessionRegistry {
 
   private teardown() {
     this.newGeneration(true);
+    this.observedCredentialOwner = null;
     this.signInRun++;
     this.link?.stop();
     for (const off of this.detach) off();
@@ -275,6 +304,8 @@ export class SessionRegistry {
       if (mode === 'saved') throw new Error('이 서버에 저장된 로그인이 없어. 먼저 로그인해줘.');
       needsBrowser = true;
     } else {
+      checkCurrent();
+      this.observedCredentialOwner = auth.notificationOwner;
       try {
         await auth.request('/api/auth/me');
       } catch (error) {
@@ -288,6 +319,7 @@ export class SessionRegistry {
       this.setAuth({ phase: '공식 브라우저 로그인', authenticated: false, notice });
       await auth.login();
       checkCurrent();
+      this.observedCredentialOwner = auth.notificationOwner;
       await auth.request('/api/auth/me');
     }
     checkCurrent();
@@ -358,9 +390,12 @@ export class SessionRegistry {
       request.fail(-32602, 'Unsupported or invalid server request');
       return true;
     }
+    const owner = [...this.states.values()].find(state => state.runtimeId === parsed.runtimeSessionId);
+    const tracked = !!owner?.wantsResume;
+    const alreadyKnown = this.requests.list().some(item => item.wireId === parsed.wireId);
     if (this.requests.add(request, parsed, this.generation)) {
-      const owner = [...this.states.values()].find(state => state.runtimeId === parsed.runtimeSessionId);
       if (owner?.retrackForRequest()) this.publish();
+      if (owner && tracked && !alreadyKnown) this.notice({ kind: 'request', storedId: owner.storedId, wireId: parsed.wireId });
     }
     return true;
   }
@@ -372,6 +407,13 @@ export class SessionRegistry {
       return;
     }
     const payload = event.payload && typeof event.payload === 'object' ? event.payload as Record<string, unknown> : {};
+    if (event.type === 'message.complete') {
+      const owner = [...this.states.values()].find(state => state.runtimeId === event.session_id && state.wantsResume);
+      const status = typeof payload.status === 'string' && payload.status ? payload.status : 'complete';
+      if (owner && !owner.opening && owner.snapshot.running && (status === 'complete' || status === 'error')) {
+        this.notice({ kind: status, storedId: owner.storedId });
+      }
+    }
     if (event.type === 'request.cancel' && event.session_id) {
       if (typeof payload.id === 'string' && typeof payload.method === 'string') {
         const removed = this.requests.cancel(payload.id, payload.method, event.session_id);

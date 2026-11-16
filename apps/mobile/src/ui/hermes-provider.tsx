@@ -1,5 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { AppState } from 'react-native';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { SESSION_LIST_STEP, type SessionListItem } from '../../../../src/shared/session-list';
 import type { Attachment } from '../core/attachments/attachment';
 import type { FileAccess } from '../core/attachments/file-preview';
@@ -9,7 +8,8 @@ import { parseCronJobs, parseCronRuns, type CronJobRow, type CronRunRow } from '
 import { loadScope } from '../core/sessions/persisted';
 import { resolveProfile } from '../core/sessions/profile-resolve';
 import { hydratePins, loadPins, mergePinsWithList, pinScope, saveHydratedPins, togglePin as togglePinStored, type PinItem, type SessionPin } from '../core/sessions/pins';
-import { SessionRegistry, type RegistrySnapshot, type SignInMode } from '../core/sessions/session-registry';
+import { type RegistrySnapshot, type SignInMode } from '../core/sessions/session-registry';
+import { appRuntime } from '../core/app-runtime';
 import { fetchSessionList, nextLimit } from '../core/sessions/session-list-fetch';
 import type { SendResult, SessionHints } from '../core/sessions/session-state';
 import { toUserMessage } from './error-message';
@@ -90,36 +90,30 @@ export interface HermesApi {
 
 const HermesContext = createContext<HermesApi | null>(null);
 
-const initialSnapshot: RegistrySnapshot = {
-  auth: { phase: '대기', signingIn: false, authenticated: false, notice: '' },
-  connection: 'idle', warning: false, generation: 0, sessions: {}, requests: [], activity: [],
-};
 const emptyList: ListState = { sessions: [], loading: false, error: '', loaded: false, canLoadMore: false, serverCapped: false };
 const emptyCron: CronState = { jobs: null, error: '', runs: {} };
 const doneWindowMs = 4000;
 const enc = encodeURIComponent;
+const inflightDrafts = new InflightDrafts();
 
 // SessionRegistry 하나를 앱 수명 동안 소유하고, 앱 상태 변화에 맞춰 연결을 깨우거나 멈춘다.
 // 목록·자동 실행·고정은 연결이 열릴 때마다 서버에서 다시 읽는다.
 export function HermesProvider({ children }: { children: ReactNode }) {
-  const [snap, setSnap] = useState<RegistrySnapshot>(initialSnapshot);
+  const snap = useSyncExternalStore(appRuntime.subscribe, appRuntime.getSnapshot);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [serverInput, setServerInput] = useState(process.env.EXPO_PUBLIC_GATEWAY_URL || '');
-  const [profileInput, setProfileInput] = useState('');
-  const [scope, setScope] = useState<Scope | null>(null);
-  const [activeProfile, setActiveProfile] = useState('');
+  const [serverInput, setServerInput] = useState(appRuntime.loginScope?.baseUrl ?? process.env.EXPO_PUBLIC_GATEWAY_URL ?? '');
+  const [profileInput, setProfileInput] = useState(appRuntime.loginScope?.profile ?? '');
+  const [scope, setScope] = useState<Scope | null>(appRuntime.loginScope);
+  const [activeProfile, setActiveProfile] = useState(appRuntime.effectiveProfile);
   const [list, setList] = useState<ListState>(emptyList);
   const [cron, setCron] = useState<CronState>(emptyCron);
   const [rawPins, setRawPins] = useState<SessionPin[]>([]);
   const [actionError, setActionError] = useState('');
   const [tick, setTick] = useState(0);
-  const registry = useRef<SessionRegistry | null>(null);
-  if (!registry.current) registry.current = new SessionRegistry(setSnap);
-  const current = registry.current;
-  const inflightDrafts = useMemo(() => new InflightDrafts(), []);
-  const scopeRef = useRef<Scope | null>(null);
-  const profileRef = useRef('');
+  const current = appRuntime.registry;
+  const scopeRef = useRef<Scope | null>(appRuntime.loginScope);
+  const profileRef = useRef(appRuntime.effectiveProfile);
   // 오래된 응답이 새 스코프나 새 연결의 상태를 덮지 않게 하는 세대 번호다.
   const listEpoch = useRef(0);
   const cronEpoch = useRef(0);
@@ -128,14 +122,6 @@ export function HermesProvider({ children }: { children: ReactNode }) {
   // 한 번 REST 라우트가 없다고 확인된 연결은 계속 WS로 읽는다.
   const restUnavailable = useRef(false);
   const autoConnect = useRef(false);
-
-  useEffect(() => {
-    const subscription = AppState.addEventListener('change', state => {
-      if (state === 'active') void current.foreground().catch(() => setError('앱 복귀 후 다시 연결하지 못했어. 다시 연결해줘.'));
-      else if (state === 'background') current.suspend();
-    });
-    return () => { subscription.remove(); current.suspend(false); };
-  }, [current]);
 
   // 재연결이 성공하면 이전 실패의 오류 문구를 지운다. 오류는 여기서 새로 만들지 않는다.
   useEffect(() => {
@@ -174,19 +160,24 @@ export function HermesProvider({ children }: { children: ReactNode }) {
 
   const signIn = useCallback((server: string, profile: string, mode: SignInMode) => run(async () => {
     inflightDrafts.clear();
+    await appRuntime.changeNotificationScope(null);
     const next: Scope = { baseUrl: gatewayBase(server), profile: profile.trim() };
+    appRuntime.loginScope = next;
+    appRuntime.effectiveProfile = next.profile;
     scopeRef.current = next;
     profileRef.current = next.profile;
     setActiveProfile(next.profile);
     setScope(next);
     resetData();
-    await current.signIn(server, profile, mode);
+    try { await current.signIn(server, profile, mode); }
+    finally { if (current.credentialOwner) await appRuntime.pruneNotificationOwners(current.credentialOwner); }
   }), [run, current, resetData, inflightDrafts]);
 
   // 앱을 열 때 마지막 서버·프로필을 입력칸에 채우고 저장된 로그인으로 한 번 연결해 본다. 실패해도 설정 화면에서 다시 할 수 있다.
   useEffect(() => {
     if (autoConnect.current) return;
     autoConnect.current = true;
+    if (appRuntime.loginScope) return;
     void loadScope().then(saved => {
       if (!saved) return;
       setServerInput(saved.baseUrl);
@@ -299,6 +290,9 @@ export function HermesProvider({ children }: { children: ReactNode }) {
       if (resolved !== null) {
         profileRef.current = resolved;
         setActiveProfile(resolved);
+        appRuntime.effectiveProfile = resolved;
+        const owner = current.notificationOwner;
+        if (owner) void appRuntime.changeNotificationScope({ baseUrl: scope.baseUrl, profile: resolved, owner }).catch(() => undefined);
       }
       void refreshList();
       void refreshCron();
@@ -335,7 +329,20 @@ export function HermesProvider({ children }: { children: ReactNode }) {
     signIn,
     ...actions,
     inflightDrafts,
-    logout: () => run(() => { inflightDrafts.clear(); return current.logout(); }),
+    logout: () => run(async () => {
+      inflightDrafts.clear();
+      await appRuntime.changeNotificationScope(null);
+      let cleanupError: unknown;
+      try { await appRuntime.pruneNotificationOwners(null); } catch (error) { cleanupError = error; }
+      appRuntime.loginScope = null;
+      appRuntime.effectiveProfile = '';
+      scopeRef.current = null;
+      profileRef.current = '';
+      setScope(null);
+      setActiveProfile('');
+      await current.logout();
+      if (cleanupError) throw cleanupError;
+    }),
     reconnect: () => run(() => current.reconnect()),
     debugAuth: action => run(() => current.debugAuth(action)),
     serverInput, profileInput, setServerInput, setProfileInput,

@@ -14,6 +14,8 @@ export interface CronJobRow {
   lastRunAt?: string;
   lastStatus?: string;
   running: boolean;
+  deliver?: string;
+  failureDeliver?: string;
 }
 
 export interface CronRunRow {
@@ -57,6 +59,8 @@ export function parseCronJobs(payload: unknown): CronJobRow[] {
       lastRunAt: optStr(j.last_run_at),
       lastStatus: optStr(j.last_status),
       running,
+      ...(optStr(j.deliver) ? { deliver: optStr(j.deliver) } : {}),
+      ...(optStr(j.failure_deliver) ? { failureDeliver: optStr(j.failure_deliver) } : {}),
     };
   });
 }

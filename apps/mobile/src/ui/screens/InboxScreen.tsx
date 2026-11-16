@@ -1,11 +1,11 @@
-import { useNavigation, type NavigationProp } from '@react-navigation/native';
+import { useNavigation, useRoute, type NavigationProp, type RouteProp } from '@react-navigation/native';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, RefreshControl, SectionList, StyleSheet, Text, View, useColorScheme } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { CronRunRow } from '../../core/sessions/cron';
 import { useHermes } from '../hermes-provider';
 import { buildInbox, inboxFilters, relativeTime, type CronJobItem, type InboxFilter, type InboxItem, type SessionItem } from '../inbox-model';
-import type { RootStackParamList } from '../navigation';
+import type { RootStackParamList, TabParamList } from '../navigation';
 import { palettes, themeFor, typography, type Palette } from '../theme';
 
 function Badge({ palette, label }: { palette: Palette; label: string }) {
@@ -24,10 +24,12 @@ function Meta({ palette, parts }: { palette: Palette; parts: (string | undefined
 export function InboxScreen() {
   const palette = palettes[themeFor(useColorScheme())];
   const navigation = useNavigation<NavigationProp<RootStackParamList>>();
+  const route = useRoute<RouteProp<TabParamList, 'Inbox'>>();
   const insets = useSafeAreaInsets();
   const { snap, list, cron, pins, profile, actionError, open, togglePin, refreshList, loadMoreList, refreshCron, loadRuns } = useHermes();
   const [filter, setFilter] = useState<InboxFilter>('all');
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  useEffect(() => { if (route.params?.initialFilter === 'cron') setFilter('cron'); }, [route.params?.initialFilter, route.params?.noticeId]);
   const nowMs = Date.now();
 
   const loadedRunIds = useMemo(
@@ -109,6 +111,8 @@ export function InboxScreen() {
           {item.badges.map(badge => <Badge key={badge} palette={palette} label={badge} />)}
         </View>
         <Meta palette={palette} parts={[item.schedule, item.lastRunAt ? `마지막 실행 ${item.lastRunAt}` : undefined]} />
+        {!!item.deliver && <Text style={[typography.caption, { color: palette.ink3 }]}>배달: {item.deliver}</Text>}
+        {!!item.failureDeliver && <Text style={[typography.caption, { color: palette.ink3 }]}>실패 배달: {item.failureDeliver}</Text>}
       </Pressable>
       {isOpen && <View style={styles.runs}>
         {state?.loading && !state.list && <Text style={[typography.caption, { color: palette.ink3 }]}>불러오는 중이야.</Text>}

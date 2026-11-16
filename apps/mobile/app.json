@@ -24,7 +24,8 @@
       ],
       "blockedPermissions": [
         "android.permission.READ_EXTERNAL_STORAGE",
-        "android.permission.WRITE_EXTERNAL_STORAGE"
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.RECEIVE_BOOT_COMPLETED"
       ]
     },
     "web": {
@@ -33,6 +34,7 @@
     "plugins": [
       "expo-secure-store",
       "expo-font",
+      "expo-notifications",
       [
         "expo-image-picker",
         {
