@@ -5,6 +5,8 @@ import { AlwaysOn, type AlwaysOnStatus } from './notifications/always-on';
 import { NtfySubscriber, normalizeNtfy, type NtfyConfig, type NtfySocket } from './notifications/ntfy';
 import { service } from './notifications/native-service';
 import { pruneNtfyConfigs, saveNtfyConfig, scopeKey, type NotificationScope } from './notifications/secure-config';
+import { WatchBridge } from './watch/watch-bridge';
+import { pruneWatchSettings } from './watch/storage';
 
 export interface LoginScope { baseUrl: string; profile: string }
 export type AlertTarget = { kind: 'ntfy' | 'request' | 'complete' | 'error'; scope: string; storedId?: string; wireId?: string };
@@ -23,12 +25,17 @@ class AppRuntime {
   private foregroundValue = AppState.currentState === 'active';
   private noticeScope: NotificationScope | null = null;
   private noticeScopeKey = '';
+  private recoveringWatch = false;
+  private recoverAgain = false;
   loginScope: LoginScope | null = null;
   effectiveProfile = '';
   readonly registry = new SessionRegistry(snapshot => {
+    const wasOpen = this.snapshotValue.connection === 'open';
     this.snapshotValue = snapshot;
+    this.watch?.onSnapshot(snapshot);
+    if (!wasOpen && snapshot.connection === 'open' && this.foregroundValue) void this.recoverWatch().catch(() => undefined);
     for (const listener of this.listeners) listener(snapshot);
-    if (!snapshot.auth.authenticated && ['on', 'starting'].includes(this.alwaysOn?.status.mode)) void this.changeNotificationScope(null);
+    if (!snapshot.auth.authenticated && this.noticeScope) void this.changeNotificationScope(null);
   });
   readonly ntfy = new NtfySubscriber({
     socket: (url, authorization) => {
@@ -53,16 +60,25 @@ class AppRuntime {
     wake: () => this.registry.foreground(), suspend: () => this.registry.suspend(),
     foreground: () => this.foregroundValue,
     sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
-    changed: () => { for (const listener of this.modeListeners) listener(); },
+    changed: () => {
+      if (!this.alwaysOn.status.watch) this.watch?.stop(false);
+      for (const listener of this.modeListeners) listener();
+    },
   });
+  readonly watch = new WatchBridge(this.registry, () => this.snapshotValue, () => this.alwaysOn.status.watch && this.alwaysOn.status.mode === 'on',
+    () => { for (const listener of this.modeListeners) listener(); });
 
   constructor() {
     this.registry.onNotice(notice => { void this.onRegistryNotice(notice); });
     service.listen(state => this.alwaysOn.serviceChanged(state));
+    service.listenWatch(event => { void this.watch.command(event.json).catch(() => undefined); });
+    service.listenWatchRecovery(() => { void this.recoverWatch().catch(() => undefined); });
+    service.listenWatchPublication(event => this.watch.publication(event));
     AppState.addEventListener('change', state => {
       this.foregroundValue = state === 'active';
       if (state === 'active') {
         void this.registry.foreground().catch(() => undefined);
+        void this.recoverWatch().catch(() => undefined);
         const scope = this.noticeScope;
         if (Platform.OS === 'android' && this.alwaysOn.status.mode === 'on') {
           void Notifications.getPermissionsAsync().then(permission => {
@@ -82,13 +98,17 @@ class AppRuntime {
   getSnapshot = () => this.snapshotValue;
   subscribeMode = (listener: () => void) => { this.modeListeners.add(listener); return () => this.modeListeners.delete(listener); };
   getMode = (): AlwaysOnStatus => this.alwaysOn.status;
+  getWatchSettings = () => this.watch.settings;
+  getWatchDelivery = () => this.watch.delivery;
   getScope = () => this.noticeScope;
 
   async changeNotificationScope(scope: NotificationScope | null) {
     if ((!scope && !this.noticeScope) || same(scope, this.noticeScope)) return;
     this.noticeScope = scope;
     this.noticeScopeKey = '';
-    await this.alwaysOn.setScope(scope);
+    const watchScope = this.watch.setScope(scope);
+    await Promise.all([this.alwaysOn.setScope(scope), watchScope]);
+    if (same(scope, this.noticeScope)) await this.recoverWatch();
   }
 
   async startNotifications(config: NtfyConfig) {
@@ -99,11 +119,36 @@ class AppRuntime {
     this.noticeScopeKey = key;
     await this.alwaysOn.start(scope, normalizeNtfy(config));
   }
-  stopNotifications() { return this.alwaysOn.stop(); }
+  stopNotifications() { return this.alwaysOn.stopNotifications(); }
+  async startWatch() {
+    const scope = this.noticeScope;
+    if (!scope || !this.snapshotValue.auth.authenticated || scope.owner !== this.registry.notificationOwner || !this.foregroundValue) throw new Error('먼저 서버와 프로필을 확인해줘.');
+    await this.alwaysOn.start(scope);
+    try { await this.watch.start(scope); }
+    catch (error) { this.watch.stop(true); await this.alwaysOn.stopWatch(); throw error; }
+  }
+  async stopWatch() { this.watch.stop(true); await this.alwaysOn.stopWatch(); }
+  private async recoverWatch() {
+    const scope = this.noticeScope;
+    if (this.recoveringWatch) { this.recoverAgain = true; return; }
+    if (!scope || !this.foregroundValue || !this.snapshotValue.auth.authenticated || this.snapshotValue.connection !== 'open'
+      || scope.owner !== this.registry.notificationOwner || this.alwaysOn.status.watch || !this.watch.hasScope(scope)) return;
+    this.recoveringWatch = true;
+    try {
+      const hash = await scopeKey(scope);
+      if (!same(scope, this.noticeScope) || !this.foregroundValue || !this.snapshotValue.auth.authenticated
+        || this.snapshotValue.connection !== 'open' || scope.owner !== this.registry.notificationOwner || !this.watch.hasScope(scope)) return;
+      if (service.consumeWatchRecovery(hash)) await this.startWatch();
+    } finally {
+      this.recoveringWatch = false;
+      if (this.recoverAgain) { this.recoverAgain = false; void this.recoverWatch().catch(() => undefined); }
+    }
+  }
   headlessTask() { return this.alwaysOn.headlessTask(); }
 
   async pruneNotificationOwners(keepOwner: string | null) {
     const keep = new Set(await pruneNtfyConfigs(keepOwner));
+    await pruneWatchSettings(keepOwner);
     if (Platform.OS !== 'android') return;
     const obsolete = (data: Record<string, unknown> | undefined) => !!data && typeof data.scope === 'string'
       && ['ntfy', 'request', 'complete', 'error'].includes(String(data.kind)) && !keep.has(data.scope);
@@ -118,13 +163,13 @@ class AppRuntime {
     await this.post({ ...notice, scope: this.noticeScopeKey });
   }
   private async post(target: AlertTarget) {
-    if (Platform.OS !== 'android' || this.foregroundValue || this.alwaysOn.status.mode !== 'on'
+    if (Platform.OS !== 'android' || this.foregroundValue || this.alwaysOn.status.mode !== 'on' || !this.alwaysOn.status.notifications
       || !this.snapshotValue.auth.authenticated || !target.scope || target.scope !== this.noticeScopeKey) return;
     const body = target.kind === 'ntfy' ? 'Hermes에서 새 소식이 왔어.'
       : target.kind === 'request' ? '확인이 필요한 요청이 있어.'
         : target.kind === 'error' ? '추적 중인 대화가 오류로 끝났어.' : '추적 중인 대화가 끝났어.';
     const id = await Notifications.scheduleNotificationAsync({ content: { title: 'Hermes', body, data: target }, trigger: { channelId: 'hermes_updates' } }).catch(() => undefined);
-    if (id && (target.scope !== this.noticeScopeKey || this.alwaysOn.status.mode !== 'on' || !this.snapshotValue.auth.authenticated)) {
+    if (id && (target.scope !== this.noticeScopeKey || this.alwaysOn.status.mode !== 'on' || !this.alwaysOn.status.notifications || !this.snapshotValue.auth.authenticated)) {
       await Notifications.dismissNotificationAsync(id).catch(() => undefined);
     }
   }

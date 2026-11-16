@@ -60,6 +60,7 @@ export interface InboxSection { key: string; title: string; data: InboxItem[] }
 
 export interface InboxOptions {
   profile: string;
+  watchId?: string;
   /** 잡 아래에서 이미 읽은 실행 id. 이 행은 최근 실행 세션에서 뺀다. */
   loadedRunIds?: Set<string>;
   /** 대기 중인 허용·질문 요청. storedId가 맞는 stale 아닌 요청만 행 배지로 쓴다. */
@@ -172,7 +173,10 @@ export function buildInbox(
   const pinnedIds = new Set(pins.map(pin => pin.id));
   // storedId가 없는 요청은 행과 맞출 수 없으므로 무대에만 쓰고 배지에서는 뺀다.
   const waitingIds = new Set((options.requests ?? []).flatMap(request => !request.stale && request.storedId ? [request.storedId] : []));
-  const badgesFor: BadgeLookup = id => registryBadges(registry[id], waitingIds.has(id));
+  const badgesFor: BadgeLookup = id => [...(id === options.watchId ? ['워치'] : []), ...registryBadges(registry[id], waitingIds.has(id))];
+  if (options.watchId && !sessions.some(item => item.id === options.watchId)) {
+    sessions = [...sessions, { id: options.watchId, source: 'gui', title: '워치 대화' }];
+  }
   const listedIds = new Set(sessions.map(item => item.id));
   const areas = splitSessionsByArea(sessions);
   const show = (area: InboxFilter) => filter === 'all' || filter === area;

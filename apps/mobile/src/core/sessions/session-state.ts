@@ -23,6 +23,9 @@ export interface SessionSnapshot {
   messages: TranscriptMessage[];
   streaming: string;
   running: boolean;
+  /** 같은 세션의 서로 다른 message.start를 구분하는 로컬 표식이다. */
+  turnMarker?: number;
+  watchPhase?: 'thinking' | 'speaking' | 'working' | 'tool-error';
   /** 첨부를 서버에 올리는 중이다. 이 동안은 새 전송·중단을 받지 않는다. */
   uploading: boolean;
   uncertain: boolean;
@@ -67,6 +70,7 @@ export interface SessionHost {
   ended(state: SessionState): void;
   /** 지금 화면이 보고 있는 세션. */
   focused(): string | undefined;
+  retained?(storedId: string): boolean;
   /** 허용·질문 대기 요청. resume 대조와 추적 해제 판단에 쓴다. */
   requests: {
     mark(): number;
@@ -92,11 +96,13 @@ export class SessionState {
   private hints: SessionHints;
   private cursor?: SegmentCursor;
   private streamTurnId = '';
+  private turnSerial = 0;
   private revision = 0;
   private resumeRun = 0;
   private buffered: GatewayEvent[] = [];
   private ready = false;
   private sendPending = false;
+  private restorePending?: { generation: number; promise: Promise<void> };
   /** resume 중에는 다른 세션 것 포함 모든 이벤트를 버퍼에 둔다. */
   opening = false;
   /** 재연결 복원 대상인가(읽기 전용·거절·열기 실패는 아니다). */
@@ -114,6 +120,7 @@ export class SessionState {
   get runtimeId() { return this.snap.runtimeId; }
   get snapshot(): SessionSnapshot { return this.snap; }
   get sending() { return this.sendPending; }
+  get available() { return this.ready && !this.opening && this.wantsResume && !this.detached; }
 
   private set(patch: Partial<SessionSnapshot>) {
     this.snap = { ...this.snap, ...patch };
@@ -182,6 +189,14 @@ export class SessionState {
 
   /** resume(필요하면 replay barrier 뒤)과 이력 재조회. 소켓 재연결·replay_gap·열기에서 쓴다. */
   async restore(): Promise<void> {
+    const generation = this.host.generation();
+    if (this.restorePending?.generation === generation) return this.restorePending.promise;
+    const promise = this.restoreOnce();
+    this.restorePending = { generation, promise };
+    try { await promise; } finally { if (this.restorePending?.promise === promise) this.restorePending = undefined; }
+  }
+
+  private async restoreOnce(): Promise<void> {
     if (!this.wantsResume || this.detached) return;
     const client = this.host.client();
     if (!client) return;
@@ -206,7 +221,7 @@ export class SessionState {
       this.ready = true;
       await this.refreshHistory(client, generation);
       // 복원한 세션이 이미 끝났고 화면도 보고 있지 않으면 추적에서 내린다(snapshot은 남는다).
-      if (current() && !this.snap.running && !this.sendPending && this.host.focused() !== this.storedId && !this.hasRequests()) {
+      if (current() && !this.snap.running && !this.sendPending && this.host.focused() !== this.storedId && !this.host.retained?.(this.storedId) && !this.hasRequests()) {
         this.release();
         this.host.changed();
       }
@@ -237,12 +252,15 @@ export class SessionState {
     const live = result.session_id;
     const inflight = record(result.inflight);
     const snapshotText = typeof inflight.assistant === 'string' ? inflight.assistant : '';
+    const running = result.running === true || inflight.streaming === true;
     this.cursor = undefined;
     this.streamTurnId = '';
     this.set({
       runtimeId: live,
       messages: Array.isArray(result.messages) ? result.messages : this.snap.messages,
-      running: result.running === true || inflight.streaming === true,
+      running,
+      turnMarker: undefined,
+      watchPhase: running ? (snapshotText ? 'speaking' : 'working') : undefined,
       streaming: snapshotText,
       uncertain: false,
       notice: '',
@@ -297,7 +315,7 @@ export class SessionState {
       if (turnId) this.streamTurnId = turnId;
       // 새 턴의 시작: 이전 실패 표시는 지우고, 추적에서 내린 세션이면 다시 추적한다(PC에서 시작한 턴 등).
       if (!this.wantsResume && !this.refused && !this.snap.readOnly) this.wantsResume = true;
-      this.set({ running: true, failed: false, ...(!this.snap.running ? { streaming: '' } : {}) });
+      this.set({ running: true, turnMarker: ++this.turnSerial, watchPhase: 'thinking', failed: false, ...(!this.snap.running ? { streaming: '' } : {}) });
     } else if (event.type === 'message.delta') {
       let text = typeof payload.text === 'string' ? payload.text : '';
       const stamp = segmentStamp(payload);
@@ -307,7 +325,7 @@ export class SessionState {
         text = admitted.text;
         if (!text) return;
       }
-      this.set({ streaming: this.snap.streaming + text, running: true });
+      this.set({ streaming: this.snap.streaming + text, running: true, watchPhase: 'speaking' });
     } else if (event.type === 'message.interim') {
       const stamp = segmentStamp(payload);
       if (stamp) {
@@ -316,10 +334,16 @@ export class SessionState {
         if (!admitted.fresh) return; // 이미 봉인한 segment의 재전송
       }
       const text = typeof payload.text === 'string' ? payload.text : '';
-      this.set({ streaming: '', running: true, ...(text ? { messages: [...this.snap.messages, { role: 'assistant', text }] } : {}) });
+      this.set({ streaming: '', running: true, watchPhase: 'speaking', ...(text ? { messages: [...this.snap.messages, { role: 'assistant', text }] } : {}) });
+    } else if (event.type === 'thinking.delta' && this.snap.running) {
+      this.set({ watchPhase: 'thinking' });
+    } else if (event.type === 'tool.start' && this.snap.running) {
+      this.set({ watchPhase: 'working' });
+    } else if (event.type === 'tool.complete' && this.snap.running) {
+      this.set({ watchPhase: record(payload.result).error ? 'tool-error' : 'working' });
     } else if (event.type === 'message.complete') {
       const status = typeof payload.status === 'string' && payload.status ? payload.status : 'complete';
-      this.set({ running: false,
+      this.set({ running: false, turnMarker: undefined, watchPhase: undefined,
         ...(status === 'complete' ? { lastDoneAt: this.host.now() } : {}),
         // 가장 최근 턴의 결과가 이긴다: error만 실패를 남기고 complete·interrupted는 지운다.
         failed: status === 'error' });
@@ -365,22 +389,22 @@ export class SessionState {
     }
   }
 
-  async send(text: string, attachments: Attachment[] = []): Promise<SendResult> {
+  async send(text: string, attachments: Attachment[] = [], admitted: () => boolean = () => true): Promise<SendResult> {
     // 첫 await 전에 점유한다. 복원·완료 이벤트가 running을 내려도 이 호출이 끝나기 전에는 다시 보내지 않는다.
     if (this.sendPending || this.snap.running || this.snap.uploading || (!text.trim() && attachments.length === 0)) return 'not-sent';
     this.sendPending = true;
     try {
-      return await this.sendLocked(text, attachments);
+      return await this.sendLocked(text, attachments, admitted);
     } finally {
       this.sendPending = false;
-      if (!this.detached && !this.snap.running && this.host.focused() !== this.storedId && !this.hasRequests()) {
+      if (!this.detached && !this.snap.running && this.host.focused() !== this.storedId && !this.host.retained?.(this.storedId) && !this.hasRequests()) {
         this.release();
         this.host.changed();
       }
     }
   }
 
-  private async sendLocked(text: string, attachments: Attachment[]): Promise<SendResult> {
+  private async sendLocked(text: string, attachments: Attachment[], admitted: () => boolean): Promise<SendResult> {
     const client = this.host.client();
     const runtimeId = this.snap.runtimeId;
     // 조용히 버리면 화면이 입력을 지운 채 메시지가 사라진다. 거절을 알리고 prompt.submit은 보내지 않는다.
@@ -403,9 +427,9 @@ export class SessionState {
       throw new SendFailure('rejected', error instanceof Error ? error.message : '이 세션에는 보낼 수 없어.');
     }
     // 판정 중 PC가 실행을 시작했거나 연결·세션이 바뀌면 아무 요청도 보내지 않는다.
-    if (!stillCurrent() || !this.ready || this.snap.running || this.snap.uploading || this.snap.readOnly) return 'not-sent';
+    if (!stillCurrent() || !admitted() || !this.ready || this.snap.running || this.snap.uploading || this.snap.readOnly) return 'not-sent';
     const uploading = attachments.length > 0;
-    this.set({ running: true, streaming: '', notice: '', failed: false, uncertain: false, ...(uploading ? { uploading: true } : {}) });
+    this.set({ running: true, turnMarker: undefined, watchPhase: 'thinking', streaming: '', notice: '', failed: false, uncertain: false, ...(uploading ? { uploading: true } : {}) });
     let prompt = text;
     let staged: string[] = [];
     if (uploading) {
@@ -495,7 +519,7 @@ export class SessionState {
   }
 
   /** 추적(복원 대상)에서만 내린다. 스냅샷은 남겨 완료·실패·불확실 표시가 계속 보인다. 다시 open하면 resume한다. */
-  release() { this.wantsResume = false; this.ready = false; this.resumeRun++; this.opening = false; this.buffered = []; }
+  release() { this.wantsResume = false; this.ready = false; this.resumeRun++; this.restorePending = undefined; this.opening = false; this.buffered = []; }
 
   setNotice(notice: string) { this.set({ notice }); }
 }

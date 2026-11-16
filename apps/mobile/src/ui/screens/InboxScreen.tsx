@@ -1,5 +1,6 @@
 import { useNavigation, useRoute, type NavigationProp, type RouteProp } from '@react-navigation/native';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { appRuntime } from '../../core/app-runtime';
 import { Pressable, RefreshControl, SectionList, StyleSheet, Text, View, useColorScheme } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { CronRunRow } from '../../core/sessions/cron';
@@ -26,7 +27,11 @@ export function InboxScreen() {
   const navigation = useNavigation<NavigationProp<RootStackParamList>>();
   const route = useRoute<RouteProp<TabParamList, 'Inbox'>>();
   const insets = useSafeAreaInsets();
-  const { snap, list, cron, pins, profile, actionError, open, togglePin, refreshList, loadMoreList, refreshCron, loadRuns } = useHermes();
+  const { snap, scope, list, cron, pins, profile, actionError, open, togglePin, refreshList, loadMoreList, refreshCron, loadRuns } = useHermes();
+  const watch = useSyncExternalStore(appRuntime.subscribeMode, appRuntime.getWatchSettings);
+  const selectedScope = appRuntime.getScope();
+  const watchId = snap.auth.authenticated && selectedScope && selectedScope.baseUrl === scope?.baseUrl && selectedScope.profile === profile
+    && selectedScope.owner === appRuntime.registry.notificationOwner && appRuntime.watch.hasScope(selectedScope) ? watch.sessionId : undefined;
   const [filter, setFilter] = useState<InboxFilter>('all');
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   useEffect(() => { if (route.params?.initialFilter === 'cron') setFilter('cron'); }, [route.params?.initialFilter, route.params?.noticeId]);
@@ -36,8 +41,8 @@ export function InboxScreen() {
     () => new Set(Object.values(cron.runs).flatMap(state => state.list?.map(run => run.id) ?? [])),
     [cron.runs]);
   const sections = useMemo(
-    () => buildInbox(list.sessions, cron.jobs, pins, snap.sessions, filter, { profile, loadedRunIds, requests: snap.requests }),
-    [list.sessions, cron.jobs, pins, snap.sessions, snap.requests, filter, profile, loadedRunIds]);
+    () => buildInbox(list.sessions, cron.jobs, pins, snap.sessions, filter, { profile, loadedRunIds, requests: snap.requests, watchId }),
+    [list.sessions, cron.jobs, pins, snap.sessions, snap.requests, filter, profile, loadedRunIds, watchId]);
 
   // 펼친 잡의 실행 이력은 목록이 새로 바뀌어 비워졌을 때만 다시 읽는다.
   useEffect(() => {

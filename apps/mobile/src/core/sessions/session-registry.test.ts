@@ -303,6 +303,60 @@ describe('SessionRegistry 이벤트 라우팅과 스트리밍', () => {
 });
 
 describe('SessionRegistry 복원', () => {
+  it('워치 대화는 동시 생성 한 번, 폰 선택 유지, 완료와 재연결에도 추적을 유지한다', async () => {
+    const { registry, snap } = await setup();
+    await registry.open('phone');
+    const [first, second] = await Promise.all([registry.createWatch(), registry.createWatch()]);
+    expect(first).toBe('stored-new'); expect(second).toBe(first);
+    expect(callsOf('session.create')).toHaveLength(1);
+    expect(snap().focused).toBe('phone');
+    expect(registry.tracked).toContain(first);
+    socket().emit('message.start', 'live-new', { turn_id: 'turn-1' });
+    socket().emit('message.complete', 'live-new', { status: 'complete' });
+    await vi.waitFor(() => expect(snap().sessions[first].running).toBe(false));
+    await frames();
+    expect(registry.tracked).toContain(first);
+    socket().serverClose();
+    await vi.waitFor(() => expect(callsOf('session.resume').some(call => call.params.session_id === first)).toBe(true));
+    expect(snap().focused).toBe('phone');
+    registry.releaseWatch();
+  });
+
+  it('같은 워치 세션의 폰 열기와 워치 복원이 겹쳐도 resume은 한 번이다', async () => {
+    const { registry } = await setup();
+    await Promise.all([registry.retainWatch('watch'), registry.open('watch')]);
+    expect(callsOf('session.resume').filter(call => call.params.session_id === 'watch')).toHaveLength(1);
+    expect(registry.watchReady('watch')).toBe(true);
+  });
+
+  it('실행 턴의 시작·중복·교체·완료에 따라 중단 식별의 표식을 관리한다', async () => {
+    const { registry, session } = await setup();
+    await registry.retainWatch('watch');
+    socket().emit('message.start', 'live-watch', { turn_id: 'turn-1' });
+    const marker = session('watch').turnMarker;
+    expect(marker).toBeDefined();
+    socket().emit('message.start', 'live-watch', { turn_id: 'turn-1' });
+    expect(session('watch').turnMarker).toBe(marker);
+    socket().emit('message.start', 'live-watch', { turn_id: 'turn-2' });
+    expect(session('watch').turnMarker).not.toBe(marker);
+    socket().emit('message.complete', 'live-watch');
+    expect(session('watch').turnMarker).toBeUndefined();
+  });
+
+  it('워치 세션의 생각·출력·도구 단계만 그 세션에 반영한다', async () => {
+    const { registry, session } = await setup();
+    await registry.retainWatch('watch'); await registry.open('phone');
+    socket().emit('message.start', 'live-watch');
+    expect(session('watch').watchPhase).toBe('thinking');
+    socket().emit('message.delta', 'live-watch', { text: '안녕' });
+    expect(session('watch').watchPhase).toBe('speaking');
+    socket().emit('tool.start', 'live-watch', { tool_id: 'tool', name: 'terminal' });
+    expect(session('watch').watchPhase).toBe('working');
+    socket().emit('tool.complete', 'live-watch', { tool_id: 'tool', result: { error: 'failed' } });
+    expect(session('watch').watchPhase).toBe('tool-error');
+    expect(session('phone').watchPhase).toBeUndefined();
+  });
+
   it('끝나서 추적에서 내린 세션과 leave한 불확실 세션은 snapshot에 남고 재연결 때 resume하지 않으며 다시 open하면 resume한다', async () => {
     const { registry, snap } = await setup();
     await registry.open('s1');

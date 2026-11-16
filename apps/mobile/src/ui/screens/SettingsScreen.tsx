@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View, useColorScheme } from 'react-native';
 import { useHermes } from '../hermes-provider';
 import { NotificationSettings } from '../components/NotificationSettings';
+import { WatchSettings } from '../components/WatchSettings';
 import { normalizeServerInput } from '../server-input';
 import { palettes, themeFor, typography, type Palette } from '../theme';
 
@@ -75,6 +76,7 @@ export function SettingsScreen() {
       {debugAuth && <ActionButton palette={palette} label="[검증] refresh token 무효화" disabled={busy} onPress={() => void debugAuthAction('corrupt')} />}
     </View>}
     <NotificationSettings />
+    <WatchSettings />
   </ScrollView>;
 }
 

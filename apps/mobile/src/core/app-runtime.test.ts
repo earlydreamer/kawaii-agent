@@ -4,6 +4,9 @@ import type { RegistryNotice, RegistrySnapshot } from './sessions/session-regist
 const fixture = vi.hoisted(() => ({
   registry: null as null | { emit(snapshot: RegistrySnapshot): void; notice(value: RegistryNotice): void; foreground: () => Promise<void>; suspend: () => void },
   appState: null as null | ((state: string) => void),
+  recovery: null as null | (() => void),
+  consumeRecovery: vi.fn((_scope: string) => false),
+  watchStart: vi.fn(async () => undefined),
   native: { running: false, headless: false, error: '' },
   schedule: vi.fn(async (_request: unknown) => 'local-id'),
 }));
@@ -42,8 +45,21 @@ vi.mock('./notifications/native-service', () => ({
     status: () => fixture.native,
     headlessReady: vi.fn(),
     listen: vi.fn(),
+    listenWatch: vi.fn(),
+    listenWatchRecovery: (listener: () => void) => { fixture.recovery = listener; },
+    listenWatchPublication: vi.fn(),
+    consumeWatchRecovery: fixture.consumeRecovery,
   },
 }));
+vi.mock('./watch/watch-bridge', () => ({ WatchBridge: class {
+  settings = { hints: '', dictionary: [] };
+  hasScope = vi.fn(() => true);
+  delivery = 'off'; publication = vi.fn();
+  start = fixture.watchStart;
+  setScope = vi.fn(async () => undefined);
+  stop = vi.fn(); onSnapshot = vi.fn(); command = vi.fn(async () => undefined);
+} }));
+vi.mock('./watch/storage', () => ({ pruneWatchSettings: vi.fn(async () => undefined) }));
 vi.mock('./notifications/ntfy', () => ({
   NtfySubscriber: class { start() {} stop() {} },
   normalizeNtfy: (value: unknown) => value,
@@ -66,10 +82,40 @@ beforeEach(() => {
   vi.clearAllMocks();
   fixture.registry = null;
   fixture.appState = null;
+  fixture.recovery = null;
+  fixture.consumeRecovery.mockReturnValue(false);
   fixture.native = { running: false, headless: false, error: '' };
 });
 
 describe('앱 수명 동안의 registry 구독', () => {
+  it('상시 모드가 꺼져 있어도 인증이 풀리면 워치 범위를 비운다', async () => {
+    const { appRuntime } = await import('./app-runtime');
+    fixture.registry!.emit(snapshot(''));
+    await appRuntime.changeNotificationScope({ baseUrl: 'https://hermes.test', profile: 'default', owner: 'owner-a' });
+    fixture.registry!.emit(snapshot('', false));
+    await vi.waitFor(() => expect(appRuntime.getScope()).toBeNull());
+    expect(appRuntime.watch.setScope).toHaveBeenCalledWith(null);
+  });
+  it('복구 알림을 누른 뒤 foreground가 WS보다 먼저 와도 open 전이에서 한 번 시작한다', async () => {
+    const { appRuntime } = await import('./app-runtime');
+    const registry = fixture.registry!;
+    registry.emit({ ...snapshot(''), connection: 'reconnecting' });
+    await appRuntime.changeNotificationScope({ baseUrl: 'https://hermes.test', profile: 'default', owner: 'owner-a' });
+    fixture.appState!('background'); fixture.appState!('active');
+    fixture.consumeRecovery.mockReturnValueOnce(true);
+    expect(fixture.consumeRecovery).not.toHaveBeenCalled();
+    registry.emit(snapshot(''));
+    await vi.waitFor(() => expect(fixture.watchStart).toHaveBeenCalledOnce());
+    expect(fixture.consumeRecovery).toHaveBeenCalledWith('a'.repeat(64));
+  });
+  it('이미 열린 Activity의 새 복구 인텐트도 수신 즉시 처리한다', async () => {
+    const { appRuntime } = await import('./app-runtime');
+    fixture.registry!.emit(snapshot(''));
+    await appRuntime.changeNotificationScope({ baseUrl: 'https://hermes.test', profile: 'default', owner: 'owner-a' });
+    fixture.consumeRecovery.mockReturnValueOnce(true);
+    fixture.recovery!();
+    await vi.waitFor(() => expect(fixture.watchStart).toHaveBeenCalledOnce());
+  });
   it('구독 직전 상태와 이후 snapshot을 전달하고 해제·재구독 뒤 최신 상태를 전달한다', async () => {
     const { appRuntime } = await import('./app-runtime');
     const registry = fixture.registry!;

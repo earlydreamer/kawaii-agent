@@ -111,6 +111,8 @@ export class SessionRegistry {
   private connection: LinkState = 'idle';
   private warning = false;
   private focused?: string;
+  private watchId?: string;
+  private watchCreate?: Promise<string>;
   private readonly states = new Map<string, SessionState>();
   private readonly listeners = new Set<() => void>();
   private readonly noticeListeners = new Set<(notice: RegistryNotice) => void>();
@@ -145,6 +147,7 @@ export class SessionRegistry {
       activity: entry => this.activityLog.add(entry),
       ended: state => this.onEnded(state),
       focused: () => this.focused,
+      retained: id => this.watchId === id,
       requests: {
         mark: () => this.requests.mark(),
         reconcile: (runtimeId, openIds, mark) => { this.logEnded(this.requests.reconcile(runtimeId, openIds, mark)); },
@@ -271,6 +274,8 @@ export class SessionRegistry {
     for (const state of this.states.values()) state.detached = true;
     this.states.clear();
     this.focused = undefined;
+    this.watchId = undefined;
+    this.watchCreate = undefined;
     this.scopeKey = undefined;
     this.scopeReady = false;
     this.savedScope = '';
@@ -428,7 +433,7 @@ export class SessionRegistry {
 
   private onEnded(state: SessionState) {
     for (const listener of this.listeners) listener();
-    if (this.focused !== state.storedId && !state.snapshot.running && !state.sending && !state.hasRequests() && this.states.get(state.storedId) === state) {
+    if (this.focused !== state.storedId && this.watchId !== state.storedId && !state.snapshot.running && !state.sending && !state.hasRequests() && this.states.get(state.storedId) === state) {
       state.release();
       this.publish();
     }
@@ -474,6 +479,18 @@ export class SessionRegistry {
   }
 
   async create(): Promise<string> {
+    return this.createSession(true);
+  }
+
+  /** 워치 소유 세션은 폰 화면의 선택을 바꾸지 않는다. */
+  async createWatch(): Promise<string> {
+    if (this.watchCreate) return this.watchCreate;
+    const pending = this.createSession(false);
+    this.watchCreate = pending;
+    try { return await pending; } finally { if (this.watchCreate === pending) this.watchCreate = undefined; }
+  }
+
+  private async createSession(focus: boolean): Promise<string> {
     const client = this.host.client();
     if (!client) throw new Error(notConnected);
     const generation = this.generation;
@@ -485,13 +502,29 @@ export class SessionRegistry {
     const state = new SessionState(result.stored_session_id, this.host);
     state.adoptCreated(result);
     this.states.set(result.stored_session_id, state);
-    this.focused = result.stored_session_id;
+    if (focus) this.focused = result.stored_session_id;
+    else this.watchId = result.stored_session_id;
     this.publish();
     return result.stored_session_id;
   }
 
-  async send(storedId: string, text: string, attachments: Attachment[] = []): Promise<import('./session-state').SendResult> {
-    return await this.states.get(storedId)?.send(text, attachments) ?? 'not-sent';
+  async retainWatch(storedId: string): Promise<void> {
+    this.watchId = storedId;
+    await this.openState(storedId, { storedSource: 'gui' });
+  }
+
+  releaseWatch() {
+    const id = this.watchId;
+    this.watchId = undefined;
+    const state = id ? this.states.get(id) : undefined;
+    if (state && this.focused !== id && !state.snapshot.running && !state.sending && !state.hasRequests()) state.release();
+    this.publish();
+  }
+
+  watchReady(storedId: string) { return this.watchId === storedId && this.states.get(storedId)?.available === true; }
+
+  async send(storedId: string, text: string, attachments: Attachment[] = [], admitted?: () => boolean): Promise<import('./session-state').SendResult> {
+    return await this.states.get(storedId)?.send(text, attachments, admitted) ?? 'not-sent';
   }
 
   /** 현재 선택된 세션의 사용자 이력에 있는 이미지 경로만 인증 조회한다. */
@@ -554,7 +587,7 @@ export class SessionRegistry {
   leave(storedId: string) {
     if (this.focused === storedId) this.focused = undefined;
     const state = this.states.get(storedId);
-    if (state && !state.snapshot.running && !state.sending && !state.hasRequests()) state.release();
+    if (state && this.watchId !== storedId && !state.snapshot.running && !state.sending && !state.hasRequests()) state.release();
     this.publish();
   }
 
