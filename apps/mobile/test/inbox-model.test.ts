@@ -344,6 +344,11 @@ describe('visibleMessages', () => {
     expect(visibleMessages([{ role: 'user', text: '[Image attached at: /tmp/a.png]\n[screenshot]' }]))
       .toEqual([{ key: '0-', role: 'user', text: '', imagePaths: ['/tmp/a.png'] }]);
   });
+  it('첨부 context 뒤의 이미지 경로를 사용자 메시지 썸네일에 연결한다', () => {
+    const text = '@file:/server/input.txt\n\nQA mixed\n\n--- Attached Context ---\n📄 @file:/server/input.txt (40 bytes)\n```text\n[Image attached at: /hidden.png]\n[screenshot]\n```\n\n[Image attached at: /server/qa.png]\n[screenshot]';
+    expect(visibleMessages([{ role: 'user', text, row_id: 7 }]))
+      .toEqual([{ key: '0-7', role: 'user', text: '@file:/server/input.txt\n\nQA mixed', imagePaths: ['/server/qa.png'] }]);
+  });
   it('user·assistant의 글자 있는 메시지만 순서대로 보인다', () => {
     const list = visibleMessages([
       { role: 'user', text: '안녕' },
