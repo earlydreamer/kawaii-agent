@@ -34,7 +34,7 @@ export function ActivityScreen() {
   const palette = palettes[themeFor(useColorScheme())];
   const navigation = useNavigation<NavigationProp<RootStackParamList>>();
   const insets = useSafeAreaInsets();
-  const { snap, list, cron, scope, open, respondApproval, respondClarify } = useHermes();
+  const { snap, list, cron, profile, open, respondApproval, respondClarify } = useHermes();
   const nowMs = Date.now();
   const lock = useTapLock();
 
@@ -51,7 +51,7 @@ export function ActivityScreen() {
   const jobs = [...(cron.jobs ?? [])]
     .sort((a, b) => (runMs(b) ?? -Infinity) - (runMs(a) ?? -Infinity))
     .slice(0, MAX_JOBS);
-  const hasProfile = !!scope?.profile;
+  const hasProfile = !!profile;
 
   const heading = (text: string) => <Text accessibilityRole="header" style={[typography.eyebrow, styles.heading, { color: palette.ink3 }]}>{text}</Text>;
 

@@ -5,6 +5,7 @@ import type { ApprovalChoice } from '../core/requests/server-request';
 import { gatewayBase } from '../protocol';
 import { parseCronJobs, parseCronRuns, type CronJobRow, type CronRunRow } from '../core/sessions/cron';
 import { loadScope } from '../core/sessions/persisted';
+import { resolveProfile } from '../core/sessions/profile-resolve';
 import { hydratePins, loadPins, mergePinsWithList, pinScope, saveHydratedPins, togglePin as togglePinStored, type PinItem, type SessionPin } from '../core/sessions/pins';
 import { SessionRegistry, type RegistrySnapshot, type SignInMode } from '../core/sessions/session-registry';
 import { fetchSessionList, nextLimit } from '../core/sessions/session-list-fetch';
@@ -59,6 +60,8 @@ export interface HermesApi {
   setProfileInput(value: string): void;
   // 현재 연결 스코프다. 로그인을 시작한 서버·프로필이며 로그인 전이면 null이다.
   scope: Scope | null;
+  // 목록 REST와 자동 실행이 쓰는 프로필이다. 적은 프로필이거나, 비웠으면 서버 기본 프로필(읽지 못하면 빈 문자열)이다. 저장 스코프는 바꾸지 않는다.
+  profile: string;
   open(storedId: string, hints?: SessionHints): Promise<void>;
   create(): Promise<string>;
   send(storedId: string, text: string): Promise<void>;
@@ -99,6 +102,7 @@ export function HermesProvider({ children }: { children: ReactNode }) {
   const [serverInput, setServerInput] = useState(process.env.EXPO_PUBLIC_GATEWAY_URL || '');
   const [profileInput, setProfileInput] = useState('');
   const [scope, setScope] = useState<Scope | null>(null);
+  const [activeProfile, setActiveProfile] = useState('');
   const [list, setList] = useState<ListState>(emptyList);
   const [cron, setCron] = useState<CronState>(emptyCron);
   const [rawPins, setRawPins] = useState<SessionPin[]>([]);
@@ -108,6 +112,7 @@ export function HermesProvider({ children }: { children: ReactNode }) {
   if (!registry.current) registry.current = new SessionRegistry(setSnap);
   const current = registry.current;
   const scopeRef = useRef<Scope | null>(null);
+  const profileRef = useRef('');
   // 오래된 응답이 새 스코프나 새 연결의 상태를 덮지 않게 하는 세대 번호다.
   const listEpoch = useRef(0);
   const cronEpoch = useRef(0);
@@ -163,6 +168,8 @@ export function HermesProvider({ children }: { children: ReactNode }) {
   const signIn = useCallback((server: string, profile: string, mode: SignInMode) => run(async () => {
     const next: Scope = { baseUrl: gatewayBase(server), profile: profile.trim() };
     scopeRef.current = next;
+    profileRef.current = next.profile;
+    setActiveProfile(next.profile);
     setScope(next);
     resetData();
     await current.signIn(server, profile, mode);
@@ -193,11 +200,12 @@ export function HermesProvider({ children }: { children: ReactNode }) {
     if (!sc) return;
     const mine = ++listEpoch.current;
     const requested = limitOverride ?? listLimit.current;
+    const profile = profileRef.current;
     setList(previous => ({ ...previous, loading: true }));
     try {
       const result = await fetchSessionList(
         { rest: path => current.rest(path), ws: (method, params) => current.ws(method, params) },
-        { profile: sc.profile || undefined, limit: requested, restUnavailable: restUnavailable.current },
+        { profile: profile || undefined, limit: requested, restUnavailable: restUnavailable.current },
       );
       if (mine !== listEpoch.current) return;
       restUnavailable.current = result.restUnavailable;
@@ -210,7 +218,7 @@ export function HermesProvider({ children }: { children: ReactNode }) {
         serverCapped: result.serverCapped,
       });
       // 데스크톱처럼 목록 REST 라우트가 있을 때만 목록 밖 고정을 단건 조회로 갱신한다.
-      if (sc.profile && !result.restUnavailable) {
+      if (profile && !result.restUnavailable) {
         const key = pinScope(sc.baseUrl, sc.profile);
         const listedIds = new Set(result.sessions.map(item => item.id));
         const sources = new Map(result.sessions.flatMap(item => (item.source ? [[item.id, item.source] as [string, string]] : [])));
@@ -220,8 +228,8 @@ export function HermesProvider({ children }: { children: ReactNode }) {
           if (mine !== listEpoch.current) return;
           const updates = await hydratePins(pinsBefore, listedIds, id => {
             if (mine !== listEpoch.current) return Promise.reject(new Error('스코프가 바뀌었어.'));
-            return current.rest(`/api/sessions/${enc(id)}?profile=${enc(sc.profile)}`);
-          }, sc.profile);
+            return current.rest(`/api/sessions/${enc(id)}?profile=${enc(profile)}`);
+          }, profile);
           if (mine !== listEpoch.current) return;
           await saveHydratedPins(key, updates, sources);
           const stored = await loadPins(key);
@@ -243,10 +251,11 @@ export function HermesProvider({ children }: { children: ReactNode }) {
   const refreshCron = useCallback(async () => {
     const sc = scopeRef.current;
     const mine = ++cronEpoch.current;
+    const profile = profileRef.current;
     // 프로필이 없으면 자동 실행 REST를 쓰지 않는다. 화면이 안내 문구로 대신한다.
-    if (!sc || !sc.profile) { setCron(emptyCron); return; }
+    if (!sc || !profile) { setCron(emptyCron); return; }
     try {
-      const jobs = parseCronJobs(await current.rest(`/api/cron/jobs?profile=${enc(sc.profile)}`));
+      const jobs = parseCronJobs(await current.rest(`/api/cron/jobs?profile=${enc(profile)}`));
       if (mine === cronEpoch.current) setCron({ jobs, error: '', runs: {} });
     } catch (failure) {
       if (mine === cronEpoch.current) setCron(previous => ({ ...previous, error: toUserMessage(failure) }));
@@ -254,13 +263,13 @@ export function HermesProvider({ children }: { children: ReactNode }) {
   }, [current]);
 
   const loadRuns = useCallback(async (jobId: string) => {
-    const sc = scopeRef.current;
-    if (!sc || !sc.profile) return;
+    const profile = profileRef.current;
+    if (!scopeRef.current || !profile) return;
     const mine = cronEpoch.current;
     setCron(previous => ({ ...previous, runs: { ...previous.runs, [jobId]: { loading: true, error: '', list: previous.runs[jobId]?.list } } }));
     try {
-      const payload = await current.rest(`/api/cron/jobs/${enc(jobId)}/runs?profile=${enc(sc.profile)}&limit=50`);
-      const rows = parseCronRuns(payload, sc.profile);
+      const payload = await current.rest(`/api/cron/jobs/${enc(jobId)}/runs?profile=${enc(profile)}&limit=50`);
+      const rows = parseCronRuns(payload, profile);
       if (mine === cronEpoch.current) setCron(previous => ({ ...previous, runs: { ...previous.runs, [jobId]: { loading: false, error: '', list: rows } } }));
     } catch (failure) {
       if (mine === cronEpoch.current) {
@@ -273,11 +282,21 @@ export function HermesProvider({ children }: { children: ReactNode }) {
   const ready = snap.auth.authenticated && snap.connection === 'open';
   const readyRef = useRef(false);
   readyRef.current = ready;
+  // 프로필을 비웠으면 먼저 서버 기본 프로필을 읽는다. 못 읽으면 지난번 값(없으면 비움)으로 기존 WS 경로를 쓴다.
   useEffect(() => {
-    if (!ready || !scope) return;
-    void refreshList();
-    void refreshCron();
-  }, [ready, snap.generation, scope, refreshList, refreshCron]);
+    if (!ready || !scope) return undefined;
+    let live = true;
+    void resolveProfile(scope.profile, path => current.rest(path)).then(resolved => {
+      if (!live || scopeRef.current !== scope) return;
+      if (resolved !== null) {
+        profileRef.current = resolved;
+        setActiveProfile(resolved);
+      }
+      void refreshList();
+      void refreshCron();
+    });
+    return () => { live = false; };
+  }, [ready, snap.generation, scope, current, refreshList, refreshCron]);
 
   // 로그아웃·재로그인 필요로 인증이 풀리면 이전 계정의 목록을 남기지 않는다.
   useEffect(() => {
@@ -311,11 +330,11 @@ export function HermesProvider({ children }: { children: ReactNode }) {
     reconnect: () => run(() => current.reconnect()),
     debugAuth: action => run(() => current.debugAuth(action)),
     serverInput, profileInput, setServerInput, setProfileInput,
-    scope,
+    scope, profile: activeProfile,
     list, refreshList: () => refreshList(), loadMoreList,
     cron, refreshCron, loadRuns,
     pins, togglePin, actionError,
-  }), [snap, stage, tick, busy, error, signIn, run, current, actions, serverInput, profileInput, scope, list, refreshList, loadMoreList, cron, refreshCron, loadRuns, pins, togglePin, actionError]);
+  }), [snap, stage, tick, busy, error, signIn, run, current, actions, serverInput, profileInput, scope, activeProfile, list, refreshList, loadMoreList, cron, refreshCron, loadRuns, pins, togglePin, actionError]);
 
   return <HermesContext.Provider value={api}>{children}</HermesContext.Provider>;
 }

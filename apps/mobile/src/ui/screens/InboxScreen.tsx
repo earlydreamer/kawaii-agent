@@ -25,10 +25,9 @@ export function InboxScreen() {
   const palette = palettes[themeFor(useColorScheme())];
   const navigation = useNavigation<NavigationProp<RootStackParamList>>();
   const insets = useSafeAreaInsets();
-  const { snap, list, cron, pins, scope, actionError, open, togglePin, refreshList, loadMoreList, refreshCron, loadRuns } = useHermes();
+  const { snap, list, cron, pins, profile, actionError, open, togglePin, refreshList, loadMoreList, refreshCron, loadRuns } = useHermes();
   const [filter, setFilter] = useState<InboxFilter>('all');
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
-  const profile = scope?.profile ?? '';
   const nowMs = Date.now();
 
   const loadedRunIds = useMemo(
