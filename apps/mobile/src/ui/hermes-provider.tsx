@@ -67,6 +67,7 @@ export interface HermesApi {
   open(storedId: string, hints?: SessionHints): Promise<void>;
   create(): Promise<string>;
   send(storedId: string, text: string, attachments?: Attachment[]): Promise<SendResult>;
+  readHistoryImage(storedId: string, path: string): Promise<unknown>;
   inflightDrafts: InflightDrafts;
   interrupt(storedId: string): Promise<void>;
   leave(storedId: string): void;

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { MAX_ATTACHMENT_TOTAL_BYTES } from '../../../src/shared/protocol';
 import type { Attachment, FileAttachment, ImageAttachment } from '../src/core/attachments/attachment';
-import { afterSend, applyPick, canAttach, canSend, formatSize, remainingSlots } from '../src/ui/composer-model';
+import { applyPick, canAttach, canSend, formatSize, remainingSlots } from '../src/ui/composer-model';
 
 const file = (id: string, size = 10): FileAttachment => ({ kind: 'file', id, name: `${id}.txt`, size, dataUrl: 'data:text/plain;base64,QQ==' });
 const image = (id: string): ImageAttachment => ({
@@ -37,24 +37,6 @@ describe('canSend', () => {
     expect(canSend({ ...ready, ...content, runtimeReady: false })).toBe(false);
     expect(canSend({ ...ready, ...content, running: true })).toBe(false);
     expect(canSend({ ...ready, ...content, uploading: true })).toBe(false);
-  });
-});
-
-describe('afterSend', () => {
-  const tray = [file('a'), image('b')];
-  it('sent는 글과 트레이를 비운다', () => {
-    expect(afterSend('sent', '본문', tray)).toEqual({ text: '', tray: [] });
-  });
-  it('rejected는 글과 트레이를 그대로 둔다', () => {
-    const result = afterSend('rejected', '본문', tray);
-    expect(result.text).toBe('본문');
-    expect(result.tray).toBe(tray);
-  });
-  it('not-sent는 글과 트레이를 그대로 둔다', () => {
-    expect(afterSend('not-sent', '본문', tray)).toEqual({ text: '본문', tray });
-  });
-  it('uncertain은 중복 전송을 막으려고 둘 다 비운다', () => {
-    expect(afterSend('uncertain', '본문', tray)).toEqual({ text: '', tray: [] });
   });
 });
 

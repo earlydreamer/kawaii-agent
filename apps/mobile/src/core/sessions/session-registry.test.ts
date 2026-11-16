@@ -776,6 +776,28 @@ describe('SessionRegistry 첨부 전송', () => {
   });
 });
 
+describe('SessionRegistry 이력 이미지 경계', () => {
+  it('선택된 세션의 사용자 이미지 참조만 읽고 대화 전환 후 늦은 응답을 폐기한다', async () => {
+    FakeSocket.handlers['session.history'] = () => ({ messages: [
+      { role: 'user', text: '@image:"/서버/그림 a.png"' },
+      { role: 'assistant', text: '@image:/assistant.png' },
+    ] });
+    const { registry, auth } = await setup();
+    await registry.open('s1');
+    auth.request.mockResolvedValueOnce({ dataUrl: 'value' });
+    await expect(registry.readHistoryImage('s1', '/서버/그림 a.png')).resolves.toEqual({ dataUrl: 'value' });
+    expect(auth.request).toHaveBeenLastCalledWith('/api/fs/read-data-url?path=%2F%EC%84%9C%EB%B2%84%2F%EA%B7%B8%EB%A6%BC%20a.png');
+    await expect(registry.readHistoryImage('s1', '/assistant.png')).rejects.toThrow();
+    await expect(registry.readHistoryImage('s1', '/임의')).rejects.toThrow();
+    let release!: (value: unknown) => void;
+    auth.request.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    const pending = registry.readHistoryImage('s1', '/서버/그림 a.png');
+    await registry.open('s2');
+    release({ dataUrl: 'old' });
+    await expect(pending).rejects.toThrow('대화나 연결이 바뀌었어');
+  });
+});
+
 describe('SessionRegistry cron', () => {
   const cronId = 'cron_job_20260101_000000';
 

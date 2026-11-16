@@ -334,6 +334,10 @@ describe('relativeTime', () => {
 });
 
 describe('visibleMessages', () => {
+  it('이미지 전용 사용자 이력은 남기고 참조와 screenshot 표식은 본문에서 뺀다', () => {
+    expect(visibleMessages([{ role: 'user', text: '[Image attached at: /tmp/a.png]\n[screenshot]' }]))
+      .toEqual([{ key: '0-', role: 'user', text: '', imagePaths: ['/tmp/a.png'] }]);
+  });
   it('user·assistant의 글자 있는 메시지만 순서대로 보인다', () => {
     const list = visibleMessages([
       { role: 'user', text: '안녕' },

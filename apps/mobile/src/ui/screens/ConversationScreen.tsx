@@ -1,13 +1,15 @@
 import { useNavigation, useRoute, type NavigationProp, type RouteProp } from '@react-navigation/native';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { FlatList, Pressable, StyleSheet, Text, TextInput, View, useColorScheme, useWindowDimensions } from 'react-native';
+import { FlatList, Keyboard, Pressable, StyleSheet, Text, TextInput, View, useColorScheme, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Attachment } from '../../core/attachments/attachment';
+import { createImageLoader } from '../../core/attachments/history-images';
 import { SendFailure } from '../../core/sessions/session-state';
 import { pickFile, pickImages, takePhoto } from '../attachments/pickers';
 import { AttachSheet, type AttachKind } from '../components/AttachSheet';
 import { AttachmentTray } from '../components/AttachmentTray';
 import { CharacterStage } from '../components/CharacterStage';
+import { HistoryImage } from '../components/HistoryImage';
 import { KeyboardAvoidingScreen } from '../components/KeyboardAvoidingScreen';
 import { RequestCard, useTapLock } from '../components/RequestCard';
 import { applyPick, canAttach, canSend as canSendNow, remainingSlots, type SendOutcome } from '../composer-model';
@@ -28,7 +30,7 @@ export function ConversationScreen() {
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const lock = useTapLock();
-  const { snap, scope, list, stageTick, send, inflightDrafts, interrupt, leave, respondApproval, respondClarify } = useHermes();
+  const { snap, scope, list, stageTick, send, inflightDrafts, readHistoryImage, interrupt, leave, respondApproval, respondClarify } = useHermes();
   const session = snap.sessions[storedId];
   const [localText, setLocalText] = useState('');
   const [localTray, setLocalTray] = useState<Attachment[]>([]);
@@ -50,6 +52,12 @@ export function ConversationScreen() {
   const listRef = useRef<FlatList<VisibleMessage>>(null);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   useEffect(() => {
+    setLocalText('');
+    setLocalTray([]);
+    setSheetOpen(false);
+    setPickNote({ message: '', error: false });
+  }, [scope]);
+  useEffect(() => {
     if (!pending || pending.sending) return;
     setLocalText(pending.text);
     setLocalTray(pending.tray);
@@ -66,6 +74,9 @@ export function ConversationScreen() {
   }, [navigation, session?.title]);
 
   const messages = useMemo(() => visibleMessages(session?.messages ?? []), [session?.messages]);
+  const imageLoader = useMemo(() => createImageLoader({ read: path => readHistoryImage(storedId, path), concurrency: 3 }),
+    [readHistoryImage, storedId, scope, snap.auth.authenticated, snap.generation]);
+  useEffect(() => () => imageLoader.clear(), [imageLoader]);
   // 이 대화의 요청만 무대와 도킹 카드에 반영한다(storedId 또는 runtime id가 같은 것).
   const runtimeId = session?.runtimeId;
   const mine = useMemo(
@@ -96,6 +107,8 @@ export function ConversationScreen() {
     if (!canSend || sendingRef.current || pickingRef.current) return;
     sendingRef.current = true;
     const token = inflightDrafts.begin(storedId, draft, sent);
+    setLocalText('');
+    setLocalTray([]);
     setPickNote({ message: '', error: false });
     let outcome: SendOutcome;
     try {
@@ -116,20 +129,23 @@ export function ConversationScreen() {
     const remaining = remainingSlots(trayRef.current);
     const result = kind === 'images' ? await pickImages(remaining) : kind === 'camera' ? await takePhoto(remaining) : await pickFile(remaining);
     pickingRef.current = false;
-    if (!live.current || scopeRef.current !== pickScope) return;
+    if (!live.current) return;
     setPicking(false);
+    if (scopeRef.current !== pickScope) return;
     const applied = applyPick(trayRef.current, result);
     setLocalTray(applied.tray);
     setPickNote({ message: applied.message, error: applied.error });
   };
 
-  const bubble = (role: 'user' | 'assistant', body: string, key?: string) => <View key={key}
+  const bubble = (role: 'user' | 'assistant', body: string, images: string[] = [], key?: string) => <View key={key}
     style={[styles.bubble, role === 'user' ? styles.user : styles.assistant,
       { backgroundColor: role === 'user' ? palette.bubbleUser : palette.bubbleAi }]}>
-    <Text selectable style={[typography.body, { color: palette.ink1 }]}>{body}</Text>
+    {!!body && <Text selectable style={[typography.body, { color: palette.ink1 }]}>{body}</Text>}
+    {images.map((path, index) => <HistoryImage key={`${path}:${index}`} path={path} loader={imageLoader} />)}
   </View>;
 
   return <KeyboardAvoidingScreen style={[styles.screen, { backgroundColor: palette.canvas }]}>
+    <View style={styles.content} importantForAccessibility={sheetOpen ? 'no-hide-descendants' : 'auto'} accessibilityElementsHidden={sheetOpen}>
     <View style={[styles.stage, { borderBottomColor: palette.surface2 }]}>
       <CharacterStage compact face={stage.face} line={stage.line} />
     </View>
@@ -138,7 +154,7 @@ export function ConversationScreen() {
       ref={listRef}
       data={messages}
       keyExtractor={item => item.key}
-      renderItem={({ item }) => bubble(item.role, item.text)}
+      renderItem={({ item }) => bubble(item.role, item.text, item.imagePaths)}
       ListFooterComponent={session.streaming ? bubble('assistant', session.streaming) : undefined}
       contentContainerStyle={styles.messages}
       onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: false })}
@@ -161,7 +177,7 @@ export function ConversationScreen() {
             onRemove={id => setLocalTray(current => current.filter(item => item.id !== id))} />}
           <View style={styles.inputRow}>
             <Pressable accessibilityRole="button" accessibilityLabel="첨부" accessibilityState={{ disabled: !attachable }}
-              disabled={!attachable} onPress={() => { setPickNote({ message: '', error: false }); setSheetOpen(true); }}
+              disabled={!attachable} onPress={() => { Keyboard.dismiss(); setPickNote({ message: '', error: false }); setSheetOpen(true); }}
               style={[styles.attach, { backgroundColor: palette.surface1, borderColor: palette.surface2 }, !attachable && styles.disabled]}>
               <Text style={[typography.body, { color: palette.ink1 }]}>+</Text>
             </Pressable>
@@ -181,12 +197,14 @@ export function ConversationScreen() {
           </View>
         </>}
     </View>
+    </View>
     <AttachSheet visible={sheetOpen} onClose={() => setSheetOpen(false)} onSelect={kind => void pick(kind)} />
   </KeyboardAvoidingScreen>;
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
+  content: { flex: 1 },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 16 },
   stage: { paddingHorizontal: 16, paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth },
   notice: { paddingHorizontal: 16, paddingVertical: 8 },

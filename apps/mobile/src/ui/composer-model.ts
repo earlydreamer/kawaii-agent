@@ -21,15 +21,6 @@ export function canSend(state: ComposerState & { text: string; attachmentCount: 
 
 export type SendOutcome = 'sent' | 'not-sent' | 'rejected' | 'uncertain';
 
-/**
- * 보낸 뒤 입력칸과 트레이에 남길 값.
- * 접수됐거나 접수 여부가 불확실하면 같은 내용이 다시 나가지 않게 비운다.
- * 실제로 보내지 않았거나 명시적으로 거절하면 둘 다 돌려줘 고칠 수 있게 한다.
- */
-export function afterSend(outcome: SendOutcome, body: string, tray: Attachment[]): { text: string; tray: Attachment[] } {
-  return outcome === 'rejected' || outcome === 'not-sent' ? { text: body, tray } : { text: '', tray: [] };
-}
-
 /** 즉시 비운 글이 실패하면 이후 쓴 글도 보존한다. */
 export function restoreDraft(draft: string, current: string): string {
   return current ? `${draft}\n\n${current}` : draft;

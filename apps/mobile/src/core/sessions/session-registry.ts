@@ -13,6 +13,7 @@ import type { ServerRequest } from '../../../../../vendor/hermes-shared/src/json
 import { ConnectionOwner, type LinkState } from '../connection/connection-owner';
 import { ActivityLog, type ActivityEntry } from '../activity/activity-log';
 import type { Attachment } from '../attachments/attachment';
+import { extractImageRefs } from '../../../../../src/shared/image-references';
 import { type PendingRequest, RequestBook } from '../requests/request-book';
 import { type ApprovalChoice, approvalResult, clarifyResult, type ParsedRequest, parseServerRequest } from '../requests/server-request';
 import { CronAuthority } from './cron-authority';
@@ -447,6 +448,26 @@ export class SessionRegistry {
 
   async send(storedId: string, text: string, attachments: Attachment[] = []): Promise<import('./session-state').SendResult> {
     return await this.states.get(storedId)?.send(text, attachments) ?? 'not-sent';
+  }
+
+  /** 현재 선택된 세션의 사용자 이력에 있는 이미지 경로만 인증 조회한다. */
+  async readHistoryImage(storedId: string, path: string): Promise<unknown> {
+    const state = this.states.get(storedId);
+    const auth = this.auth;
+    const generation = this.generation;
+    const current = () => path.length > 0 && path.length <= 4096 && !/[\x00-\x1f]/.test(path)
+      && !!state && !!auth && this.auth === auth && this.generation === generation
+      && this.focused === storedId && this.states.get(storedId) === state && this.authState.authenticated
+      && state.snapshot.messages.some(message => {
+        if (message.role !== 'user') return false;
+        const raw = typeof message.text === 'string' && message.text.trim() ? message.text
+          : typeof message.content === 'string' ? message.content : '';
+        return extractImageRefs(raw).paths.includes(path);
+      });
+    if (!current()) throw new Error('현재 대화의 이미지가 아니야.');
+    const value = await auth!.request(`/api/fs/read-data-url?path=${encodeURIComponent(path)}`);
+    if (!current()) throw new Error('이미지를 읽는 동안 대화나 연결이 바뀌었어.');
+    return value;
   }
 
   async interrupt(storedId: string): Promise<void> {

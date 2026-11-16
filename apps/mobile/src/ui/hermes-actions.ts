@@ -11,6 +11,7 @@ export function makeHermesActions(registry: SessionRegistry) {
     open: (storedId: string, hints?: SessionHints) => registry.open(storedId, hints),
     create: () => registry.create(),
     send: (storedId: string, text: string, attachments?: Attachment[]) => registry.send(storedId, text, attachments),
+    readHistoryImage: (storedId: string, path: string) => registry.readHistoryImage(storedId, path),
     interrupt: (storedId: string) => registry.interrupt(storedId),
     leave: (storedId: string) => registry.leave(storedId),
     respondApproval: (wireId: string, choice: ApprovalChoice) => registry.respondApproval(wireId, choice),
