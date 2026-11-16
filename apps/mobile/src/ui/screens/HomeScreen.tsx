@@ -1,8 +1,9 @@
 import { useNavigation, type NavigationProp } from '@react-navigation/native';
 import { useMemo, useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View, useColorScheme } from 'react-native';
+import { Pressable, StyleSheet, Text, TextInput, View, useColorScheme } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CharacterStage } from '../components/CharacterStage';
+import { KeyboardAvoidingScreen } from '../components/KeyboardAvoidingScreen';
 import { toUserMessage } from '../error-message';
 import { useHermes } from '../hermes-provider';
 import { pickHomeCards, relativeTime, type HomeCard } from '../inbox-model';
@@ -54,8 +55,7 @@ export function HomeScreen() {
 
   const canSend = connected && !sending && !!text.trim();
 
-  return <KeyboardAvoidingView style={[styles.screen, { backgroundColor: palette.canvas, paddingTop: insets.top }]}
-    behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+  return <KeyboardAvoidingScreen style={[styles.screen, { backgroundColor: palette.canvas, paddingTop: insets.top }]}>
     <View style={styles.header}>
       <Pressable accessibilityRole="button" accessibilityLabel="설정" hitSlop={12}
         onPress={() => navigation.navigate('Settings')}>
@@ -87,7 +87,7 @@ export function HomeScreen() {
         <Text style={[typography.secondary, { color: palette.surface3 }]}>전송</Text>
       </Pressable>
     </View>
-  </KeyboardAvoidingView>;
+  </KeyboardAvoidingScreen>;
 }
 
 const styles = StyleSheet.create({

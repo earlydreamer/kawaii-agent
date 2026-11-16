@@ -1,8 +1,9 @@
 import { useNavigation, useRoute, type NavigationProp, type RouteProp } from '@react-navigation/native';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View, useColorScheme, useWindowDimensions } from 'react-native';
+import { FlatList, Pressable, StyleSheet, Text, TextInput, View, useColorScheme, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CharacterStage } from '../components/CharacterStage';
+import { KeyboardAvoidingScreen } from '../components/KeyboardAvoidingScreen';
 import { RequestCard, useTapLock } from '../components/RequestCard';
 import { useHermes } from '../hermes-provider';
 import { sessionDisplayName, visibleMessages, type VisibleMessage } from '../inbox-model';
@@ -77,8 +78,7 @@ export function ConversationScreen() {
     <Text selectable style={[typography.body, { color: palette.ink1 }]}>{body}</Text>
   </View>;
 
-  return <KeyboardAvoidingView style={[styles.screen, { backgroundColor: palette.canvas }]}
-    behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+  return <KeyboardAvoidingScreen style={[styles.screen, { backgroundColor: palette.canvas }]}>
     <View style={[styles.stage, { borderBottomColor: palette.surface2 }]}>
       <CharacterStage compact face={stage.face} line={stage.line} />
     </View>
@@ -119,7 +119,7 @@ export function ConversationScreen() {
             </Pressable>}
         </View>}
     </View>
-  </KeyboardAvoidingView>;
+  </KeyboardAvoidingScreen>;
 }
 
 const styles = StyleSheet.create({
