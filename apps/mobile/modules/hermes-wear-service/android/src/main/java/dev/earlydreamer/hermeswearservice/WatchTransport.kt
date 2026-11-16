@@ -17,7 +17,7 @@ import java.security.MessageDigest
 import java.util.ArrayDeque
 import java.util.UUID
 
-/** DataItem은 보관·재동기화되므로 명령을 실행하기 전에 발신 노드와 seq를 영속적으로 기록한다. */
+/** 재동기화된 명령은 발신 노드와 seq로 구분한다. 대화를 바꾸는 명령은 활성 epoch 안에서만 기록한다. */
 internal object WatchTransport {
   const val RECOVERY_SCOPE = "dev.earlydreamer.hermeswearservice.RECOVERY_SCOPE"
   const val RECOVERY_NONCE = "dev.earlydreamer.hermeswearservice.RECOVERY_NONCE"
