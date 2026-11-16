@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { JsonRpcGatewayClient } from '../../../../../vendor/hermes-shared/src/json-rpc-gateway';
 import { GatewayReauthRequiredError } from '../../../../../vendor/hermes-shared/src/websocket-url';
 import { HttpError, type AuthOwner } from '../auth/auth-owner';
+import type { Attachment } from '../attachments/attachment';
 import { ConnectionOwner } from '../connection/connection-owner';
 import { SessionRegistry, type RegistryDeps, type RegistrySnapshot, type ScopeStorage } from './session-registry';
 import type { SessionScope } from './persisted';
@@ -478,6 +479,216 @@ describe('SessionRegistry 전송', () => {
     expect(snap().focused).toBe('stored-new');
     await registry.interrupt(id);
     expect(callsOf('session.interrupt')[0].params).toMatchObject({ session_id: 'live-new', profile: 'prof' });
+  });
+});
+
+const PNG_HEAD = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const pngBase64 = (fill = 0) => Buffer.from([...PNG_HEAD, ...new Array(8).fill(fill)]).toString('base64');
+const imageAttachment = (id: string, fill = 0): Attachment => ({
+  kind: 'image', id, name: `${id}.png`, mimeType: 'image/png', size: 16, contentBase64: pngBase64(fill), previewUri: 'file:///cache/p.jpg',
+});
+const fileAttachment = (id: string): Attachment => ({ kind: 'file', id, name: `${id}.txt`, size: 5, dataUrl: 'data:text/plain;base64,aGVsbG8=' });
+const rpcFailure = (code: number, extra: Record<string, unknown> = {}) => Object.assign(new Error('x'), { code, ...extra });
+
+describe('SessionRegistry 첨부 전송', () => {
+  const ATTACH_METHODS = ['image.attach_bytes', 'file.attach', 'image.detach', 'prompt.submit'];
+  const methods = () => FakeSocket.calls.filter(call => ATTACH_METHODS.includes(call.method)).map(call => call.method);
+
+  beforeEach(() => {
+    let images = 0;
+    let files = 0;
+    FakeSocket.handlers['image.attach_bytes'] = () => ({ attached: true, path: `/srv/staged/img-${++images}.png` });
+    FakeSocket.handlers['file.attach'] = () => ({ attached: true, ref_text: `@file:ref-${++files}` });
+    FakeSocket.handlers['image.detach'] = () => ({ detached: true });
+  });
+
+  it('첨부가 없으면 prompt.submit 하나만 보내고 attach·detach는 보내지 않으며 요청 인자도 지금과 같다', async () => {
+    const { registry, session } = await setup('prof');
+    await registry.open('s1');
+    await registry.send('s1', 'hi');
+    expect(methods()).toEqual(['prompt.submit']);
+    expect(callsOf('prompt.submit')[0].params).toEqual({ session_id: 'live-s1', profile: 'prof', text: 'hi', surface: 'gui' });
+    expect(JsonRpcGatewayClient.prototype.request).toHaveBeenCalledWith('prompt.submit',
+      { session_id: 'live-s1', profile: 'prof', text: 'hi', surface: 'gui' }, 1_800_000);
+    expect(session('s1')).toMatchObject({ uploading: false, running: true, uncertain: false });
+  });
+
+  it('이미지 2장과 파일 1개를 올린 뒤 ref_text를 앞에 붙인 프롬프트로 한 번만 제출한다', async () => {
+    const { registry, session } = await setup('prof');
+    await registry.open('s1');
+    await registry.send('s1', '이거 봐줘', [fileAttachment('doc'), imageAttachment('a'), imageAttachment('b', 9)]);
+    expect(methods()).toEqual(['image.attach_bytes', 'image.attach_bytes', 'file.attach', 'prompt.submit']);
+    expect(callsOf('image.attach_bytes').map(call => call.params)).toEqual([
+      { session_id: 'live-s1', profile: 'prof', content_base64: pngBase64(0), filename: 'attachment.png' },
+      { session_id: 'live-s1', profile: 'prof', content_base64: pngBase64(9), filename: 'attachment.png' },
+    ]);
+    expect(callsOf('file.attach')[0].params).toEqual({ session_id: 'live-s1', profile: 'prof', name: 'doc.txt', data_url: 'data:text/plain;base64,aGVsbG8=' });
+    expect(callsOf('prompt.submit')[0].params).toEqual({ session_id: 'live-s1', profile: 'prof', text: '@file:ref-1\n\n이거 봐줘', surface: 'gui' });
+    for (const call of FakeSocket.calls) expect(call.params).not.toHaveProperty('path');
+    expect(callsOf('image.detach')).toHaveLength(0);
+    expect(session('s1')).toMatchObject({ uploading: false, running: true, uncertain: false, notice: '' });
+  });
+
+  it('uploading은 업로드하는 동안만 true이고 running도 함께 켜져 있다', async () => {
+    const seen: { uploading: boolean; running: boolean }[] = [];
+    const ctx = await setup();
+    const sample = () => seen.push({ uploading: ctx.session('s1').uploading, running: ctx.session('s1').running });
+    FakeSocket.handlers['image.attach_bytes'] = () => { sample(); return { attached: true, path: '/srv/staged/a.png' }; };
+    FakeSocket.handlers['file.attach'] = () => { sample(); return { attached: true, ref_text: '@file:r' }; };
+    FakeSocket.handlers['prompt.submit'] = () => { sample(); return { status: 'streaming' }; };
+    await ctx.registry.open('s1');
+    await ctx.registry.send('s1', 'x', [imageAttachment('a'), fileAttachment('f')]);
+    expect(seen).toEqual([{ uploading: true, running: true }, { uploading: true, running: true }, { uploading: false, running: true }]);
+    expect(ctx.session('s1').uploading).toBe(false);
+  });
+
+  it('텍스트 없이 첨부만 있어도 보낸다. 텍스트도 첨부도 없으면 아무것도 보내지 않는다', async () => {
+    const { registry } = await setup();
+    await registry.open('s1');
+    await registry.send('s1', '   ', []);
+    expect(methods()).toEqual([]);
+    await registry.send('s1', '', [fileAttachment('f')]);
+    expect(methods()).toEqual(['file.attach', 'prompt.submit']);
+    expect(callsOf('prompt.submit')[0].params.text).toBe('@file:ref-1');
+  });
+
+  it('두 번째 이미지가 거절되면 첫 이미지를 image.detach하고 prompt.submit은 보내지 않는다', async () => {
+    let count = 0;
+    FakeSocket.handlers['image.attach_bytes'] = () => {
+      if (++count === 2) throw rpcFailure(5000);
+      return { attached: true, path: '/srv/staged/first.png' };
+    };
+    const { registry, session } = await setup('prof');
+    await registry.open('s1');
+    await expect(registry.send('s1', 'x', [imageAttachment('a'), imageAttachment('b'), fileAttachment('f')]))
+      .rejects.toThrow('Hermes가 이미지 업로드를 거부했어. 이미지와 서버 상태를 확인해줘.');
+    expect(methods()).toEqual(['image.attach_bytes', 'image.attach_bytes', 'image.detach']);
+    expect(callsOf('image.detach')[0].params).toEqual({ session_id: 'live-s1', profile: 'prof', path: '/srv/staged/first.png' });
+    expect(session('s1')).toMatchObject({ uploading: false, running: false, uncertain: false,
+      notice: 'Hermes가 이미지 업로드를 거부했어. 이미지와 서버 상태를 확인해줘.' });
+  });
+
+  it('파일이 거절되면 올린 이미지를 해제하고 -32601은 지원하지 않는 서버 문구를 보인다', async () => {
+    FakeSocket.handlers['file.attach'] = () => { throw rpcFailure(-32601); };
+    const { registry, session } = await setup();
+    await registry.open('s1');
+    await expect(registry.send('s1', 'x', [imageAttachment('a'), fileAttachment('f')])).rejects.toThrow('이 서버는 파일 첨부를 지원하지 않아.');
+    expect(methods()).toEqual(['image.attach_bytes', 'file.attach', 'image.detach']);
+    expect(session('s1')).toMatchObject({ uploading: false, running: false, uncertain: false, notice: '이 서버는 파일 첨부를 지원하지 않아.' });
+  });
+
+  it('해제가 4001이면 성공으로 보고 거절 notice만 남긴다', async () => {
+    FakeSocket.handlers['file.attach'] = () => { throw rpcFailure(5000); };
+    FakeSocket.handlers['image.detach'] = () => { throw rpcFailure(4001); };
+    const { registry, session } = await setup();
+    await registry.open('s1');
+    await expect(registry.send('s1', 'x', [imageAttachment('a'), fileAttachment('f')]))
+      .rejects.toThrow('Hermes가 파일 첨부를 거부했어. 파일과 서버 상태를 확인해줘.');
+    expect(session('s1')).toMatchObject({ running: false, uncertain: false });
+  });
+
+  it('해제를 확인하지 못하면 uncertain과 해제 실패 문구를 남긴다', async () => {
+    FakeSocket.handlers['file.attach'] = () => { throw rpcFailure(5000); };
+    FakeSocket.handlers['image.detach'] = () => { throw rpcFailure(5000); };
+    const { registry, session } = await setup();
+    await registry.open('s1');
+    await expect(registry.send('s1', 'x', [imageAttachment('a'), fileAttachment('f')]))
+      .rejects.toThrow('전송 실패 후 이미지 첨부 해제를 확인하지 못했어. 다시 연결해줘.');
+    expect(session('s1')).toMatchObject({ uploading: false, running: false, uncertain: true,
+      notice: '전송 실패 후 이미지 첨부 해제를 확인하지 못했어. 다시 연결해줘.' });
+  });
+
+  it('prompt.submit이 거절되면 스테이징한 이미지를 해제하고 기존 거절 문구를 쓴다', async () => {
+    FakeSocket.handlers['prompt.submit'] = () => { throw rpcFailure(4001); };
+    const { registry, session } = await setup();
+    await registry.open('s1');
+    await expect(registry.send('s1', 'x', [imageAttachment('a'), imageAttachment('b')])).rejects.toThrow('전송 거절');
+    expect(methods()).toEqual(['image.attach_bytes', 'image.attach_bytes', 'prompt.submit', 'image.detach', 'image.detach']);
+    expect(session('s1')).toMatchObject({ uploading: false, running: false, uncertain: false,
+      notice: '서버가 메시지를 받지 않았어. 입력을 확인하고 다시 시도해줘.' });
+  });
+
+  it('prompt.submit 거절 뒤 해제가 불확실하면 uncertain과 해제 실패 문구다', async () => {
+    FakeSocket.handlers['prompt.submit'] = () => { throw rpcFailure(4001); };
+    FakeSocket.handlers['image.detach'] = () => { throw rpcFailure(5000); };
+    const { registry, session } = await setup();
+    await registry.open('s1');
+    await expect(registry.send('s1', 'x', [imageAttachment('a')])).rejects.toThrow('전송 실패 후 이미지 첨부 해제를 확인하지 못했어. 다시 연결해줘.');
+    expect(session('s1')).toMatchObject({ running: false, uncertain: true, notice: '전송 실패 후 이미지 첨부 해제를 확인하지 못했어. 다시 연결해줘.' });
+  });
+
+  it('prompt.submit이 불확실(4090 SESSION_OWNER_UNCONFIRMED)하면 이미지를 해제하지 않는다', async () => {
+    FakeSocket.handlers['prompt.submit'] = () => { throw rpcFailure(4090, { data: { reason: 'SESSION_OWNER_UNCONFIRMED' } }); };
+    const { registry, session } = await setup();
+    await registry.open('s1');
+    await expect(registry.send('s1', 'x', [imageAttachment('a')])).rejects.toThrow('전송 결과 미확인');
+    expect(session('s1')).toMatchObject({ running: false, uncertain: true });
+    expect(callsOf('image.detach')).toHaveLength(0);
+  });
+
+  it('prompt.submit이 단절로 끝나도 이미지를 해제하지 않고 재전송하지 않는다', async () => {
+    FakeSocket.handlers['prompt.submit'] = () => { socket().serverClose(); return { status: 'streaming' }; };
+    const { registry, session } = await setup();
+    await registry.open('s1');
+    await expect(registry.send('s1', 'x', [imageAttachment('a')])).rejects.toThrow('전송 결과 미확인');
+    expect(session('s1')).toMatchObject({ running: false, uncertain: true });
+    expect(callsOf('image.detach')).toHaveLength(0);
+    expect(callsOf('prompt.submit')).toHaveLength(1);
+  });
+
+  it('업로드 도중 소켓이 닫히면 이어서 보내지 않고 연결이 바뀐 불확실로 둔다', async () => {
+    FakeSocket.handlers['image.attach_bytes'] = () => { socket().serverClose(); return { attached: true, path: '/p.png' }; };
+    const { registry, session } = await setup();
+    await registry.open('s1');
+    await expect(registry.send('s1', 'x', [imageAttachment('a'), fileAttachment('f')]))
+      .rejects.toThrow('이미지 업로드 중 연결이 바뀌었어. 서버 기록을 확인해줘.');
+    expect(session('s1')).toMatchObject({ uploading: false, running: false, uncertain: true,
+      notice: '이미지 업로드 중 연결이 바뀌었어. 서버 기록을 확인해줘.' });
+    expect(methods()).toEqual(['image.attach_bytes']);
+  });
+
+  it('숫자 code 없는 업로드 오류(timeout)는 첨부 여부 불확실 문구이고 해제 호출은 0회다', async () => {
+    const { registry, session } = await setup();
+    await registry.open('s1');
+    // 가짜 소켓은 던진 오류를 numeric code 응답으로 바꾸므로, 클라이언트가 직접 timeout 오류를 내게 한다.
+    vi.mocked(JsonRpcGatewayClient.prototype.request).mockImplementationOnce(() => Promise.reject(new Error('timeout')));
+    await expect(registry.send('s1', 'x', [imageAttachment('a')]))
+      .rejects.toThrow('이미지 첨부 여부가 불확실해. 다시 연결해서 서버 상태를 확인해. 자동으로 재전송하지 않았어.');
+    expect(session('s1')).toMatchObject({ uploading: false, running: false, uncertain: true,
+      notice: '이미지 첨부 여부가 불확실해. 다시 연결해서 서버 상태를 확인해. 자동으로 재전송하지 않았어.' });
+    expect(callsOf('image.detach')).toHaveLength(0);
+    expect(callsOf('prompt.submit')).toHaveLength(0);
+  });
+
+  it('선언과 다른 이미지는 네트워크 없이 거절한다', async () => {
+    const { registry, session } = await setup();
+    await registry.open('s1');
+    const bad: Attachment = { ...imageAttachment('bad'), size: 99 };
+    await expect(registry.send('s1', 'x', [bad])).rejects.toThrow('유효한 PNG, JPEG, WebP, GIF 이미지만 10MB까지 첨부할 수 있어.');
+    expect(methods()).toEqual([]);
+    expect(session('s1')).toMatchObject({ uploading: false, running: false, uncertain: false });
+  });
+
+  it('아직 열리지 않은 세션은 첨부가 있어도 아무것도 올리지 않는다', async () => {
+    const { registry, session } = await setup();
+    FakeSocket.handlers['session.resume'] = () => new Promise(() => undefined);
+    void registry.open('s1');
+    await vi.waitFor(() => expect(callsOf('session.resume')).toHaveLength(1));
+    await expect(registry.send('s1', 'x', [imageAttachment('a')])).rejects.toThrow('세션 준비 전');
+    expect(methods()).toEqual([]);
+    expect(session('s1').uploading).toBe(false);
+  });
+
+  it('업로드 중에는 중단하지 않고 안내만 남긴다', async () => {
+    const ctx = await setup();
+    FakeSocket.handlers['image.attach_bytes'] = () => {
+      void ctx.registry.interrupt('s1');
+      return { attached: true, path: '/srv/staged/a.png' };
+    };
+    await ctx.registry.open('s1');
+    await ctx.registry.send('s1', 'x', [imageAttachment('a')]);
+    expect(callsOf('session.interrupt')).toHaveLength(0);
+    expect(ctx.session('s1').notice).toBe('첨부 업로드가 끝난 뒤 중단해줘.');
   });
 });
 

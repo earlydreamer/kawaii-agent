@@ -12,6 +12,7 @@ import { systemLoginBrowser } from '../auth/login-browser';
 import type { ServerRequest } from '../../../../../vendor/hermes-shared/src/json-rpc-channel';
 import { ConnectionOwner, type LinkState } from '../connection/connection-owner';
 import { ActivityLog, type ActivityEntry } from '../activity/activity-log';
+import type { Attachment } from '../attachments/attachment';
 import { type PendingRequest, RequestBook } from '../requests/request-book';
 import { type ApprovalChoice, approvalResult, clarifyResult, type ParsedRequest, parseServerRequest } from '../requests/server-request';
 import { CronAuthority } from './cron-authority';
@@ -444,8 +445,8 @@ export class SessionRegistry {
     return result.stored_session_id;
   }
 
-  async send(storedId: string, text: string): Promise<void> {
-    await this.states.get(storedId)?.send(text);
+  async send(storedId: string, text: string, attachments: Attachment[] = []): Promise<void> {
+    await this.states.get(storedId)?.send(text, attachments);
   }
 
   async interrupt(storedId: string): Promise<void> {

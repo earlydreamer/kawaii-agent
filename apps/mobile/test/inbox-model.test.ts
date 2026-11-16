@@ -20,7 +20,7 @@ const job = (id: string, change: Partial<CronJobRow> = {}): CronJobRow => ({
 const pin = (id: string, change: Partial<SessionPin> = {}): SessionPin => ({ id, pinnedAt: 1, ...change });
 
 const snap = (storedId: string, change: Partial<SessionSnapshot> = {}): SessionSnapshot => ({
-  storedId, messages: [], streaming: '', running: false, uncertain: false, readOnly: false, failed: false, notice: '', ...change,
+  storedId, messages: [], streaming: '', running: false, uploading: false, uncertain: false, readOnly: false, failed: false, notice: '', ...change,
 });
 
 const titles = (sections: InboxSection[]) => sections.map(section => section.title);

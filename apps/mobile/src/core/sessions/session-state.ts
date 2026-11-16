@@ -11,6 +11,8 @@ import { parseSessionMessagesPage } from '../../../../../src/shared/session-hist
 import { admitSegmentDelta, admitSegmentSeal, segmentStamp, suffixPrefixOverlap, type SegmentCursor } from '../../../../../src/shared/stream-segments';
 import { readStableHistory } from '../../protocol';
 import type { ActivityEntry } from '../activity/activity-log';
+import type { Attachment } from '../attachments/attachment';
+import { detachStagedImages, uploadAttachments, type UploadOutcome } from '../attachments/attachment-upload';
 import { type CronAuthority, ReadOnlyCronError } from './cron-authority';
 
 export interface SessionSnapshot {
@@ -21,6 +23,8 @@ export interface SessionSnapshot {
   messages: TranscriptMessage[];
   streaming: string;
   running: boolean;
+  /** 첨부를 서버에 올리는 중이다. 이 동안은 새 전송·중단을 받지 않는다. */
+  uploading: boolean;
   uncertain: boolean;
   readOnly: boolean;
   failed: boolean;
@@ -37,6 +41,7 @@ const RESTORE_FAILED_NOTICE = '복원하지 못했어. 다시 연결해줘. 메�
 const SUBMIT_REJECTED_NOTICE = '서버가 메시지를 받지 않았어. 입력을 확인하고 다시 시도해줘.';
 const OWNER_UNCONFIRMED_NOTICE = '소유자가 메시지 접수를 확인하지 못했어. 이미 큐에 들어갔을 수 있으니 대화 기록을 먼저 확인해. 자동으로 재전송하지 않았어.';
 const CAP_NOTICE = '동시에 실행할 수 있는 세션 수를 채웠어. 다른 세션의 실행이 끝난 뒤 다시 시도해.';
+const DETACH_UNCERTAIN_NOTICE = '전송 실패 후 이미지 첨부 해제를 확인하지 못했어. 다시 연결해줘.';
 const SUBMIT_UNCERTAIN_NOTICE = '전송 결과를 확인하지 못했어. 자동 재전송하지 않으니 복원 후 이력을 확인해줘.';
 
 /** 레지스트리가 세션에 빌려주는 연결·인증 접근. */
@@ -95,7 +100,7 @@ export class SessionState {
   constructor(storedId: string, private readonly host: SessionHost, hints: SessionHints = {}) {
     this.hints = hints;
     this.snap = { storedId, source: hints.listedSource ?? hints.storedSource, messages: [], streaming: '', running: false,
-      uncertain: false, readOnly: false, failed: false, notice: '' };
+      uploading: false, uncertain: false, readOnly: false, failed: false, notice: '' };
   }
 
   get storedId() { return this.snap.storedId; }
@@ -352,10 +357,10 @@ export class SessionState {
     }
   }
 
-  async send(text: string): Promise<void> {
+  async send(text: string, attachments: Attachment[] = []): Promise<void> {
     const client = this.host.client();
     const runtimeId = this.snap.runtimeId;
-    if (this.snap.running || !text.trim()) return;
+    if (this.snap.running || (!text.trim() && attachments.length === 0)) return;
     // 조용히 버리면 화면이 입력을 지운 채 메시지가 사라진다. 거절을 알리고 prompt.submit은 보내지 않는다.
     if (this.snap.readOnly) {
       this.set({ notice: '자동 실행 결과는 읽기만 할 수 있어.' });
@@ -373,9 +378,21 @@ export class SessionState {
         ...(error instanceof ReadOnlyCronError ? { readOnly: true } : {}) });
       throw error;
     }
-    this.set({ running: true, streaming: '', notice: '', failed: false, uncertain: false });
+    const uploading = attachments.length > 0;
+    this.set({ running: true, streaming: '', notice: '', failed: false, uncertain: false, ...(uploading ? { uploading: true } : {}) });
+    let prompt = text;
+    let staged: string[] = [];
+    if (uploading) {
+      // restore와 같은 기준: 세션이 떨어졌거나 연결 세대·소켓·runtime id가 바뀌면 이어서 보내지 않는다.
+      const stillCurrent = () => !this.detached && generation === this.host.generation() && client === this.host.client() && runtimeId === this.snap.runtimeId;
+      const outcome = await uploadAttachments({ client, runtimeId, scope: this.host.scope(), stillCurrent }, text, attachments);
+      staged = outcome.stagedImagePaths;
+      if (!outcome.ok) return this.failUpload(outcome, client, runtimeId);
+      prompt = outcome.prompt;
+      this.set({ uploading: false });
+    }
     try {
-      await client.request('prompt.submit', { session_id: runtimeId, ...this.host.scope(), text, surface: 'gui' }, promptSubmitTimeoutMs);
+      await client.request('prompt.submit', { session_id: runtimeId, ...this.host.scope(), text: prompt, surface: 'gui' }, promptSubmitTimeoutMs);
     } catch (error) {
       const reason = error instanceof JsonRpcGatewayError ? (error.data as { reason?: unknown } | undefined)?.reason : undefined;
       if (error instanceof JsonRpcGatewayError && error.code === 4090 && reason === 'SESSION_OWNER_UNCONFIRMED') {
@@ -384,6 +401,11 @@ export class SessionState {
         throw new Error('전송 결과 미확인');
       }
       if (error instanceof JsonRpcGatewayError && typeof error.code === 'number') {
+        // 거절됐으니 스테이징한 이미지는 이 세션에 남기지 않는다. 해제를 확인하지 못하면 불확실이다.
+        if (staged.length && await detachStagedImages({ client, runtimeId, scope: this.host.scope() }, staged) === 'uncertain') {
+          this.set({ running: false, uncertain: true, notice: DETACH_UNCERTAIN_NOTICE });
+          throw new Error(DETACH_UNCERTAIN_NOTICE);
+        }
         // 서버가 명시적으로 거절했다. 4090(동시 실행 상한)만 서버의 정적 안내문을 쓰고, 나머지는 고정 문구다.
         this.set({ running: false, notice: error.code === 4090 ? (error.message && error.message !== 'Hermes RPC failed' ? error.message : CAP_NOTICE) : SUBMIT_REJECTED_NOTICE });
         throw new Error('전송 거절');
@@ -396,10 +418,32 @@ export class SessionState {
       .catch(() => this.set({ notice: '전송은 됐지만 이력을 다시 읽지 못했어. 다시 연결·복원으로 확인해줘.' }));
   }
 
+  /** 업로드가 끝나지 않은 첨부 전송을 정리하고 호출자에게 실패를 던진다. 거절이면 스테이징한 이미지를 먼저 해제한다. */
+  private async failUpload(outcome: Extract<UploadOutcome, { ok: false }>, client: JsonRpcGatewayClient, runtimeId: string): Promise<never> {
+    if (outcome.kind === 'rejected') {
+      const detached = outcome.stagedImagePaths.length
+        ? await detachStagedImages({ client, runtimeId, scope: this.host.scope() }, outcome.stagedImagePaths)
+        : 'detached';
+      if (detached === 'uncertain') {
+        this.set({ running: false, uploading: false, uncertain: true, notice: DETACH_UNCERTAIN_NOTICE });
+        throw new Error(DETACH_UNCERTAIN_NOTICE);
+      }
+      this.set({ running: false, uploading: false, notice: outcome.message });
+    } else {
+      // 접수 여부를 알 수 없다: 해제도 재전송도 하지 않고 복원이 진실을 보인다.
+      this.set({ running: false, uploading: false, uncertain: true, notice: outcome.message });
+    }
+    throw new Error(outcome.message);
+  }
+
   async interrupt(): Promise<void> {
     const client = this.host.client();
     const runtimeId = this.snap.runtimeId;
     if (!client || !runtimeId) return;
+    if (this.snap.uploading) {
+      this.set({ notice: '첨부 업로드가 끝난 뒤 중단해줘.' });
+      return;
+    }
     try {
       await client.request('session.interrupt', { session_id: runtimeId, ...this.host.scope() });
     } catch {

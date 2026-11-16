@@ -17,7 +17,7 @@ const reg = (change: Partial<RegistrySnapshot> = {}): RegistrySnapshot => ({
 });
 
 const sess = (storedId: string, change: Partial<SessionSnapshot> = {}): SessionSnapshot => ({
-  storedId, messages: [], streaming: '', running: false, uncertain: false, readOnly: false, failed: false, notice: '', ...change,
+  storedId, messages: [], streaming: '', running: false, uploading: false, uncertain: false, readOnly: false, failed: false, notice: '', ...change,
 });
 
 const withSessions = (...list: SessionSnapshot[]): RegistrySnapshot =>

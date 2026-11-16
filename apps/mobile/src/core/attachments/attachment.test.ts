@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_FILE_BYTES, MAX_IMAGE_BYTES } from '../../../../../src/shared/protocol';
+import { MAX_ATTACHMENTS, MAX_FILE_BYTES, MAX_IMAGE_BYTES } from '../../../../../src/shared/protocol';
 import {
   MOBILE_FILE_MAX_BYTES,
   addAttachment,
+  base64DecodedLength,
+  hasImageSignature,
   imageFilename,
   removeAttachment,
   validateFile,
@@ -125,6 +127,16 @@ describe('addAttachment', () => {
     expect(result).toEqual({ ok: false, message: TOTAL_MESSAGE });
   });
 
+  it('첨부가 이미 10개이면 11번째는 거절하고 10번째까지는 통과한다', () => {
+    expect(MAX_ATTACHMENTS).toBe(10);
+    const nine = Array.from({ length: MAX_ATTACHMENTS - 1 }, (_, index) => image(`i${index}`));
+    const ten = addAttachment(nine, file('tenth'));
+    expect(ten.ok).toBe(true);
+    if (!ten.ok) return;
+    expect(ten.list).toHaveLength(MAX_ATTACHMENTS);
+    expect(addAttachment(ten.list, file('eleventh'))).toEqual({ ok: false, message: '첨부는 최대 10개까지 붙일 수 있어.' });
+  });
+
   it('입력 목록을 바꾸지 않는다', () => {
     const list: Attachment[] = [image('a')];
     const snapshot = [...list];
@@ -147,5 +159,52 @@ describe('removeAttachment', () => {
     expect(result.map((item) => item.id)).toEqual(['a']);
     expect(result).not.toBe(list);
     expect(list).toHaveLength(1);
+  });
+});
+
+const b64 = (bytes: number[]) => Buffer.from(bytes).toString('base64');
+const ascii = (text: string) => Array.from(text, (char) => char.charCodeAt(0));
+const PNG_HEAD = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+describe('base64DecodedLength', () => {
+  it('패딩이 0·1·2개인 base64의 바이트 수를 센다', () => {
+    expect(base64DecodedLength('')).toBe(0);
+    expect(base64DecodedLength(b64([1, 2, 3]))).toBe(3);
+    expect(base64DecodedLength(b64([1, 2, 3, 4]))).toBe(4);
+    expect(base64DecodedLength(b64([1, 2, 3, 4, 5]))).toBe(5);
+    expect(base64DecodedLength(b64(new Array(1000).fill(7)))).toBe(1000);
+  });
+
+  it('패딩이 없는 base64도 같은 값을 준다', () => {
+    expect(base64DecodedLength(b64([1, 2, 3, 4]).replace(/=+$/, ''))).toBe(4);
+  });
+});
+
+describe('hasImageSignature', () => {
+  it('PNG·JPEG·GIF87a·GIF89a·WebP의 매직 넘버를 선언한 MIME과 맞춘다', () => {
+    expect(hasImageSignature('image/png', b64([...PNG_HEAD, 0, 0, 0, 0]))).toBe(true);
+    expect(hasImageSignature('image/jpeg', b64([0xff, 0xd8, 0xff, 0xe0, 0, 0]))).toBe(true);
+    expect(hasImageSignature('image/gif', b64([...ascii('GIF87a'), 1, 0]))).toBe(true);
+    expect(hasImageSignature('image/gif', b64([...ascii('GIF89a'), 1, 0]))).toBe(true);
+    expect(hasImageSignature('image/webp', b64([...ascii('RIFF'), 1, 2, 3, 4, ...ascii('WEBP')]))).toBe(true);
+  });
+
+  it('다른 형식의 헤더나 선언과 다른 MIME은 거절한다', () => {
+    expect(hasImageSignature('image/jpeg', b64([...PNG_HEAD, 0, 0, 0, 0]))).toBe(false);
+    expect(hasImageSignature('image/png', b64([0xff, 0xd8, 0xff, 0xe0]))).toBe(false);
+    expect(hasImageSignature('image/gif', b64([...ascii('GIF88a'), 1, 0]))).toBe(false);
+    expect(hasImageSignature('image/webp', b64([...ascii('RIFF'), 1, 2, 3, 4, ...ascii('WAVE')]))).toBe(false);
+    expect(hasImageSignature('image/webp', b64([...ascii('RIFF'), 1, 2, 3, 4]))).toBe(false);
+  });
+
+  it('지원하지 않는 MIME·짧은 데이터·base64가 아닌 문자는 거절한다', () => {
+    expect(hasImageSignature('image/bmp', b64([...PNG_HEAD, 0, 0, 0, 0]))).toBe(false);
+    expect(hasImageSignature('image/png', '')).toBe(false);
+    expect(hasImageSignature('image/png', b64(PNG_HEAD.slice(0, 4)))).toBe(false);
+    expect(hasImageSignature('image/png', '!!!!!!!!!!!!')).toBe(false);
+  });
+
+  it('데이터 URL 머리글자나 개행이 섞인 문자열은 거절한다', () => {
+    expect(hasImageSignature('image/png', `data:image/png;base64,${b64([...PNG_HEAD, 0, 0, 0, 0])}`)).toBe(false);
   });
 });
