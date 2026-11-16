@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GatewayReauthRequiredError, isGatewayReauthRequired } from '../../../../../vendor/hermes-shared/src/websocket-url';
 import { AuthOwner, HttpError } from './auth-owner';
 
-const { store, setCalls, writes } = vi.hoisted(() => ({
+const { store, setCalls, writes, fileFetch } = vi.hoisted(() => ({
   store: new Map<string, string>(),
   setCalls: [] as { key: string; value: string; options: unknown }[],
   /**
@@ -11,7 +11,10 @@ const { store, setCalls, writes } = vi.hoisted(() => ({
    * `hold` delays a write whose value contains `marker` until `gate` resolves.
    */
   writes: { failing: false, deleteFailing: false, hold: null as null | { marker: string; gate: Promise<void> } },
+  fileFetch: vi.fn(),
 }));
+
+vi.mock('expo/fetch', () => ({ fetch: fileFetch }));
 
 vi.mock('expo-secure-store', () => ({
   WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'WHEN_UNLOCKED_THIS_DEVICE_ONLY',
@@ -107,6 +110,7 @@ beforeEach(() => {
   writes.hold = null;
   setCalls.length = 0;
   fetchMock.mockReset();
+  fileFetch.mockReset();
   vi.stubGlobal('fetch', fetchMock);
 });
 
@@ -116,6 +120,17 @@ afterEach(() => {
 });
 
 describe('AuthOwner', () => {
+  it('원본 스트림도 401에서 한 번 갱신하고 redirect와 쿠키는 막는다', async () => {
+    const auth = await savedAuth();
+    route({ '/auth/native/refresh': () => json(200, tokenBody('a-new')) });
+    fileFetch.mockResolvedValueOnce(new Response('', { status: 401 })).mockResolvedValueOnce(new Response(new Uint8Array([0, 255])));
+    const response = await auth.requestFile('/api/files/download?path=%2Freport');
+    expect([...new Uint8Array(await response.arrayBuffer())]).toEqual([0, 255]);
+    expect(fileFetch).toHaveBeenCalledTimes(2);
+    expect(fileFetch.mock.calls[0][1]).toMatchObject({ redirect: 'error', credentials: 'omit', headers: { Authorization: 'Bearer a-old' } });
+    expect(fileFetch.mock.calls[1][1].headers.Authorization).toBe('Bearer a-new');
+    expect(callsTo('/auth/native/refresh')).toHaveLength(1);
+  });
   it('loadSaved는 이 서버의 저장 자격을 읽고 device-only 옵션으로 다시 쓰며, 다른 서버 자격은 무시한다', async () => {
     store.set(KEY, JSON.stringify({ baseUrl: BASE, tokens: { accessToken: 'a-saved', refreshToken: 'r', expiresAt: nowSec() + 3600, provider: 'github' } }));
     const auth = new AuthOwner(BASE, fakeBrowser().browser);

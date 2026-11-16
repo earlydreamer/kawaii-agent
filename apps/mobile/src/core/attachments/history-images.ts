@@ -16,38 +16,58 @@ export function parseHistoryImage(payload: unknown): HistoryImageResult {
   return { status: 'ready', dataUrl: value };
 }
 
-/** 화면별 메모리 캐시와 제한된 동시 요청. clear 후의 응답은 표시하지 않는다. */
-export function createImageLoader(deps: { read(path: string): Promise<unknown>; concurrency: number }) {
-  const limit = Math.max(1, Math.floor(deps.concurrency));
-  const cache = new Map<string, Promise<HistoryImageResult>>();
-  const queue: Array<() => void> = [];
+/** 화면의 모든 연결 세대가 공유한다. 옛 요청이 끝나기 전에도 동시 제한을 지킨다. */
+export function createImageLimiter(concurrency: number) {
+  const limit = Math.max(1, Math.floor(concurrency));
+  const queue: Array<{ run(): void; cancel(): void }> = [];
   let active = 0;
+  const pump = () => {
+    while (active < limit && queue.length) { active++; queue.shift()!.run(); }
+  };
+  return {
+    schedule(run: () => Promise<void>, cancel: () => void): () => void {
+      const task = { run: () => { void Promise.resolve().then(run).finally(() => { active--; pump(); }); }, cancel };
+      queue.push(task);
+      pump();
+      return () => {
+        const index = queue.indexOf(task);
+        if (index >= 0) { queue.splice(index, 1); task.cancel(); }
+      };
+    },
+  };
+}
+export type HistoryImageLimiter = ReturnType<typeof createImageLimiter>;
+
+/** 화면별 메모리 캐시. clear 후의 응답은 표시하지 않는다. */
+export function createImageLoader(deps: { read(path: string): Promise<unknown>; concurrency: number; limiter?: HistoryImageLimiter }) {
+  const limiter = deps.limiter ?? createImageLimiter(deps.concurrency);
+  const cache = new Map<string, Promise<HistoryImageResult>>();
+  const queued = new Set<() => void>();
   let epoch = 0;
-  const pump = () => { while (active < limit && queue.length) queue.shift()!(); };
   return {
     load(path: string): Promise<HistoryImageResult> {
       const existing = cache.get(path);
       if (existing) return existing;
       const mine = epoch;
-      let start!: () => void;
       const promise = new Promise<HistoryImageResult>(resolve => {
-        start = () => {
-          if (mine !== epoch) { resolve(failed); return; }
-          active++;
-          void Promise.resolve().then(() => mine === epoch ? deps.read(path) : Promise.reject()).then(value => mine !== epoch ? failed : parseHistoryImage(value), () => failed)
-            .then(resolve).finally(() => { if (mine === epoch) { active--; pump(); } });
-        };
+        let cancel!: () => void;
+        cancel = limiter.schedule(async () => {
+          try {
+            if (mine !== epoch) { resolve(failed); return; }
+            const value = await deps.read(path);
+            resolve(mine === epoch ? parseHistoryImage(value) : failed);
+          } catch { resolve(failed); }
+          finally { queued.delete(cancel); }
+        }, () => { queued.delete(cancel); resolve(failed); });
+        queued.add(cancel);
       });
       cache.set(path, promise);
-      queue.push(start);
-      pump();
       return promise;
     },
     clear() {
       epoch++;
-      active = 0;
       cache.clear();
-      for (const start of queue.splice(0)) start();
+      for (const cancel of [...queued]) cancel();
     },
   };
 }

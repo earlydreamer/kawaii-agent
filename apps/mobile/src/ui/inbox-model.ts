@@ -4,6 +4,7 @@
  */
 import { isSyntheticCronOutput } from '../../../../src/shared/cron-run';
 import { extractImageRefs } from '../../../../src/shared/image-references';
+import { sessionFileLinks, type SessionFileLink } from '../../../../src/shared/session-file-links';
 import { groupTelegramSessions, sessionSourceLabel, sortByActivity, splitSessionsByArea } from '../../../../src/shared/session-groups';
 import type { SessionListItem } from '../../../../src/shared/session-list';
 import type { CronJobRow } from '../core/sessions/cron';
@@ -283,7 +284,7 @@ export function relativeTime(ms: number | undefined, nowMs: number): string {
   return `${Math.floor(diff / 86_400_000)}일 전`;
 }
 
-export interface VisibleMessage { key: string; role: 'user' | 'assistant'; text: string; imagePaths?: string[] }
+export interface VisibleMessage { key: string; role: 'user' | 'assistant'; text: string; imagePaths?: string[]; fileLinks?: SessionFileLink[] }
 
 /** 대화 화면에 그릴 메시지: user·assistant의 글자가 있는 것만, 서버 순서 그대로. */
 export function visibleMessages(messages: { role: string; text?: string | null; content?: unknown; row_id?: number | null }[]): VisibleMessage[] {
@@ -294,9 +295,10 @@ export function visibleMessages(messages: { role: string; text?: string | null; 
       : typeof message.content === 'string' && message.content.trim() ? message.content : '';
     if (!text) return;
     const image = message.role === 'user' ? extractImageRefs(text) : undefined;
+    const files = message.role === 'assistant' ? sessionFileLinks(text) : [];
     if (image && !image.cleanText && !image.paths.length) return;
     out.push({ key: `${index}-${message.row_id ?? ''}`, role: message.role, text: image?.cleanText ?? text,
-      ...(image?.paths.length ? { imagePaths: image.paths } : {}) });
+      ...(image?.paths.length ? { imagePaths: image.paths } : {}), ...(files.length ? { fileLinks: files } : {}) });
   });
   return out;
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { MAX_IMAGE_BYTES } from '../../../../../src/shared/protocol';
-import { createImageLoader, parseHistoryImage } from './history-images';
+import { createImageLimiter, createImageLoader, parseHistoryImage } from './history-images';
 
 const png = 'data:image/png;base64,iVBORw0KGgo=';
 const deferred = () => { let resolve!: (value: unknown) => void; const promise = new Promise<unknown>(done => { resolve = done; }); return { promise, resolve }; };
@@ -41,5 +41,23 @@ describe('이력 이미지', () => {
     expect(await queued).toEqual({ status: 'failed' });
     expect(await loader.load('new')).toEqual({ status: 'failed' });
     expect(read).toHaveBeenCalledTimes(3);
+  });
+  it('스코프가 바뀌어도 이전 세 요청이 끝나기 전에는 새 요청을 시작하지 않는다', async () => {
+    const tasks = [deferred(), deferred(), deferred(), deferred()];
+    const read = vi.fn((path: string) => tasks[Number(path)].promise);
+    const limiter = createImageLimiter(3);
+    const previous = createImageLoader({ read, concurrency: 3, limiter });
+    const old = ['0', '1', '2'].map(path => previous.load(path));
+    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(3));
+    previous.clear();
+    const next = createImageLoader({ read, concurrency: 3, limiter });
+    const fresh = next.load('3');
+    await Promise.resolve();
+    expect(read).toHaveBeenCalledTimes(3);
+    tasks[0].resolve({ dataUrl: png });
+    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(4));
+    tasks.slice(1).forEach(task => task.resolve({ dataUrl: png }));
+    expect((await Promise.all(old)).every(result => result.status === 'failed')).toBe(true);
+    expect(await fresh).toEqual({ status: 'ready', dataUrl: png });
   });
 });

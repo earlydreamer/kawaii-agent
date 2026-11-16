@@ -1,15 +1,19 @@
 import { useNavigation, useRoute, type NavigationProp, type RouteProp } from '@react-navigation/native';
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { FlatList, Keyboard, Pressable, StyleSheet, Text, TextInput, View, useColorScheme, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Attachment } from '../../core/attachments/attachment';
-import { createImageLoader } from '../../core/attachments/history-images';
+import type { FileAccess } from '../../core/attachments/file-preview';
+import type { SessionFileLink } from '../../../../../src/shared/session-file-links';
+import { createImageLimiter, createImageLoader } from '../../core/attachments/history-images';
 import { SendFailure } from '../../core/sessions/session-state';
 import { pickFile, pickImages, takePhoto } from '../attachments/pickers';
 import { AttachSheet, type AttachKind } from '../components/AttachSheet';
 import { AttachmentTray } from '../components/AttachmentTray';
 import { CharacterStage } from '../components/CharacterStage';
 import { HistoryImage } from '../components/HistoryImage';
+import { FileLinkChips } from '../components/FileLinkChips';
+import { FilePreviewSheet } from '../components/FilePreviewSheet';
 import { KeyboardAvoidingScreen } from '../components/KeyboardAvoidingScreen';
 import { RequestCard, useTapLock } from '../components/RequestCard';
 import { applyPick, canAttach, canSend as canSendNow, remainingSlots, type SendOutcome } from '../composer-model';
@@ -30,7 +34,7 @@ export function ConversationScreen() {
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const lock = useTapLock();
-  const { snap, scope, list, stageTick, send, inflightDrafts, readHistoryImage, interrupt, leave, respondApproval, respondClarify } = useHermes();
+  const { snap, scope, list, stageTick, send, inflightDrafts, readHistoryImage, sessionFileAccess, interrupt, leave, respondApproval, respondClarify } = useHermes();
   const session = snap.sessions[storedId];
   const [localText, setLocalText] = useState('');
   const [localTray, setLocalTray] = useState<Attachment[]>([]);
@@ -39,6 +43,9 @@ export function ConversationScreen() {
   const tray = pending?.tray ?? localTray;
   const setText = (value: string) => pending ? inflightDrafts.updateText(storedId, value) : setLocalText(value);
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [activeFile, setActiveFile] = useState<{ link: SessionFileLink; access: FileAccess }>();
+  const [fileError, setFileError] = useState('');
+  const closeFile = useCallback(() => setActiveFile(undefined), []);
   const [pickNote, setPickNote] = useState({ message: '', error: false });
   // 보내는 동안(업로드 시작 전과 제출 대기 포함) 첨부를 바꾸거나 두 번째로 보내지 못하게 한다.
   const [picking, setPicking] = useState(false);
@@ -55,6 +62,8 @@ export function ConversationScreen() {
     setLocalText('');
     setLocalTray([]);
     setSheetOpen(false);
+    setActiveFile(undefined);
+    setFileError('');
     setPickNote({ message: '', error: false });
   }, [scope]);
   useEffect(() => {
@@ -74,8 +83,9 @@ export function ConversationScreen() {
   }, [navigation, session?.title]);
 
   const messages = useMemo(() => visibleMessages(session?.messages ?? []), [session?.messages]);
-  const imageLoader = useMemo(() => createImageLoader({ read: path => readHistoryImage(storedId, path), concurrency: 3 }),
-    [readHistoryImage, storedId, scope, snap.auth.authenticated, snap.generation]);
+  const imageLimiter = useMemo(() => createImageLimiter(3), [storedId]);
+  const imageLoader = useMemo(() => createImageLoader({ read: path => readHistoryImage(storedId, path), concurrency: 3, limiter: imageLimiter }),
+    [readHistoryImage, storedId, scope, snap.auth.authenticated, snap.generation, imageLimiter]);
   useEffect(() => () => imageLoader.clear(), [imageLoader]);
   // 이 대화의 요청만 무대와 도킹 카드에 반영한다(storedId 또는 runtime id가 같은 것).
   const runtimeId = session?.runtimeId;
@@ -99,6 +109,7 @@ export function ConversationScreen() {
   const canSend = canSendNow({ ...gate, text, attachmentCount: tray.length });
   const attachable = canAttach(gate);
   const notice = session.notice || (session.uncertain ? UNCERTAIN_TEXT : session.failed ? FAILED_TEXT : '');
+  const fileOpen = !!activeFile?.access.current();
 
   const submit = async () => {
     const draft = text;
@@ -137,24 +148,33 @@ export function ConversationScreen() {
     setPickNote({ message: applied.message, error: applied.error });
   };
 
-  const bubble = (role: 'user' | 'assistant', body: string, images: string[] = [], key?: string) => <View key={key}
+  const openFile = (link: SessionFileLink) => {
+    try {
+      Keyboard.dismiss();
+      setFileError('');
+      setActiveFile({ link, access: sessionFileAccess(storedId, link.path) });
+    } catch { setFileError('현재 대화의 파일을 열지 못했어.'); }
+  };
+  const bubble = (role: 'user' | 'assistant', body: string, images: string[] = [], files: SessionFileLink[] = [], key?: string) => <View key={key}
     style={[styles.bubble, role === 'user' ? styles.user : styles.assistant,
       { backgroundColor: role === 'user' ? palette.bubbleUser : palette.bubbleAi }]}>
     {!!body && <Text selectable style={[typography.body, { color: palette.ink1 }]}>{body}</Text>}
     {images.map((path, index) => <HistoryImage key={`${path}:${index}`} path={path} loader={imageLoader} />)}
+    {!!files.length && <FileLinkChips links={files} onOpen={openFile} />}
   </View>;
 
   return <KeyboardAvoidingScreen style={[styles.screen, { backgroundColor: palette.canvas }]}>
-    <View style={styles.content} importantForAccessibility={sheetOpen ? 'no-hide-descendants' : 'auto'} accessibilityElementsHidden={sheetOpen}>
+    <View style={styles.content} importantForAccessibility={sheetOpen || fileOpen ? 'no-hide-descendants' : 'auto'} accessibilityElementsHidden={sheetOpen || fileOpen}>
     <View style={[styles.stage, { borderBottomColor: palette.surface2 }]}>
       <CharacterStage compact face={stage.face} line={stage.line} />
     </View>
     {!!notice && <Text accessibilityRole="alert" style={[typography.secondary, styles.notice, { color: session.failed || session.uncertain ? palette.warn : palette.ink2 }]}>{notice}</Text>}
+    {!!fileError && <Text accessibilityRole="alert" style={[typography.secondary, styles.notice, { color: palette.error }]}>{fileError}</Text>}
     <FlatList
       ref={listRef}
       data={messages}
       keyExtractor={item => item.key}
-      renderItem={({ item }) => bubble(item.role, item.text, item.imagePaths)}
+      renderItem={({ item }) => bubble(item.role, item.text, item.imagePaths, item.fileLinks)}
       ListFooterComponent={session.streaming ? bubble('assistant', session.streaming) : undefined}
       contentContainerStyle={styles.messages}
       onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: false })}
@@ -199,6 +219,7 @@ export function ConversationScreen() {
     </View>
     </View>
     <AttachSheet visible={sheetOpen} onClose={() => setSheetOpen(false)} onSelect={kind => void pick(kind)} />
+    {fileOpen && activeFile && <FilePreviewSheet link={activeFile.link} access={activeFile.access} onClose={closeFile} />}
   </KeyboardAvoidingScreen>;
 }
 

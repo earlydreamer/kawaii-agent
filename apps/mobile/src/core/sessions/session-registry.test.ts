@@ -100,6 +100,7 @@ function fakeAuth() {
     loadSaved: vi.fn(async () => true),
     login: vi.fn(async () => undefined),
     request: vi.fn(async (_path: string): Promise<unknown> => ({})),
+    requestFile: vi.fn(async (_path: string, _signal?: AbortSignal): Promise<Response> => new Response('original')),
     mintTicket: vi.fn(async () => 'ticket'),
     onState: vi.fn((listener: (state: string) => void) => {
       listeners.add(listener);
@@ -795,6 +796,42 @@ describe('SessionRegistry 이력 이미지 경계', () => {
     await registry.open('s2');
     release({ dataUrl: 'old' });
     await expect(pending).rejects.toThrow('대화나 연결이 바뀌었어');
+  });
+});
+
+describe('SessionRegistry 파일 접근 경계', () => {
+  it('현재 assistant 이력의 정규 링크만 허용하고 선택기 background 뒤에도 유지한다', async () => {
+    FakeSocket.handlers['session.history'] = () => ({ messages: [
+      { role: 'assistant', text: '[보고서](/server/a.txt)\n```\n[숨김](/secret)\n```' },
+      { role: 'user', text: '[사용자](/user.txt)' },
+    ] });
+    const { registry, auth } = await setup();
+    await registry.open('s1');
+    expect(() => registry.sessionFileAccess('s1', '/secret')).toThrow();
+    expect(() => registry.sessionFileAccess('s1', '/user.txt')).toThrow();
+    const access = registry.sessionFileAccess('s1', '/server/a.txt');
+    registry.suspend();
+    expect(access.current()).toBe(true);
+    await access.read();
+    expect(auth.request).toHaveBeenCalledWith('/api/fs/read-text?path=%2Fserver%2Fa.txt');
+    const signal = new AbortController().signal;
+    await access.download(signal);
+    expect(auth.requestFile).toHaveBeenCalledWith('/api/files/download?path=%2Fserver%2Fa.txt', signal);
+    registry.leave('s1');
+    expect(access.current()).toBe(false);
+    await expect(access.read()).rejects.toThrow('현재 대화');
+  });
+  it('조회 중 세션이 바뀌면 늦은 파일 미리보기를 버린다', async () => {
+    FakeSocket.handlers['session.history'] = () => ({ messages: [{ role: 'assistant', text: '[a](/a.txt)' }] });
+    const { registry, auth } = await setup();
+    await registry.open('s1');
+    const access = registry.sessionFileAccess('s1', '/a.txt');
+    let release!: (value: unknown) => void;
+    auth.request.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    const pending = access.read();
+    await registry.open('s2');
+    release({ text: '이전 세션' });
+    await expect(pending).rejects.toThrow('현재 대화');
   });
 });
 

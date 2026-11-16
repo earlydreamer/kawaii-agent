@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { AppState } from 'react-native';
 import { SESSION_LIST_STEP, type SessionListItem } from '../../../../src/shared/session-list';
 import type { Attachment } from '../core/attachments/attachment';
+import type { FileAccess } from '../core/attachments/file-preview';
 import type { ApprovalChoice } from '../core/requests/server-request';
 import { gatewayBase } from '../protocol';
 import { parseCronJobs, parseCronRuns, type CronJobRow, type CronRunRow } from '../core/sessions/cron';
@@ -68,6 +69,7 @@ export interface HermesApi {
   create(): Promise<string>;
   send(storedId: string, text: string, attachments?: Attachment[]): Promise<SendResult>;
   readHistoryImage(storedId: string, path: string): Promise<unknown>;
+  sessionFileAccess(storedId: string, path: string): FileAccess;
   inflightDrafts: InflightDrafts;
   interrupt(storedId: string): Promise<void>;
   leave(storedId: string): void;

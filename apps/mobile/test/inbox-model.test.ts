@@ -334,6 +334,12 @@ describe('relativeTime', () => {
 });
 
 describe('visibleMessages', () => {
+  it('파일 칩은 어시스턴트가 쓴 정규 경로 참조만 연결한다', () => {
+    expect(visibleMessages([
+      { role: 'assistant', text: '[보고서](/server/a.txt)\n[원격](https://example.test/a)\n```\n[숨김](/secret)\n```' },
+      { role: 'user', text: '[사용자](/server/user.txt)' },
+    ])[0].fileLinks).toEqual([{ name: '보고서', path: '/server/a.txt' }]);
+  });
   it('이미지 전용 사용자 이력은 남기고 참조와 screenshot 표식은 본문에서 뺀다', () => {
     expect(visibleMessages([{ role: 'user', text: '[Image attached at: /tmp/a.png]\n[screenshot]' }]))
       .toEqual([{ key: '0-', role: 'user', text: '', imagePaths: ['/tmp/a.png'] }]);

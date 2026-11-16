@@ -14,6 +14,8 @@ import { ConnectionOwner, type LinkState } from '../connection/connection-owner'
 import { ActivityLog, type ActivityEntry } from '../activity/activity-log';
 import type { Attachment } from '../attachments/attachment';
 import { extractImageRefs } from '../../../../../src/shared/image-references';
+import { sessionFileLinks } from '../../../../../src/shared/session-file-links';
+import type { FileAccess } from '../attachments/file-preview';
 import { type PendingRequest, RequestBook } from '../requests/request-book';
 import { type ApprovalChoice, approvalResult, clarifyResult, type ParsedRequest, parseServerRequest } from '../requests/server-request';
 import { CronAuthority } from './cron-authority';
@@ -468,6 +470,38 @@ export class SessionRegistry {
     const value = await auth!.request(`/api/fs/read-data-url?path=${encodeURIComponent(path)}`);
     if (!current()) throw new Error('이미지를 읽는 동안 대화나 연결이 바뀌었어.');
     return value;
+  }
+
+  /** SAF 선택기가 앱을 백그라운드로 보내도 인증 소유자·세션·참조가 같으면 유효하다. */
+  sessionFileAccess(storedId: string, path: string): FileAccess {
+    const state = this.states.get(storedId);
+    const auth = this.auth;
+    const run = this.signInRun;
+    const current = () => !!state && !!auth && this.auth === auth && this.signInRun === run
+      && this.focused === storedId && this.states.get(storedId) === state && this.authState.authenticated
+      && state.snapshot.messages.some(message => {
+        if (message.role !== 'assistant') return false;
+        const raw = typeof message.text === 'string' && message.text.trim() ? message.text
+          : typeof message.content === 'string' ? message.content : '';
+        return sessionFileLinks(raw).some(link => link.path === path);
+      });
+    const requireCurrent = () => { if (!current()) throw new Error('현재 대화가 참조한 파일이 아니야.'); };
+    requireCurrent();
+    return {
+      current,
+      read: async () => {
+        requireCurrent();
+        const result = await auth!.request(`/api/fs/read-text?path=${encodeURIComponent(path)}`);
+        requireCurrent();
+        return result;
+      },
+      download: async signal => {
+        requireCurrent();
+        const result = await auth!.requestFile(`/api/files/download?path=${encodeURIComponent(path)}`, signal);
+        if (!current()) { await result.body?.cancel().catch(() => undefined); requireCurrent(); }
+        return result;
+      },
+    };
   }
 
   async interrupt(storedId: string): Promise<void> {

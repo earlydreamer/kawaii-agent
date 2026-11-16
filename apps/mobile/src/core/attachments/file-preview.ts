@@ -1,0 +1,87 @@
+import type { SessionFilePreview } from '../../../../../src/shared/session-file-links';
+
+export const PREVIEW_LIMIT = 512 * 1024;
+export const DOWNLOAD_LIMIT = 100 * 1024 * 1024;
+export class SaveCleanupError extends Error {
+  constructor() { super('저장에 실패했고 만든 파일을 지우지 못했어. 선택한 폴더를 확인해줘.'); }
+}
+
+/** UTF-8 바이트 수. RN 런타임에 Node Buffer가 없어 코드 포인트로 센다. */
+function utf8Size(text: string): number {
+  let size = 0;
+  for (const char of text) {
+    const n = char.codePointAt(0)!;
+    size += n <= 0x7f ? 1 : n <= 0x7ff ? 2 : n <= 0xffff ? 3 : 4;
+    if (size > PREVIEW_LIMIT) break;
+  }
+  return size;
+}
+
+export function parseFilePreview(value: unknown): SessionFilePreview | { error: string } {
+  const record = value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+  if (typeof record.text !== 'string' || utf8Size(record.text) > PREVIEW_LIMIT
+    || typeof record.binary !== 'boolean' || typeof record.truncated !== 'boolean'
+    || typeof record.byteSize !== 'number' || !Number.isSafeInteger(record.byteSize) || record.byteSize < 0) {
+    return { error: '파일 미리보기 응답을 확인하지 못했어.' };
+  }
+  return { text: record.binary ? '' : record.text, byteSize: record.byteSize, truncated: record.truncated,
+    ...(record.binary ? { binary: true } : {}) };
+}
+
+export interface FileAccess {
+  current(): boolean;
+  read(): Promise<unknown>;
+  download(signal: AbortSignal): Promise<Response>;
+}
+
+export interface SaveDestination {
+  write(chunk: Uint8Array): Promise<void>;
+  close(): Promise<void>;
+  discard(): Promise<void>;
+}
+
+/** 원본 응답을 사용자가 만든 새 파일에 제한을 지키며 쓴다. 실패하면 새 파일을 지운다. */
+export async function saveOriginal(deps: {
+  access: FileAccess;
+  signal: AbortSignal;
+  choose(): Promise<(() => Promise<SaveDestination>) | null>;
+}): Promise<'saved' | 'cancelled'> {
+  const current = () => !deps.signal.aborted && deps.access.current();
+  if (!current()) throw new Error('현재 대화의 파일이 아니야.');
+  const create = await deps.choose();
+  if (!create) return 'cancelled';
+  if (!current()) throw new Error('저장 위치를 고르는 동안 대화가 바뀌었어.');
+  const response = await deps.access.download(deps.signal);
+  if (!current()) { await response.body?.cancel().catch(() => undefined); throw new Error('파일을 읽는 동안 대화가 바뀌었어.'); }
+  const length = response.headers.get('content-length');
+  if (length && /^\d+$/.test(length) && Number(length) > DOWNLOAD_LIMIT) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new Error('파일이 저장 크기 제한을 넘었어.');
+  }
+  if (!response.body) throw new Error('파일 내용을 받지 못했어.');
+  let destination: SaveDestination | undefined;
+  const reader = response.body.getReader();
+  try {
+    destination = await create();
+    let size = 0;
+    for (;;) {
+      if (!current()) throw new Error('파일을 저장하는 동안 대화가 바뀌었어.');
+      const next = await reader.read();
+      if (!current()) throw new Error('파일을 저장하는 동안 대화가 바뀌었어.');
+      if (next.done) break;
+      size += next.value.byteLength;
+      if (size > DOWNLOAD_LIMIT) throw new Error('파일이 저장 크기 제한을 넘었어.');
+      await destination.write(next.value);
+    }
+    if (!current()) throw new Error('파일을 저장하는 동안 대화가 바뀌었어.');
+    await destination.close();
+    if (!current()) throw new Error('파일을 저장하는 동안 대화가 바뀌었어.');
+    return 'saved';
+  } catch (error) {
+    await reader.cancel().catch(() => undefined);
+    if (destination) {
+      try { await destination.discard(); } catch { throw new SaveCleanupError(); }
+    }
+    throw error;
+  } finally { reader.releaseLock(); }
+}
