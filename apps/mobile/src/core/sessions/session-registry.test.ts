@@ -491,6 +491,7 @@ const fileAttachment = (id: string): Attachment => ({ kind: 'file', id, name: `$
 const rpcFailure = (code: number, extra: Record<string, unknown> = {}) => Object.assign(new Error('x'), { code, ...extra });
 
 describe('SessionRegistry 첨부 전송', () => {
+  const realRequest = JsonRpcGatewayClient.prototype.request;
   const ATTACH_METHODS = ['image.attach_bytes', 'file.attach', 'image.detach', 'prompt.submit'];
   const methods = () => FakeSocket.calls.filter(call => ATTACH_METHODS.includes(call.method)).map(call => call.method);
 
@@ -677,6 +678,51 @@ describe('SessionRegistry 첨부 전송', () => {
     await expect(registry.send('s1', 'x', [imageAttachment('a')])).rejects.toThrow('세션 준비 전');
     expect(methods()).toEqual([]);
     expect(session('s1').uploading).toBe(false);
+  });
+
+  /** 첫 image.attach_bytes를 release()가 불릴 때까지 붙잡아 업로드를 열어 둔다. 다른 요청은 그대로 보낸다. */
+  const holdFirstUpload = () => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let held = false;
+    vi.mocked(JsonRpcGatewayClient.prototype.request).mockImplementation(function (this: JsonRpcGatewayClient, ...args: unknown[]) {
+      const run = () => (realRequest as (...a: unknown[]) => Promise<unknown>).apply(this, args);
+      if (args[0] === 'image.attach_bytes' && !held) { held = true; return gate.then(run); }
+      return run();
+    } as never);
+    return release;
+  };
+
+  it.each([
+    ['같은 세대 replay_gap 복원이 running을 내려도', async (ctx: Awaited<ReturnType<typeof setup>>) => {
+      socket().emit('session.replay_gap', 'live-s1', {});
+      await vi.waitFor(() => expect(callsOf('session.resume')).toHaveLength(2));
+      await vi.waitFor(() => expect(ctx.session('s1').running).toBe(false));
+    }],
+    ['PC에서 시작한 턴의 message.complete가 running을 내려도', async (ctx: Awaited<ReturnType<typeof setup>>) => {
+      socket().emit('message.complete', 'live-s1', { status: 'complete' });
+      await vi.waitFor(() => expect(ctx.session('s1').running).toBe(false));
+    }],
+  ])('업로드 중 %s 두 번째 send는 아무 요청도 보내지 않고 상태를 바꾸지 않는다', async (_label, lowerRunning) => {
+    const ctx = await setup();
+    await ctx.registry.open('s1');
+    const release = holdFirstUpload();
+    const first = ctx.registry.send('s1', 'first', [imageAttachment('a', 1)]);
+    await vi.waitFor(() => expect(ctx.session('s1').uploading).toBe(true));
+    await lowerRunning(ctx);
+    expect(ctx.session('s1')).toMatchObject({ uploading: true, running: false });
+    const before = ctx.session('s1');
+    const callsBefore = FakeSocket.calls.length;
+    await ctx.registry.send('s1', 'second', [imageAttachment('b', 2)]);
+    expect(FakeSocket.calls).toHaveLength(callsBefore);
+    expect(ctx.session('s1')).toEqual(before);
+    release();
+    await first;
+    expect(callsOf('image.attach_bytes').map(call => call.params.content_base64)).toEqual([pngBase64(1)]);
+    expect(callsOf('prompt.submit')).toHaveLength(1);
+    expect(callsOf('prompt.submit')[0].params.text).toBe('first');
+    expect(callsOf('image.detach')).toHaveLength(0);
+    expect(ctx.session('s1').uploading).toBe(false);
   });
 
   it('업로드 중에는 중단하지 않고 안내만 남긴다', async () => {

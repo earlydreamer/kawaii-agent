@@ -360,7 +360,8 @@ export class SessionState {
   async send(text: string, attachments: Attachment[] = []): Promise<void> {
     const client = this.host.client();
     const runtimeId = this.snap.runtimeId;
-    if (this.snap.running || (!text.trim() && attachments.length === 0)) return;
+    // 업로드 중에는 같은 세대의 replay_gap 복원이나 PC 턴의 message.complete가 running을 내려도 두 번째 전송을 받지 않는다.
+    if (this.snap.running || this.snap.uploading || (!text.trim() && attachments.length === 0)) return;
     // 조용히 버리면 화면이 입력을 지운 채 메시지가 사라진다. 거절을 알리고 prompt.submit은 보내지 않는다.
     if (this.snap.readOnly) {
       this.set({ notice: '자동 실행 결과는 읽기만 할 수 있어.' });
