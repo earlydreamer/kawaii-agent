@@ -3,7 +3,7 @@ import { Platform, Pressable, StyleSheet, Text, TextInput, View, useColorScheme 
 import { appRuntime } from '../../core/app-runtime';
 import { disableMessaging, readMessaging, testMessaging, writeMessaging, type MessagingPlatform } from '../../core/notifications/messaging';
 import { service } from '../../core/notifications/native-service';
-import { normalizeNtfy, selectNtfyConfig } from '../../core/notifications/ntfy';
+import { selectNtfyConfig } from '../../core/notifications/ntfy';
 import { loadNtfyConfig, saveNtfyConfig, type NotificationScope } from '../../core/notifications/secure-config';
 import { useHermes } from '../hermes-provider';
 import { palettes, themeFor, typography } from '../theme';
@@ -81,12 +81,12 @@ export function NotificationSettings() {
     {!key && <Text style={[typography.secondary, { color: palette.ink3 }]}>서버에 로그인하고 프로필을 확인하면 설정할 수 있어.</Text>}
     {field('ntfy 서버 주소', server, setServer, 'https://ntfy 서버')}
     {field('받을 ntfy 토픽', topic, setTopic, '추측하기 어려운 토픽')}
-    {field('ntfy 토큰', token, value => { setToken(value); if (value) setClearToken(false); }, savedToken && !clearToken ? '폰에 저장된 토큰 유지' : '토큰이 필요하면 입력해', true)}
+    {field('폰 ntfy 토큰', token, value => { setToken(value); if (value) setClearToken(false); }, savedToken && !clearToken ? '폰에 저장된 토큰 유지' : '토큰이 필요하면 입력해', true)}
     <Text style={[typography.caption, { color: palette.ink3 }]}>토픽을 아는 사람은 내용을 읽을 수 있어. 추측하기 어려운 이름과 서버 접근 권한을 사용해줘.</Text>
-    <Text style={[typography.caption, { color: palette.ink3 }]}>수신 설정을 바꾸면 상시 알림을 껐다 다시 켜줘. Hermes에 토큰을 바꾸려면 새 토큰을 직접 입력하거나 지우기를 선택해줘.</Text>
+    <Text style={[typography.caption, { color: palette.ink3 }]}>폰 수신 설정을 바꾸면 상시 알림을 껐다 다시 켜줘. Hermes의 ntfy 서버 주소와 인증은 Hermes 설정에서 관리해줘.</Text>
     <Text style={[typography.caption, { color: palette.ink3 }]}>토큰 연결에는 HTTPS가 필요해. 인증 없는 HTTP는 기기 네트워크 정책에 따라 연결되지 않을 수 있어.</Text>
     <View style={styles.actions}>
-      {button(clearToken ? '토큰 지우기 취소' : '저장된 토큰 지우기', () => { setClearToken(!clearToken); setToken(''); }, !key || (!savedToken && !platform?.fieldsSet.NTFY_TOKEN))}
+      {button(clearToken ? '폰 토큰 지우기 취소' : '폰에 저장한 토큰 지우기', () => { setClearToken(!clearToken); setToken(''); }, !key || !savedToken)}
       {button('폰 설정 저장', () => void run(async (sc, current) => {
         const value = config(); await saveNtfyConfig(sc, value); if (!current()) return;
         setSavedToken(value.token); setSavedServer(value.server); setToken(''); setClearToken(false); setMessage('폰에 ntfy 설정을 저장했어.');
@@ -106,24 +106,16 @@ export function NotificationSettings() {
       {platform.enabled ? 'ntfy 켜짐' : 'ntfy 꺼짐'} · {platform.configured ? '서버 설정됨' : '서버 설정 필요'} · {platform.gatewayRunning ? `Gateway ${platform.state}` : 'Gateway 중지됨'}
     </Text>}
     {platform?.homeChannel && platform.homeChannel !== topic && <Text style={[typography.caption, { color: palette.warn }]}>자동 실행 기본 배달 토픽이 폰의 수신 토픽과 달라.</Text>}
-    <Text style={[typography.caption, { color: palette.ink3 }]}>Hermes 수신 토픽은 폰이 받을 토픽과 별도야. 처음 설정하고 서버 수신 토픽이 비어 있으면 폰 토픽을 사용해. 서버의 발신 토픽이나 자동 실행의 배달 대상이 폰 수신 토픽과 다르면 알림이 오지 않아. Telegram과 자동 실행 설정은 여기서 바꾸지 않아.</Text>
+    <Text style={[typography.caption, { color: palette.ink3 }]}>Hermes 수신 토픽은 폰이 받을 토픽과 별도야. 토픽을 입력하지 않으면 기존 설정을 유지해. 서버의 발신 토픽이나 자동 실행의 배달 대상이 폰 수신 토픽과 다르면 알림이 오지 않아. Telegram과 자동 실행 설정은 여기서 바꾸지 않아.</Text>
     <View style={styles.actions}>
       {button('서버 설정 읽기', () => void run(async (sc, current) => {
         const result = await readMessaging(request, sc.profile); if (current()) setPlatform(result);
       }), !key)}
       {button('Hermes에 ntfy 저장', () => void run(async (sc, current) => {
-        const value = config();
-        // 서버가 저장 토큰을 마스킹하므로 URL이 같다고 추측하지 않는다.
-        const serverState = await readMessaging(request, sc.profile);
-        if (!current()) return;
-        const changedToken = !!token.trim();
-        const newInbound = inboundTopic.trim() ? normalizeNtfy({ ...value, topic: inboundTopic, token: '' }).topic
-          : serverState.fieldsSet.NTFY_TOPIC === false ? value.topic : undefined;
-        const result = await writeMessaging(request, sc.profile, value,
-          { platform: serverState, tokenChanged: changedToken, clearToken, inboundTopic: newInbound });
+        const result = await writeMessaging(request, sc.profile, inboundTopic);
         if (!current()) return;
         const applied = result.hotServed ? '서버에 저장했고 적용 요청을 보냈어.' : '서버에 저장했어. 일반 Gateway는 다시 시작해야 적용돼.';
-        setMessage(result.serverChanged ? applied : `${applied} 기존 토큰을 보호하려고 서버 주소는 유지했어. 주소를 바꾸려면 새 토큰 입력이나 토큰 지우기가 필요해.`);
+        setMessage(`${applied} 서버 주소와 인증은 기존 Hermes 설정을 사용해.`);
         const next = await readMessaging(request, sc.profile); if (current()) setPlatform(next);
       }), !key)}
       {button('Hermes ntfy 끄기', () => void run(async (sc, current) => {

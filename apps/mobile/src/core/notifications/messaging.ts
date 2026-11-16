@@ -1,5 +1,3 @@
-import { normalizeNtfy, type NtfyConfig } from './ntfy';
-
 export interface MessagingPlatform {
   enabled: boolean;
   configured: boolean;
@@ -36,24 +34,19 @@ export type Request = (path: string, init?: RequestInit) => Promise<unknown>;
 export async function readMessaging(request: Request, profile: string): Promise<MessagingPlatform> {
   return parseMessagingPlatforms(await request(`/api/messaging/platforms${query(profile)}`));
 }
-export function mayChangeServer(platform: MessagingPlatform, tokenChanged: boolean, clearToken: boolean): boolean {
-  return tokenChanged || clearToken || platform.fieldsSet.NTFY_TOKEN === false;
-}
-export async function writeMessaging(request: Request, profile: string, config: NtfyConfig,
-  options: { platform: MessagingPlatform; tokenChanged: boolean; clearToken: boolean; inboundTopic?: string }): Promise<{ hotServed: boolean; serverChanged: boolean }> {
-  const value = normalizeNtfy(config);
-  const { tokenChanged, clearToken, platform, inboundTopic } = options;
-  if (tokenChanged && !value.token) throw new Error('새 ntfy 토큰을 확인해줘.');
-  const changeServer = mayChangeServer(platform, tokenChanged, clearToken);
+export async function writeMessaging(request: Request, profile: string, inboundTopic?: string): Promise<{ hotServed: boolean }> {
   const env: Record<string, string> = {};
-  if (inboundTopic) env.NTFY_TOPIC = normalizeNtfy({ ...value, topic: inboundTopic, token: '' }).topic;
-  if (changeServer) env.NTFY_SERVER_URL = value.server;
-  if (tokenChanged && !clearToken) env.NTFY_TOKEN = value.token;
+  const topic = inboundTopic?.trim();
+  if (topic) {
+    if (!/^[-_A-Za-z0-9]{1,64}$/.test(topic)) throw new Error('Hermes 수신 토픽을 확인해줘.');
+    env.NTFY_TOPIC = topic;
+  }
+  // 공식 GET은 실제 endpoint·모든 자격의 출처를 증명하지 못한다. 서버 주소와 자격은 건드리지 않는다.
   const result = object(await request(`/api/messaging/platforms/ntfy${query(profile)}`, {
-    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: true, env, ...(clearToken ? { clear_env: ['NTFY_TOKEN'] } : {}) }),
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: true, env }),
   }));
   if (result.ok !== true || result.platform !== 'ntfy' || typeof result.hot_served !== 'boolean') throw new Error('ntfy 설정 저장 결과를 확인하지 못했어.');
-  return { hotServed: result.hot_served, serverChanged: changeServer };
+  return { hotServed: result.hot_served };
 }
 export async function testMessaging(request: Request, profile: string): Promise<{ ok: boolean; state: string }> {
   const result = object(await request(`/api/messaging/platforms/ntfy/test${query(profile)}`, { method: 'POST' }));
