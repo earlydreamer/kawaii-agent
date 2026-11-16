@@ -1,9 +1,11 @@
 import { useNavigation, type NavigationProp } from '@react-navigation/native';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View, useColorScheme } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SendFailure } from '../../core/sessions/session-state';
 import { CharacterStage } from '../components/CharacterStage';
 import { KeyboardAvoidingScreen } from '../components/KeyboardAvoidingScreen';
+import { restoreDraft } from '../composer-model';
 import { toUserMessage } from '../error-message';
 import { useHermes } from '../hermes-provider';
 import { pickHomeCards, relativeTime, type HomeCard } from '../inbox-model';
@@ -16,7 +18,9 @@ export function HomeScreen() {
   const palette = palettes[themeFor(useColorScheme())];
   const navigation = useNavigation<NavigationProp<RootStackParamList>>();
   const insets = useSafeAreaInsets();
-  const { snap, stage, list, open, create, send } = useHermes();
+  const { snap, scope, stage, list, open, create, send } = useHermes();
+  const scopeRef = useRef(scope);
+  scopeRef.current = scope;
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
@@ -34,6 +38,8 @@ export function HomeScreen() {
   // 새 세션을 만들고 입력한 문장을 한 번만 보낸다. 자동 재전송은 하지 않는다.
   const submit = async () => {
     const body = text.trim();
+    const draft = text;
+    const sendScope = scopeRef.current;
     if (!body || sending || !connected) return;
     setSending(true);
     setError('');
@@ -49,7 +55,11 @@ export function HomeScreen() {
     setText('');
     setSending(false);
     // 전송 결과는 기다리지 않는다. 실패와 불확실은 대화 화면이 그 세션의 안내로 보인다.
-    void send(storedId, body).catch(() => undefined);
+    void send(storedId, body).then(result => {
+      if (scopeRef.current === sendScope && result === 'not-sent') setText(current => restoreDraft(draft, current));
+    }).catch(failure => {
+      if (scopeRef.current === sendScope && failure instanceof SendFailure && failure.kind === 'rejected') setText(current => restoreDraft(draft, current));
+    });
     navigation.navigate('Conversation', { storedId });
   };
 

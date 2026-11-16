@@ -383,7 +383,7 @@ export class SessionRegistry {
 
   private onEnded(state: SessionState) {
     for (const listener of this.listeners) listener();
-    if (this.focused !== state.storedId && !state.snapshot.running && !state.hasRequests() && this.states.get(state.storedId) === state) {
+    if (this.focused !== state.storedId && !state.snapshot.running && !state.sending && !state.hasRequests() && this.states.get(state.storedId) === state) {
       state.release();
       this.publish();
     }
@@ -445,8 +445,8 @@ export class SessionRegistry {
     return result.stored_session_id;
   }
 
-  async send(storedId: string, text: string, attachments: Attachment[] = []): Promise<void> {
-    await this.states.get(storedId)?.send(text, attachments);
+  async send(storedId: string, text: string, attachments: Attachment[] = []): Promise<import('./session-state').SendResult> {
+    return await this.states.get(storedId)?.send(text, attachments) ?? 'not-sent';
   }
 
   async interrupt(storedId: string): Promise<void> {
@@ -457,7 +457,7 @@ export class SessionRegistry {
   leave(storedId: string) {
     if (this.focused === storedId) this.focused = undefined;
     const state = this.states.get(storedId);
-    if (state && !state.snapshot.running && !state.hasRequests()) state.release();
+    if (state && !state.snapshot.running && !state.sending && !state.hasRequests()) state.release();
     this.publish();
   }
 

@@ -503,6 +503,23 @@ describe('SessionRegistry 첨부 전송', () => {
     FakeSocket.handlers['image.detach'] = () => ({ detached: true });
   });
 
+  it('없는 세션과 빈 입력은 전송되지 않았다고 돌려준다', async () => {
+    const { registry } = await setup();
+    expect(await registry.send('missing', '내용')).toBe('not-sent');
+    await registry.open('s1');
+    expect(await registry.send('s1', '  ')).toBe('not-sent');
+    expect(callsOf('prompt.submit')).toHaveLength(0);
+  });
+
+  it('전송 전 비동기 판정에서 두 번째 호출을 막고 실제 접수 결과를 돌려준다', async () => {
+    const { registry } = await setup();
+    await registry.open('s1');
+    const first = registry.send('s1', 'first');
+    expect(await registry.send('s1', 'second')).toBe('not-sent');
+    expect(await first).toBe('sent');
+    expect(callsOf('prompt.submit').map(call => call.params.text)).toEqual(['first']);
+  });
+
   it('첨부가 없으면 prompt.submit 하나만 보내고 attach·detach는 보내지 않으며 요청 인자도 지금과 같다', async () => {
     const { registry, session } = await setup('prof');
     await registry.open('s1');
@@ -713,7 +730,7 @@ describe('SessionRegistry 첨부 전송', () => {
     expect(ctx.session('s1')).toMatchObject({ uploading: true, running: false });
     const before = ctx.session('s1');
     const callsBefore = FakeSocket.calls.length;
-    await ctx.registry.send('s1', 'second', [imageAttachment('b', 2)]);
+    expect(await ctx.registry.send('s1', 'second', [imageAttachment('b', 2)])).toBe('not-sent');
     expect(FakeSocket.calls).toHaveLength(callsBefore);
     expect(ctx.session('s1')).toEqual(before);
     release();
@@ -723,6 +740,27 @@ describe('SessionRegistry 첨부 전송', () => {
     expect(callsOf('prompt.submit')[0].params.text).toBe('first');
     expect(callsOf('image.detach')).toHaveLength(0);
     expect(ctx.session('s1').uploading).toBe(false);
+  });
+
+  it('제출 ACK를 기다리는 중 완료 이벤트와 화면 이탈이 있어도 전송 점유와 추적을 유지한다', async () => {
+    const ctx = await setup();
+    await ctx.registry.open('s1');
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    vi.mocked(JsonRpcGatewayClient.prototype.request).mockImplementation(function (this: JsonRpcGatewayClient, ...args: unknown[]) {
+      const run = () => (realRequest as (...a: unknown[]) => Promise<unknown>).apply(this, args);
+      return args[0] === 'prompt.submit' ? gate.then(run) : run();
+    } as never);
+    const first = ctx.registry.send('s1', 'first', [imageAttachment('a')]);
+    await vi.waitFor(() => expect(ctx.session('s1').uploading).toBe(false));
+    socket().emit('message.complete', 'live-s1', { status: 'complete' });
+    await vi.waitFor(() => expect(ctx.session('s1').running).toBe(false));
+    ctx.registry.leave('s1');
+    expect(ctx.registry.tracked).toContain('s1');
+    expect(await ctx.registry.send('s1', 'second')).toBe('not-sent');
+    release();
+    expect(await first).toBe('sent');
+    expect(callsOf('prompt.submit')).toHaveLength(1);
   });
 
   it('업로드 중에는 중단하지 않고 안내만 남긴다', async () => {

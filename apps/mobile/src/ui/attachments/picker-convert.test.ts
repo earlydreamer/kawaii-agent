@@ -37,7 +37,7 @@ function makeDeps(overrides: Partial<ConvertDeps> = {}) {
 }
 
 describe('convertImageAsset', () => {
-  it('유효한 PNG를 이미지 첨부로 바꾸고 선택기 URI를 미리보기로 남긴다', async () => {
+  it('유효한 PNG의 미리보기는 메모리에 두고 선택기 캐시는 지운다', async () => {
     const deps = makeDeps();
     const result = await convertImageAsset(
       { uri: 'file:///cache/a.png', fileName: 'shot.png', fileSize: 64, mimeType: 'image/png' },
@@ -52,10 +52,10 @@ describe('convertImageAsset', () => {
         mimeType: 'image/png',
         size: 64,
         contentBase64: PNG_BASE64,
-        previewUri: 'file:///cache/a.png',
+        previewUri: `data:image/png;base64,${PNG_BASE64}`,
       },
     });
-    expect(deps.remove).not.toHaveBeenCalled();
+    expect(deps.remove).toHaveBeenCalledWith('file:///cache/a.png');
   });
 
   it('MIME이 없으면 파일명 확장자로 짐작한다', async () => {
@@ -168,7 +168,7 @@ describe('convertDocumentAsset', () => {
     const result = await convertDocumentAsset(doc(), deps);
     expect(result).toEqual({
       ok: true,
-      attachment: { kind: 'file', id: 'id-0', name: 'doc.pdf', size: 1024, dataUrl: 'data:application/pdf;base64,QUJD' },
+      attachment: { kind: 'file', id: 'id-0', name: 'doc.pdf', size: 3, dataUrl: 'data:application/pdf;base64,QUJD' },
     });
     expect(deps.remove).toHaveBeenCalledWith('file:///cache/d.pdf');
   });
@@ -214,7 +214,7 @@ describe('convertDocumentAsset', () => {
   it('크기를 주지 않으면 sizeOf로 묻고, 모르면 읽기 실패다', async () => {
     const known = makeDeps({ sizeOf: vi.fn(() => 5), readBase64: vi.fn(async () => 'QUJD') });
     const ok = await convertDocumentAsset(doc({ size: undefined }), known);
-    expect(ok.ok && ok.attachment.size).toBe(5);
+    expect(ok.ok && ok.attachment.size).toBe(3);
 
     const unknown = makeDeps();
     expect(await convertDocumentAsset(doc({ size: undefined }), unknown)).toEqual({ ok: false, message: READ_FAILED_MESSAGE });

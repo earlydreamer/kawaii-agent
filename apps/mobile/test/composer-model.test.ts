@@ -42,13 +42,16 @@ describe('canSend', () => {
 
 describe('afterSend', () => {
   const tray = [file('a'), image('b')];
-  it('resolved는 글과 트레이를 비운다', () => {
-    expect(afterSend('resolved', '본문', tray)).toEqual({ text: '', tray: [] });
+  it('sent는 글과 트레이를 비운다', () => {
+    expect(afterSend('sent', '본문', tray)).toEqual({ text: '', tray: [] });
   });
   it('rejected는 글과 트레이를 그대로 둔다', () => {
     const result = afterSend('rejected', '본문', tray);
     expect(result.text).toBe('본문');
     expect(result.tray).toBe(tray);
+  });
+  it('not-sent는 글과 트레이를 그대로 둔다', () => {
+    expect(afterSend('not-sent', '본문', tray)).toEqual({ text: '본문', tray });
   });
   it('uncertain은 중복 전송을 막으려고 둘 다 비운다', () => {
     expect(afterSend('uncertain', '본문', tray)).toEqual({ text: '', tray: [] });

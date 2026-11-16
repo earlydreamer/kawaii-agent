@@ -34,6 +34,12 @@ export interface SessionSnapshot {
 
 export interface SessionHints { listedSource?: string; storedSource?: string; title?: string }
 
+export type SendResult = 'sent' | 'not-sent';
+/** 한 호출의 결과다. 다른 복원이나 이벤트가 바꾼 스냅샷으로 실패 종류를 추측하지 않는다. */
+export class SendFailure extends Error {
+  constructor(readonly kind: 'rejected' | 'uncertain', message: string) { super(message); }
+}
+
 /** Desktop PROMPT_SUBMIT_REQUEST_TIMEOUT_MS: the ACK of a long turn can take minutes. */
 export const promptSubmitTimeoutMs = 1_800_000;
 export const CRON_OUTPUT_NOTICE = '이 항목은 대화 세션이 아닌 예약 실행 출력이야. 실행 이력의 미리보기에서 확인해줘.';
@@ -90,6 +96,7 @@ export class SessionState {
   private resumeRun = 0;
   private buffered: GatewayEvent[] = [];
   private ready = false;
+  private sendPending = false;
   /** resume 중에는 다른 세션 것 포함 모든 이벤트를 버퍼에 둔다. */
   opening = false;
   /** 재연결 복원 대상인가(읽기 전용·거절·열기 실패는 아니다). */
@@ -106,6 +113,7 @@ export class SessionState {
   get storedId() { return this.snap.storedId; }
   get runtimeId() { return this.snap.runtimeId; }
   get snapshot(): SessionSnapshot { return this.snap; }
+  get sending() { return this.sendPending; }
 
   private set(patch: Partial<SessionSnapshot>) {
     this.snap = { ...this.snap, ...patch };
@@ -198,7 +206,7 @@ export class SessionState {
       this.ready = true;
       await this.refreshHistory(client, generation);
       // 복원한 세션이 이미 끝났고 화면도 보고 있지 않으면 추적에서 내린다(snapshot은 남는다).
-      if (current() && !this.snap.running && this.host.focused() !== this.storedId && !this.hasRequests()) {
+      if (current() && !this.snap.running && !this.sendPending && this.host.focused() !== this.storedId && !this.hasRequests()) {
         this.release();
         this.host.changed();
       }
@@ -357,84 +365,106 @@ export class SessionState {
     }
   }
 
-  async send(text: string, attachments: Attachment[] = []): Promise<void> {
+  async send(text: string, attachments: Attachment[] = []): Promise<SendResult> {
+    // 첫 await 전에 점유한다. 복원·완료 이벤트가 running을 내려도 이 호출이 끝나기 전에는 다시 보내지 않는다.
+    if (this.sendPending || this.snap.running || this.snap.uploading || (!text.trim() && attachments.length === 0)) return 'not-sent';
+    this.sendPending = true;
+    try {
+      return await this.sendLocked(text, attachments);
+    } finally {
+      this.sendPending = false;
+      if (!this.detached && !this.snap.running && this.host.focused() !== this.storedId && !this.hasRequests()) {
+        this.release();
+        this.host.changed();
+      }
+    }
+  }
+
+  private async sendLocked(text: string, attachments: Attachment[]): Promise<SendResult> {
     const client = this.host.client();
     const runtimeId = this.snap.runtimeId;
-    // 업로드 중에는 같은 세대의 replay_gap 복원이나 PC 턴의 message.complete가 running을 내려도 두 번째 전송을 받지 않는다.
-    if (this.snap.running || this.snap.uploading || (!text.trim() && attachments.length === 0)) return;
     // 조용히 버리면 화면이 입력을 지운 채 메시지가 사라진다. 거절을 알리고 prompt.submit은 보내지 않는다.
     if (this.snap.readOnly) {
       this.set({ notice: '자동 실행 결과는 읽기만 할 수 있어.' });
-      throw new Error('읽기 전용 세션');
+      throw new SendFailure('rejected', '읽기 전용 세션');
     }
     if (!client || !runtimeId || !this.ready) {
       this.set({ notice: '아직 대화를 여는 중이야. 잠시 뒤 다시 보내줘.' });
-      throw new Error('세션 준비 전');
+      throw new SendFailure('rejected', '세션 준비 전');
     }
     const generation = this.host.generation();
+    const scope = this.host.scope();
+    const stillCurrent = () => !this.detached && generation === this.host.generation() && client === this.host.client() && runtimeId === this.snap.runtimeId;
     try {
-      await this.host.cron.requireWritable(this.storedId, this.host.scope().profile, generation, this.hints);
+      await this.host.cron.requireWritable(this.storedId, scope.profile, generation, this.hints);
     } catch (error) {
       this.set({ notice: error instanceof Error ? error.message : '이 세션에는 보낼 수 없어.',
         ...(error instanceof ReadOnlyCronError ? { readOnly: true } : {}) });
-      throw error;
+      throw new SendFailure('rejected', error instanceof Error ? error.message : '이 세션에는 보낼 수 없어.');
     }
+    // 판정 중 PC가 실행을 시작했거나 연결·세션이 바뀌면 아무 요청도 보내지 않는다.
+    if (!stillCurrent() || !this.ready || this.snap.running || this.snap.uploading || this.snap.readOnly) return 'not-sent';
     const uploading = attachments.length > 0;
     this.set({ running: true, streaming: '', notice: '', failed: false, uncertain: false, ...(uploading ? { uploading: true } : {}) });
     let prompt = text;
     let staged: string[] = [];
     if (uploading) {
       // restore와 같은 기준: 세션이 떨어졌거나 연결 세대·소켓·runtime id가 바뀌면 이어서 보내지 않는다.
-      const stillCurrent = () => !this.detached && generation === this.host.generation() && client === this.host.client() && runtimeId === this.snap.runtimeId;
-      const outcome = await uploadAttachments({ client, runtimeId, scope: this.host.scope(), stillCurrent }, text, attachments);
+      const outcome = await uploadAttachments({ client, runtimeId, scope, stillCurrent }, text, attachments);
       staged = outcome.stagedImagePaths;
-      if (!outcome.ok) return this.failUpload(outcome, client, runtimeId);
+      if (!outcome.ok) return this.failUpload(outcome, client, runtimeId, scope);
       prompt = outcome.prompt;
       this.set({ uploading: false });
+      if (!stillCurrent()) {
+        const notice = '첨부 업로드 중 연결이 바뀌었어. 서버 기록을 확인해줘.';
+        this.set({ running: false, uncertain: true, notice });
+        throw new SendFailure('uncertain', notice);
+      }
     }
     try {
-      await client.request('prompt.submit', { session_id: runtimeId, ...this.host.scope(), text: prompt, surface: 'gui' }, promptSubmitTimeoutMs);
+      await client.request('prompt.submit', { session_id: runtimeId, ...scope, text: prompt, surface: 'gui' }, promptSubmitTimeoutMs);
     } catch (error) {
       const reason = error instanceof JsonRpcGatewayError ? (error.data as { reason?: unknown } | undefined)?.reason : undefined;
       if (error instanceof JsonRpcGatewayError && error.code === 4090 && reason === 'SESSION_OWNER_UNCONFIRMED') {
         // 소유자가 접수를 확인하지 못한 4090은 큐에 들어갔을 수 있어 거절이 아니라 불확실이다(데스크톱과 같음).
         this.set({ running: false, uncertain: true, notice: OWNER_UNCONFIRMED_NOTICE });
-        throw new Error('전송 결과 미확인');
+        throw new SendFailure('uncertain', '전송 결과 미확인');
       }
       if (error instanceof JsonRpcGatewayError && typeof error.code === 'number') {
         // 거절됐으니 스테이징한 이미지는 이 세션에 남기지 않는다. 해제를 확인하지 못하면 불확실이다.
-        if (staged.length && await detachStagedImages({ client, runtimeId, scope: this.host.scope() }, staged) === 'uncertain') {
+        if (staged.length && await detachStagedImages({ client, runtimeId, scope }, staged) === 'uncertain') {
           this.set({ running: false, uncertain: true, notice: DETACH_UNCERTAIN_NOTICE });
-          throw new Error(DETACH_UNCERTAIN_NOTICE);
+          throw new SendFailure('uncertain', DETACH_UNCERTAIN_NOTICE);
         }
         // 서버가 명시적으로 거절했다. 4090(동시 실행 상한)만 서버의 정적 안내문을 쓰고, 나머지는 고정 문구다.
         this.set({ running: false, notice: error.code === 4090 ? (error.message && error.message !== 'Hermes RPC failed' ? error.message : CAP_NOTICE) : SUBMIT_REJECTED_NOTICE });
-        throw new Error('전송 거절');
+        throw new SendFailure('rejected', '전송 거절');
       }
       // ACK가 접수 뒤에 사라졌을 수 있다: 재전송하지 않고 복원이 진실을 보인다.
       this.set({ running: false, uncertain: true, notice: SUBMIT_UNCERTAIN_NOTICE });
-      throw new Error('전송 결과 미확인');
+      throw new SendFailure('uncertain', '전송 결과 미확인');
     }
     await this.refreshHistory(client, generation)
       .catch(() => this.set({ notice: '전송은 됐지만 이력을 다시 읽지 못했어. 다시 연결·복원으로 확인해줘.' }));
+    return 'sent';
   }
 
   /** 업로드가 끝나지 않은 첨부 전송을 정리하고 호출자에게 실패를 던진다. 거절이면 스테이징한 이미지를 먼저 해제한다. */
-  private async failUpload(outcome: Extract<UploadOutcome, { ok: false }>, client: JsonRpcGatewayClient, runtimeId: string): Promise<never> {
+  private async failUpload(outcome: Extract<UploadOutcome, { ok: false }>, client: JsonRpcGatewayClient, runtimeId: string, scope: { profile?: string }): Promise<never> {
     if (outcome.kind === 'rejected') {
       const detached = outcome.stagedImagePaths.length
-        ? await detachStagedImages({ client, runtimeId, scope: this.host.scope() }, outcome.stagedImagePaths)
+        ? await detachStagedImages({ client, runtimeId, scope }, outcome.stagedImagePaths)
         : 'detached';
       if (detached === 'uncertain') {
         this.set({ running: false, uploading: false, uncertain: true, notice: DETACH_UNCERTAIN_NOTICE });
-        throw new Error(DETACH_UNCERTAIN_NOTICE);
+        throw new SendFailure('uncertain', DETACH_UNCERTAIN_NOTICE);
       }
       this.set({ running: false, uploading: false, notice: outcome.message });
     } else {
       // 접수 여부를 알 수 없다: 해제도 재전송도 하지 않고 복원이 진실을 보인다.
       this.set({ running: false, uploading: false, uncertain: true, notice: outcome.message });
     }
-    throw new Error(outcome.message);
+    throw new SendFailure(outcome.kind, outcome.message);
   }
 
   async interrupt(): Promise<void> {

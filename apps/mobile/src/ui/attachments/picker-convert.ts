@@ -100,12 +100,13 @@ function reportedSize(size: number | undefined, uri: string, deps: ConvertDeps):
 
 /**
  * 갤러리·카메라 이미지 하나를 바꾼다. 크기와 MIME을 먼저 확인해 상한을 넘는 파일은 읽지 않고,
- * 읽은 뒤에는 실제 바이트 수와 매직 넘버를 다시 확인한다. 미리보기가 선택기 URI를 쓰므로 파일은 지우지 않는다.
+ * 읽은 뒤에는 실제 바이트 수와 매직 넘버를 다시 확인한다. 선택기가 만든 캐시는 지우고 미리보기는 메모리에 둔다.
  */
 export async function convertImageAsset(
   asset: PickedImageAsset,
   deps: ConvertDeps,
 ): Promise<ConvertResult<ImageAttachment>> {
+  try {
   const mimeType = normalizeMime(asset.mimeType) ?? mimeFromExtension(asset.fileName, asset.uri) ?? '';
   const size = reportedSize(asset.fileSize, asset.uri, deps);
   if (size === undefined) return { ok: false, message: READ_FAILED_MESSAGE };
@@ -135,9 +136,12 @@ export async function convertImageAsset(
       mimeType,
       size: decoded,
       contentBase64: base64,
-      previewUri: asset.uri,
+      previewUri: `data:${mimeType};base64,${base64}`,
     },
   };
+  } finally {
+    deps.remove(asset.uri);
+  }
 }
 
 const DATA_URL_MIME = /^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*\/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*$/;
@@ -164,6 +168,10 @@ export async function convertDocumentAsset(
       return { ok: false, message: READ_FAILED_MESSAGE };
     }
 
+    const actualSize = base64DecodedLength(base64);
+    const post = validateFile({ name: asset.name, size: actualSize });
+    if (!post.ok) return post;
+
     const mime = normalizeMime(asset.mimeType);
     const dataMime = mime && DATA_URL_MIME.test(mime) ? mime : 'application/octet-stream';
     return {
@@ -172,7 +180,7 @@ export async function convertDocumentAsset(
         kind: 'file',
         id: deps.newId(),
         name: asset.name,
-        size,
+        size: actualSize,
         dataUrl: `data:${dataMime};base64,${base64}`,
       },
     };

@@ -19,15 +19,20 @@ export function canSend(state: ComposerState & { text: string; attachmentCount: 
   return canAttach(state) && (!!state.text.trim() || state.attachmentCount > 0);
 }
 
-export type SendOutcome = 'resolved' | 'rejected' | 'uncertain';
+export type SendOutcome = 'sent' | 'not-sent' | 'rejected' | 'uncertain';
 
 /**
  * 보낸 뒤 입력칸과 트레이에 남길 값.
- * 접수됐거나(resolved) 접수 여부가 불확실하면(uncertain) 같은 내용이 다시 나가지 않게 비운다.
- * 서버가 명시적으로 거절했을 때(rejected)만 둘 다 돌려줘 고칠 수 있게 한다.
+ * 접수됐거나 접수 여부가 불확실하면 같은 내용이 다시 나가지 않게 비운다.
+ * 실제로 보내지 않았거나 명시적으로 거절하면 둘 다 돌려줘 고칠 수 있게 한다.
  */
 export function afterSend(outcome: SendOutcome, body: string, tray: Attachment[]): { text: string; tray: Attachment[] } {
-  return outcome === 'rejected' ? { text: body, tray } : { text: '', tray: [] };
+  return outcome === 'rejected' || outcome === 'not-sent' ? { text: body, tray } : { text: '', tray: [] };
+}
+
+/** 즉시 비운 글이 실패하면 이후 쓴 글도 보존한다. */
+export function restoreDraft(draft: string, current: string): string {
+  return current ? `${draft}\n\n${current}` : draft;
 }
 
 /** 선택기 결과를 트레이에 합친다. 첨부 규칙(개수·합계·중복)에 걸리면 거기서 멈추고 그 사유를 오류로 알린다. */
