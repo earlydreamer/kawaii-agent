@@ -58,10 +58,15 @@ export async function saveOriginal(deps: {
   const response = await deps.access.download(deps.signal);
   if (!current()) { await response.body?.cancel().catch(() => undefined); throw new Error('파일을 읽는 동안 대화가 바뀌었어.'); }
   const length = response.headers.get('content-length');
-  if (length && /^\d+$/.test(length) && Number(length) > DOWNLOAD_LIMIT) {
+  const numericLength = length && /^\d+$/.test(length) ? Number(length) : undefined;
+  if (numericLength !== undefined && numericLength > DOWNLOAD_LIMIT) {
     await response.body?.cancel().catch(() => undefined);
     throw new Error('파일이 저장 크기 제한을 넘었어.');
   }
+  // 압축 전송의 Content-Length는 디코딩된 바이트 수와 다를 수 있다.
+  const encoding = response.headers.get('content-encoding')?.trim().toLowerCase();
+  const expectedLength = typeof numericLength === 'number' && Number.isSafeInteger(numericLength) && (!encoding || encoding === 'identity')
+    ? numericLength : undefined;
   if (!response.body) throw new Error('파일 내용을 받지 못했어.');
   let destination: SaveDestination | undefined;
   const reader = response.body.getReader();
@@ -77,6 +82,7 @@ export async function saveOriginal(deps: {
       if (size > DOWNLOAD_LIMIT) throw new Error('파일이 저장 크기 제한을 넘었어.');
       await destination.write(next.value);
     }
+    if (expectedLength !== undefined && size !== expectedLength) throw new Error('파일 원본을 끝까지 받지 못했어.');
     if (!current()) throw new Error('파일을 저장하는 동안 대화가 바뀌었어.');
     await destination.close();
     if (!current()) throw new Error('파일을 저장하는 동안 대화가 바뀌었어.');

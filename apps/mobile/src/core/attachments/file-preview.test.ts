@@ -52,6 +52,18 @@ describe('원본 저장', () => {
     expect(ctx.destination.close).toHaveBeenCalledOnce();
     expect(ctx.destination.discard).not.toHaveBeenCalled();
   });
+  it.each([0, 2, 5])('Content-Length보다 받은 바이트가 다르면(%s바이트) 부분 파일을 폐기한다', async size => {
+    const ctx = setup(new Response(new Uint8Array(size), { headers: { 'content-length': '4' } }));
+    await expect(saveOriginal({ access: ctx.access, choose: ctx.choose, signal: new AbortController().signal })).rejects.toThrow('끝까지 받지 못했어');
+    expect(ctx.destination.close).not.toHaveBeenCalled();
+    expect(ctx.destination.discard).toHaveBeenCalledOnce();
+  });
+  it('identity 응답은 길이가 같아야 하고 압축 응답의 길이는 디코딩 결과와 비교하지 않는다', async () => {
+    const identity = setup(new Response(new Uint8Array([1, 2]), { headers: { 'content-length': '2', 'content-encoding': 'Identity' } }));
+    await expect(saveOriginal({ access: identity.access, choose: identity.choose, signal: new AbortController().signal })).resolves.toBe('saved');
+    const compressed = setup(new Response(new Uint8Array([1, 2]), { headers: { 'content-length': '1', 'content-encoding': 'gzip' } }));
+    await expect(saveOriginal({ access: compressed.access, choose: compressed.choose, signal: new AbortController().signal })).resolves.toBe('saved');
+  });
   it('선택 취소는 다운로드 없이 끝난다', async () => {
     const ctx = setup(new Response('x'));
     await expect(saveOriginal({ access: ctx.access, choose: async () => null, signal: new AbortController().signal })).resolves.toBe('cancelled');
