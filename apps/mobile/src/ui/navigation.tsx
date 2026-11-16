@@ -92,7 +92,7 @@ export function AppNavigator() {
         navigationRef.navigate('Tabs', { screen: 'Inbox', params: { initialFilter: 'cron', noticeId: pending.id } });
       } else if (pending.target.kind === 'request') {
         const target = pending.target;
-        const request = snap.requests.find(item => matchesNoticeRequest(item, target));
+        const request = snap.requests.find(item => matchesNoticeRequest(item, target, snap));
         navigationRef.navigate('Tabs', { screen: 'Activity', params: request ? { wireId: request.wireId, storedId: request.storedId } : undefined });
       } else if (pending.target.storedId) {
         void open(pending.target.storedId).catch(() => undefined);
@@ -100,7 +100,7 @@ export function AppNavigator() {
       }
     }).catch(() => undefined);
     return () => { live = false; };
-  }, [pending, navReady, scope, profile, snap.auth.authenticated, snap.requests, open]);
+  }, [pending, navReady, scope, profile, snap.auth.authenticated, snap.connection, snap.generation, snap.requests, open]);
   // 폰트 로드가 실패하면 빈 화면에 머물지 않고 시스템 폰트로 계속 그린다.
   if (!fontsLoaded && !fontError) return <View style={[styles.placeholder, { backgroundColor: palette.canvas }]} />;
   return <SafeAreaProvider>

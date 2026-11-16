@@ -40,7 +40,7 @@ export function ActivityScreen() {
   const nowMs = Date.now();
   const lock = useTapLock();
   const requested = route.params?.wireId;
-  const matches = (request: typeof snap.requests[number]) => matchesNoticeRequest(request, route.params ?? {});
+  const matches = (request: typeof snap.requests[number]) => matchesNoticeRequest(request, route.params ?? {}, snap);
   const requests = requested ? [...snap.requests].sort((a, b) => Number(matches(b)) - Number(matches(a))) : snap.requests;
 
   const sessionNameByRuntime = (runtimeId?: string) => {

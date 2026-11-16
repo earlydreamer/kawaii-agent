@@ -15,7 +15,8 @@ export function alertTarget(value: unknown): AlertTarget | undefined {
   return { kind: raw.kind as 'complete' | 'error', scope: raw.scope, storedId: raw.storedId };
 }
 
-export function matchesNoticeRequest(request: { wireId: string; storedId?: string; stale: boolean },
-  target: { wireId?: string; storedId?: string }): boolean {
-  return !!target.wireId && !!target.storedId && request.wireId === target.wireId && request.storedId === target.storedId && !request.stale;
+export function matchesNoticeRequest(request: { wireId: string; storedId?: string; stale: boolean; generation: number },
+  target: { wireId?: string; storedId?: string }, link: { connection: string; generation: number }): boolean {
+  return link.connection === 'open' && request.generation === link.generation && !!target.wireId && !!target.storedId
+    && request.wireId === target.wireId && request.storedId === target.storedId && !request.stale;
 }
