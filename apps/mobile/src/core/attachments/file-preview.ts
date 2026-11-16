@@ -12,18 +12,22 @@ function utf8Size(text: string): number {
   for (const char of text) {
     const n = char.codePointAt(0)!;
     size += n <= 0x7f ? 1 : n <= 0x7ff ? 2 : n <= 0xffff ? 3 : 4;
-    if (size > PREVIEW_LIMIT) break;
+    if (size > PREVIEW_LIMIT + 2) break;
   }
   return size;
 }
 
 export function parseFilePreview(value: unknown): SessionFilePreview | { error: string } {
   const record = value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
-  if (typeof record.text !== 'string' || utf8Size(record.text) > PREVIEW_LIMIT
+  if (typeof record.text !== 'string' || record.text.length > PREVIEW_LIMIT
     || typeof record.binary !== 'boolean' || typeof record.truncated !== 'boolean'
     || typeof record.byteSize !== 'number' || !Number.isSafeInteger(record.byteSize) || record.byteSize < 0) {
     return { error: '파일 미리보기 응답을 확인하지 못했어.' };
   }
+  // 서버는 512KiB에서 바이트를 자른 뒤 UTF-8 errors='replace'로 해독한다.
+  // 마지막 한 문자가 잘리면 U+FFFD로 바뀌어 재인코딩 길이가 최대 2바이트 늘 수 있다.
+  const tailAllowance = record.truncated && record.byteSize > PREVIEW_LIMIT && record.text.endsWith('\uFFFD') ? 2 : 0;
+  if (utf8Size(record.text) > PREVIEW_LIMIT + tailAllowance) return { error: '파일 미리보기 응답을 확인하지 못했어.' };
   return { text: record.binary ? '' : record.text, byteSize: record.byteSize, truncated: record.truncated,
     ...(record.binary ? { binary: true } : {}) };
 }

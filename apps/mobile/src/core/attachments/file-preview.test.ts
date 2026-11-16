@@ -6,6 +6,22 @@ describe('파일 미리보기', () => {
     expect(parseFilePreview({ text: '앞부분', byteSize: 700000, binary: false, truncated: true }))
       .toEqual({ text: '앞부분', byteSize: 700000, truncated: true });
   });
+  it.each(['가', '🙂'])('한도에서 %s의 UTF-8이 잘려 끝이 대체 문자가 되어도 앞부분을 보인다', char => {
+    const source = Buffer.concat([Buffer.alloc(PREVIEW_LIMIT - 1, 0x61), Buffer.from(char)]);
+    const text = new TextDecoder().decode(source.subarray(0, PREVIEW_LIMIT));
+    expect(text.endsWith('\uFFFD')).toBe(true);
+    expect(Buffer.byteLength(text)).toBe(PREVIEW_LIMIT + 2);
+    expect(parseFilePreview({ text, byteSize: source.length, binary: false, truncated: true }))
+      .toEqual({ text, byteSize: source.length, truncated: true });
+  });
+  it('잘린 끝의 대체 문자가 아닌 초과와 2바이트를 넘는 초과는 거절한다', () => {
+    const truncated = { byteSize: PREVIEW_LIMIT + 5, binary: false, truncated: true };
+    const tail = 'a'.repeat(PREVIEW_LIMIT - 1) + '\uFFFD';
+    expect(parseFilePreview({ ...truncated, text: 'a'.repeat(PREVIEW_LIMIT + 1) })).toHaveProperty('error');
+    expect(parseFilePreview({ ...truncated, text: 'a'.repeat(PREVIEW_LIMIT) + '\uFFFD' })).toHaveProperty('error');
+    expect(parseFilePreview({ ...truncated, text: tail, truncated: false })).toHaveProperty('error');
+    expect(parseFilePreview({ ...truncated, text: tail, byteSize: PREVIEW_LIMIT })).toHaveProperty('error');
+  });
   it('바이너리 내용은 버리고 잘못된 응답과 512KiB 초과 텍스트는 거절한다', () => {
     expect(parseFilePreview({ text: '비밀', byteSize: 4, binary: true, truncated: false }))
       .toEqual({ text: '', byteSize: 4, truncated: false, binary: true });
