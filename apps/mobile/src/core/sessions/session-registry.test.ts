@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { JsonRpcGatewayClient } from '../../../../../vendor/hermes-shared/src/json-rpc-gateway';
+import { GatewayReauthRequiredError } from '../../../../../vendor/hermes-shared/src/websocket-url';
 import { HttpError, type AuthOwner } from '../auth/auth-owner';
 import { ConnectionOwner } from '../connection/connection-owner';
 import { SessionRegistry, type RegistryDeps, type RegistrySnapshot, type ScopeStorage } from './session-registry';
@@ -142,7 +143,7 @@ async function setup(profile = '', auth = fakeAuth(), scope = fakeScope()) {
   };
   const registry = new SessionRegistry(next => { snap = next; }, deps);
   current = registry;
-  await registry.signIn(BASE, profile, true);
+  await registry.signIn(BASE, profile, 'saved');
   await vi.waitFor(() => expect(snap.auth.phase).toBe('준비'));
   return { registry, auth, scope, snap: () => snap, session: (id: string) => snap.sessions[id] };
 }
@@ -633,12 +634,13 @@ describe('SessionRegistry 로그인·로그아웃 (Conversation 시나리오)', 
 
   it('signIn 중 suspend하면 link를 시작하지 않고 foreground가 연결한다', async () => {
     const auth = fakeAuth();
+    auth.loadSaved.mockResolvedValueOnce(false);
     let open!: () => void;
     auth.login.mockImplementationOnce(() => new Promise<undefined>(resolve => { open = () => resolve(undefined); }));
     let snap!: RegistrySnapshot;
     const registry = new SessionRegistry(next => { snap = next; }, { auth: () => auth as unknown as AuthOwner, link: o => new ConnectionOwner(o) });
     current = registry;
-    const signing = registry.signIn(BASE, '', false);
+    const signing = registry.signIn(BASE, '', 'login');
     await vi.waitFor(() => expect(auth.login).toHaveBeenCalledTimes(1));
     auth.setState('signing-in');
     expect(snap.auth.signingIn).toBe(true);
@@ -657,7 +659,7 @@ describe('SessionRegistry 로그인·로그아웃 (Conversation 시나리오)', 
     let snap!: RegistrySnapshot;
     const registry = new SessionRegistry(next => { snap = next; }, { auth: () => auth as unknown as AuthOwner, link: o => new ConnectionOwner(o) });
     current = registry;
-    await expect(registry.signIn(BASE, '', false)).resolves.toBeUndefined();
+    await expect(registry.signIn(BASE, '', 'login')).resolves.toBeUndefined();
     expect(snap.auth.authenticated).toBe(true);
     expect(snap.connection).toBe('reconnecting');
   });
@@ -690,6 +692,104 @@ describe('SessionRegistry 로그인·로그아웃 (Conversation 시나리오)', 
     const before = snap().generation;
     socket().serverClose();
     await vi.waitFor(() => expect(snap().generation).toBeGreaterThan(before));
+  });
+});
+
+describe('SessionRegistry 로그인 방식 (저장된 로그인 우선, 브라우저는 마지막 수단)', () => {
+  const registryFor = (auth: ReturnType<typeof fakeAuth>) => {
+    let snap!: RegistrySnapshot;
+    const registry = new SessionRegistry(next => { snap = next; }, { auth: () => auth as unknown as AuthOwner, link: o => new ConnectionOwner(o), sleep: async () => undefined });
+    current = registry;
+    return { registry, snap: () => snap };
+  };
+  const reauth = () => new GatewayReauthRequiredError('로그인이 만료됐어. 다시 로그인해줘.');
+
+  it('login: 저장된 로그인이 없으면 브라우저 로그인을 한 번 실행하고 연결한다', async () => {
+    const auth = fakeAuth();
+    auth.loadSaved.mockResolvedValue(false);
+    const { registry, snap } = registryFor(auth);
+    await registry.signIn(BASE, '', 'login');
+    expect(auth.loadSaved).toHaveBeenCalledTimes(1);
+    expect(auth.login).toHaveBeenCalledTimes(1);
+    expect(auth.request).toHaveBeenCalledWith('/api/auth/me');
+    expect(snap().auth.authenticated).toBe(true);
+  });
+
+  it('login: 저장된 로그인이 통하면 브라우저 로그인을 부르지 않는다', async () => {
+    const auth = fakeAuth();
+    const { registry, snap } = registryFor(auth);
+    await registry.signIn(BASE, '', 'login');
+    expect(auth.login).not.toHaveBeenCalled();
+    expect(snap().auth.authenticated).toBe(true);
+  });
+
+  it('login: 저장된 토큰이 reauth로 거절되면 안내를 남기고 브라우저 로그인을 한 번 실행한다', async () => {
+    const auth = fakeAuth();
+    auth.request.mockImplementationOnce(async () => { auth.setState('reauth-required'); throw reauth(); });
+    const { registry, snap } = registryFor(auth);
+    await registry.signIn(BASE, '', 'login');
+    expect(auth.login).toHaveBeenCalledTimes(1);
+    // 저장된 확인 1번 + 브라우저 로그인 뒤 확인 1번
+    expect(auth.request.mock.calls.filter(([path]) => path === '/api/auth/me')).toHaveLength(2);
+    expect(snap().auth.authenticated).toBe(true);
+  });
+
+  it('login: 저장된 토큰 거절 뒤 브라우저 로그인 중에는 만료 안내를 보인다', async () => {
+    const auth = fakeAuth();
+    auth.request.mockImplementationOnce(async () => { throw reauth(); });
+    let release!: () => void;
+    auth.login.mockImplementationOnce(() => new Promise<undefined>(resolve => { release = () => resolve(undefined); }));
+    const { registry, snap } = registryFor(auth);
+    const signing = registry.signIn(BASE, '', 'login');
+    await vi.waitFor(() => expect(auth.login).toHaveBeenCalledTimes(1));
+    expect(snap().auth).toMatchObject({ phase: '공식 브라우저 로그인', notice: '저장된 로그인이 만료돼서 다시 로그인할게.' });
+    release();
+    await signing;
+  });
+
+  it('login: 저장된 경로의 네트워크 오류·HTTP 오류는 그대로 던지고 브라우저를 열지 않는다', async () => {
+    for (const failure of [new TypeError('Network request failed'), new DOMException('aborted', 'AbortError'), new HttpError(503), new HttpError(403)]) {
+      const auth = fakeAuth();
+      auth.request.mockRejectedValueOnce(failure);
+      const { registry, snap } = registryFor(auth);
+      await expect(registry.signIn(BASE, '', 'login')).rejects.toBe(failure);
+      expect(auth.login).not.toHaveBeenCalled();
+      expect(snap().auth.authenticated).toBe(false);
+    }
+  });
+
+  it('login: 저장된 로그인을 읽다 실패해도(저장소 오류) 브라우저를 열지 않는다', async () => {
+    const auth = fakeAuth();
+    auth.loadSaved.mockRejectedValueOnce(new Error('keychain busy'));
+    const { registry } = registryFor(auth);
+    await expect(registry.signIn(BASE, '', 'login')).rejects.toThrow('keychain busy');
+    expect(auth.login).not.toHaveBeenCalled();
+  });
+
+  it('saved(자동 연결): 저장된 로그인이 없으면 브라우저 없이 멈추고 이유를 던진다', async () => {
+    const auth = fakeAuth();
+    auth.loadSaved.mockResolvedValue(false);
+    const { registry, snap } = registryFor(auth);
+    await expect(registry.signIn(BASE, '', 'saved')).rejects.toThrow('저장된 로그인이 없어');
+    expect(auth.login).not.toHaveBeenCalled();
+    expect(snap().auth.authenticated).toBe(false);
+  });
+
+  it('saved(자동 연결): 저장된 토큰이 거절되면 브라우저 없이 멈추고 설정 화면에 만료 안내를 남긴다', async () => {
+    const auth = fakeAuth();
+    auth.request.mockImplementationOnce(async () => { auth.setState('reauth-required'); throw reauth(); });
+    const { registry, snap } = registryFor(auth);
+    await expect(registry.signIn(BASE, '', 'saved')).rejects.toBeInstanceOf(GatewayReauthRequiredError);
+    expect(auth.login).not.toHaveBeenCalled();
+    expect(snap().auth).toMatchObject({ phase: '다시 로그인 필요', authenticated: false, notice: '로그인이 만료됐어. 다시 로그인해줘.' });
+  });
+
+  it('saved(자동 연결): 저장된 로그인이 통하면 연결한다', async () => {
+    const auth = fakeAuth();
+    const { registry, snap } = registryFor(auth);
+    await registry.signIn(BASE, '', 'saved');
+    expect(auth.login).not.toHaveBeenCalled();
+    expect(snap().auth.authenticated).toBe(true);
   });
 });
 

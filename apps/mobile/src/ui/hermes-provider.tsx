@@ -6,7 +6,7 @@ import { gatewayBase } from '../protocol';
 import { parseCronJobs, parseCronRuns, type CronJobRow, type CronRunRow } from '../core/sessions/cron';
 import { loadScope } from '../core/sessions/persisted';
 import { hydratePins, loadPins, mergePinsWithList, pinScope, saveHydratedPins, togglePin as togglePinStored, type PinItem, type SessionPin } from '../core/sessions/pins';
-import { SessionRegistry, type RegistrySnapshot } from '../core/sessions/session-registry';
+import { SessionRegistry, type RegistrySnapshot, type SignInMode } from '../core/sessions/session-registry';
 import { fetchSessionList, nextLimit } from '../core/sessions/session-list-fetch';
 import type { SessionHints } from '../core/sessions/session-state';
 import { toUserMessage } from './error-message';
@@ -47,7 +47,7 @@ export interface HermesApi {
   busy: boolean;
   // 마지막 작업의 오류 문구다. 다음 작업을 시작하면 지운다.
   error: string;
-  signIn(server: string, profile: string, saved: boolean): Promise<void>;
+  signIn(server: string, profile: string, mode: SignInMode): Promise<void>;
   cancelLogin(): void;
   logout(): Promise<void>;
   reconnect(): Promise<void>;
@@ -160,12 +160,12 @@ export function HermesProvider({ children }: { children: ReactNode }) {
     setCron(emptyCron);
   }, []);
 
-  const signIn = useCallback((server: string, profile: string, saved: boolean) => run(async () => {
+  const signIn = useCallback((server: string, profile: string, mode: SignInMode) => run(async () => {
     const next: Scope = { baseUrl: gatewayBase(server), profile: profile.trim() };
     scopeRef.current = next;
     setScope(next);
     resetData();
-    await current.signIn(server, profile, saved);
+    await current.signIn(server, profile, mode);
   }), [run, current, resetData]);
 
   // 앱을 열 때 마지막 서버·프로필을 입력칸에 채우고 저장된 로그인으로 한 번 연결해 본다. 실패해도 설정 화면에서 다시 할 수 있다.
@@ -176,7 +176,7 @@ export function HermesProvider({ children }: { children: ReactNode }) {
       if (!saved) return;
       setServerInput(saved.baseUrl);
       setProfileInput(saved.profile);
-      return signIn(saved.baseUrl, saved.profile, true);
+      return signIn(saved.baseUrl, saved.profile, 'saved');
     });
   }, [signIn]);
 

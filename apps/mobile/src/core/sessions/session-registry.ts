@@ -5,6 +5,7 @@
  */
 import * as SecureStore from 'expo-secure-store';
 import type { GatewayEvent, SessionCreateResult } from '../../../../../vendor/hermes-shared/src/gateway-events';
+import { GatewayReauthRequiredError } from '../../../../../vendor/hermes-shared/src/websocket-url';
 import { gatewayBase } from '../../protocol';
 import { AuthOwner } from '../auth/auth-owner';
 import { systemLoginBrowser } from '../auth/login-browser';
@@ -18,6 +19,12 @@ import { clearScope, loadScope, type SessionScope, saveScope } from './persisted
 import { type SessionHints, SessionState, type SessionHost, type SessionSnapshot } from './session-state';
 
 export type { SessionSnapshot } from './session-state';
+
+/**
+ * signIn 방식. 'saved'는 앱을 열 때의 자동 연결로 저장된 로그인만 쓰고 브라우저를 열지 않는다.
+ * 'login'은 사용자가 누른 로그인으로, 저장된 로그인을 먼저 쓰고 없거나 서버가 거절했을 때만 브라우저 로그인으로 넘어간다.
+ */
+export type SignInMode = 'saved' | 'login';
 
 /** 대기 요청 한 건과 그 세션의 표시용 값. 세션을 찾지 못하면 storedId·title이 없다. */
 export interface RequestView extends PendingRequest {
@@ -238,7 +245,7 @@ export class SessionRegistry {
     this.activityLog.clear();
   }
 
-  async signIn(baseUrl: string, profile: string, saved: boolean): Promise<void> {
+  async signIn(baseUrl: string, profile: string, mode: SignInMode): Promise<void> {
     this.teardown();
     const run = this.signInRun;
     const checkCurrent = () => { if (run !== this.signInRun) throw new Error('이전 로그인 진행은 폐기했어.'); };
@@ -255,14 +262,30 @@ export class SessionRegistry {
         this.setAuth({ phase: '다시 로그인 필요', authenticated: false, notice: '로그인이 만료됐어. 다시 로그인해줘.' });
       }
     }));
-    this.setAuth({ phase: saved ? '저장 로그인 확인' : '공식 브라우저 로그인', authenticated: false, notice: '' });
-    if (saved) {
-      if (!await auth.loadSaved()) throw new Error('이 서버에 저장된 로그인이 없어. 먼저 로그인해줘.');
+    this.setAuth({ phase: '저장 로그인 확인', authenticated: false, notice: '' });
+    // 브라우저로 넘어가는 경우는 둘뿐이다: 이 서버에 저장된 로그인이 없거나, 서버가 저장된 토큰을 확정 거절(reauth)했다.
+    // 네트워크 오류·timeout·5xx·서버 주소 오류는 그대로 던져 설정 화면이 이유를 보이게 한다.
+    let needsBrowser = false;
+    let notice = '';
+    if (!await auth.loadSaved()) {
+      if (mode === 'saved') throw new Error('이 서버에 저장된 로그인이 없어. 먼저 로그인해줘.');
+      needsBrowser = true;
     } else {
-      await auth.login();
+      try {
+        await auth.request('/api/auth/me');
+      } catch (error) {
+        if (mode !== 'login' || !(error instanceof GatewayReauthRequiredError)) throw error;
+        needsBrowser = true;
+        notice = '저장된 로그인이 만료돼서 다시 로그인할게.';
+      }
     }
     checkCurrent();
-    await auth.request('/api/auth/me');
+    if (needsBrowser) {
+      this.setAuth({ phase: '공식 브라우저 로그인', authenticated: false, notice });
+      await auth.login();
+      checkCurrent();
+      await auth.request('/api/auth/me');
+    }
     checkCurrent();
     // 단일 세션 검증판이 남긴 선택 키는 더 쓰지 않는다.
     await SecureStore.deleteItemAsync(legacySelectionKey).catch(() => undefined);
