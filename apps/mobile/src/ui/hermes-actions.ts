@@ -1,3 +1,4 @@
+import type { Attachment } from '../core/attachments/attachment';
 import type { ApprovalChoice } from '../core/requests/server-request';
 import type { SessionRegistry } from '../core/sessions/session-registry';
 import type { SessionHints } from '../core/sessions/session-state';
@@ -9,7 +10,7 @@ export function makeHermesActions(registry: SessionRegistry) {
     cancelLogin: () => registry.cancelLogin(),
     open: (storedId: string, hints?: SessionHints) => registry.open(storedId, hints),
     create: () => registry.create(),
-    send: (storedId: string, text: string) => registry.send(storedId, text),
+    send: (storedId: string, text: string, attachments?: Attachment[]) => registry.send(storedId, text, attachments),
     interrupt: (storedId: string) => registry.interrupt(storedId),
     leave: (storedId: string) => registry.leave(storedId),
     respondApproval: (wireId: string, choice: ApprovalChoice) => registry.respondApproval(wireId, choice),
