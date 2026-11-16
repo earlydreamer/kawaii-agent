@@ -2,9 +2,14 @@ import { useNavigation, useRoute, type NavigationProp, type RouteProp } from '@r
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, TextInput, View, useColorScheme, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import type { Attachment } from '../../core/attachments/attachment';
+import { pickFile, pickImages, takePhoto } from '../attachments/pickers';
+import { AttachSheet, type AttachKind } from '../components/AttachSheet';
+import { AttachmentTray } from '../components/AttachmentTray';
 import { CharacterStage } from '../components/CharacterStage';
 import { KeyboardAvoidingScreen } from '../components/KeyboardAvoidingScreen';
 import { RequestCard, useTapLock } from '../components/RequestCard';
+import { afterSend, applyPick, canAttach, canSend as canSendNow, remainingSlots, type SendOutcome } from '../composer-model';
 import { useHermes } from '../hermes-provider';
 import { sessionDisplayName, visibleMessages, type VisibleMessage } from '../inbox-model';
 import type { RootStackParamList } from '../navigation';
@@ -25,6 +30,13 @@ export function ConversationScreen() {
   const { snap, list, stageTick, send, interrupt, leave, respondApproval, respondClarify } = useHermes();
   const session = snap.sessions[storedId];
   const [text, setText] = useState('');
+  const [tray, setTray] = useState<Attachment[]>([]);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [pickNote, setPickNote] = useState({ message: '', error: false });
+  // 보내는 동안(업로드 시작 전과 제출 대기 포함) 첨부를 바꾸거나 두 번째로 보내지 못하게 한다.
+  const [sending, setSending] = useState(false);
+  const trayRef = useRef(tray);
+  trayRef.current = tray;
   const listRef = useRef<FlatList<VisibleMessage>>(null);
   // 전송이 끝난 뒤 가장 최근 상태를 읽어 입력 복원 여부를 정한다.
   const latest = useRef(snap);
@@ -57,19 +69,41 @@ export function ConversationScreen() {
     </View>;
   }
 
-  const canSend = !session.readOnly && !!session.runtimeId && !session.running && !!text.trim();
+  const uploading = session.uploading || sending;
+  const gate = { readOnly: session.readOnly, runtimeReady: !!session.runtimeId, running: session.running, uploading };
+  const canSend = canSendNow({ ...gate, text, attachmentCount: tray.length });
+  const attachable = canAttach(gate);
   const notice = session.notice || (session.uncertain ? UNCERTAIN_TEXT : session.failed ? FAILED_TEXT : '');
 
   const submit = async () => {
     const body = text.trim();
-    if (!body || !canSend) return;
-    setText('');
+    const sent = trayRef.current;
+    if (!canSend) return;
+    const hasAttachments = sent.length > 0;
+    // 첨부가 있으면 결과가 나올 때까지 글과 트레이를 화면에 둬 무엇을 올리는지 보이게 한다.
+    if (!hasAttachments) setText('');
+    setPickNote({ message: '', error: false });
+    setSending(true);
+    let outcome: SendOutcome = 'resolved';
     try {
-      await send(storedId, body);
+      await send(storedId, body, sent);
     } catch {
-      // 거절이면 입력을 돌려줘 고칠 수 있게 한다. 접수 여부가 불확실하면 돌려주지 않아 같은 문장이 다시 나가지 않게 한다.
-      if (!latest.current.sessions[storedId]?.uncertain) setText(body);
+      // 거절이면 입력을 돌려줘 고칠 수 있게 한다. 접수 여부가 불확실하면 돌려주지 않아 같은 내용이 다시 나가지 않게 한다.
+      outcome = latest.current.sessions[storedId]?.uncertain ? 'uncertain' : 'rejected';
     }
+    setSending(false);
+    const next = afterSend(outcome, body, sent);
+    setTray(next.tray);
+    if (hasAttachments) setText(current => (current.trim() === body ? next.text : current));
+    else if (outcome === 'rejected') setText(next.text);
+  };
+
+  const pick = async (kind: AttachKind) => {
+    const remaining = remainingSlots(trayRef.current);
+    const result = kind === 'images' ? await pickImages(remaining) : kind === 'camera' ? await takePhoto(remaining) : await pickFile(remaining);
+    const applied = applyPick(trayRef.current, result);
+    setTray(applied.tray);
+    setPickNote({ message: applied.message, error: applied.error });
   };
 
   const bubble = (role: 'user' | 'assistant', body: string, key?: string) => <View key={key}
@@ -103,22 +137,34 @@ export function ConversationScreen() {
     <View style={[styles.composer, { borderTopColor: palette.surface2, backgroundColor: palette.surface3, paddingBottom: Math.max(insets.bottom, 8) }]}>
       {session.readOnly
         ? <Text style={[typography.secondary, { color: palette.ink3 }]}>{READ_ONLY_TEXT}</Text>
-        : <View style={styles.inputRow}>
-          <TextInput accessibilityLabel="메시지 입력" value={text} onChangeText={setText} multiline
-            placeholder="메시지를 입력해" placeholderTextColor={palette.ink3}
-            style={[styles.input, { color: palette.ink1, backgroundColor: palette.canvas, borderColor: palette.surface2 }]} />
-          {session.running
-            ? <Pressable accessibilityRole="button" accessibilityLabel="중단" onPress={() => void interrupt(storedId)}
-              style={[styles.action, { backgroundColor: palette.surface1, borderColor: palette.surface2 }]}>
-              <Text style={[typography.secondary, { color: palette.error }]}>중단</Text>
+        : <>
+          {session.uploading && <Text accessibilityLiveRegion="polite" style={[typography.secondary, styles.status, { color: palette.ink2 }]}>첨부를 올리는 중이야.</Text>}
+          {!!pickNote.message && <Text accessibilityRole="alert" style={[typography.secondary, styles.status, { color: pickNote.error ? palette.error : palette.ink2 }]}>{pickNote.message}</Text>}
+          {tray.length > 0 && <AttachmentTray attachments={tray} disabled={!attachable}
+            onRemove={id => setTray(current => current.filter(item => item.id !== id))} />}
+          <View style={styles.inputRow}>
+            <Pressable accessibilityRole="button" accessibilityLabel="첨부" accessibilityState={{ disabled: !attachable }}
+              disabled={!attachable} onPress={() => { setPickNote({ message: '', error: false }); setSheetOpen(true); }}
+              style={[styles.attach, { backgroundColor: palette.surface1, borderColor: palette.surface2 }, !attachable && styles.disabled]}>
+              <Text style={[typography.body, { color: palette.ink1 }]}>+</Text>
             </Pressable>
-            : <Pressable accessibilityRole="button" accessibilityLabel="전송" accessibilityState={{ disabled: !canSend }}
-              disabled={!canSend} onPress={() => void submit()}
-              style={[styles.action, { backgroundColor: palette.accentFill, borderColor: palette.accentFill }, !canSend && styles.disabled]}>
-              <Text style={[typography.secondary, { color: palette.surface3 }]}>전송</Text>
-            </Pressable>}
-        </View>}
+            <TextInput accessibilityLabel="메시지 입력" value={text} onChangeText={setText} multiline
+              placeholder="메시지를 입력해" placeholderTextColor={palette.ink3}
+              style={[styles.input, { color: palette.ink1, backgroundColor: palette.canvas, borderColor: palette.surface2 }]} />
+            {session.running
+              ? <Pressable accessibilityRole="button" accessibilityLabel="중단" onPress={() => void interrupt(storedId)}
+                style={[styles.action, { backgroundColor: palette.surface1, borderColor: palette.surface2 }]}>
+                <Text style={[typography.secondary, { color: palette.error }]}>중단</Text>
+              </Pressable>
+              : <Pressable accessibilityRole="button" accessibilityLabel="전송" accessibilityState={{ disabled: !canSend }}
+                disabled={!canSend} onPress={() => void submit()}
+                style={[styles.action, { backgroundColor: palette.accentFill, borderColor: palette.accentFill }, !canSend && styles.disabled]}>
+                <Text style={[typography.secondary, { color: palette.surface3 }]}>전송</Text>
+              </Pressable>}
+          </View>
+        </>}
     </View>
+    <AttachSheet visible={sheetOpen} onClose={() => setSheetOpen(false)} onSelect={kind => void pick(kind)} />
   </KeyboardAvoidingScreen>;
 }
 
@@ -136,6 +182,8 @@ const styles = StyleSheet.create({
   composer: { borderTopWidth: StyleSheet.hairlineWidth, paddingHorizontal: 12, paddingTop: 8 },
   inputRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8 },
   input: { flex: 1, borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 8, fontSize: 16, maxHeight: 120 },
+  status: { paddingBottom: 4 },
+  attach: { borderWidth: 1, borderRadius: 8, width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   action: { borderWidth: 1, borderRadius: 8, paddingHorizontal: 14, minHeight: 44, justifyContent: 'center' },
   disabled: { opacity: 0.5 },
 });

@@ -1,0 +1,56 @@
+import { MAX_ATTACHMENTS } from '../../../../src/shared/protocol';
+import { addAttachment, type Attachment } from '../core/attachments/attachment';
+import type { PickResult } from './attachments/picker-convert';
+
+export interface ComposerState {
+  readOnly: boolean;
+  runtimeReady: boolean;
+  running: boolean;
+  uploading: boolean;
+}
+
+/** 첨부를 붙이거나 빼도 되는 때. 읽기 전용·런타임 없음·실행 중·업로드 중에는 막는다. */
+export function canAttach(state: ComposerState): boolean {
+  return !state.readOnly && state.runtimeReady && !state.running && !state.uploading;
+}
+
+/** 글이나 첨부가 하나라도 있고 `canAttach` 조건이 맞을 때만 보낼 수 있다. */
+export function canSend(state: ComposerState & { text: string; attachmentCount: number }): boolean {
+  return canAttach(state) && (!!state.text.trim() || state.attachmentCount > 0);
+}
+
+export type SendOutcome = 'resolved' | 'rejected' | 'uncertain';
+
+/**
+ * 보낸 뒤 입력칸과 트레이에 남길 값.
+ * 접수됐거나(resolved) 접수 여부가 불확실하면(uncertain) 같은 내용이 다시 나가지 않게 비운다.
+ * 서버가 명시적으로 거절했을 때(rejected)만 둘 다 돌려줘 고칠 수 있게 한다.
+ */
+export function afterSend(outcome: SendOutcome, body: string, tray: Attachment[]): { text: string; tray: Attachment[] } {
+  return outcome === 'rejected' ? { text: body, tray } : { text: '', tray: [] };
+}
+
+/** 선택기 결과를 트레이에 합친다. 첨부 규칙(개수·합계·중복)에 걸리면 거기서 멈추고 그 사유를 오류로 알린다. */
+export function applyPick(tray: Attachment[], result: PickResult): { tray: Attachment[]; message: string; error: boolean } {
+  if (result.status === 'cancelled') return { tray, message: '', error: false };
+  if (result.status === 'error') return { tray, message: result.message, error: true };
+  let next = tray;
+  for (const attachment of result.attachments) {
+    const added = addAttachment(next, attachment);
+    if (!added.ok) {
+      return { tray: next, message: [result.warning, added.message].filter(Boolean).join('\n'), error: true };
+    }
+    next = added.list;
+  }
+  return { tray: next, message: result.warning ?? '', error: false };
+}
+
+/** 칩에 보일 크기. 1MB 미만은 KB, 그 이상은 MB로 소수 첫째 자리까지 보인다. */
+export function formatSize(bytes: number): string {
+  return bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)}KB` : `${(bytes / (1024 * 1024)).toFixed(1)}MB`;
+}
+
+/** 더 붙일 수 있는 개수. */
+export function remainingSlots(tray: Attachment[]): number {
+  return Math.max(0, MAX_ATTACHMENTS - tray.length);
+}
