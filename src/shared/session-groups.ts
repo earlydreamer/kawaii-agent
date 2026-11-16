@@ -11,8 +11,9 @@ export type SessionArea = "conversation" | "telegram" | "messaging" | "cron" | "
 /**
  * 로컬 사람 대화 출처. 공식 Desktop의 LOCAL_SESSION_SOURCE_IDS에서 내부 출처(kanban·oneshot,
  * INTERNAL_SOURCES로 먼저 거른다)와 범위 밖인 acp를 뺀 집합에 `gui`를 더한 것이다.
- * `gui`는 공식 백엔드(agent/session_source.py)가 desktop과 같은 대화 표면으로 묶고
- * session.create의 desktop 요청도 gui로 바꿔 저장하지만, 공식 Desktop 목록에는 없다.
+ * `gui`는 공식 백엔드가 desktop과 같은 표면으로 묶고(gateway/session_policy.py SURFACES·SURFACE_GROUPS),
+ * 공식 Desktop도 session.create를 source 'gui'로 보내지만(apps/desktop canonical-protocol.ts),
+ * 공식 Desktop 목록의 LOCAL_SESSION_SOURCE_IDS에는 없다.
  * 이 앱(모바일 포함)이 만든 세션이 gui로 돌아오므로 내 대화로 둔다. [REVISE] docs/hermes-api-contract.md 참고.
  */
 const LOCAL_SOURCES = new Set(["cli", "codex", "desktop", "gateway", "gui", "local", "tui"]);
