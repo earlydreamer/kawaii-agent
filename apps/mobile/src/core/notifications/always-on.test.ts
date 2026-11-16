@@ -45,6 +45,31 @@ describe('상시 모드 생명주기', () => {
     expect(ctx.deps.stopNtfy).toHaveBeenCalled();
     expect(ctx.deps.suspend).not.toHaveBeenCalled();
   });
+  it('백그라운드 중지는 headless 종료와 native stop 완료를 기다리기 전에 Hermes 연결을 닫는다', async () => {
+    const ctx = setup(); await ctx.owner.setScope(scope); await ctx.owner.start(scope, config);
+    ctx.background();
+    const order: string[] = [];
+    let finishNative!: () => void;
+    const nativePending = new Promise<void>(resolve => { finishNative = resolve; });
+    vi.mocked(ctx.deps.suspend).mockImplementation(() => { order.push('suspend'); });
+    vi.mocked(ctx.deps.service.stop).mockImplementation(async () => {
+      order.push('native-stop'); await nativePending; ctx.native({ running: false, headless: false, error: '' });
+    });
+    const headless = ctx.owner.headlessTask().then(() => { order.push('headless-ended'); });
+    const stopping = ctx.owner.stop();
+    expect(order).toEqual(['suspend']);
+    await vi.waitFor(() => expect(order).toContain('native-stop'));
+    expect(order.indexOf('suspend')).toBeLessThan(order.indexOf('headless-ended'));
+    expect(order.indexOf('suspend')).toBeLessThan(order.indexOf('native-stop'));
+    finishNative(); await Promise.all([stopping, headless]);
+    expect(ctx.deps.suspend).toHaveBeenCalledOnce();
+  });
+  it('화면이 보일 때 상시 모드를 중지하면 일반 모드의 Hermes 연결은 유지한다', async () => {
+    const ctx = setup(); await ctx.owner.setScope(scope); await ctx.owner.start(scope, config);
+    await ctx.owner.stop();
+    expect(ctx.owner.status.mode).toBe('off');
+    expect(ctx.deps.suspend).not.toHaveBeenCalled();
+  });
   it('시작 중 스코프가 바뀌면 늦은 native start를 마친 뒤 stop하고 새 구독을 열지 않는다', async () => {
     const ctx = setup(); await ctx.owner.setScope(scope);
     let entered!: () => void;

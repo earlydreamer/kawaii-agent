@@ -91,9 +91,12 @@ export class AlwaysOn {
     this.requested = false;
     this.seenRunning = false;
     this.deps.stopNtfy();
+    if (this.stopping) return this.stopping;
+    // headless task를 끝내면 백그라운드 JS 타이머가 멈출 수 있으므로 Hermes 연결부터 동기적으로 닫는다.
+    const suspended = !this.deps.foreground();
+    if (suspended) this.deps.suspend();
     this.taskDone?.();
     this.taskDone = undefined;
-    if (this.stopping) return this.stopping;
     this.set({ mode: 'stopping', ntfy: 'idle', message: '' });
     const pending = (async () => {
       try {
@@ -107,7 +110,7 @@ export class AlwaysOn {
       } catch (error) {
         this.set({ mode: 'error', message: '상시 연결 서비스를 중지하지 못했어.' });
         throw error;
-      } finally { if (!this.deps.foreground()) this.deps.suspend(); }
+      } finally { if (!suspended && !this.deps.foreground()) this.deps.suspend(); }
     })();
     this.stopping = pending;
     try { await pending; } finally { if (this.stopping === pending) this.stopping = undefined; }
