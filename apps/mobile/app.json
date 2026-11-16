@@ -21,6 +21,10 @@
       "package": "dev.earlydreamer.kawaiihermes",
       "permissions": [
         "INTERNET"
+      ],
+      "blockedPermissions": [
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE"
       ]
     },
     "web": {
@@ -29,6 +33,13 @@
     "plugins": [
       "expo-secure-store",
       "expo-font",
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "대화에 사진을 붙이려고 카메라를 사용해.",
+          "microphonePermission": false
+        }
+      ],
       "./plugins/with-android-cmake-version"
     ],
     "scheme": "kawaiihermes"
