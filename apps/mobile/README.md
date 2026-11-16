@@ -1,4 +1,4 @@
-# Kawaii Hermes 모바일 (A1 대화함·대화, A2 활동·허용 요청)
+# Kawaii Hermes 모바일 (A1 대화함·대화, A2 활동·허용 요청, A3 첨부)
 
 Hermes 에이전트에 연결하는 캐릭터형 모바일 앱이다. 하단 탭은 샬럿·대화함·활동이고, 설정 화면에서 서버 주소를 넣고 공식 로그인을 한다.
 
@@ -9,9 +9,13 @@ Hermes 에이전트에 연결하는 캐릭터형 모바일 앱이다. 하단 탭
 - 홈: 무대가 여러 세션의 실행·완료·실패, 허용 대기와 연결 상태를 보여 주고, 최근 대화 카드와 새 대화 입력칸이 있다. 대화함 행과 탭 배지에도 허용 대기가 표시된다.
 - 앱은 마지막 서버·프로필과 추적 중인 세션을 기억하고, 시작할 때 저장된 로그인으로 다시 연결한다.
 
-첨부(A3), 알림(A4), 워치(A5)는 아직 범위 밖이다.
+Android 대화에서 `+`를 눌러 갤러리 사진, 카메라 사진, 일반 파일을 첨부할 수 있습니다. PNG·JPEG·WebP·GIF는 한 장에 10MB, 일반 파일은 한 개에 20MB까지 보낼 수 있습니다. 한 번에 최대 10개를 첨부할 수 있습니다. 이력의 이미지는 썸네일로 표시합니다. 어시스턴트가 링크한 파일은 텍스트 미리보기를 열거나 시스템 선택기로 고른 폴더에 원본을 저장할 수 있습니다.
 
-Android 실기 검증은 이 앱의 공식 client 재사용 경계를 확인하는 데서 시작했다. 한 OS의 결과를 다른 OS의 성공으로 해석하지 않는다. 실기 인수 체크리스트와 결과 칸은 [Android A0 검증 기록](../../docs/validation/2026-11-13-android-a0-foundation.md), [Android A1 검증 기록](../../docs/validation/2026-11-15-android-a1-conversations.md), [Android A2 검증 기록](../../docs/validation/2026-11-15-android-a2-activity.md)에 있다. 결과가 채워지기 전까지 해당 단계를 완료로 보지 않는다.
+사진과 파일은 Android 시스템 선택기로 고릅니다. 첨부 기능에서 요청하는 Android 권한은 촬영할 때의 카메라 권한입니다. 파일을 저장할 때는 사용자가 선택한 폴더에 대한 접근 권한을 시스템 선택기에서 받습니다.
+
+알림(A4)과 워치(A5)는 후속 단계다.
+
+Android 실기 검증은 이 앱의 공식 client 재사용 경계를 확인하는 데서 시작했다. 한 OS의 결과를 다른 OS의 성공으로 해석하지 않는다. 실기 인수 체크리스트와 결과 칸은 [Android A0 검증 기록](../../docs/validation/2026-11-13-android-a0-foundation.md), [Android A1 검증 기록](../../docs/validation/2026-11-15-android-a1-conversations.md), [Android A2 검증 기록](../../docs/validation/2026-11-15-android-a2-activity.md), [Android A3 검증 기록](../../docs/validation/2026-11-16-android-a3-attachments.md)에 있다. 결과가 채워지기 전까지 해당 단계를 완료로 보지 않는다.
 
 ## 확인할 경계
 
