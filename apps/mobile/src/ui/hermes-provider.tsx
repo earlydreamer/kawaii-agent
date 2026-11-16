@@ -60,7 +60,7 @@ export interface HermesApi {
   setProfileInput(value: string): void;
   // 현재 연결 스코프다. 로그인을 시작한 서버·프로필이며 로그인 전이면 null이다.
   scope: Scope | null;
-  // 목록 REST와 자동 실행이 쓰는 프로필이다. 적은 프로필이거나, 비웠으면 서버 기본 프로필(읽지 못하면 빈 문자열)이다. 저장 스코프는 바꾸지 않는다.
+  // 목록 REST와 자동 실행이 쓰는 프로필이다. 적은 프로필이거나, 비웠으면 서버의 현재 프로필(읽지 못하면 빈 문자열)이다. 저장 스코프는 바꾸지 않는다.
   profile: string;
   open(storedId: string, hints?: SessionHints): Promise<void>;
   create(): Promise<string>;
@@ -282,7 +282,7 @@ export function HermesProvider({ children }: { children: ReactNode }) {
   const ready = snap.auth.authenticated && snap.connection === 'open';
   const readyRef = useRef(false);
   readyRef.current = ready;
-  // 프로필을 비웠으면 먼저 서버 기본 프로필을 읽는다. 못 읽으면 지난번 값(없으면 비움)으로 기존 WS 경로를 쓴다.
+  // 프로필을 비웠으면 먼저 서버의 현재 프로필(/api/profiles/active current)을 읽는다. 못 읽으면 지난번 값(없으면 비움)으로 기존 WS 경로를 쓴다.
   useEffect(() => {
     if (!ready || !scope) return undefined;
     let live = true;
