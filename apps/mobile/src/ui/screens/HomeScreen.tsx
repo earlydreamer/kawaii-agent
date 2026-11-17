@@ -1,10 +1,11 @@
 import { useNavigation, type NavigationProp } from '@react-navigation/native';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View, useColorScheme } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CharacterStage } from '../components/CharacterStage';
 import { toUserMessage } from '../error-message';
 import { useHermes } from '../hermes-provider';
+import { finishDraftSend, visibleScopedDraft } from '../inflight-drafts';
 import { pickHomeCards, relativeTime, type HomeCard } from '../inbox-model';
 import type { RootStackParamList } from '../navigation';
 import { palettes, themeFor, typography } from '../theme';
@@ -15,9 +16,12 @@ export function HomeScreen() {
   const palette = palettes[themeFor(useColorScheme())];
   const navigation = useNavigation<NavigationProp<RootStackParamList>>();
   const insets = useSafeAreaInsets();
-  const { snap, stage, list, open, create, send } = useHermes();
-  const [text, setText] = useState('');
+  const { snap, scope, stage, list, open, create, send, inflightDrafts } = useHermes();
+  const [draft, setDraft] = useState<{ scope: typeof scope; text: string }>({ scope, text: '' });
+  const text = visibleScopedDraft(draft, scope, snap.auth.authenticated);
+  const setText = (value: string) => setDraft({ scope, text: value });
   const [sending, setSending] = useState(false);
+  const creatingRef = useRef(false);
   const [error, setError] = useState('');
   const connected = snap.auth.authenticated && snap.connection === 'open';
   const cards = useMemo(() => (snap.auth.authenticated ? pickHomeCards(list.sessions) : []), [snap.auth.authenticated, list.sessions]);
@@ -30,8 +34,10 @@ export function HomeScreen() {
 
   // 새 세션을 만들고 입력한 문장을 한 번만 보낸다. 자동 재전송은 하지 않는다.
   const submit = async () => {
-    const body = text.trim();
-    if (!body || sending || !connected) return;
+    const draft = text;
+    const body = draft.trim();
+    if (!body || sending || creatingRef.current || !connected) return;
+    creatingRef.current = true;
     setSending(true);
     setError('');
     let storedId: string;
@@ -40,13 +46,22 @@ export function HomeScreen() {
     } catch (failure) {
       // 생성에 실패하면 문장은 입력칸에 남긴다.
       setError(toUserMessage(failure));
+      creatingRef.current = false;
+      setSending(false);
+      return;
+    }
+    const token = inflightDrafts.begin(scope, storedId, draft);
+    if (!token) {
+      setError('연결이 바뀌어 메시지를 보내지 못했어. 입력을 확인해줘.');
+      creatingRef.current = false;
       setSending(false);
       return;
     }
     setText('');
+    creatingRef.current = false;
     setSending(false);
-    // 전송 결과는 기다리지 않는다. 실패와 불확실은 대화 화면이 그 세션의 안내로 보인다.
-    void send(storedId, body).catch(() => undefined);
+    // 화면 전환 뒤의 거절·미전송도 해당 대화의 초안으로 돌려준다.
+    void finishDraftSend(inflightDrafts, storedId, token, () => send(storedId, body));
     navigation.navigate('Conversation', { storedId });
   };
 
@@ -76,7 +91,7 @@ export function HomeScreen() {
     </View>}
     {!!error && <Text accessibilityRole="alert" style={[typography.secondary, styles.error, { color: palette.error }]}>{error}</Text>}
     <View style={[styles.composer, { paddingBottom: Math.max(insets.bottom, 8) }]}>
-      <TextInput accessibilityLabel="새 대화 입력" value={text} onChangeText={setText} multiline editable={!sending}
+      <TextInput accessibilityLabel="새 대화 입력" value={text} onChangeText={setText} multiline editable={snap.auth.authenticated && !sending}
         placeholder={connected ? '새 대화를 시작해' : '서버에 연결하면 쓸 수 있어'} placeholderTextColor={palette.ink3}
         style={[styles.input, { color: palette.ink1, backgroundColor: palette.surface3, borderColor: palette.surface2 }]} />
       <Pressable accessibilityRole="button" accessibilityLabel="전송" accessibilityState={{ disabled: !canSend }}

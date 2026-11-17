@@ -11,7 +11,7 @@ import { systemLoginBrowser } from '../auth/login-browser';
 import { ConnectionOwner, type LinkState } from '../connection/connection-owner';
 import { CronAuthority } from './cron-authority';
 import { clearScope, loadScope, type SessionScope, saveScope } from './persisted';
-import { type SessionHints, SessionState, type SessionHost, type SessionSnapshot } from './session-state';
+import { type SendResult, type SessionHints, SessionState, type SessionHost, type SessionSnapshot } from './session-state';
 
 export type { SessionSnapshot } from './session-state';
 
@@ -346,8 +346,8 @@ export class SessionRegistry {
     return result.stored_session_id;
   }
 
-  async send(storedId: string, text: string): Promise<void> {
-    await this.states.get(storedId)?.send(text);
+  async send(storedId: string, text: string): Promise<SendResult> {
+    return this.states.get(storedId)?.send(text) ?? 'not-sent';
   }
 
   async interrupt(storedId: string): Promise<void> {

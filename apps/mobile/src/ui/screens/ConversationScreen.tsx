@@ -1,9 +1,10 @@
 import { useNavigation, useRoute, type NavigationProp, type RouteProp } from '@react-navigation/native';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { FlatList, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View, useColorScheme } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CharacterStage } from '../components/CharacterStage';
 import { useHermes } from '../hermes-provider';
+import { finishDraftSend } from '../inflight-drafts';
 import { visibleMessages, type VisibleMessage } from '../inbox-model';
 import type { RootStackParamList } from '../navigation';
 import { deriveStage } from '../stage-status';
@@ -18,13 +19,24 @@ export function ConversationScreen() {
   const { storedId } = useRoute<RouteProp<RootStackParamList, 'Conversation'>>().params;
   const navigation = useNavigation<NavigationProp<RootStackParamList>>();
   const insets = useSafeAreaInsets();
-  const { snap, stageTick, send, interrupt, leave } = useHermes();
+  const { snap, scope, stageTick, send, interrupt, leave, inflightDrafts } = useHermes();
   const session = snap.sessions[storedId];
-  const [text, setText] = useState('');
+  const [localText, setLocalText] = useState('');
+  const pending = useSyncExternalStore(inflightDrafts.subscribe, () => inflightDrafts.get(storedId));
+  const text = pending?.text ?? localText;
+  const setText = (value: string) => {
+    if (inflightDrafts.get(storedId)) inflightDrafts.updateText(storedId, value);
+    else setLocalText(value);
+  };
   const listRef = useRef<FlatList<VisibleMessage>>(null);
-  // 전송이 끝난 뒤 가장 최근 상태를 읽어 입력 복원 여부를 정한다.
-  const latest = useRef(snap);
-  latest.current = snap;
+  const sendingRef = useRef<object | null>(null);
+
+  useEffect(() => { setLocalText(''); sendingRef.current = null; }, [scope, storedId]);
+  useEffect(() => {
+    if (!pending || pending.sending) return;
+    const latest = inflightDrafts.consume(storedId, pending.token);
+    if (latest !== undefined) setLocalText(latest);
+  }, [pending, inflightDrafts, storedId]);
 
   // 화면을 떠나면 이 세션의 추적을 놓는다. 실행 중이면 registry가 계속 추적한다.
   const leaveRef = useRef(leave);
@@ -47,19 +59,18 @@ export function ConversationScreen() {
     </View>;
   }
 
-  const canSend = !session.readOnly && !!session.runtimeId && !session.running && !!text.trim();
+  const canSend = !session.readOnly && !!session.runtimeId && !session.running && !pending?.sending && !!text.trim();
   const notice = session.notice || (session.uncertain ? UNCERTAIN_TEXT : session.failed ? FAILED_TEXT : '');
 
   const submit = async () => {
-    const body = text.trim();
-    if (!body || !canSend) return;
-    setText('');
-    try {
-      await send(storedId, body);
-    } catch {
-      // 거절이면 입력을 돌려줘 고칠 수 있게 한다. 접수 여부가 불확실하면 돌려주지 않아 같은 문장이 다시 나가지 않게 한다.
-      if (!latest.current.sessions[storedId]?.uncertain) setText(body);
-    }
+    const draft = text;
+    const body = draft.trim();
+    if (!body || !canSend || sendingRef.current) return;
+    const token = inflightDrafts.begin(scope, storedId, draft);
+    if (!token) return;
+    sendingRef.current = token;
+    await finishDraftSend(inflightDrafts, storedId, token, () => send(storedId, body));
+    if (sendingRef.current === token) sendingRef.current = null;
   };
 
   const bubble = (role: 'user' | 'assistant', body: string, key?: string) => <View key={key}
