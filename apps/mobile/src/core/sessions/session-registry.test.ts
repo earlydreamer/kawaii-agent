@@ -826,7 +826,7 @@ describe('SessionRegistry 이력 이미지 경계', () => {
     await registry.open('s1');
     auth.request.mockResolvedValueOnce({ dataUrl: 'value' });
     await expect(registry.readHistoryImage('s1', '/server/qa.png')).resolves.toEqual({ dataUrl: 'value' });
-    expect(auth.request).toHaveBeenLastCalledWith('/api/fs/read-data-url?path=%2Fserver%2Fqa.png');
+    expect(auth.request).toHaveBeenLastCalledWith('/api/fs/read-data-url?path=%2Fserver%2Fqa.png&session_id=s1');
     await expect(registry.readHistoryImage('s1', '/hidden.png')).rejects.toThrow();
   });
   it('파일 context 뒤 이미지 표식에 한 줄이 더 이어진 이력도 같은 경로만 조회한다', async () => {
@@ -847,7 +847,7 @@ describe('SessionRegistry 이력 이미지 경계', () => {
     await registry.open('s1');
     auth.request.mockResolvedValueOnce({ dataUrl: 'value' });
     await expect(registry.readHistoryImage('s1', '/서버/그림 a.png')).resolves.toEqual({ dataUrl: 'value' });
-    expect(auth.request).toHaveBeenLastCalledWith('/api/fs/read-data-url?path=%2F%EC%84%9C%EB%B2%84%2F%EA%B7%B8%EB%A6%BC%20a.png');
+    expect(auth.request).toHaveBeenLastCalledWith('/api/fs/read-data-url?path=%2F%EC%84%9C%EB%B2%84%2F%EA%B7%B8%EB%A6%BC%20a.png&session_id=s1');
     await expect(registry.readHistoryImage('s1', '/assistant.png')).rejects.toThrow();
     await expect(registry.readHistoryImage('s1', '/임의')).rejects.toThrow();
     let release!: (value: unknown) => void;
@@ -873,10 +873,10 @@ describe('SessionRegistry 파일 접근 경계', () => {
     registry.suspend();
     expect(access.current()).toBe(true);
     await access.read();
-    expect(auth.request).toHaveBeenCalledWith('/api/fs/read-text?path=%2Fserver%2Fa.txt');
+    expect(auth.request).toHaveBeenCalledWith('/api/fs/read-text?path=%2Fserver%2Fa.txt&session_id=s1');
     const signal = new AbortController().signal;
     await access.download(signal);
-    expect(auth.requestFile).toHaveBeenCalledWith('/api/files/download?path=%2Fserver%2Fa.txt', signal);
+    expect(auth.requestFile).toHaveBeenCalledWith('/api/fs/download?path=%2Fserver%2Fa.txt&session_id=s1', signal);
     registry.leave('s1');
     expect(access.current()).toBe(false);
     await expect(access.read()).rejects.toThrow('현재 대화');
@@ -892,6 +892,80 @@ describe('SessionRegistry 파일 접근 경계', () => {
     await registry.open('s2');
     release({ text: '이전 세션' });
     await expect(pending).rejects.toThrow('현재 대화');
+  });
+
+  it('명시 프로필과 저장 세션 id를 원본과 미리보기·이미지 경로에 보낸다', async () => {
+    FakeSocket.handlers['session.history'] = () => ({ messages: [
+      { role: 'assistant', text: '[a](/workspace/a.txt)' }, { role: 'user', text: '@image:/srv/a.png' },
+    ] });
+    const { registry, auth } = await setup('work');
+    await registry.open('s1');
+    const access = registry.sessionFileAccess('s1', '/workspace/a.txt');
+    await access.read();
+    expect(auth.request).toHaveBeenCalledWith('/api/fs/read-text?path=%2Fworkspace%2Fa.txt&session_id=s1&profile=work');
+    const signal = new AbortController().signal;
+    await access.download(signal);
+    expect(auth.requestFile).toHaveBeenCalledWith('/api/fs/download?path=%2Fworkspace%2Fa.txt&session_id=s1&profile=work', signal);
+    await registry.readHistoryImage('s1', '/srv/a.png');
+    expect(auth.request).toHaveBeenCalledWith('/api/fs/read-data-url?path=%2Fsrv%2Fa.png&session_id=s1&profile=work');
+  });
+
+  it('자동 프로필이 같은 값으로 재확인되면 유지하고 다른 값 또는 빈 결과로 확정되면 이전 접근은 부활하지 않는다', async () => {
+    FakeSocket.handlers['session.history'] = () => ({ messages: [{ role: 'assistant', text: '[a](/a.txt)' }] });
+    const { registry } = await setup();
+    await registry.open('s1');
+    const unnamed = registry.sessionFileAccess('s1', '/a.txt');
+    registry.setFileProfile('');
+    expect(unnamed.current()).toBe(true);
+    registry.setFileProfile('work');
+    expect(unnamed.current()).toBe(false);
+    const known = registry.sessionFileAccess('s1', '/a.txt');
+    registry.suspend();
+    expect(known.current()).toBe(true);
+    registry.setFileProfile('work');
+    expect(known.current()).toBe(true);
+    registry.setFileProfile('other');
+    expect(known.current()).toBe(false);
+    registry.setFileProfile('work');
+    expect(known.current()).toBe(false);
+    const again = registry.sessionFileAccess('s1', '/a.txt');
+    registry.setFileProfile('');
+    expect(again.current()).toBe(false);
+  });
+
+  it('구형 경로는 OpenAPI가 공식 download 부재와 구형 경로를 확인하고 같은 활성 프로필일 때만 사용한다', async () => {
+    FakeSocket.handlers['session.history'] = () => ({ messages: [{ role: 'assistant', text: '[a](/srv/a.txt)' }] });
+    const { registry, auth } = await setup('work');
+    await registry.open('s1');
+    const access = registry.sessionFileAccess('s1', '/srv/a.txt');
+    auth.requestFile.mockRejectedValueOnce(new HttpError(404));
+    auth.request.mockImplementation(async path => path === '/openapi.json'
+      ? { openapi: '3.0.0', paths: { '/api/files/download': { get: {} } } }
+      : path === '/api/profiles/active' ? { current: 'work' } : {});
+    await access.download(new AbortController().signal);
+    expect(auth.requestFile.mock.calls.map(([path]) => path)).toEqual([
+      '/api/fs/download?path=%2Fsrv%2Fa.txt&session_id=s1&profile=work', '/api/files/download?path=%2Fsrv%2Fa.txt',
+    ]);
+    auth.requestFile.mockClear();
+    auth.requestFile.mockRejectedValueOnce(new HttpError(404));
+    auth.request.mockImplementation(async path => path === '/openapi.json'
+      ? { openapi: '3.0.0', paths: { '/api/fs/download': { get: {} }, '/api/files/download': { get: {} } } } : {});
+    await expect(access.download(new AbortController().signal)).rejects.toBeInstanceOf(HttpError);
+    expect(auth.requestFile).toHaveBeenCalledTimes(1);
+  });
+
+  it('workspace 파일의 404 또는 권한 오류를 구형 경로로 다시 요청하지 않는다', async () => {
+    FakeSocket.handlers['session.history'] = () => ({ messages: [{ role: 'assistant', text: '[a](/workspace/a.txt)' }] });
+    const { registry, auth } = await setup('work');
+    await registry.open('s1');
+    const access = registry.sessionFileAccess('s1', '/workspace/a.txt');
+    for (const code of [404, 403]) {
+      auth.requestFile.mockClear();
+      auth.requestFile.mockRejectedValueOnce(new HttpError(code));
+      await expect(access.download(new AbortController().signal)).rejects.toBeInstanceOf(HttpError);
+      expect(auth.requestFile).toHaveBeenCalledTimes(1);
+    }
+    expect(auth.request).not.toHaveBeenCalledWith('/openapi.json');
   });
 });
 

@@ -34,7 +34,7 @@ export function ConversationScreen() {
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const lock = useTapLock();
-  const { snap, scope, list, stageTick, send, inflightDrafts, readHistoryImage, sessionFileAccess, interrupt, leave, respondApproval, respondClarify } = useHermes();
+  const { snap, scope, profile, list, stageTick, send, inflightDrafts, readHistoryImage, sessionFileAccess, interrupt, leave, respondApproval, respondClarify } = useHermes();
   const session = snap.sessions[storedId];
   const [localText, setLocalText] = useState('');
   const [localTray, setLocalTray] = useState<Attachment[]>([]);
@@ -43,7 +43,7 @@ export function ConversationScreen() {
   const tray = pending?.tray ?? localTray;
   const setText = (value: string) => inflightDrafts.get(storedId) ? inflightDrafts.updateText(storedId, value) : setLocalText(value);
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [activeFile, setActiveFile] = useState<{ link: SessionFileLink; access: FileAccess }>();
+  const [activeFile, setActiveFile] = useState<{ link: SessionFileLink; access: FileAccess; scope: typeof scope; storedId: string }>();
   const [fileError, setFileError] = useState('');
   const closeFile = useCallback(() => setActiveFile(undefined), []);
   const [pickNote, setPickNote] = useState({ message: '', error: false });
@@ -85,7 +85,7 @@ export function ConversationScreen() {
   const messages = useMemo(() => visibleMessages(session?.messages ?? []), [session?.messages]);
   const imageLimiter = useMemo(() => createImageLimiter(3), [storedId]);
   const imageLoader = useMemo(() => createImageLoader({ read: path => readHistoryImage(storedId, path), concurrency: 3, limiter: imageLimiter }),
-    [readHistoryImage, storedId, scope, snap.auth.authenticated, snap.generation, imageLimiter]);
+    [readHistoryImage, storedId, scope, profile, snap.fileProfileRevision, snap.auth.authenticated, snap.generation, imageLimiter]);
   useEffect(() => () => imageLoader.clear(), [imageLoader]);
   // 이 대화의 요청만 무대와 도킹 카드에 반영한다(storedId 또는 runtime id가 같은 것).
   const runtimeId = session?.runtimeId;
@@ -109,7 +109,7 @@ export function ConversationScreen() {
   const canSend = canSendNow({ ...gate, text, attachmentCount: tray.length });
   const attachable = canAttach(gate);
   const notice = session.notice || (session.uncertain ? UNCERTAIN_TEXT : session.failed ? FAILED_TEXT : '');
-  const fileOpen = !!activeFile?.access.current();
+  const fileOpen = !!activeFile && activeFile.scope === scope && activeFile.storedId === storedId && snap.auth.authenticated;
 
   const submit = async () => {
     const draft = text;
@@ -146,7 +146,7 @@ export function ConversationScreen() {
     try {
       Keyboard.dismiss();
       setFileError('');
-      setActiveFile({ link, access: sessionFileAccess(storedId, link.path) });
+      setActiveFile({ link, access: sessionFileAccess(storedId, link.path), scope, storedId });
     } catch { setFileError('현재 대화의 파일을 열지 못했어.'); }
   };
   const bubble = (role: 'user' | 'assistant', body: string, images: string[] = [], files: SessionFileLink[] = [], key?: string) => <View key={key}

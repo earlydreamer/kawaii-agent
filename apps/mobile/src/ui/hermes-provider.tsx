@@ -92,7 +92,7 @@ const HermesContext = createContext<HermesApi | null>(null);
 
 const initialSnapshot: RegistrySnapshot = {
   auth: { phase: '대기', signingIn: false, authenticated: false, notice: '' },
-  connection: 'idle', warning: false, generation: 0, sessions: {}, requests: [], activity: [],
+  connection: 'idle', warning: false, generation: 0, fileProfileRevision: 0, sessions: {}, requests: [], activity: [],
 };
 const emptyList: ListState = { sessions: [], loading: false, error: '', loaded: false, canLoadMore: false, serverCapped: false };
 const emptyCron: CronState = { jobs: null, error: '', runs: {} };
@@ -296,6 +296,7 @@ export function HermesProvider({ children }: { children: ReactNode }) {
     let live = true;
     void resolveProfile(scope.profile, path => current.rest(path)).then(resolved => {
       if (!live || scopeRef.current !== scope) return;
+      current.setFileProfile(resolved ?? '');
       if (resolved !== null) {
         profileRef.current = resolved;
         setActiveProfile(resolved);
