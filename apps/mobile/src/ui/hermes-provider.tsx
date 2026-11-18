@@ -160,9 +160,10 @@ export function HermesProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signIn = useCallback((server: string, profile: string, mode: SignInMode) => run(async () => {
-    inflightDrafts.clear();
+    inflightDrafts.activate(null);
     await appRuntime.changeNotificationScope(null);
     const next: Scope = { baseUrl: gatewayBase(server), profile: profile.trim() };
+    inflightDrafts.activate(next);
     appRuntime.loginScope = next;
     appRuntime.effectiveProfile = next.profile;
     scopeRef.current = next;
@@ -288,6 +289,7 @@ export function HermesProvider({ children }: { children: ReactNode }) {
     let live = true;
     void resolveProfile(scope.profile, path => current.rest(path)).then(resolved => {
       if (!live || scopeRef.current !== scope) return;
+      current.setFileProfile(resolved ?? '');
       if (resolved !== null) {
         profileRef.current = resolved;
         setActiveProfile(resolved);
@@ -303,8 +305,8 @@ export function HermesProvider({ children }: { children: ReactNode }) {
 
   // 로그아웃·재로그인 필요로 인증이 풀리면 이전 계정의 목록을 남기지 않는다.
   useEffect(() => {
-    if (!snap.auth.authenticated) { resetData(); inflightDrafts.clear(); }
-  }, [snap.auth.authenticated, resetData, inflightDrafts]);
+    if (!snap.auth.authenticated) resetData();
+  }, [snap.auth.authenticated, resetData]);
 
   // 세션이 끝나면 목록의 시각·미리보기가 바뀌므로 다시 읽는다.
   useEffect(() => current.onSessionsChanged(() => { if (readyRef.current) void refreshList(); }), [current, refreshList]);
@@ -331,7 +333,7 @@ export function HermesProvider({ children }: { children: ReactNode }) {
     ...actions,
     inflightDrafts,
     logout: () => run(async () => {
-      inflightDrafts.clear();
+      inflightDrafts.activate(null);
       await appRuntime.changeNotificationScope(null);
       let cleanupError: unknown;
       try { await appRuntime.pruneNotificationOwners(null); } catch (error) { cleanupError = error; }

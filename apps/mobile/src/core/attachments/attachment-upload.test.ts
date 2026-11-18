@@ -240,4 +240,11 @@ describe('detachStagedImages', () => {
     await detachStagedImages(d, ['/a.png']);
     expect(calls[0].params).toEqual({ session_id: 'live-1', profile: 'prof', path: '/a.png' });
   });
+
+  it('첫 해제 중 연결 범위가 바뀌면 다음 경로를 보내지 않고 미확인으로 남긴다', async () => {
+    let current = true;
+    const { deps: d, calls } = deps(() => { current = false; return { detached: true }; });
+    expect(await detachStagedImages({ ...d, stillCurrent: () => current }, ['/a.png', '/b.png'])).toBe('uncertain');
+    expect(calls.map(call => call.params.path)).toEqual(['/a.png']);
+  });
 });
