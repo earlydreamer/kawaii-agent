@@ -72,7 +72,7 @@ vi.mock('./notifications/secure-config', () => ({
 
 const snapshot = (text: string, authenticated = true): RegistrySnapshot => ({
   auth: { phase: '준비', signingIn: false, authenticated, notice: '' },
-  connection: 'open', warning: false, generation: 1, requests: [], activity: [],
+  connection: 'open', warning: false, generation: 1, fileProfileRevision: 0, requests: [], activity: [],
   sessions: { s1: { storedId: 's1', runtimeId: 'live-s1', messages: [], streaming: text,
     running: true, uploading: false, uncertain: false, readOnly: false, failed: false, notice: '' } },
 });

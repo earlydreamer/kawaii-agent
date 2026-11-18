@@ -13,7 +13,7 @@ export type AlertTarget = { kind: 'ntfy' | 'request' | 'complete' | 'error'; sco
 
 const initialSnapshot: RegistrySnapshot = {
   auth: { phase: '대기', signingIn: false, authenticated: false, notice: '' },
-  connection: 'idle', warning: false, generation: 0, sessions: {}, requests: [], activity: [],
+  connection: 'idle', warning: false, generation: 0, fileProfileRevision: 0, sessions: {}, requests: [], activity: [],
 };
 const same = (a: NotificationScope | null, b: NotificationScope | null) => !!a && !!b && a.baseUrl === b.baseUrl && a.profile === b.profile && a.owner === b.owner;
 

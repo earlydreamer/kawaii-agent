@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
-import { BackHandler, Pressable, ScrollView, StyleSheet, Text, View, useColorScheme } from 'react-native';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { Alert, BackHandler, Pressable, ScrollView, StyleSheet, Text, View, useColorScheme } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { SessionFileLink, SessionFilePreview } from '../../../../../src/shared/session-file-links';
-import { SaveCleanupError, parseFilePreview, type FileAccess } from '../../core/attachments/file-preview';
+import { parseFilePreview, type FileAccess } from '../../core/attachments/file-preview';
 import { saveSessionFile } from '../attachments/save-file';
+import { FileSaveTask } from '../attachments/file-save-task';
 import { palettes, themeFor, typography } from '../theme';
 
 export function FilePreviewSheet({ link, access, onClose }: { link: SessionFileLink; access: FileAccess; onClose(): void }) {
@@ -11,61 +12,64 @@ export function FilePreviewSheet({ link, access, onClose }: { link: SessionFileL
   const insets = useSafeAreaInsets();
   const [preview, setPreview] = useState<SessionFilePreview>();
   const [loading, setLoading] = useState(true);
-  const [message, setMessage] = useState('');
-  const [saving, setSaving] = useState(false);
-  const saveRef = useRef(false);
-  const controller = useRef<AbortController | null>(null);
-  const live = useRef(true);
+  const [previewError, setPreviewError] = useState('');
+  const [readAttempt, setReadAttempt] = useState(0);
+  const task = useMemo(() => new FileSaveTask(access, signal => saveSessionFile(access, link.path, signal),
+    message => Alert.alert('파일 저장 확인', message)), [access, link.path]);
+  const saveState = useSyncExternalStore(task.subscribe, task.getSnapshot);
+  const saving = saveState.phase !== 'idle';
+  const cancelling = saveState.phase === 'cancelling';
+  const available = access.current();
 
   useEffect(() => {
-    live.current = true;
     let active = true;
+    setLoading(true);
+    setPreview(undefined);
+    setPreviewError('');
     void access.read().then(value => {
-      if (!active || !access.current()) return;
+      if (!active) return;
+      if (!access.current()) { setPreviewError('파일을 읽지 못했어.'); return; }
       const parsed = parseFilePreview(value);
-      if ('error' in parsed) setMessage(parsed.error); else setPreview(parsed);
-    }).catch(() => { if (active && access.current()) setMessage('파일을 읽지 못했어.'); })
+      if ('error' in parsed) setPreviewError(parsed.error); else setPreview(parsed);
+    }).catch(() => { if (active) setPreviewError('파일을 읽지 못했어.'); })
       .finally(() => { if (active) setLoading(false); });
-    const back = BackHandler.addEventListener('hardwareBackPress', () => { onClose(); return true; });
-    return () => { active = false; live.current = false; controller.current?.abort(); back.remove(); };
-  }, [access, onClose]);
+    return () => { active = false; };
+  }, [access, readAttempt]);
 
-  const save = async () => {
-    if (saveRef.current || !access.current()) return;
-    saveRef.current = true;
-    setSaving(true);
-    setMessage('');
-    const abort = new AbortController();
-    controller.current = abort;
-    try {
-      const result = await saveSessionFile(access, link.path, abort.signal);
-      if (live.current && access.current() && result === 'saved') setMessage('파일을 저장했어.');
-    } catch (error) {
-      if (live.current && access.current() && !abort.signal.aborted) setMessage(error instanceof SaveCleanupError ? error.message : '파일을 저장하지 못했어. 다시 시도해줘.');
-    } finally {
-      saveRef.current = false;
-      if (controller.current === abort) controller.current = null;
-      if (live.current) setSaving(false);
-    }
-  };
+  useEffect(() => {
+    const unmount = task.mount();
+    const back = BackHandler.addEventListener('hardwareBackPress', () => { if (task.getSnapshot().phase === 'idle') onClose(); return true; });
+    return () => { unmount(); back.remove(); };
+  }, [onClose, task]);
+
+  useEffect(() => { if (!available) task.invalidate(); }, [available, task]);
 
   return <View style={styles.overlay} accessibilityViewIsModal>
-    <Pressable accessible={false} onPress={onClose} style={styles.backdrop} />
+    <Pressable accessible={false} onPress={() => { if (task.getSnapshot().phase === 'idle') onClose(); }} style={styles.backdrop} />
     <View style={[styles.sheet, { backgroundColor: palette.surface3, paddingBottom: Math.max(insets.bottom, 8) + 8 }]}>
-      <Text numberOfLines={2} style={[typography.body, { color: palette.ink1 }]}>{link.name}</Text>
+      {available ? <Text numberOfLines={2} style={[typography.body, { color: palette.ink1 }]}>{link.name}</Text>
+        : <Text accessibilityRole="alert" style={[typography.secondary, { color: palette.warn }]}>현재 대화의 파일을 다시 확인하지 못했어. 대화와 연결을 확인해줘.</Text>}
       {loading && <Text style={[typography.secondary, { color: palette.ink3 }]}>파일을 불러오는 중이야.</Text>}
-      {!!message && <Text accessibilityRole="alert" style={[typography.secondary, { color: palette.ink2 }]}>{message}</Text>}
-      {preview?.binary && <Text style={[typography.secondary, { color: palette.ink2 }]}>텍스트로 볼 수 없는 파일이야.</Text>}
-      {preview && !preview.binary && <>
+      {available && !!previewError && <>
+        <Text accessibilityRole="alert" style={[typography.secondary, { color: palette.error }]}>{previewError}</Text>
+        <Pressable accessibilityRole="button" onPress={() => setReadAttempt(value => value + 1)} style={styles.button}>
+          <Text style={[typography.secondary, { color: palette.accentText }]}>미리보기 다시 불러오기</Text>
+        </Pressable>
+      </>}
+      {!!saveState.message && <Text accessibilityRole="alert" style={[typography.secondary, { color: palette.ink2 }]}>{saveState.message}</Text>}
+      {available && preview?.binary && <Text style={[typography.secondary, { color: palette.ink2 }]}>텍스트로 볼 수 없는 파일이야.</Text>}
+      {available && preview && !preview.binary && <>
         {preview.truncated && <Text style={[typography.secondary, { color: palette.ink2 }]}>앞부분만 보여.</Text>}
         <ScrollView style={styles.preview}><Text selectable style={[typography.body, { color: palette.ink1 }]}>{preview.text}</Text></ScrollView>
       </>}
       <Text style={[typography.caption, { color: palette.ink3 }]}>저장할 폴더를 선택해줘.</Text>
       <View style={styles.actions}>
-        <Pressable accessibilityRole="button" accessibilityState={{ disabled: saving }} disabled={saving} onPress={() => void save()} style={styles.button}>
+        <Pressable accessibilityRole="button" accessibilityState={{ disabled: saving || !available }} disabled={saving || !available} onPress={() => void task.start()} style={styles.button}>
           <Text style={[typography.body, { color: palette.accentText }]}>{saving ? '저장 중' : '저장'}</Text>
         </Pressable>
-        <Pressable accessibilityRole="button" onPress={onClose} style={styles.button}><Text style={[typography.body, { color: palette.ink2 }]}>닫기</Text></Pressable>
+        <Pressable accessibilityRole="button" accessibilityState={{ disabled: cancelling }} disabled={cancelling} onPress={() => {
+          if (task.getSnapshot().phase !== 'idle') task.cancel(); else onClose();
+        }} style={styles.button}><Text style={[typography.body, { color: palette.ink2 }]}>{cancelling ? '취소 중' : saving ? '저장 취소' : '닫기'}</Text></Pressable>
       </View>
     </View>
   </View>;

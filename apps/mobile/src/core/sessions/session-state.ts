@@ -13,7 +13,11 @@ import { readStableHistory } from '../../protocol';
 import type { ActivityEntry } from '../activity/activity-log';
 import type { Attachment } from '../attachments/attachment';
 import { detachStagedImages, uploadAttachments, type UploadOutcome } from '../attachments/attachment-upload';
+import { imageMarkerToken, type ImageJournal, type ImageJournalScope } from '../attachments/image-journal';
 import { type CronAuthority, ReadOnlyCronError } from './cron-authority';
+import { SendFailure, type SendResult } from './send-result';
+
+export { SendFailure, type SendResult } from './send-result';
 
 export interface SessionSnapshot {
   storedId: string;
@@ -37,11 +41,8 @@ export interface SessionSnapshot {
 
 export interface SessionHints { listedSource?: string; storedSource?: string; title?: string }
 
-export type SendResult = 'sent' | 'not-sent';
-/** 한 호출의 결과다. 다른 복원이나 이벤트가 바꾼 스냅샷으로 실패 종류를 추측하지 않는다. */
-export class SendFailure extends Error {
-  constructor(readonly kind: 'rejected' | 'uncertain', message: string) { super(message); }
-}
+/** endpoint·profile별로 보관하는 미소비 이미지 큐. null은 이미지 ACK가 없어 경로를 모르는 경우다. */
+export interface PendingImages { storedId: string; paths: string[] | null; submitUncertain: boolean; token: string }
 
 /** Desktop PROMPT_SUBMIT_REQUEST_TIMEOUT_MS: the ACK of a long turn can take minutes. */
 export const promptSubmitTimeoutMs = 1_800_000;
@@ -52,6 +53,9 @@ const OWNER_UNCONFIRMED_NOTICE = '소유자가 메시지 접수를 확인하지 
 const CAP_NOTICE = '동시에 실행할 수 있는 세션 수를 채웠어. 다른 세션의 실행이 끝난 뒤 다시 시도해.';
 const DETACH_UNCERTAIN_NOTICE = '전송 실패 후 이미지 첨부 해제를 확인하지 못했어. 다시 연결해줘.';
 const SUBMIT_UNCERTAIN_NOTICE = '전송 결과를 확인하지 못했어. 자동 재전송하지 않으니 복원 후 이력을 확인해줘.';
+const PENDING_IMAGE_NOTICE = '이전 이미지 첨부 상태가 확인되지 않아 이 대화에 보낼 수 없어. 서버의 이전 실행과 승인 요청을 확인하고 이전 런타임이 종료된 뒤 대화를 다시 열어줘. 새 대화에서도 이어갈 수 있어.';
+const IMAGE_STORE_NOTICE = '이전 이미지 전송 상태를 확인하지 못했어. 기기 저장소를 확인하고 대화를 다시 열어줘.';
+const SUBMIT_PRE_ADMISSION_ERRORS = new Set([-32601, -32602, 4000, 4001, 4002, 4004, 4007, 4009, 4090, 5035]);
 
 /** 레지스트리가 세션에 빌려주는 연결·인증 접근. */
 export interface SessionHost {
@@ -78,6 +82,9 @@ export interface SessionHost {
     /** 이 runtime id의 요청이 하나라도 있다(stale 포함). */
     has(runtimeId: string): boolean;
   };
+  pendingImages(): Map<string, PendingImages>;
+  imageScope(): ImageJournalScope;
+  imageJournal: ImageJournal;
 }
 
 const record = (value: unknown): Record<string, unknown> =>
@@ -99,9 +106,10 @@ export class SessionState {
   private turnSerial = 0;
   private revision = 0;
   private resumeRun = 0;
+  private authorityRun = 0;
+  private sendPending = false;
   private buffered: GatewayEvent[] = [];
   private ready = false;
-  private sendPending = false;
   private restorePending?: { generation: number; promise: Promise<void> };
   /** resume 중에는 다른 세션 것 포함 모든 이벤트를 버퍼에 둔다. */
   opening = false;
@@ -137,6 +145,7 @@ export class SessionState {
   }
 
   async open(hints: SessionHints): Promise<void> {
+    const authorityRun = ++this.authorityRun;
     this.hints = { listedSource: hints.listedSource ?? this.hints.listedSource, storedSource: hints.storedSource ?? this.hints.storedSource };
     const id = this.storedId;
     const source = this.hints.listedSource ?? this.hints.storedSource;
@@ -145,32 +154,42 @@ export class SessionState {
       this.set({ ...(source ? { source } : {}), ...(title ? { title } : {}) });
     }
     if (isSyntheticCronOutput(id, source)) {
-      this.refused = true;
-      this.wantsResume = false;
+      this.blockRuntime();
       this.set({ readOnly: true, notice: CRON_OUTPUT_NOTICE });
       return;
     }
-    this.refused = false;
     const generation = this.host.generation();
+    const current = () => !this.detached && generation === this.host.generation() && authorityRun === this.authorityRun;
     try {
       await this.host.cron.requireWritable(id, this.host.scope().profile, generation, this.hints);
     } catch (error) {
-      this.wantsResume = false;
+      if (!current()) return;
+      this.blockRuntime();
       if (error instanceof ReadOnlyCronError) {
-        await this.openReadOnly(generation);
+        this.set({ readOnly: true });
+        await this.openReadOnly(generation, current);
       } else {
         // 판정 불가(권한·형식·연결 세대 변경)는 열지 않고 안내만 보인다.
         this.set({ notice: error instanceof Error ? error.message : '예약 실행 상태를 확인하지 못했어.' });
       }
       return;
     }
+    if (!current()) return;
+    this.refused = false;
     this.wantsResume = true;
     this.set({ readOnly: false, notice: '' });
     if (this.ready) return;
     if (this.host.client()) await this.restore();
   }
 
-  private async openReadOnly(generation: number) {
+  /** 판정이 불가능한 이전 런타임은 다시 추적하거나 제어하지 않는다. */
+  private blockRuntime() {
+    this.refused = true;
+    this.release();
+    this.set({ runtimeId: undefined, running: false, streaming: '' });
+  }
+
+  private async openReadOnly(generation: number, current: () => boolean) {
     this.ready = false;
     const profile = this.host.scope().profile;
     if (!profile) {
@@ -179,11 +198,56 @@ export class SessionState {
     }
     try {
       const value = await this.host.rest(`/api/sessions/${encodeURIComponent(this.storedId)}/messages?profile=${encodeURIComponent(profile)}&limit=60&order=latest`);
-      if (generation !== this.host.generation() || this.detached) return;
+      if (!current() || generation !== this.host.generation()) return;
       const page = parseSessionMessagesPage(value, this.storedId);
       this.set({ readOnly: true, runtimeId: undefined, running: false, streaming: '', messages: restToTranscript(page), notice: '' });
     } catch {
-      if (!this.detached) this.set({ readOnly: true, notice: '예약 실행 이력을 읽지 못했어.' });
+      if (current()) this.set({ readOnly: true, notice: '예약 실행 이력을 읽지 못했어.' });
+    }
+  }
+
+  /** 영속 표식은 경로를 보관하지 않으므로 재시작하면 모두 unknown으로 취급한다. */
+  private async loadImageMarkers(current: () => boolean): Promise<boolean> {
+    const pending = this.host.pendingImages();
+    const scope = this.host.imageScope();
+    try {
+      const markers = await this.host.imageJournal.load(scope, this.storedId);
+      if (!current()) return false;
+      for (const marker of markers) {
+        if (!pending.has(marker.runtimeId)) pending.set(marker.runtimeId,
+          { storedId: this.storedId, paths: null, submitUncertain: false, token: marker.token });
+      }
+      return true;
+    } catch { return false; }
+  }
+
+  /** 정확한 경로만 해제한다. 경로 또는 제출 결과가 불확실하면 다른 기기의 실행을 닫지 않는다. */
+  private async recoverImages(client: JsonRpcGatewayClient, current: () => boolean) {
+    const pending = this.host.pendingImages();
+    const scope = this.host.scope();
+    const journalScope = this.host.imageScope();
+    for (const [runtimeId, entry] of pending) {
+      if (entry.storedId !== this.storedId || !current()) continue;
+      if (entry.paths && !entry.submitUncertain) {
+        if (this.snap.running || this.hasRequests()) continue;
+        const result = await detachStagedImages({ client, runtimeId, scope, stillCurrent: current,
+          onDetached: path => { if (pending.get(runtimeId) === entry && entry.paths) entry.paths = entry.paths.filter(item => item !== path); },
+        }, entry.paths);
+        if (current() && pending.get(runtimeId) === entry && result === 'detached') {
+          const cleared = await this.host.imageJournal.clear(journalScope, this.storedId, { runtimeId, token: entry.token }).catch(() => false);
+          if (cleared && current() && pending.get(runtimeId) === entry) pending.delete(runtimeId);
+        }
+      } else {
+        try {
+          await client.request('session.status', { session_id: runtimeId, ...scope });
+        } catch (error) {
+          // 4001은 그 runtime 자체가 없다는 서버 응답이다. 그 외 오류나 불확실한 결과는 유지한다.
+          if (current() && pending.get(runtimeId) === entry && error instanceof JsonRpcGatewayError && error.code === 4001) {
+            const cleared = await this.host.imageJournal.clear(journalScope, this.storedId, { runtimeId, token: entry.token }).catch(() => false);
+            if (cleared && current() && pending.get(runtimeId) === entry) pending.delete(runtimeId);
+          }
+        }
+      }
     }
   }
 
@@ -205,6 +269,9 @@ export class SessionState {
     const current = () => !this.detached && run === this.resumeRun && generation === this.host.generation() && client === this.host.client();
     this.ready = false;
     try {
+      const journalReady = await this.loadImageMarkers(current);
+      if (journalReady && !this.sendPending) await this.recoverImages(client, current);
+      if (!current()) return;
       if (this.snap.runtimeId && (await client.sessionReplayBarrier(this.snap.runtimeId)) === false) return;
       if (!current()) return;
       this.opening = true;
@@ -213,6 +280,8 @@ export class SessionState {
       const result = await this.requestResume(client, current);
       if (!current()) return;
       this.applyResume(result);
+      if (!journalReady) this.set({ notice: IMAGE_STORE_NOTICE });
+      else if (!this.sendPending && this.host.pendingImages().has(result.session_id)) this.set({ notice: PENDING_IMAGE_NOTICE });
       // 대조는 이번 resume이 아직 유효할 때만 한다(이전 세대 결과가 요청을 내리면 안 된다).
       const open = (result as { open_requests?: unknown }).open_requests;
       this.host.requests.reconcile(result.session_id, Array.isArray(open)
@@ -408,6 +477,7 @@ export class SessionState {
     const client = this.host.client();
     const runtimeId = this.snap.runtimeId;
     // 조용히 버리면 화면이 입력을 지운 채 메시지가 사라진다. 거절을 알리고 prompt.submit은 보내지 않는다.
+    if (this.refused && !this.snap.readOnly) return 'not-sent';
     if (this.snap.readOnly) {
       this.set({ notice: '자동 실행 결과는 읽기만 할 수 있어.' });
       throw new SendFailure('rejected', '읽기 전용 세션');
@@ -418,25 +488,76 @@ export class SessionState {
     }
     const generation = this.host.generation();
     const scope = this.host.scope();
-    const stillCurrent = () => !this.detached && generation === this.host.generation() && client === this.host.client() && runtimeId === this.snap.runtimeId;
+    const authorityRun = ++this.authorityRun;
+    const stillCurrent = () => !this.detached && generation === this.host.generation() && client === this.host.client()
+      && runtimeId === this.snap.runtimeId && authorityRun === this.authorityRun;
+    const pendingImages = this.host.pendingImages();
+    const journalScope = this.host.imageScope();
     try {
       await this.host.cron.requireWritable(this.storedId, scope.profile, generation, this.hints);
     } catch (error) {
+      if (!stillCurrent()) return 'not-sent';
+      this.blockRuntime();
       this.set({ notice: error instanceof Error ? error.message : '이 세션에는 보낼 수 없어.',
         ...(error instanceof ReadOnlyCronError ? { readOnly: true } : {}) });
       throw new SendFailure('rejected', error instanceof Error ? error.message : '이 세션에는 보낼 수 없어.');
     }
+    if (!await this.loadImageMarkers(stillCurrent)) {
+      if (!stillCurrent()) return 'not-sent';
+      this.set({ notice: IMAGE_STORE_NOTICE });
+      throw new SendFailure('rejected', IMAGE_STORE_NOTICE);
+    }
     // 판정 중 PC가 실행을 시작했거나 연결·세션이 바뀌면 아무 요청도 보내지 않는다.
-    if (!stillCurrent() || !admitted() || !this.ready || this.snap.running || this.snap.uploading || this.snap.readOnly) return 'not-sent';
+    if (!stillCurrent() || !admitted() || !this.ready || this.snap.running || this.snap.uploading || this.snap.readOnly || this.refused) return 'not-sent';
+    if (pendingImages.has(runtimeId)) {
+      this.set({ notice: PENDING_IMAGE_NOTICE });
+      throw new SendFailure('rejected', PENDING_IMAGE_NOTICE);
+    }
+    let imageToken = '';
+    if (attachments.some(item => item.kind === 'image')) {
+      try { imageToken = imageMarkerToken(); }
+      catch { this.set({ notice: IMAGE_STORE_NOTICE }); throw new SendFailure('rejected', IMAGE_STORE_NOTICE); }
+    }
     const uploading = attachments.length > 0;
     this.set({ running: true, turnMarker: undefined, watchPhase: 'thinking', streaming: '', notice: '', failed: false, uncertain: false, ...(uploading ? { uploading: true } : {}) });
     let prompt = text;
     let staged: string[] = [];
+    let markerAttempted = false;
+    const recordImages = (paths: string[] | null, submitUncertain = false) =>
+      pendingImages.set(runtimeId, { storedId: this.storedId, paths, submitUncertain, token: imageToken });
+    const clearImages = async () => {
+      const entry = pendingImages.get(runtimeId);
+      if (!entry || entry.token !== imageToken) return true;
+      const cleared = await this.host.imageJournal.clear(journalScope, this.storedId, { runtimeId, token: imageToken }).catch(() => false);
+      if (cleared && pendingImages.get(runtimeId) === entry) pendingImages.delete(runtimeId);
+      return cleared;
+    };
+    const onDetached = (path: string) => {
+      const entry = pendingImages.get(runtimeId);
+      if (entry?.token === imageToken && entry.paths) entry.paths = entry.paths.filter(item => item !== path);
+    };
     if (uploading) {
       // restore와 같은 기준: 세션이 떨어졌거나 연결 세대·소켓·runtime id가 바뀌면 이어서 보내지 않는다.
-      const outcome = await uploadAttachments({ client, runtimeId, scope, stillCurrent }, text, attachments);
+      const outcome = await uploadAttachments({ client, runtimeId, scope, stillCurrent,
+        imageStarted: async () => {
+          const existing = pendingImages.get(runtimeId);
+          if (existing && existing.token !== imageToken) throw new Error('확인되지 않은 이미지가 있어.');
+          recordImages(null);
+          if (!markerAttempted) {
+            markerAttempted = true;
+            try { await this.host.imageJournal.mark(journalScope, this.storedId, { runtimeId, token: imageToken }); }
+            catch (error) {
+              // 이번 이미지 RPC는 아직 보내지 않았다. 다른 시도의 표식은 건드리지 않는다.
+              if (pendingImages.get(runtimeId)?.token === imageToken) pendingImages.delete(runtimeId);
+              throw error;
+            }
+          }
+        },
+        imageConfirmed: paths => recordImages(paths),
+        imageRejected: paths => recordImages(paths),
+      }, text, attachments);
       staged = outcome.stagedImagePaths;
-      if (!outcome.ok) return this.failUpload(outcome, client, runtimeId, scope);
+      if (!outcome.ok) return this.failUpload(outcome, client, runtimeId, scope, clearImages, stillCurrent, onDetached);
       prompt = outcome.prompt;
       this.set({ uploading: false });
       if (!stillCurrent()) {
@@ -445,8 +566,12 @@ export class SessionState {
         throw new SendFailure('uncertain', notice);
       }
     }
+    if (staged.length) recordImages(staged, true);
     try {
-      await client.request('prompt.submit', { session_id: runtimeId, ...scope, text: prompt, surface: 'gui' }, promptSubmitTimeoutMs);
+      const receipt = record(await client.request('prompt.submit', { session_id: runtimeId, ...scope, text: prompt, surface: 'gui' }, promptSubmitTimeoutMs));
+      if (receipt.status !== 'streaming' && receipt.status !== 'queued' && receipt.status !== 'steered' && receipt.status !== 'redirected') {
+        throw new Error('전송 접수 응답을 확인하지 못했어.');
+      }
     } catch (error) {
       const reason = error instanceof JsonRpcGatewayError ? (error.data as { reason?: unknown } | undefined)?.reason : undefined;
       if (error instanceof JsonRpcGatewayError && error.code === 4090 && reason === 'SESSION_OWNER_UNCONFIRMED') {
@@ -454,11 +579,16 @@ export class SessionState {
         this.set({ running: false, uncertain: true, notice: OWNER_UNCONFIRMED_NOTICE });
         throw new SendFailure('uncertain', '전송 결과 미확인');
       }
-      if (error instanceof JsonRpcGatewayError && typeof error.code === 'number') {
+      if (error instanceof JsonRpcGatewayError && typeof error.code === 'number' && SUBMIT_PRE_ADMISSION_ERRORS.has(error.code)) {
+        if (staged.length) recordImages(staged);
         // 거절됐으니 스테이징한 이미지는 이 세션에 남기지 않는다. 해제를 확인하지 못하면 불확실이다.
-        if (staged.length && await detachStagedImages({ client, runtimeId, scope }, staged) === 'uncertain') {
+        if (staged.length && await detachStagedImages({ client, runtimeId, scope, stillCurrent, onDetached }, staged) === 'uncertain') {
           this.set({ running: false, uncertain: true, notice: DETACH_UNCERTAIN_NOTICE });
           throw new SendFailure('uncertain', DETACH_UNCERTAIN_NOTICE);
+        }
+        if (!await clearImages()) {
+          this.set({ running: false, uncertain: true, notice: IMAGE_STORE_NOTICE });
+          throw new SendFailure('uncertain', IMAGE_STORE_NOTICE);
         }
         // 서버가 명시적으로 거절했다. 4090(동시 실행 상한)만 서버의 정적 안내문을 쓰고, 나머지는 고정 문구다.
         this.set({ running: false, notice: error.code === 4090 ? (error.message && error.message !== 'Hermes RPC failed' ? error.message : CAP_NOTICE) : SUBMIT_REJECTED_NOTICE });
@@ -468,20 +598,25 @@ export class SessionState {
       this.set({ running: false, uncertain: true, notice: SUBMIT_UNCERTAIN_NOTICE });
       throw new SendFailure('uncertain', '전송 결과 미확인');
     }
+    if (!await clearImages()) this.set({ notice: IMAGE_STORE_NOTICE });
     await this.refreshHistory(client, generation)
       .catch(() => this.set({ notice: '전송은 됐지만 이력을 다시 읽지 못했어. 다시 연결·복원으로 확인해줘.' }));
     return 'sent';
   }
 
   /** 업로드가 끝나지 않은 첨부 전송을 정리하고 호출자에게 실패를 던진다. 거절이면 스테이징한 이미지를 먼저 해제한다. */
-  private async failUpload(outcome: Extract<UploadOutcome, { ok: false }>, client: JsonRpcGatewayClient, runtimeId: string, scope: { profile?: string }): Promise<never> {
+  private async failUpload(outcome: Extract<UploadOutcome, { ok: false }>, client: JsonRpcGatewayClient, runtimeId: string, scope: { profile?: string }, clearImages: () => Promise<boolean>, stillCurrent: () => boolean, onDetached: (path: string) => void): Promise<never> {
     if (outcome.kind === 'rejected') {
       const detached = outcome.stagedImagePaths.length
-        ? await detachStagedImages({ client, runtimeId, scope }, outcome.stagedImagePaths)
+        ? await detachStagedImages({ client, runtimeId, scope, stillCurrent, onDetached }, outcome.stagedImagePaths)
         : 'detached';
       if (detached === 'uncertain') {
         this.set({ running: false, uploading: false, uncertain: true, notice: DETACH_UNCERTAIN_NOTICE });
         throw new SendFailure('uncertain', DETACH_UNCERTAIN_NOTICE);
+      }
+      if (!await clearImages()) {
+        this.set({ running: false, uploading: false, uncertain: true, notice: IMAGE_STORE_NOTICE });
+        throw new SendFailure('uncertain', IMAGE_STORE_NOTICE);
       }
       this.set({ running: false, uploading: false, notice: outcome.message });
     } else {
@@ -494,7 +629,7 @@ export class SessionState {
   async interrupt(): Promise<void> {
     const client = this.host.client();
     const runtimeId = this.snap.runtimeId;
-    if (!client || !runtimeId) return;
+    if (!client || !runtimeId || this.refused || this.snap.readOnly) return;
     if (this.snap.uploading) {
       this.set({ notice: '첨부 업로드가 끝난 뒤 중단해줘.' });
       return;

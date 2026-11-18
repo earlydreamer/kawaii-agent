@@ -24,7 +24,7 @@ const approval = (overrides: Partial<RequestView> = {}): RequestView => ({
   choices: ['once', 'deny'], questions: [], receivedAt: 1, generation: 1, seq: 1, stale: false, sending: false, ...overrides,
 });
 const snapshot = (): RegistrySnapshot => ({
-  auth: { authenticated: true, phase: '준비', notice: '', signingIn: false }, connection: 'open', generation: 1, warning: false,
+  auth: { authenticated: true, phase: '준비', notice: '', signingIn: false }, connection: 'open', generation: 1, fileProfileRevision: 0, warning: false,
   focused: 'phone', activity: [], requests: [], sessions: {
     watch: { storedId: 'watch', runtimeId: 'watch-runtime', messages: [], streaming: '', running: false, uploading: false,
       uncertain: false, readOnly: false, failed: false, notice: '' },

@@ -6,7 +6,6 @@ import type { Attachment } from '../../core/attachments/attachment';
 import type { FileAccess } from '../../core/attachments/file-preview';
 import type { SessionFileLink } from '../../../../../src/shared/session-file-links';
 import { createImageLimiter, createImageLoader } from '../../core/attachments/history-images';
-import { SendFailure } from '../../core/sessions/session-state';
 import { pickFile, pickImages, takePhoto } from '../attachments/pickers';
 import { AttachSheet, type AttachKind } from '../components/AttachSheet';
 import { AttachmentTray } from '../components/AttachmentTray';
@@ -16,8 +15,9 @@ import { FileLinkChips } from '../components/FileLinkChips';
 import { FilePreviewSheet } from '../components/FilePreviewSheet';
 import { KeyboardAvoidingScreen } from '../components/KeyboardAvoidingScreen';
 import { RequestCard, useTapLock } from '../components/RequestCard';
-import { applyPick, canAttach, canSend as canSendNow, remainingSlots, type SendOutcome } from '../composer-model';
+import { applyPick, canAttach, canSend as canSendNow, remainingSlots } from '../composer-model';
 import { useHermes } from '../hermes-provider';
+import { finishDraftSend } from '../inflight-drafts';
 import { sessionDisplayName, visibleMessages, type VisibleMessage } from '../inbox-model';
 import type { RootStackParamList } from '../navigation';
 import { deriveStage } from '../stage-status';
@@ -34,22 +34,22 @@ export function ConversationScreen() {
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const lock = useTapLock();
-  const { snap, scope, list, stageTick, send, inflightDrafts, readHistoryImage, sessionFileAccess, interrupt, leave, respondApproval, respondClarify } = useHermes();
+  const { snap, scope, profile, list, stageTick, send, inflightDrafts, readHistoryImage, sessionFileAccess, interrupt, leave, respondApproval, respondClarify } = useHermes();
   const session = snap.sessions[storedId];
   const [localText, setLocalText] = useState('');
   const [localTray, setLocalTray] = useState<Attachment[]>([]);
   const pending = useSyncExternalStore(inflightDrafts.subscribe, () => inflightDrafts.get(storedId));
   const text = pending?.text ?? localText;
   const tray = pending?.tray ?? localTray;
-  const setText = (value: string) => pending ? inflightDrafts.updateText(storedId, value) : setLocalText(value);
+  const setText = (value: string) => inflightDrafts.get(storedId) ? inflightDrafts.updateText(storedId, value) : setLocalText(value);
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [activeFile, setActiveFile] = useState<{ link: SessionFileLink; access: FileAccess }>();
+  const [activeFile, setActiveFile] = useState<{ link: SessionFileLink; access: FileAccess; scope: typeof scope; storedId: string }>();
   const [fileError, setFileError] = useState('');
   const closeFile = useCallback(() => setActiveFile(undefined), []);
   const [pickNote, setPickNote] = useState({ message: '', error: false });
   // 보내는 동안(업로드 시작 전과 제출 대기 포함) 첨부를 바꾸거나 두 번째로 보내지 못하게 한다.
   const [picking, setPicking] = useState(false);
-  const sendingRef = useRef(false);
+  const sendingRef = useRef<object | null>(null);
   const pickingRef = useRef(false);
   const live = useRef(true);
   const scopeRef = useRef(scope);
@@ -65,12 +65,12 @@ export function ConversationScreen() {
     setActiveFile(undefined);
     setFileError('');
     setPickNote({ message: '', error: false });
-  }, [scope]);
+    sendingRef.current = null;
+  }, [scope, storedId]);
   useEffect(() => {
     if (!pending || pending.sending) return;
-    setLocalText(pending.text);
-    setLocalTray(pending.tray);
-    inflightDrafts.consume(storedId, pending.token);
+    const latest = inflightDrafts.consume(storedId, pending.token);
+    if (latest) { setLocalText(latest.text); setLocalTray(latest.tray); }
   }, [pending, inflightDrafts, storedId]);
 
   // 화면을 떠나면 이 세션의 추적을 놓는다. 실행 중이면 registry가 계속 추적한다.
@@ -85,7 +85,7 @@ export function ConversationScreen() {
   const messages = useMemo(() => visibleMessages(session?.messages ?? []), [session?.messages]);
   const imageLimiter = useMemo(() => createImageLimiter(3), [storedId]);
   const imageLoader = useMemo(() => createImageLoader({ read: path => readHistoryImage(storedId, path), concurrency: 3, limiter: imageLimiter }),
-    [readHistoryImage, storedId, scope, snap.auth.authenticated, snap.generation, imageLimiter]);
+    [readHistoryImage, storedId, scope, profile, snap.fileProfileRevision, snap.auth.authenticated, snap.generation, imageLimiter]);
   useEffect(() => () => imageLoader.clear(), [imageLoader]);
   // 이 대화의 요청만 무대와 도킹 카드에 반영한다(storedId 또는 runtime id가 같은 것).
   const runtimeId = session?.runtimeId;
@@ -109,27 +109,21 @@ export function ConversationScreen() {
   const canSend = canSendNow({ ...gate, text, attachmentCount: tray.length });
   const attachable = canAttach(gate);
   const notice = session.notice || (session.uncertain ? UNCERTAIN_TEXT : session.failed ? FAILED_TEXT : '');
-  const fileOpen = !!activeFile?.access.current();
+  const fileOpen = !!activeFile && activeFile.scope === scope && activeFile.storedId === storedId && snap.auth.authenticated;
 
   const submit = async () => {
     const draft = text;
     const body = draft.trim();
     const sent = trayRef.current;
     if (!canSend || sendingRef.current || pickingRef.current) return;
-    sendingRef.current = true;
-    const token = inflightDrafts.begin(storedId, draft, sent);
+    const token = inflightDrafts.begin(scope, storedId, draft, sent);
+    if (!token) return;
+    sendingRef.current = token;
     setLocalText('');
     setLocalTray([]);
     setPickNote({ message: '', error: false });
-    let outcome: SendOutcome;
-    try {
-      outcome = await send(storedId, body, sent);
-    } catch (error) {
-      outcome = error instanceof SendFailure ? error.kind : 'uncertain';
-    }
-    sendingRef.current = false;
-    // 화면이 닫혔어도 결과는 로그인 범위에 남고, 범위가 교체됐다면 토큰이 폐기돼 반영되지 않는다.
-    inflightDrafts.finish(storedId, token, outcome);
+    await finishDraftSend(inflightDrafts, storedId, token, () => send(storedId, body, sent));
+    if (sendingRef.current === token) sendingRef.current = null;
   };
 
   const pick = async (kind: AttachKind) => {
@@ -152,7 +146,7 @@ export function ConversationScreen() {
     try {
       Keyboard.dismiss();
       setFileError('');
-      setActiveFile({ link, access: sessionFileAccess(storedId, link.path) });
+      setActiveFile({ link, access: sessionFileAccess(storedId, link.path), scope, storedId });
     } catch { setFileError('현재 대화의 파일을 열지 못했어.'); }
   };
   const bubble = (role: 'user' | 'assistant', body: string, images: string[] = [], files: SessionFileLink[] = [], key?: string) => <View key={key}
