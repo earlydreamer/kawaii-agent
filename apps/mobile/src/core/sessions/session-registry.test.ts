@@ -966,6 +966,76 @@ const resumeResult = (params: Record<string, unknown>, open?: unknown[]) => ({
 });
 
 describe('SessionRegistry 허용·질문 요청', () => {
+  it('인증 만료 뒤 소켓 닫기가 지연돼도 새 요청을 받거나 응답하지 않는다', async () => {
+    const { registry, auth, snap } = await setup();
+    await registry.open('s1');
+    sendRequest('before', 'approval', approvalParams('live-s1', 'before'));
+    await vi.waitFor(() => expect(snap().requests).toHaveLength(1));
+    vi.spyOn(ConnectionOwner.prototype, 'stop').mockImplementationOnce(() => undefined);
+    auth.setState('reauth-required');
+    expect(snap().connection).toBe('open');
+    expect(snap().auth.authenticated).toBe(false);
+    sendRequest('new-approval', 'approval', approvalParams('live-s1', 'after'));
+    sendRequest('new-clarify', 'clarify', clarifyParams('live-s1'));
+    await frames();
+    expect(snap().requests.map(item => [item.wireId, item.stale])).toEqual([['before', true]]);
+    await expect(registry.respondApproval('before', 'once')).rejects.toThrow('연결이 바뀌어');
+    await expect(registry.ws('session.list', {})).rejects.toThrow('연결이 열려 있지 않아');
+    expect(FakeSocket.replies).toHaveLength(0);
+  });
+
+  it('인증 만료 뒤 이전 요청을 stale로 두고 새 승인·질문과 지연 재전달을 받거나 답하지 않는다', async () => {
+    const handlerSpy = vi.spyOn(ConnectionOwner.prototype, 'setRequestHandler');
+    const { registry, auth, snap } = await setup();
+    await registry.open('s1');
+    sendRequest('old-approval', 'approval', approvalParams('live-s1', 'req-1'));
+    sendRequest('old-clarify', 'clarify', clarifyParams('live-s1'));
+    await vi.waitFor(() => expect(snap().requests).toHaveLength(2));
+    const oldSocket = socket();
+    const oldHandler = handlerSpy.mock.calls[0][0]!;
+    auth.setState('reauth-required');
+    expect(snap().auth.authenticated).toBe(false);
+    expect(oldSocket.readyState).toBe(3);
+    expect(snap().requests.map(item => [item.wireId, item.stale])).toEqual([['old-approval', true], ['old-clarify', true]]);
+
+    for (const [id, method, params] of [
+      ['old-approval', 'approval', approvalParams('live-s1', 'req-1')],
+      ['new-approval', 'approval', approvalParams('live-s1', 'req-2')],
+      ['old-clarify', 'clarify', clarifyParams('live-s1')],
+      ['new-clarify', 'clarify', clarifyParams('live-s1')],
+    ] as const) {
+      const respond = vi.fn(), fail = vi.fn();
+      expect(oldHandler({ id, method, params, respond, fail })).toBe(true);
+      expect(respond).not.toHaveBeenCalled();
+      expect(fail).not.toHaveBeenCalled();
+    }
+    expect(snap().requests.map(item => [item.wireId, item.stale])).toEqual([['old-approval', true], ['old-clarify', true]]);
+    await expect(registry.respondApproval('old-approval', 'once')).rejects.toThrow('연결이 바뀌어');
+    await expect(registry.respondClarify('old-clarify', { q1: 'a' })).rejects.toThrow('연결이 바뀌어');
+    expect(FakeSocket.replies).toHaveLength(0);
+    const before = FakeSocket.instances.length;
+    await registry.foreground();
+    await registry.reconnect();
+    expect(FakeSocket.instances).toHaveLength(before);
+
+    await registry.signIn(BASE, '', 'login');
+    await vi.waitFor(() => expect(snap().connection).toBe('open'));
+    const oldRespond = vi.fn(), oldFail = vi.fn();
+    expect(oldHandler({ id: 'fresh-approval', method: 'approval', params: approvalParams('live-s1', 'req-3'), respond: oldRespond, fail: oldFail })).toBe(true);
+    expect(oldRespond).not.toHaveBeenCalled();
+    expect(oldFail).not.toHaveBeenCalled();
+    expect(snap().requests).toHaveLength(0);
+    sendRequest('fresh-approval', 'approval', approvalParams('live-s1', 'req-3'));
+    sendRequest('fresh-clarify', 'clarify', clarifyParams('live-s1'));
+    await vi.waitFor(() => expect(snap().requests).toHaveLength(2));
+    oldSocket.emit('request.cancel', 'live-s1', { id: 'fresh-approval', method: 'approval' });
+    expect(snap().requests).toHaveLength(2);
+    await registry.respondApproval('fresh-approval', 'once');
+    await registry.respondClarify('fresh-clarify', { q1: 'a' });
+    expect(replyFor('fresh-approval')).toMatchObject({ result: { choice: 'once', all: false } });
+    expect(replyFor('fresh-clarify')).toMatchObject({ result: { answers: { q1: 'a' } } });
+  });
+
   it('approval 요청은 목록에 들어가고 세션 이름과 표시 id를 함께 보인다', async () => {
     const { registry, snap } = await setup();
     await registry.open('s1', { title: '내 세션' });
