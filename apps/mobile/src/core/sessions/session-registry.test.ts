@@ -109,6 +109,7 @@ function fakeAuth() {
   const listeners = new Set<(state: string) => void>();
   return {
     baseUrl: BASE,
+    notificationOwner: 'owner-a',
     loadSaved: vi.fn(async () => true),
     login: vi.fn(async () => undefined),
     request: vi.fn(async (_path: string): Promise<unknown> => ({})),
@@ -183,6 +184,21 @@ afterEach(async () => {
 });
 
 describe('SessionRegistry 이벤트 라우팅과 스트리밍', () => {
+  it('대량 delta 뒤에도 내용과 완료 상태를 보존하고 알림은 한 번만 낸다', async () => {
+    const { registry, session } = await setup();
+    const notice = vi.fn(); registry.onNotice(notice);
+    const listChanged = vi.fn(); registry.onSessionsChanged(listChanged);
+    await registry.open('s1');
+    socket().emit('message.start', 'live-s1');
+    for (let i = 0; i < 1000; i++) socket().emit('message.delta', 'live-s1', { text: 'x' });
+    expect(session('s1').streaming).toBe('x'.repeat(1000));
+    expect(session('s1').running).toBe(true);
+    socket().emit('message.complete', 'live-s1', { status: 'complete' });
+    await vi.waitFor(() => expect(session('s1').running).toBe(false));
+    expect(notice).toHaveBeenCalledOnce();
+    expect(notice).toHaveBeenCalledWith({ kind: 'complete', storedId: 's1' });
+    await vi.waitFor(() => expect(listChanged).toHaveBeenCalledOnce());
+  });
   it('이벤트는 runtime id로 해당 세션에만 반영하고 두 세션이 동시에 running일 수 있다', async () => {
     const { registry, session } = await setup();
     await registry.open('s1');
@@ -1542,6 +1558,15 @@ describe('SessionRegistry 로그인·로그아웃 (Conversation 시나리오)', 
 });
 
 describe('SessionRegistry 로그인 방식 (저장된 로그인 우선, 브라우저는 마지막 수단)', () => {
+  it('저장 로그인 읽기가 실패한 이전 AuthOwner의 메모리 세대는 현재 credential로 노출하지 않는다', async () => {
+    const auth = fakeAuth();
+    const ctx = await setup('', auth);
+    expect(ctx.registry.credentialOwner).toBe('owner-a');
+    auth.loadSaved.mockResolvedValue(false);
+    await expect(ctx.registry.signIn(BASE, '', 'saved')).rejects.toThrow('저장된 로그인');
+    expect(ctx.registry.credentialOwner).toBeNull();
+    expect(ctx.registry.notificationOwner).toBeNull();
+  });
   const registryFor = (auth: ReturnType<typeof fakeAuth>) => {
     let snap!: RegistrySnapshot;
     const registry = new SessionRegistry(next => { snap = next; }, { auth: () => auth as unknown as AuthOwner, link: o => new ConnectionOwner(o), sleep: async () => undefined });
@@ -1650,19 +1675,58 @@ const resumeResult = (params: Record<string, unknown>, open?: unknown[]) => ({
 });
 
 describe('SessionRegistry 허용·질문 요청', () => {
-  it('인증 만료 뒤 소켓 닫기가 지연돼도 새 요청을 받거나 응답하지 않는다', async () => {
-    const { registry, auth, snap } = await setup();
+  it('추적 중인 세션의 새 허용·질문만 알리고 중복과 다른 세션 요청은 알리지 않는다', async () => {
+    const { registry, snap } = await setup();
+    const notice = vi.fn(); registry.onNotice(notice);
     await registry.open('s1');
+    sendRequest('unknown', 'approval', approvalParams('live-unknown', 'r0'));
+    sendRequest('approval', 'approval', approvalParams('live-s1', 'r1'));
+    sendRequest('approval', 'approval', approvalParams('live-s1', 'r1'));
+    sendRequest('clarify', 'clarify', clarifyParams('live-s1'));
+    await vi.waitFor(() => expect(snap().requests).toHaveLength(3));
+    expect(notice.mock.calls.map(([value]) => value)).toEqual([
+      { kind: 'request', storedId: 's1', wireId: 'approval' },
+      { kind: 'request', storedId: 's1', wireId: 'clarify' },
+    ]);
+  });
+
+  it('추적 중인 턴의 완료·오류만 한 번씩 알리고 중단과 진행 중이 아닌 완료는 알리지 않는다', async () => {
+    const { registry, session } = await setup();
+    const notice = vi.fn(); registry.onNotice(notice);
+    await registry.open('s1');
+    for (const status of ['complete', 'error', 'interrupted']) {
+      socket().emit('message.start', 'live-s1');
+      await vi.waitFor(() => expect(session('s1').running).toBe(true));
+      socket().emit('message.complete', 'live-s1', { status });
+      await vi.waitFor(() => expect(session('s1').running).toBe(false));
+    }
+    socket().emit('message.complete', 'live-s1', { status: 'complete' });
+    socket().emit('message.complete', 'live-unknown', { status: 'error' });
+    await frames();
+    expect(notice.mock.calls.map(([value]) => value)).toEqual([
+      { kind: 'complete', storedId: 's1' }, { kind: 'error', storedId: 's1' },
+    ]);
+  });
+
+  it('인증 만료 뒤 소켓 닫기가 지연돼도 새 요청을 받거나 응답하지 않는다', async () => {
+    const { registry, auth, snap, session } = await setup();
+    const notice = vi.fn(); registry.onNotice(notice);
+    await registry.open('s1');
+    socket().emit('message.start', 'live-s1');
+    await vi.waitFor(() => expect(session('s1').running).toBe(true));
     sendRequest('before', 'approval', approvalParams('live-s1', 'before'));
     await vi.waitFor(() => expect(snap().requests).toHaveLength(1));
+    notice.mockClear();
     vi.spyOn(ConnectionOwner.prototype, 'stop').mockImplementationOnce(() => undefined);
     auth.setState('reauth-required');
     expect(snap().connection).toBe('open');
     expect(snap().auth.authenticated).toBe(false);
     sendRequest('new-approval', 'approval', approvalParams('live-s1', 'after'));
     sendRequest('new-clarify', 'clarify', clarifyParams('live-s1'));
+    socket().emit('message.complete', 'live-s1', { status: 'complete' });
     await frames();
     expect(snap().requests.map(item => [item.wireId, item.stale])).toEqual([['before', true]]);
+    expect(notice).not.toHaveBeenCalled();
     await expect(registry.respondApproval('before', 'once')).rejects.toThrow('연결이 바뀌어');
     await expect(registry.ws('session.list', {})).rejects.toThrow('연결이 열려 있지 않아');
     expect(FakeSocket.replies).toHaveLength(0);

@@ -26,6 +26,11 @@ describe('parseCronJobs', () => {
     expect(() => parseCronJobs([job('a'), job('a')])).toThrow(JOB_ERROR);
   });
 
+  it('배달 대상은 origin과 쉼표 목록을 해석하지 않고 서버 문자열 그대로 보존한다', () => {
+    const [row] = parseCronJobs([job('a', { deliver: 'origin,ntfy:topic', failure_deliver: 'origin' })]);
+    expect(row).toMatchObject({ deliver: 'origin,ntfy:topic', failureDeliver: 'origin' });
+  });
+
   it('name이 없으면 id를 쓰고 state가 없으면 scheduled를 쓴다', () => {
     const [row] = parseCronJobs([job('daily')]);
     expect(row).toMatchObject({ id: 'daily', name: 'daily', state: 'scheduled', enabled: true, running: false });

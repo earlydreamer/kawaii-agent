@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GatewayReauthRequiredError, isGatewayReauthRequired } from '../../../../../vendor/hermes-shared/src/websocket-url';
 import { AuthOwner, HttpError } from './auth-owner';
 
-const { store, setCalls, writes, fileFetch } = vi.hoisted(() => ({
+const { store, setCalls, writes, fileFetch, ids } = vi.hoisted(() => ({
   store: new Map<string, string>(),
   setCalls: [] as { key: string; value: string; options: unknown }[],
   /**
@@ -12,6 +12,7 @@ const { store, setCalls, writes, fileFetch } = vi.hoisted(() => ({
    */
   writes: { failing: false, deleteFailing: false, hold: null as null | { marker: string; gate: Promise<void> } },
   fileFetch: vi.fn(),
+  ids: { next: 0 },
 }));
 
 vi.mock('expo/fetch', () => ({ fetch: fileFetch }));
@@ -35,7 +36,7 @@ vi.mock('expo-crypto', () => ({
   CryptoDigestAlgorithm: { SHA256: 'SHA-256' },
   CryptoEncoding: { BASE64: 'base64' },
   getRandomBytesAsync: async (length: number) => new Uint8Array(length).fill(7),
-  randomUUID: () => 'state-part',
+  randomUUID: () => `random-${++ids.next}`,
   digestStringAsync: async () => 'chal+lenge/==',
 }));
 
@@ -111,6 +112,7 @@ beforeEach(() => {
   setCalls.length = 0;
   fetchMock.mockReset();
   fileFetch.mockReset();
+  ids.next = 0;
   vi.stubGlobal('fetch', fetchMock);
 });
 
@@ -120,6 +122,28 @@ afterEach(() => {
 });
 
 describe('AuthOwner', () => {
+  it('알림 로그인 세대는 기존 자격에 안전하게 추가되고 refresh·재시작에서 유지되며 새 로그인에는 바뀐다', async () => {
+    const old = await savedAuth();
+    const owner = old.notificationOwner;
+    expect(owner).toBeTruthy();
+    route({ '/auth/native/refresh': () => json(200, tokenBody('a-new')) });
+    await old.debugForceRefresh();
+    expect(old.notificationOwner).toBe(owner);
+    const { browser, finish } = fakeBrowser();
+    const next = new AuthOwner(BASE, browser);
+    await expect(next.loadSaved()).resolves.toBe(true);
+    expect(next.notificationOwner).toBe(owner);
+    route({ '/api/status': () => json(200, { auth_flows: ['native_pkce'] }), '/auth/native/token': () => json(200, tokenBody('a-other')) });
+    const login = next.login();
+    await vi.waitFor(() => expect(browser.open).toHaveBeenCalledOnce());
+    const state = new URL(String(browser.open.mock.calls[0][0])).searchParams.get('state') ?? '';
+    finish({ code: 'code', state }); await login;
+    expect(next.notificationOwner).toBeTruthy();
+    expect(next.notificationOwner).not.toBe(owner);
+    expect(JSON.parse(store.get(KEY) ?? '').notificationOwner).toBe(next.notificationOwner);
+    await next.logout();
+    expect(next.notificationOwner).toBeNull();
+  });
   it('원본 스트림도 401에서 한 번 갱신하고 redirect와 쿠키는 막는다', async () => {
     const auth = await savedAuth();
     route({ '/auth/native/refresh': () => json(200, tokenBody('a-new')) });

@@ -1,4 +1,4 @@
-# Kawaii Hermes 모바일 (A1 대화함·대화, A2 활동·허용 요청, A3 첨부)
+# Kawaii Hermes 모바일 (A1 대화함·대화, A2 활동·허용 요청, A3 첨부, A4 알림)
 
 Hermes 에이전트에 연결하는 캐릭터형 모바일 앱이다. 하단 탭은 샬럿·대화함·활동이고, 설정 화면에서 서버 주소를 넣고 공식 로그인을 한다.
 
@@ -13,7 +13,7 @@ Android 대화에서 `+`를 눌러 갤러리 사진, 카메라 사진, 일반 �
 
 사진과 파일은 Android 시스템 선택기로 고릅니다. 첨부 기능에서 요청하는 Android 권한은 촬영할 때의 카메라 권한입니다. 파일을 저장할 때는 시스템 폴더 선택기로 폴더를 고르며, 앱은 그 폴더 트리에 대한 영구 읽기·쓰기 접근을 받고 해제하지 않습니다. Android는 앱별 영구 접근 개수에 상한을 두므로(문서화된 플랫폼 한도로 API 29는 128개, API 30 이상은 512개이며 이 앱에서 측정하지 않았습니다) 저장 위치는 고정된 폴더 하나를 고르는 것을 권장합니다.
 
-알림(A4)과 워치(A5)는 후속 단계다.
+워치(A5)는 후속 단계다.
 
 Android 실기 검증은 이 앱의 공식 client 재사용 경계를 확인하는 데서 시작했다. 한 OS의 결과를 다른 OS의 성공으로 해석하지 않는다. 실기 인수 체크리스트와 결과 칸은 [Android A0 검증 기록](../../docs/validation/2026-11-13-android-a0-foundation.md), [Android A1 검증 기록](../../docs/validation/2026-11-15-android-a1-conversations.md), [Android A2 검증 기록](../../docs/validation/2026-11-15-android-a2-activity.md), [Android A3 검증 기록](../../docs/validation/2026-11-16-android-a3-attachments.md)에 있다. 결과가 채워지기 전까지 해당 단계를 완료로 보지 않는다.
 
@@ -24,6 +24,14 @@ Android 실기 검증은 이 앱의 공식 client 재사용 경계를 확인하�
 3. 앱이 background에 들어가면 연결을 닫고 foreground 복귀 시 같은 client의 replay 상태와 공식 `session.resume`·`session.history`로 대화를 복원한다. 전송 결과가 불확실한 prompt는 자동 재전송하지 않는다.
 
 공식 source와 테스트의 원본 바이트·라이선스·해시는 `../../vendor/hermes-shared/`에 있다. 수정이 필요하면 vendor를 패치하지 않고 제약과 adapter 범위를 기록한다. Metro의 `.js`→TS 해석만 앱 설정에서 처리한다.
+
+## Android 알림
+
+Hermes의 메시징 Gateway가 사용하는 ntfy 서버 주소와 인증은 Hermes 설정에서 관리합니다. 앱의 설정에서 `Hermes에 ntfy 저장`으로 공식 채널을 켜거나 수신 토픽을 지정하고, `서버 상태 확인`으로 Gateway의 상태를 읽을 수 있습니다. 일반 Gateway는 설정을 저장한 뒤 재시작해야 적용됩니다.
+
+폰의 알림 설정에는 사용할 ntfy 주소와 **Hermes가 발행하는 토픽**, 필요한 경우 폰의 ntfy 토큰을 입력합니다. Hermes에서 대화를 받을 입력 토픽과 폰이 구독할 발행 토픽은 각각 선택할 수 있습니다. 자동 실행 목록의 배달 대상이 별도 토픽 또는 다른 채널로 설정됐다면 해당 작업의 결과는 그 대상으로 갑니다.
+
+`상시 알림 켜기`로 Android 서비스를 시작합니다. 알림 권한을 거부하면 일반 모드가 유지됩니다. 상주 알림에서 `중지`를 누르면 상시 연결을 끝냅니다. 앱을 열어 둔 동안에는 같은 내용을 시스템 알림으로 띄우지 않습니다. ntfy 알림을 누르면 자동 실행 목록이 열리고, Hermes의 허용·질문 알림을 누르면 활동에서 현재 요청을 확인합니다. 실기 항목과 검증 결과는 [Android A4 검증 기록](../../docs/validation/2026-11-16-android-a4-notifications.md)에 있습니다.
 
 ## 로컬 준비
 

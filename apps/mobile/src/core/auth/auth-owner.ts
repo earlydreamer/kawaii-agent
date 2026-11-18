@@ -37,6 +37,8 @@ const isStatus = (error: unknown, status: number) => error instanceof HttpError 
 export class AuthOwner {
   readonly baseUrl: string;
   private tokens: Tokens | null = null;
+  // 토큰 자체가 아닌 임의 ID: 동일 로그인 안의 token refresh와 앱 재시작에서는 바뀌지 않는다.
+  private notificationOwnerId: string | null = null;
   private state: AuthState = 'signed-out';
   private storage: Promise<void> = Promise.resolve();
   // Fences a refresh that finishes after a login or logout replaced the credentials.
@@ -49,17 +51,18 @@ export class AuthOwner {
     // [REVISE] Desktop's store is synchronous. SecureStore is not, so every write is awaited
     // before this in-memory swap: a failed write keeps the old credentials and surfaces the error.
     storeTokens: (_url, tokens) => { this.tokens = tokens; },
-    clearTokens: () => { this.tokens = null; void this.write(null).catch(() => undefined); },
+    clearTokens: () => { this.tokens = null; this.notificationOwnerId = null; void this.write(null).catch(() => undefined); },
     // Desktop main.ts: only a 401 from /auth/native/refresh ends the session; 503 and transport errors keep it.
     isRefreshAuthRejection: error => isStatus(error, 401),
     refreshTokens: async (url, tokens) => {
       const epoch = this.authEpoch;
+      const notificationOwner = this.notificationOwnerId;
       const rotated = parseTokens(await requestJson(url + '/auth/native/refresh', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ refresh_token: tokens.refreshToken, provider: tokens.provider }),
       }, 10_000));
       if (epoch !== this.authEpoch) throw new NativeAuthChangedError();
-      await this.write(rotated);
+      await this.write(rotated, notificationOwner);
       return rotated;
     },
     tokenNeedsRefresh,
@@ -70,6 +73,7 @@ export class AuthOwner {
   }
 
   get current(): AuthState { return this.state; }
+  get notificationOwner(): string | null { return this.notificationOwnerId; }
 
   onState(listener: (state: AuthState) => void): () => void {
     this.listeners.add(listener);
@@ -83,9 +87,9 @@ export class AuthOwner {
   }
 
   /** Serialized so a late write never lands after a newer one. The returned promise carries this write's failure. */
-  private write(tokens: Tokens | null): Promise<void> {
+  private write(tokens: Tokens | null, notificationOwner = this.notificationOwnerId): Promise<void> {
     const next = this.storage.then(() => tokens
-      ? SecureStore.setItemAsync(storageKey, JSON.stringify({ baseUrl: this.baseUrl, tokens }), storeOptions)
+      ? SecureStore.setItemAsync(storageKey, JSON.stringify({ baseUrl: this.baseUrl, tokens, notificationOwner }), storeOptions)
       : SecureStore.deleteItemAsync(storageKey));
     this.storage = next.catch(() => undefined);
     return next;
@@ -94,18 +98,21 @@ export class AuthOwner {
   // Explicit replacement (login, load, verification hook): swap memory first so a refresh that
   // starts while the write is pending reads the new credentials. The coordinator's epoch fences
   // a refresh already in flight. Refresh results keep the write-before-swap order above.
-  private async replaceTokens(tokens: Tokens) {
+  private async replaceTokens(tokens: Tokens, notificationOwner = this.notificationOwnerId ?? Crypto.randomUUID()) {
     const epoch = ++this.authEpoch;
     const previous = this.tokens;
+    const previousOwner = this.notificationOwnerId;
+    this.notificationOwnerId = notificationOwner;
     this.coordinator.storeTokens(this.baseUrl, tokens);
     try {
-      await this.write(tokens);
+      await this.write(tokens, notificationOwner);
     } catch (error) {
       // An unsaved replacement must not stay in memory. Restore the previous credentials unless a
       // newer change won, and bump the epoch so a refresh that read the unsaved value is discarded.
       if (epoch === this.authEpoch) {
         this.authEpoch++;
         this.tokens = previous;
+        this.notificationOwnerId = previousOwner;
       }
       throw error;
     }
@@ -120,15 +127,18 @@ export class AuthOwner {
     const raw = await SecureStore.getItemAsync(storageKey);
     if (!raw) return false;
     let saved: Tokens;
+    let notificationOwner: string;
     try {
-      const stored = JSON.parse(raw) as { baseUrl?: unknown; tokens?: unknown } | null;
+      const stored = JSON.parse(raw) as { baseUrl?: unknown; tokens?: unknown; notificationOwner?: unknown } | null;
       if (!stored || typeof stored !== 'object' || stored.baseUrl !== this.baseUrl) return false;
       saved = parseStoredTokens(stored.tokens);
+      notificationOwner = typeof stored.notificationOwner === 'string' && stored.notificationOwner.length > 0 && stored.notificationOwner.length <= 128
+        ? stored.notificationOwner : Crypto.randomUUID();
     } catch {
       return false;
     }
     // Rewrite once so an item saved before the device-only option takes it now.
-    await this.replaceTokens(saved);
+    await this.replaceTokens(saved, notificationOwner);
     this.setState('ready');
     return true;
   }
@@ -169,7 +179,7 @@ export class AuthOwner {
       const tokens = parseTokens(await requestJson(this.baseUrl + '/auth/native/token', { method: 'POST',
         headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: result.code, code_verifier: verifier }) }));
       if (!isCurrentLogin()) throw new Error('이전 로그인 결과는 폐기했어.');
-      await this.replaceTokens(tokens);
+      await this.replaceTokens(tokens, Crypto.randomUUID());
       this.setState('ready');
     } catch (error) {
       if (this.state === 'signing-in') this.setState(previous === 'signing-in' ? 'signed-out' : previous);

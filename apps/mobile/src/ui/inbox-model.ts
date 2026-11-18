@@ -51,6 +51,8 @@ export interface CronJobItem extends ItemBase {
   schedule?: string;
   lastRunAt?: string;
   badges: string[];
+  deliver?: string;
+  failureDeliver?: string;
 }
 export interface NoticeItem extends ItemBase { kind: 'notice'; text: string }
 export type InboxItem = SessionItem | HeaderItem | CronJobItem | NoticeItem;
@@ -200,6 +202,8 @@ export function buildInbox(
         kind: 'cronJob', key: `job:${entry.id}`, depth: 0, jobId: entry.id, title: entry.name,
         ...(entry.scheduleDisplay ? { schedule: entry.scheduleDisplay } : {}),
         ...(entry.lastRunAt ? { lastRunAt: entry.lastRunAt } : {}),
+        ...(entry.deliver ? { deliver: entry.deliver } : {}),
+        ...(entry.failureDeliver ? { failureDeliver: entry.failureDeliver } : {}),
         badges: [...(entry.running ? ['실행 중'] : []), ...(entry.enabled ? [] : ['꺼짐'])],
       }))
       : !options.profile ? [{ kind: 'notice', key: 'cron-profile', depth: 0, text: CRON_PROFILE_NOTICE }] : [];

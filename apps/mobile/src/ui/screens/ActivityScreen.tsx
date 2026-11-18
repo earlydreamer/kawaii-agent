@@ -1,4 +1,4 @@
-import { useNavigation, type NavigationProp } from '@react-navigation/native';
+import { useNavigation, useRoute, type NavigationProp, type RouteProp } from '@react-navigation/native';
 import { Pressable, ScrollView, StyleSheet, Text, View, useColorScheme } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { ActivityEntry } from '../../core/activity/activity-log';
@@ -6,7 +6,8 @@ import type { CronJobRow } from '../../core/sessions/cron';
 import { RequestCard, useTapLock } from '../components/RequestCard';
 import { useHermes } from '../hermes-provider';
 import { CRON_PROFILE_NOTICE, relativeTime, sessionDisplayName } from '../inbox-model';
-import type { RootStackParamList } from '../navigation';
+import type { RootStackParamList, TabParamList } from '../navigation';
+import { matchesNoticeRequest } from '../notification-routing';
 import { palettes, themeFor, typography } from '../theme';
 
 const ACTIVITY_NOTICE = '앱이 연결된 동안 받은 활동만 보여.';
@@ -33,10 +34,14 @@ const runMs = (job: CronJobRow): number | undefined => {
 export function ActivityScreen() {
   const palette = palettes[themeFor(useColorScheme())];
   const navigation = useNavigation<NavigationProp<RootStackParamList>>();
+  const route = useRoute<RouteProp<TabParamList, 'Activity'>>();
   const insets = useSafeAreaInsets();
   const { snap, list, cron, profile, open, respondApproval, respondClarify } = useHermes();
   const nowMs = Date.now();
   const lock = useTapLock();
+  const requested = route.params?.wireId;
+  const matches = (request: typeof snap.requests[number]) => matchesNoticeRequest(request, route.params ?? {}, snap);
+  const requests = requested ? [...snap.requests].sort((a, b) => Number(matches(b)) - Number(matches(a))) : snap.requests;
 
   const sessionNameByRuntime = (runtimeId?: string) => {
     const session = runtimeId ? Object.values(snap.sessions).find(candidate => candidate.runtimeId === runtimeId) : undefined;
@@ -58,9 +63,10 @@ export function ActivityScreen() {
   return <ScrollView style={{ backgroundColor: palette.canvas }}
     contentContainerStyle={[styles.content, { paddingTop: insets.top + 16 }]} keyboardShouldPersistTaps="handled">
     {heading('대기 중인 요청')}
-    {snap.requests.length === 0
+    {requested && !requests.some(matches) && <Text style={[typography.secondary, { color: palette.ink3 }]}>알림의 요청이 끝났거나 다시 확인 중이야.</Text>}
+    {requests.length === 0
       ? <Text style={[typography.secondary, { color: palette.ink3 }]}>대기 중인 요청이 없어.</Text>
-      : snap.requests.map(request => {
+      : requests.map(request => {
         const name = sessionDisplayName(request.storedId, request.title, list.sessions);
         return <View key={request.wireId} style={styles.request}>
           {request.storedId
