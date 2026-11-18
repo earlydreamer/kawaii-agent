@@ -12,6 +12,9 @@ import { admitSegmentDelta, admitSegmentSeal, segmentStamp, suffixPrefixOverlap,
 import { readStableHistory } from '../../protocol';
 import type { ActivityEntry } from '../activity/activity-log';
 import { type CronAuthority, ReadOnlyCronError } from './cron-authority';
+import { SendFailure, type SendResult } from './send-result';
+
+export { SendFailure, type SendResult } from './send-result';
 
 export interface SessionSnapshot {
   storedId: string;
@@ -83,6 +86,8 @@ export class SessionState {
   private streamTurnId = '';
   private revision = 0;
   private resumeRun = 0;
+  private authorityRun = 0;
+  private sendPending = false;
   private buffered: GatewayEvent[] = [];
   private ready = false;
   /** resume 중에는 다른 세션 것 포함 모든 이벤트를 버퍼에 둔다. */
@@ -117,6 +122,7 @@ export class SessionState {
   }
 
   async open(hints: SessionHints): Promise<void> {
+    const authorityRun = ++this.authorityRun;
     this.hints = { listedSource: hints.listedSource ?? this.hints.listedSource, storedSource: hints.storedSource ?? this.hints.storedSource };
     const id = this.storedId;
     const source = this.hints.listedSource ?? this.hints.storedSource;
@@ -125,32 +131,42 @@ export class SessionState {
       this.set({ ...(source ? { source } : {}), ...(title ? { title } : {}) });
     }
     if (isSyntheticCronOutput(id, source)) {
-      this.refused = true;
-      this.wantsResume = false;
+      this.blockRuntime();
       this.set({ readOnly: true, notice: CRON_OUTPUT_NOTICE });
       return;
     }
-    this.refused = false;
     const generation = this.host.generation();
+    const current = () => !this.detached && generation === this.host.generation() && authorityRun === this.authorityRun;
     try {
       await this.host.cron.requireWritable(id, this.host.scope().profile, generation, this.hints);
     } catch (error) {
-      this.wantsResume = false;
+      if (!current()) return;
+      this.blockRuntime();
       if (error instanceof ReadOnlyCronError) {
-        await this.openReadOnly(generation);
+        this.set({ readOnly: true });
+        await this.openReadOnly(generation, current);
       } else {
         // 판정 불가(권한·형식·연결 세대 변경)는 열지 않고 안내만 보인다.
         this.set({ notice: error instanceof Error ? error.message : '예약 실행 상태를 확인하지 못했어.' });
       }
       return;
     }
+    if (!current()) return;
+    this.refused = false;
     this.wantsResume = true;
     this.set({ readOnly: false, notice: '' });
     if (this.ready) return;
     if (this.host.client()) await this.restore();
   }
 
-  private async openReadOnly(generation: number) {
+  /** 판정이 불가능한 이전 런타임은 다시 추적하거나 제어하지 않는다. */
+  private blockRuntime() {
+    this.refused = true;
+    this.release();
+    this.set({ runtimeId: undefined, running: false, streaming: '' });
+  }
+
+  private async openReadOnly(generation: number, current: () => boolean) {
     this.ready = false;
     const profile = this.host.scope().profile;
     if (!profile) {
@@ -159,11 +175,11 @@ export class SessionState {
     }
     try {
       const value = await this.host.rest(`/api/sessions/${encodeURIComponent(this.storedId)}/messages?profile=${encodeURIComponent(profile)}&limit=60&order=latest`);
-      if (generation !== this.host.generation() || this.detached) return;
+      if (!current() || generation !== this.host.generation()) return;
       const page = parseSessionMessagesPage(value, this.storedId);
       this.set({ readOnly: true, runtimeId: undefined, running: false, streaming: '', messages: restToTranscript(page), notice: '' });
     } catch {
-      if (!this.detached) this.set({ readOnly: true, notice: '예약 실행 이력을 읽지 못했어.' });
+      if (current()) this.set({ readOnly: true, notice: '예약 실행 이력을 읽지 못했어.' });
     }
   }
 
@@ -352,54 +368,69 @@ export class SessionState {
     }
   }
 
-  async send(text: string): Promise<void> {
+  async send(text: string): Promise<SendResult> {
+    if (this.sendPending || this.snap.running || !text.trim()) return 'not-sent';
+    this.sendPending = true;
+    try { return await this.sendLocked(text); }
+    finally { this.sendPending = false; }
+  }
+
+  private async sendLocked(text: string): Promise<SendResult> {
     const client = this.host.client();
     const runtimeId = this.snap.runtimeId;
-    if (this.snap.running || !text.trim()) return;
     // 조용히 버리면 화면이 입력을 지운 채 메시지가 사라진다. 거절을 알리고 prompt.submit은 보내지 않는다.
+    if (this.refused && !this.snap.readOnly) return 'not-sent';
     if (this.snap.readOnly) {
       this.set({ notice: '자동 실행 결과는 읽기만 할 수 있어.' });
-      throw new Error('읽기 전용 세션');
+      throw new SendFailure('rejected', '읽기 전용 세션');
     }
     if (!client || !runtimeId || !this.ready) {
       this.set({ notice: '아직 대화를 여는 중이야. 잠시 뒤 다시 보내줘.' });
-      throw new Error('세션 준비 전');
+      throw new SendFailure('rejected', '세션 준비 전');
     }
     const generation = this.host.generation();
+    const scope = this.host.scope();
+    const authorityRun = ++this.authorityRun;
+    const stillCurrent = () => !this.detached && generation === this.host.generation() && client === this.host.client()
+      && runtimeId === this.snap.runtimeId && authorityRun === this.authorityRun;
     try {
-      await this.host.cron.requireWritable(this.storedId, this.host.scope().profile, generation, this.hints);
+      await this.host.cron.requireWritable(this.storedId, scope.profile, generation, this.hints);
     } catch (error) {
+      if (!stillCurrent()) return 'not-sent';
+      this.blockRuntime();
       this.set({ notice: error instanceof Error ? error.message : '이 세션에는 보낼 수 없어.',
         ...(error instanceof ReadOnlyCronError ? { readOnly: true } : {}) });
-      throw error;
+      throw new SendFailure('rejected', error instanceof Error ? error.message : '이 세션에는 보낼 수 없어.');
     }
+    if (!stillCurrent() || !this.ready || this.snap.running || this.snap.readOnly || this.refused) return 'not-sent';
     this.set({ running: true, streaming: '', notice: '', failed: false, uncertain: false });
     try {
-      await client.request('prompt.submit', { session_id: runtimeId, ...this.host.scope(), text, surface: 'gui' }, promptSubmitTimeoutMs);
+      await client.request('prompt.submit', { session_id: runtimeId, ...scope, text, surface: 'gui' }, promptSubmitTimeoutMs);
     } catch (error) {
       const reason = error instanceof JsonRpcGatewayError ? (error.data as { reason?: unknown } | undefined)?.reason : undefined;
       if (error instanceof JsonRpcGatewayError && error.code === 4090 && reason === 'SESSION_OWNER_UNCONFIRMED') {
         // 소유자가 접수를 확인하지 못한 4090은 큐에 들어갔을 수 있어 거절이 아니라 불확실이다(데스크톱과 같음).
         this.set({ running: false, uncertain: true, notice: OWNER_UNCONFIRMED_NOTICE });
-        throw new Error('전송 결과 미확인');
+        throw new SendFailure('uncertain', '전송 결과 미확인');
       }
       if (error instanceof JsonRpcGatewayError && typeof error.code === 'number') {
         // 서버가 명시적으로 거절했다. 4090(동시 실행 상한)만 서버의 정적 안내문을 쓰고, 나머지는 고정 문구다.
         this.set({ running: false, notice: error.code === 4090 ? (error.message && error.message !== 'Hermes RPC failed' ? error.message : CAP_NOTICE) : SUBMIT_REJECTED_NOTICE });
-        throw new Error('전송 거절');
+        throw new SendFailure('rejected', '전송 거절');
       }
       // ACK가 접수 뒤에 사라졌을 수 있다: 재전송하지 않고 복원이 진실을 보인다.
       this.set({ running: false, uncertain: true, notice: SUBMIT_UNCERTAIN_NOTICE });
-      throw new Error('전송 결과 미확인');
+      throw new SendFailure('uncertain', '전송 결과 미확인');
     }
     await this.refreshHistory(client, generation)
       .catch(() => this.set({ notice: '전송은 됐지만 이력을 다시 읽지 못했어. 다시 연결·복원으로 확인해줘.' }));
+    return 'sent';
   }
 
   async interrupt(): Promise<void> {
     const client = this.host.client();
     const runtimeId = this.snap.runtimeId;
-    if (!client || !runtimeId) return;
+    if (!client || !runtimeId || this.refused || this.snap.readOnly) return;
     try {
       await client.request('session.interrupt', { session_id: runtimeId, ...this.host.scope() });
     } catch {

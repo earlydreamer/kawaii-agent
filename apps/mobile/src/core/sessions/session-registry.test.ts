@@ -5,6 +5,7 @@ import { HttpError, type AuthOwner } from '../auth/auth-owner';
 import { ConnectionOwner } from '../connection/connection-owner';
 import { SessionRegistry, type RegistryDeps, type RegistrySnapshot, type ScopeStorage } from './session-registry';
 import type { SessionScope } from './persisted';
+import { finishDraftSend, InflightDrafts } from '../../ui/inflight-drafts';
 
 const store = vi.hoisted(() => new Map<string, string>());
 
@@ -340,6 +341,8 @@ describe('SessionRegistry 복원', () => {
     expect(registry.tracked).toEqual([]);
     socket().emit('message.start', 'live-s1', { turn_id: 'pc-turn' });
     await vi.waitFor(() => expect(registry.tracked).toEqual(['s1']));
+    await registry.interrupt('s1');
+    expect(callsOf('session.interrupt')).toHaveLength(1);
     const before = callsOf('session.resume').length;
     FakeSocket.handlers['session.resume'] = params => ({ session_id: `live-${params.session_id}`, stored_session_id: params.session_id,
       messages: [], info: {}, running: true, inflight: { streaming: true, assistant: '' } });
@@ -392,6 +395,44 @@ describe('SessionRegistry 복원', () => {
 });
 
 describe('SessionRegistry 전송', () => {
+  it('다른 곳에서 시작된 턴이나 없는 세션은 전송하지 않았다고 돌려준다', async () => {
+    const { registry } = await setup();
+    await registry.open('s1');
+    socket().emit('message.start', 'live-s1', { turn_id: 'pc-turn' });
+    await frames();
+    await expect(registry.send('s1', 'draft')).resolves.toBe('not-sent');
+    await expect(registry.send('missing', 'draft')).resolves.toBe('not-sent');
+    expect(callsOf('prompt.submit')).toHaveLength(0);
+  });
+
+  it('cron 판정이 끝나기 전 PC 턴이 시작되면 전송하지 않았다고 돌려준다', async () => {
+    const auth = fakeAuth();
+    let finish!: (value: unknown) => void;
+    let pending = false;
+    auth.request.mockImplementation(async (path: string) => {
+      if (!path.startsWith('/api/sessions/s1?')) return {};
+      if (pending) return new Promise(resolve => { finish = resolve; });
+      return { profile: 'p', source: 'cron', ended_at: 1 };
+    });
+    const { registry } = await setup('p', auth);
+    await registry.open('s1', { listedSource: 'cron' });
+    const drafts = new InflightDrafts();
+    const scope = {};
+    drafts.activate(scope);
+    const token = drafts.begin(scope, 's1', 'draft')!;
+    pending = true;
+    const sending = finishDraftSend(drafts, 's1', token, () => registry.send('s1', 'draft'));
+    await vi.waitFor(() => expect(finish).toBeDefined());
+    drafts.updateText('s1', 'next draft');
+    await expect(registry.send('s1', 'duplicate')).resolves.toBe('not-sent');
+    socket().emit('message.start', 'live-s1', { turn_id: 'pc-turn' });
+    await frames();
+    finish({ profile: 'p', source: 'cron', ended_at: 1 });
+    await sending;
+    expect(drafts.get('s1')).toMatchObject({ text: 'draft\n\nnext draft', sending: false });
+    expect(callsOf('prompt.submit')).toHaveLength(0);
+  });
+
   it('서버 오류 응답은 running을 끄고 고정 안내를 남기며, 서버 원문은 노출하지 않고 재전송하지 않는다', async () => {
     FakeSocket.handlers['prompt.submit'] = () => { throw Object.assign(new Error('x'), { code: 4001 }); };
     const { registry, session } = await setup();
@@ -484,6 +525,107 @@ describe('SessionRegistry 전송', () => {
 describe('SessionRegistry cron', () => {
   const cronId = 'cron_job_20260101_000000';
 
+  it.each(['401', '403', '형식', '프로필'])('기존 허용 뒤 판정 불가(%s)는 이전 런타임의 재추적과 중단을 막고 다시 확인하면 복구한다', async failure => {
+    const auth = fakeAuth();
+    let mode = 'ok';
+    auth.request.mockImplementation(async (path: string) => {
+      if (!path.startsWith(`/api/sessions/${cronId}?`)) return {};
+      if (mode === '401' || mode === '403') throw new HttpError(Number(mode));
+      if (mode === '형식') return [];
+      if (mode === '프로필') return { profile: 'other', source: 'cron', ended_at: 1 };
+      return { profile: 'p', source: 'cron', ended_at: 1 };
+    });
+    const { registry, session } = await setup('p', auth);
+    await registry.open(cronId);
+    expect(session(cronId).runtimeId).toBe(`live-${cronId}`);
+    mode = failure;
+    await registry.open(cronId);
+    expect(session(cronId).runtimeId).toBeUndefined();
+    expect(registry.tracked).not.toContain(cronId);
+    socket().emit('message.start', `live-${cronId}`, { turn_id: 'pc-turn' });
+    await frames();
+    expect(registry.tracked).not.toContain(cronId);
+    expect(session(cronId).running).toBe(false);
+    await registry.interrupt(cronId);
+    expect(callsOf('session.interrupt')).toHaveLength(0);
+    socket().serverClose();
+    await vi.waitFor(() => expect(FakeSocket.instances.length).toBeGreaterThan(1));
+    await frames();
+    expect(callsOf('session.resume')).toHaveLength(1);
+    mode = 'ok';
+    await registry.open(cronId);
+    expect(session(cronId).runtimeId).toBe(`live-${cronId}`);
+    socket().emit('message.start', `live-${cronId}`, { turn_id: 'new-turn' });
+    await registry.interrupt(cronId);
+    expect(callsOf('session.interrupt')).toHaveLength(1);
+  });
+
+  it('늦게 끝난 오래된 판정은 새로 허용한 런타임을 없애지 않는다', async () => {
+    const auth = fakeAuth();
+    let rejectOld!: (error: Error) => void;
+    let mode = 'ok';
+    auth.request.mockImplementation(async (path: string) => {
+      if (!path.startsWith(`/api/sessions/${cronId}?`)) return {};
+      if (mode === 'pending') return new Promise((_resolve, reject) => { rejectOld = reject; });
+      return { profile: 'p', source: 'cron', ended_at: 1 };
+    });
+    const { registry, session } = await setup('p', auth);
+    await registry.open(cronId);
+    mode = 'pending';
+    const old = registry.open(cronId);
+    await vi.waitFor(() => expect(rejectOld).toBeDefined());
+    mode = 'ok';
+    await registry.open(cronId);
+    rejectOld(new HttpError(403));
+    await old;
+    expect(session(cronId).runtimeId).toBe(`live-${cronId}`);
+    expect(registry.tracked).toContain(cronId);
+    await registry.interrupt(cronId);
+    expect(callsOf('session.interrupt')).toHaveLength(1);
+  });
+
+  it('전송 직전 권한 판정 실패도 이전 런타임 제어를 막는다', async () => {
+    const auth = fakeAuth();
+    let allowed = true;
+    auth.request.mockImplementation(async (path: string) => {
+      if (!path.startsWith(`/api/sessions/${cronId}?`)) return {};
+      if (!allowed) throw new HttpError(403);
+      return { profile: 'p', source: 'cron', ended_at: 1 };
+    });
+    const { registry, session } = await setup('p', auth);
+    await registry.open(cronId);
+    allowed = false;
+    await expect(registry.send(cronId, 'draft')).rejects.toMatchObject({ kind: 'rejected' });
+    expect(session(cronId).runtimeId).toBeUndefined();
+    socket().emit('message.start', `live-${cronId}`, { turn_id: 'pc-turn' });
+    await registry.interrupt(cronId);
+    expect(callsOf('prompt.submit')).toHaveLength(0);
+    expect(callsOf('session.interrupt')).toHaveLength(0);
+    expect(registry.tracked).not.toContain(cronId);
+  });
+
+  it('이전 연결의 늦은 판정 실패는 새 연결에서 복원한 상태를 바꾸지 않는다', async () => {
+    const auth = fakeAuth();
+    let rejectOld!: (error: Error) => void;
+    let pending = false;
+    auth.request.mockImplementation(async (path: string) => {
+      if (!path.startsWith(`/api/sessions/${cronId}?`)) return {};
+      if (pending) return new Promise((_resolve, reject) => { rejectOld = reject; });
+      return { profile: 'p', source: 'cron', ended_at: 1 };
+    });
+    const { registry, session } = await setup('p', auth);
+    await registry.open(cronId);
+    pending = true;
+    const old = registry.open(cronId);
+    await vi.waitFor(() => expect(rejectOld).toBeDefined());
+    socket().serverClose();
+    await vi.waitFor(() => expect(callsOf('session.resume')).toHaveLength(2));
+    rejectOld(new HttpError(403));
+    await old;
+    expect(session(cronId).runtimeId).toBe(`live-${cronId}`);
+    expect(registry.tracked).toContain(cronId);
+  });
+
   it('읽기 전용 cron은 resume 없이 REST 이력을 읽어 readOnly로 보이고 send를 거절한다', async () => {
     const auth = fakeAuth();
     auth.request.mockImplementation(async (path: string) => {
@@ -518,6 +660,26 @@ describe('SessionRegistry cron', () => {
     await registry.send(cronId, 'hi');
     expect(callsOf('prompt.submit')).toHaveLength(1);
     expect(auth.request.mock.calls.filter(([path]) => path.startsWith(`/api/sessions/${cronId}?`))).toHaveLength(2);
+  });
+
+  it('일반 조회 실패는 같은 연결의 이전 허용 판정을 유지한다', async () => {
+    const auth = fakeAuth();
+    let failed = false;
+    auth.request.mockImplementation(async (path: string) => {
+      if (!path.startsWith(`/api/sessions/${cronId}?`)) return {};
+      if (failed) throw new HttpError(500);
+      return { profile: 'p', source: 'cron', ended_at: 1 };
+    });
+    const { registry, session } = await setup('p', auth);
+    await registry.open(cronId);
+    failed = true;
+    await registry.open(cronId);
+    expect(session(cronId).runtimeId).toBe(`live-${cronId}`);
+    expect(registry.tracked).toContain(cronId);
+    await expect(registry.send(cronId, '유효한 판정')).resolves.toBe('sent');
+    await registry.interrupt(cronId);
+    expect(callsOf('prompt.submit')).toHaveLength(1);
+    expect(callsOf('session.interrupt')).toHaveLength(1);
   });
 
   it('CronAuthorityFailure는 notice로 보이고 열지 않는다', async () => {

@@ -9,9 +9,10 @@ import { resolveProfile } from '../core/sessions/profile-resolve';
 import { hydratePins, loadPins, mergePinsWithList, pinScope, saveHydratedPins, togglePin as togglePinStored, type PinItem, type SessionPin } from '../core/sessions/pins';
 import { SessionRegistry, type RegistrySnapshot, type SignInMode } from '../core/sessions/session-registry';
 import { fetchSessionList, nextLimit } from '../core/sessions/session-list-fetch';
-import type { SessionHints } from '../core/sessions/session-state';
+import type { SendResult, SessionHints } from '../core/sessions/session-state';
 import { toUserMessage } from './error-message';
 import { makeHermesActions } from './hermes-actions';
+import { InflightDrafts } from './inflight-drafts';
 import { deriveStage } from './stage-status';
 
 export interface ListState {
@@ -64,7 +65,8 @@ export interface HermesApi {
   profile: string;
   open(storedId: string, hints?: SessionHints): Promise<void>;
   create(): Promise<string>;
-  send(storedId: string, text: string): Promise<void>;
+  send(storedId: string, text: string): Promise<SendResult>;
+  inflightDrafts: InflightDrafts;
   interrupt(storedId: string): Promise<void>;
   leave(storedId: string): void;
   // 거절하면 Korean Error를 던진다. 자동 재시도는 하지 않는다.
@@ -111,6 +113,7 @@ export function HermesProvider({ children }: { children: ReactNode }) {
   const registry = useRef<SessionRegistry | null>(null);
   if (!registry.current) registry.current = new SessionRegistry(setSnap);
   const current = registry.current;
+  const inflightDrafts = useMemo(() => new InflightDrafts(), []);
   const scopeRef = useRef<Scope | null>(null);
   const profileRef = useRef('');
   // 오래된 응답이 새 스코프나 새 연결의 상태를 덮지 않게 하는 세대 번호다.
@@ -167,13 +170,14 @@ export function HermesProvider({ children }: { children: ReactNode }) {
 
   const signIn = useCallback((server: string, profile: string, mode: SignInMode) => run(async () => {
     const next: Scope = { baseUrl: gatewayBase(server), profile: profile.trim() };
+    inflightDrafts.activate(next);
     scopeRef.current = next;
     profileRef.current = next.profile;
     setActiveProfile(next.profile);
     setScope(next);
     resetData();
     await current.signIn(server, profile, mode);
-  }), [run, current, resetData]);
+  }), [run, current, resetData, inflightDrafts]);
 
   // 앱을 열 때 마지막 서버·프로필을 입력칸에 채우고 저장된 로그인으로 한 번 연결해 본다. 실패해도 설정 화면에서 다시 할 수 있다.
   useEffect(() => {
@@ -326,7 +330,8 @@ export function HermesProvider({ children }: { children: ReactNode }) {
     snap, stage, stageTick: tick, busy, error,
     signIn,
     ...actions,
-    logout: () => run(() => current.logout()),
+    inflightDrafts,
+    logout: () => run(() => { inflightDrafts.activate(null); return current.logout(); }),
     reconnect: () => run(() => current.reconnect()),
     debugAuth: action => run(() => current.debugAuth(action)),
     serverInput, profileInput, setServerInput, setProfileInput,
@@ -334,7 +339,7 @@ export function HermesProvider({ children }: { children: ReactNode }) {
     list, refreshList: () => refreshList(), loadMoreList,
     cron, refreshCron, loadRuns,
     pins, togglePin, actionError,
-  }), [snap, stage, tick, busy, error, signIn, run, current, actions, serverInput, profileInput, scope, activeProfile, list, refreshList, loadMoreList, cron, refreshCron, loadRuns, pins, togglePin, actionError]);
+  }), [snap, stage, tick, busy, error, signIn, run, current, actions, inflightDrafts, serverInput, profileInput, scope, activeProfile, list, refreshList, loadMoreList, cron, refreshCron, loadRuns, pins, togglePin, actionError]);
 
   return <HermesContext.Provider value={api}>{children}</HermesContext.Provider>;
 }
