@@ -1,6 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AppState } from 'react-native';
 import { SESSION_LIST_STEP, type SessionListItem } from '../../../../src/shared/session-list';
+import type { Attachment } from '../core/attachments/attachment';
+import type { FileAccess } from '../core/attachments/file-preview';
 import type { ApprovalChoice } from '../core/requests/server-request';
 import { gatewayBase } from '../protocol';
 import { parseCronJobs, parseCronRuns, type CronJobRow, type CronRunRow } from '../core/sessions/cron';
@@ -65,7 +67,9 @@ export interface HermesApi {
   profile: string;
   open(storedId: string, hints?: SessionHints): Promise<void>;
   create(): Promise<string>;
-  send(storedId: string, text: string): Promise<SendResult>;
+  send(storedId: string, text: string, attachments?: Attachment[]): Promise<SendResult>;
+  readHistoryImage(storedId: string, path: string): Promise<unknown>;
+  sessionFileAccess(storedId: string, path: string): FileAccess;
   inflightDrafts: InflightDrafts;
   interrupt(storedId: string): Promise<void>;
   leave(storedId: string): void;
@@ -88,7 +92,7 @@ const HermesContext = createContext<HermesApi | null>(null);
 
 const initialSnapshot: RegistrySnapshot = {
   auth: { phase: '대기', signingIn: false, authenticated: false, notice: '' },
-  connection: 'idle', warning: false, generation: 0, sessions: {}, requests: [], activity: [],
+  connection: 'idle', warning: false, generation: 0, fileProfileRevision: 0, sessions: {}, requests: [], activity: [],
 };
 const emptyList: ListState = { sessions: [], loading: false, error: '', loaded: false, canLoadMore: false, serverCapped: false };
 const emptyCron: CronState = { jobs: null, error: '', runs: {} };
@@ -292,6 +296,7 @@ export function HermesProvider({ children }: { children: ReactNode }) {
     let live = true;
     void resolveProfile(scope.profile, path => current.rest(path)).then(resolved => {
       if (!live || scopeRef.current !== scope) return;
+      current.setFileProfile(resolved ?? '');
       if (resolved !== null) {
         profileRef.current = resolved;
         setActiveProfile(resolved);

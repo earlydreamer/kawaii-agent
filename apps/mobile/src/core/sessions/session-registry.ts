@@ -7,16 +7,22 @@ import * as SecureStore from 'expo-secure-store';
 import type { GatewayEvent, SessionCreateResult } from '../../../../../vendor/hermes-shared/src/gateway-events';
 import { GatewayReauthRequiredError } from '../../../../../vendor/hermes-shared/src/websocket-url';
 import { gatewayBase } from '../../protocol';
-import { AuthOwner } from '../auth/auth-owner';
+import { AuthOwner, HttpError } from '../auth/auth-owner';
 import { systemLoginBrowser } from '../auth/login-browser';
 import type { ServerRequest } from '../../../../../vendor/hermes-shared/src/json-rpc-channel';
 import { ConnectionOwner, type LinkState } from '../connection/connection-owner';
 import { ActivityLog, type ActivityEntry } from '../activity/activity-log';
+import type { Attachment } from '../attachments/attachment';
+import { imageJournal } from '../attachments/image-journal';
+import { extractImageRefs } from '../../../../../src/shared/image-references';
+import { sessionFileLinks } from '../../../../../src/shared/session-file-links';
+import type { FileAccess } from '../attachments/file-preview';
 import { type PendingRequest, RequestBook } from '../requests/request-book';
 import { type ApprovalChoice, approvalResult, clarifyResult, type ParsedRequest, parseServerRequest } from '../requests/server-request';
 import { CronAuthority } from './cron-authority';
 import { clearScope, loadScope, type SessionScope, saveScope } from './persisted';
-import { type SendResult, type SessionHints, SessionState, type SessionHost, type SessionSnapshot } from './session-state';
+import { parseCurrentProfile } from './profile-resolve';
+import { type PendingImages, type SendResult, type SessionHints, SessionState, type SessionHost, type SessionSnapshot } from './session-state';
 
 export type { SessionSnapshot } from './session-state';
 
@@ -37,6 +43,8 @@ export interface RegistrySnapshot {
   connection: LinkState;
   warning: boolean;
   generation: number;
+  /** 프로필 확인이 바뀌면 이미지 조회 실패 캐시도 새로 만든다. */
+  fileProfileRevision: number;
   focused?: string;
   sessions: Record<string, SessionSnapshot>;
   /** 허용·질문 대기 요청, 오래된 것부터. */
@@ -90,6 +98,8 @@ export class SessionRegistry {
   private auth?: AuthOwner;
   private link?: ConnectionOwner;
   private profile = '';
+  private fileProfile = '';
+  private fileProfileRevision = 0;
   private generation = 0;
   private signInRun = 0;
   private inForeground = true;
@@ -98,6 +108,8 @@ export class SessionRegistry {
   private warning = false;
   private focused?: string;
   private readonly states = new Map<string, SessionState>();
+  /** 동일 앱 수명에서 endpoint·프로필별 미확인 이미지 큐를 복원한다. */
+  private readonly pendingImages = new Map<string, Map<string, PendingImages>>();
   private readonly listeners = new Set<() => void>();
   private detach: (() => void)[] = [];
   private readonly cron: CronAuthority;
@@ -135,6 +147,14 @@ export class SessionRegistry {
         reconcile: (runtimeId, openIds, mark) => { this.logEnded(this.requests.reconcile(runtimeId, openIds, mark)); },
         has: runtimeId => this.requests.list().some(entry => entry.runtimeSessionId === runtimeId),
       },
+      pendingImages: () => {
+        const key = JSON.stringify([this.auth?.baseUrl ?? '', this.profile]);
+        let scoped = this.pendingImages.get(key);
+        if (!scoped) this.pendingImages.set(key, scoped = new Map());
+        return scoped;
+      },
+      imageScope: () => ({ baseUrl: this.auth?.baseUrl ?? '', profile: this.profile }),
+      imageJournal,
     };
   }
 
@@ -166,7 +186,7 @@ export class SessionRegistry {
       return { ...entry, ...(state ? { storedId: state.storedId, ...(state.snapshot.title ? { title: state.snapshot.title } : {}) } : {}) };
     });
     return { auth: { ...this.authState }, connection: this.connection, warning: this.warning,
-      generation: this.generation, focused: this.focused, sessions, requests, activity: this.activityLog.list() };
+      generation: this.generation, fileProfileRevision: this.fileProfileRevision, focused: this.focused, sessions, requests, activity: this.activityLog.list() };
   }
 
   /** 서버가 요청을 내려 끝난 항목을 활동에 남긴다. 대조·취소 경로에서만 부른다(dropStale는 남기지 않는다). */
@@ -231,6 +251,8 @@ export class SessionRegistry {
   private teardown() {
     this.newGeneration(true);
     this.signInRun++;
+    this.fileProfile = '';
+    this.fileProfileRevision++;
     this.link?.stop();
     for (const off of this.detach) off();
     this.detach = [];
@@ -250,6 +272,7 @@ export class SessionRegistry {
     const run = this.signInRun;
     const checkCurrent = () => { if (run !== this.signInRun) throw new Error('이전 로그인 진행은 폐기했어.'); };
     this.profile = profile.trim();
+    this.fileProfile = this.profile;
     const auth = this.deps.auth(baseUrl);
     this.auth = auth;
     this.connection = 'idle';
@@ -389,7 +412,7 @@ export class SessionRegistry {
 
   private onEnded(state: SessionState) {
     for (const listener of this.listeners) listener();
-    if (this.focused !== state.storedId && !state.snapshot.running && !state.hasRequests() && this.states.get(state.storedId) === state) {
+    if (this.focused !== state.storedId && !state.snapshot.running && !state.sending && !state.hasRequests() && this.states.get(state.storedId) === state) {
       state.release();
       this.publish();
     }
@@ -451,8 +474,97 @@ export class SessionRegistry {
     return result.stored_session_id;
   }
 
-  async send(storedId: string, text: string): Promise<SendResult> {
-    return this.states.get(storedId)?.send(text) ?? 'not-sent';
+  async send(storedId: string, text: string, attachments: Attachment[] = []): Promise<import('./session-state').SendResult> {
+    return await this.states.get(storedId)?.send(text, attachments) ?? 'not-sent';
+  }
+
+  /** 자동 확인 실패도 빈 결과로 확정해 이전 파일 접근을 되살리지 않는다. */
+  setFileProfile(profile: string) {
+    const next = profile.trim();
+    if (this.profile && next !== this.profile) return;
+    if (this.fileProfile === next) return;
+    this.fileProfile = next;
+    this.fileProfileRevision++;
+    this.publish();
+  }
+
+  /** 현재 선택된 세션의 사용자 이력에 있는 이미지 경로만 인증 조회한다. */
+  async readHistoryImage(storedId: string, path: string): Promise<unknown> {
+    const state = this.states.get(storedId);
+    const auth = this.auth;
+    const generation = this.generation;
+    const profile = this.fileProfile;
+    const revision = this.fileProfileRevision;
+    const current = () => path.length > 0 && path.length <= 4096 && !/[\x00-\x1f]/.test(path)
+      && !!state && !!auth && this.auth === auth && this.generation === generation && this.fileProfileRevision === revision
+      && this.focused === storedId && this.states.get(storedId) === state && this.authState.authenticated
+      && state.snapshot.messages.some(message => {
+        if (message.role !== 'user') return false;
+        const raw = typeof message.text === 'string' && message.text.trim() ? message.text
+          : typeof message.content === 'string' ? message.content : '';
+        return extractImageRefs(raw).paths.includes(path);
+      });
+    if (!current()) throw new Error('현재 대화의 이미지가 아니야.');
+    const query = `path=${encodeURIComponent(path)}&session_id=${encodeURIComponent(storedId)}${profile ? `&profile=${encodeURIComponent(profile)}` : ''}`;
+    const value = await auth!.request(`/api/fs/read-data-url?${query}`);
+    if (!current()) throw new Error('이미지를 읽는 동안 대화나 연결이 바뀌었어.');
+    return value;
+  }
+
+  /** SAF 선택기가 앱을 백그라운드로 보내도 인증 소유자·세션·참조가 같으면 유효하다. */
+  sessionFileAccess(storedId: string, path: string): FileAccess {
+    const state = this.states.get(storedId);
+    const auth = this.auth;
+    const run = this.signInRun;
+    const profile = this.fileProfile;
+    const revision = this.fileProfileRevision;
+    const current = () => !!state && !!auth && this.auth === auth && this.signInRun === run
+      && this.fileProfileRevision === revision
+      && this.focused === storedId && this.states.get(storedId) === state && this.authState.authenticated
+      && state.snapshot.messages.some(message => {
+        if (message.role !== 'assistant') return false;
+        const raw = typeof message.text === 'string' && message.text.trim() ? message.text
+          : typeof message.content === 'string' ? message.content : '';
+        return sessionFileLinks(raw).some(link => link.path === path);
+      });
+    const requireCurrent = () => { if (!current()) throw new Error('현재 대화가 참조한 파일이 아니야.'); };
+    requireCurrent();
+    const query = `path=${encodeURIComponent(path)}&session_id=${encodeURIComponent(storedId)}${profile ? `&profile=${encodeURIComponent(profile)}` : ''}`;
+    return {
+      current,
+      read: async () => {
+        requireCurrent();
+        const result = await auth!.request(`/api/fs/read-text?${query}`);
+        requireCurrent();
+        return result;
+      },
+      download: async signal => {
+        requireCurrent();
+        let result: Response;
+        try { result = await auth!.requestFile(`/api/fs/download?${query}`, signal); }
+        catch (error) {
+          requireCurrent();
+          // 404는 파일 부재일 수도 있으므로, 구형 라우트만 있음을 OpenAPI로 확인한 뒤에만 폴백한다.
+          if (!(error instanceof HttpError) || error.statusCode !== 404 || signal.aborted || /^\/workspace(?:\/|$)/.test(path)) throw error;
+          const schema = await auth!.request('/openapi.json');
+          requireCurrent();
+          const doc = schema && typeof schema === 'object' ? schema as Record<string, unknown> : {};
+          const paths = doc.paths && typeof doc.paths === 'object' && !Array.isArray(doc.paths) ? doc.paths as Record<string, unknown> : null;
+          const legacy = paths?.['/api/files/download'];
+          const legacyGet = legacy && typeof legacy === 'object' && 'get' in legacy;
+          if (typeof doc.openapi !== 'string' || !paths || Object.prototype.hasOwnProperty.call(paths, '/api/fs/download') || !legacyGet) throw error;
+          if (profile) {
+            const active = await auth!.request('/api/profiles/active');
+            requireCurrent();
+            if (parseCurrentProfile(active) !== profile) throw error;
+          }
+          if (signal.aborted) throw error;
+          result = await auth!.requestFile(`/api/files/download?path=${encodeURIComponent(path)}`, signal);
+        }
+        if (!current()) { await result.body?.cancel().catch(() => undefined); requireCurrent(); }
+        return result;
+      },
+    };
   }
 
   async interrupt(storedId: string): Promise<void> {
@@ -463,7 +575,7 @@ export class SessionRegistry {
   leave(storedId: string) {
     if (this.focused === storedId) this.focused = undefined;
     const state = this.states.get(storedId);
-    if (state && !state.snapshot.running && !state.hasRequests()) state.release();
+    if (state && !state.snapshot.running && !state.sending && !state.hasRequests()) state.release();
     this.publish();
   }
 

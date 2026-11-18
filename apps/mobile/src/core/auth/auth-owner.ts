@@ -215,6 +215,27 @@ export class AuthOwner {
   async request<T>(path: string, init: RequestInit = {}, timeoutMs?: number): Promise<T> {
     const call = (token: string) => requestJson<T>(this.baseUrl + path,
       { ...init, headers: { ...init.headers, Authorization: `Bearer ${token}` } }, timeoutMs);
+    return this.authorized(call);
+  }
+
+  /** 원본 다운로드는 인증 재시도 규칙을 공유하되 JSON 변환 없이 스트림으로 돌려준다. */
+  async requestFile(path: string, signal?: AbortSignal): Promise<Response> {
+    const call = async (token: string): Promise<Response> => {
+      const { fetch: nativeFetch } = await import('expo/fetch');
+      const response = await nativeFetch(this.baseUrl + path, {
+        method: 'GET', redirect: 'error', credentials: 'omit', signal,
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!response.ok) {
+        void response.body?.cancel().catch(() => undefined);
+        throw new HttpError(response.status);
+      }
+      return response;
+    };
+    return this.authorized(call);
+  }
+
+  private async authorized<T>(call: (token: string) => Promise<T>): Promise<T> {
     const token = await this.accessToken();
     try {
       return await call(token);

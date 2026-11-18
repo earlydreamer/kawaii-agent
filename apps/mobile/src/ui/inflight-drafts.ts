@@ -1,12 +1,14 @@
+import type { Attachment } from '../core/attachments/attachment';
 import { SendFailure, type SendResult } from '../core/sessions/send-result';
-
-export type SendOutcome = 'sent' | 'not-sent' | 'rejected' | 'uncertain';
+import { restoreDraft, type SendOutcome } from './composer-model';
 
 export interface InflightDraft {
   text: string;
+  tray: Attachment[];
   sending: boolean;
   token: object;
   sentText: string;
+  sentIds: string[];
 }
 
 /** 다른 로그인 범위나 인증 만료 화면에 이전 홈 입력을 보여주지 않는다. */
@@ -14,7 +16,7 @@ export function visibleScopedDraft(draft: { scope: object | null; text: string }
   return authenticated && scope !== null && draft.scope === scope ? draft.text : '';
 }
 
-/** 화면을 떠난 전송과 그 뒤 입력을 현재 로그인 범위에서 보관한다. */
+/** 화면을 떠난 전송과 그 뒤 입력·첨부를 현재 로그인 범위에 보관한다. */
 export class InflightDrafts {
   private scope: object | null = null;
   private entries = new Map<string, InflightDraft>();
@@ -29,10 +31,10 @@ export class InflightDrafts {
     if (this.entries.size) { this.entries.clear(); this.publish(); }
   }
 
-  begin(scope: object | null, id: string, text: string): object | null {
+  begin(scope: object | null, id: string, text: string, tray: Attachment[] = []): object | null {
     if (!scope || scope !== this.scope || this.entries.get(id)?.sending) return null;
     const token = {};
-    this.entries.set(id, { text: '', sending: true, token, sentText: text });
+    this.entries.set(id, { text: '', tray, sending: true, token, sentText: text, sentIds: tray.map(item => item.id) });
     this.publish();
     return token;
   }
@@ -48,17 +50,18 @@ export class InflightDrafts {
     const entry = this.entries.get(id);
     if (!entry || entry.token !== token) return;
     const keep = outcome === 'rejected' || outcome === 'not-sent';
-    const text = !keep ? entry.text : entry.text ? `${entry.sentText}\n\n${entry.text}` : entry.sentText;
-    this.entries.set(id, { ...entry, text, sending: false });
+    const text = !keep ? entry.text : entry.text ? restoreDraft(entry.sentText, entry.text) : entry.sentText;
+    const tray = keep ? entry.tray : entry.tray.filter(item => !entry.sentIds.includes(item.id));
+    this.entries.set(id, { ...entry, text, tray, sending: false });
     this.publish();
   }
 
-  consume(id: string, token: object): string | undefined {
+  consume(id: string, token: object): { text: string; tray: Attachment[] } | undefined {
     const entry = this.entries.get(id);
     if (!entry || entry.sending || entry.token !== token) return undefined;
     this.entries.delete(id);
     this.publish();
-    return entry.text;
+    return { text: entry.text, tray: entry.tray };
   }
 }
 

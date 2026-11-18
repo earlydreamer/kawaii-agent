@@ -2,26 +2,38 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { JsonRpcGatewayClient } from '../../../../../vendor/hermes-shared/src/json-rpc-gateway';
 import { GatewayReauthRequiredError } from '../../../../../vendor/hermes-shared/src/websocket-url';
 import { HttpError, type AuthOwner } from '../auth/auth-owner';
+import type { Attachment } from '../attachments/attachment';
+import { imageJournal } from '../attachments/image-journal';
 import { ConnectionOwner } from '../connection/connection-owner';
 import { SessionRegistry, type RegistryDeps, type RegistrySnapshot, type ScopeStorage } from './session-registry';
 import type { SessionScope } from './persisted';
 import { finishDraftSend, InflightDrafts } from '../../ui/inflight-drafts';
 
 const store = vi.hoisted(() => new Map<string, string>());
+const storageFault = vi.hoisted(() => ({ imageWrite: false, imageRead: false, imageDelete: false }));
 
 vi.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
 vi.mock('expo-secure-store', () => ({
   WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'WHEN_UNLOCKED_THIS_DEVICE_ONLY',
-  getItemAsync: async (key: string) => store.get(key) ?? null,
-  setItemAsync: async (key: string, value: string) => { store.set(key, value); },
-  deleteItemAsync: async (key: string) => { store.delete(key); },
+  getItemAsync: async (key: string) => {
+    if (key.startsWith('kawaii-hermes-image-') && storageFault.imageRead) throw new Error('storage unavailable');
+    return store.get(key) ?? null;
+  },
+  setItemAsync: async (key: string, value: string) => {
+    if (key.startsWith('kawaii-hermes-image-') && storageFault.imageWrite) throw new Error('storage unavailable');
+    store.set(key, value);
+  },
+  deleteItemAsync: async (key: string) => {
+    if (key.startsWith('kawaii-hermes-image-') && storageFault.imageDelete) throw new Error('storage unavailable');
+    store.delete(key);
+  },
 }));
 vi.mock('expo-crypto', () => ({
   CryptoDigestAlgorithm: { SHA256: 'SHA-256' },
   CryptoEncoding: { BASE64: 'base64' },
   getRandomBytesAsync: async (length: number) => new Uint8Array(length).fill(7),
   randomUUID: () => 'state-part',
-  digestStringAsync: async () => 'chal+lenge/==',
+  digestStringAsync: async (_algorithm: string, value: string) => Buffer.from(value, 'utf8').toString('base64'),
 }));
 vi.mock('expo-modules-core', () => ({ requireOptionalNativeModule: () => null }));
 vi.mock('expo-web-browser', () => ({ openBrowserAsync: async () => ({ type: 'dismiss' }) }));
@@ -100,6 +112,7 @@ function fakeAuth() {
     loadSaved: vi.fn(async () => true),
     login: vi.fn(async () => undefined),
     request: vi.fn(async (_path: string): Promise<unknown> => ({})),
+    requestFile: vi.fn(async (_path: string, _signal?: AbortSignal): Promise<Response> => new Response('original')),
     mintTicket: vi.fn(async () => 'ticket'),
     onState: vi.fn((listener: (state: string) => void) => {
       listeners.add(listener);
@@ -151,6 +164,9 @@ async function setup(profile = '', auth = fakeAuth(), scope = fakeScope()) {
 
 beforeEach(() => {
   store.clear();
+  storageFault.imageWrite = false;
+  storageFault.imageRead = false;
+  storageFault.imageDelete = false;
   FakeSocket.instances = [];
   FakeSocket.calls = [];
   FakeSocket.replies = [];
@@ -519,6 +535,674 @@ describe('SessionRegistry 전송', () => {
     expect(snap().focused).toBe('stored-new');
     await registry.interrupt(id);
     expect(callsOf('session.interrupt')[0].params).toMatchObject({ session_id: 'live-new', profile: 'prof' });
+  });
+});
+
+const PNG_HEAD = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const pngBase64 = (fill = 0) => Buffer.from([...PNG_HEAD, ...new Array(8).fill(fill)]).toString('base64');
+const imageAttachment = (id: string, fill = 0): Attachment => ({
+  kind: 'image', id, name: `${id}.png`, mimeType: 'image/png', size: 16, contentBase64: pngBase64(fill), previewUri: 'file:///cache/p.jpg',
+});
+const fileAttachment = (id: string): Attachment => ({ kind: 'file', id, name: `${id}.txt`, size: 5, dataUrl: 'data:text/plain;base64,aGVsbG8=' });
+const rpcFailure = (code: number, extra: Record<string, unknown> = {}) => Object.assign(new Error('x'), { code, ...extra });
+
+describe('SessionRegistry 첨부 전송', () => {
+  const realRequest = JsonRpcGatewayClient.prototype.request;
+  const ATTACH_METHODS = ['image.attach_bytes', 'file.attach', 'image.detach', 'prompt.submit'];
+  const methods = () => FakeSocket.calls.filter(call => ATTACH_METHODS.includes(call.method)).map(call => call.method);
+
+  beforeEach(() => {
+    let images = 0;
+    let files = 0;
+    FakeSocket.handlers['image.attach_bytes'] = () => ({ attached: true, path: `/srv/staged/img-${++images}.png` });
+    FakeSocket.handlers['file.attach'] = () => ({ attached: true, ref_text: `@file:ref-${++files}` });
+    FakeSocket.handlers['image.detach'] = () => ({ detached: true });
+  });
+
+  it('없는 세션과 빈 입력은 전송되지 않았다고 돌려준다', async () => {
+    const { registry } = await setup();
+    expect(await registry.send('missing', '내용')).toBe('not-sent');
+    await registry.open('s1');
+    expect(await registry.send('s1', '  ')).toBe('not-sent');
+    expect(callsOf('prompt.submit')).toHaveLength(0);
+  });
+
+  it('전송 전 비동기 판정에서 두 번째 호출을 막고 실제 접수 결과를 돌려준다', async () => {
+    const { registry } = await setup();
+    await registry.open('s1');
+    const first = registry.send('s1', 'first');
+    expect(await registry.send('s1', 'second')).toBe('not-sent');
+    expect(await first).toBe('sent');
+    expect(callsOf('prompt.submit').map(call => call.params.text)).toEqual(['first']);
+  });
+
+  it('첨부가 없으면 prompt.submit 하나만 보내고 attach·detach는 보내지 않으며 요청 인자도 지금과 같다', async () => {
+    const { registry, session } = await setup('prof');
+    await registry.open('s1');
+    await registry.send('s1', 'hi');
+    expect(methods()).toEqual(['prompt.submit']);
+    expect(callsOf('prompt.submit')[0].params).toEqual({ session_id: 'live-s1', profile: 'prof', text: 'hi', surface: 'gui' });
+    expect(JsonRpcGatewayClient.prototype.request).toHaveBeenCalledWith('prompt.submit',
+      { session_id: 'live-s1', profile: 'prof', text: 'hi', surface: 'gui' }, 1_800_000);
+    expect(session('s1')).toMatchObject({ uploading: false, running: true, uncertain: false });
+  });
+
+  it('이미지 2장과 파일 1개를 올린 뒤 ref_text를 앞에 붙인 프롬프트로 한 번만 제출한다', async () => {
+    const { registry, session } = await setup('prof');
+    await registry.open('s1');
+    await registry.send('s1', '이거 봐줘', [fileAttachment('doc'), imageAttachment('a'), imageAttachment('b', 9)]);
+    expect(methods()).toEqual(['image.attach_bytes', 'image.attach_bytes', 'file.attach', 'prompt.submit']);
+    expect(callsOf('image.attach_bytes').map(call => call.params)).toEqual([
+      { session_id: 'live-s1', profile: 'prof', content_base64: pngBase64(0), filename: 'attachment.png' },
+      { session_id: 'live-s1', profile: 'prof', content_base64: pngBase64(9), filename: 'attachment.png' },
+    ]);
+    expect(callsOf('file.attach')[0].params).toEqual({ session_id: 'live-s1', profile: 'prof', name: 'doc.txt', data_url: 'data:text/plain;base64,aGVsbG8=' });
+    expect(callsOf('prompt.submit')[0].params).toEqual({ session_id: 'live-s1', profile: 'prof', text: '@file:ref-1\n\n이거 봐줘', surface: 'gui' });
+    for (const call of FakeSocket.calls) expect(call.params).not.toHaveProperty('path');
+    expect(callsOf('image.detach')).toHaveLength(0);
+    expect(session('s1')).toMatchObject({ uploading: false, running: true, uncertain: false, notice: '' });
+  });
+
+  it('uploading은 업로드하는 동안만 true이고 running도 함께 켜져 있다', async () => {
+    const seen: { uploading: boolean; running: boolean }[] = [];
+    const ctx = await setup();
+    const sample = () => seen.push({ uploading: ctx.session('s1').uploading, running: ctx.session('s1').running });
+    FakeSocket.handlers['image.attach_bytes'] = () => { sample(); return { attached: true, path: '/srv/staged/a.png' }; };
+    FakeSocket.handlers['file.attach'] = () => { sample(); return { attached: true, ref_text: '@file:r' }; };
+    FakeSocket.handlers['prompt.submit'] = () => { sample(); return { status: 'streaming' }; };
+    await ctx.registry.open('s1');
+    await ctx.registry.send('s1', 'x', [imageAttachment('a'), fileAttachment('f')]);
+    expect(seen).toEqual([{ uploading: true, running: true }, { uploading: true, running: true }, { uploading: false, running: true }]);
+    expect(ctx.session('s1').uploading).toBe(false);
+  });
+
+  it('텍스트 없이 첨부만 있어도 보낸다. 텍스트도 첨부도 없으면 아무것도 보내지 않는다', async () => {
+    const { registry } = await setup();
+    await registry.open('s1');
+    await registry.send('s1', '   ', []);
+    expect(methods()).toEqual([]);
+    await registry.send('s1', '', [fileAttachment('f')]);
+    expect(methods()).toEqual(['file.attach', 'prompt.submit']);
+    expect(callsOf('prompt.submit')[0].params.text).toBe('@file:ref-1');
+  });
+
+  it('두 번째 이미지가 거절되면 첫 이미지를 image.detach하고 prompt.submit은 보내지 않는다', async () => {
+    let count = 0;
+    FakeSocket.handlers['image.attach_bytes'] = () => {
+      if (++count === 2) throw rpcFailure(4016);
+      return { attached: true, path: '/srv/staged/first.png' };
+    };
+    const { registry, session } = await setup('prof');
+    await registry.open('s1');
+    await expect(registry.send('s1', 'x', [imageAttachment('a'), imageAttachment('b'), fileAttachment('f')]))
+      .rejects.toThrow('Hermes가 이미지 업로드를 거부했어. 이미지와 서버 상태를 확인해줘.');
+    expect(methods()).toEqual(['image.attach_bytes', 'image.attach_bytes', 'image.detach']);
+    expect(callsOf('image.detach')[0].params).toEqual({ session_id: 'live-s1', profile: 'prof', path: '/srv/staged/first.png' });
+    expect(session('s1')).toMatchObject({ uploading: false, running: false, uncertain: false,
+      notice: 'Hermes가 이미지 업로드를 거부했어. 이미지와 서버 상태를 확인해줘.' });
+  });
+
+  it('파일이 거절되면 올린 이미지를 해제하고 -32601은 지원하지 않는 서버 문구를 보인다', async () => {
+    FakeSocket.handlers['file.attach'] = () => { throw rpcFailure(-32601); };
+    const { registry, session } = await setup();
+    await registry.open('s1');
+    await expect(registry.send('s1', 'x', [imageAttachment('a'), fileAttachment('f')])).rejects.toThrow('이 서버는 파일 첨부를 지원하지 않아.');
+    expect(methods()).toEqual(['image.attach_bytes', 'file.attach', 'image.detach']);
+    expect(session('s1')).toMatchObject({ uploading: false, running: false, uncertain: false, notice: '이 서버는 파일 첨부를 지원하지 않아.' });
+  });
+
+  it('해제가 4001이면 성공으로 보고 거절 notice만 남긴다', async () => {
+    FakeSocket.handlers['file.attach'] = () => { throw rpcFailure(5000); };
+    FakeSocket.handlers['image.detach'] = () => { throw rpcFailure(4001); };
+    const { registry, session } = await setup();
+    await registry.open('s1');
+    await expect(registry.send('s1', 'x', [imageAttachment('a'), fileAttachment('f')]))
+      .rejects.toThrow('Hermes가 파일 첨부를 거부했어. 파일과 서버 상태를 확인해줘.');
+    expect(session('s1')).toMatchObject({ running: false, uncertain: false });
+  });
+
+  it('해제를 확인하지 못하면 uncertain과 해제 실패 문구를 남긴다', async () => {
+    FakeSocket.handlers['file.attach'] = () => { throw rpcFailure(5000); };
+    FakeSocket.handlers['image.detach'] = () => { throw rpcFailure(5000); };
+    const { registry, session } = await setup();
+    await registry.open('s1');
+    await expect(registry.send('s1', 'x', [imageAttachment('a'), fileAttachment('f')]))
+      .rejects.toThrow('전송 실패 후 이미지 첨부 해제를 확인하지 못했어. 다시 연결해줘.');
+    expect(session('s1')).toMatchObject({ uploading: false, running: false, uncertain: true,
+      notice: '전송 실패 후 이미지 첨부 해제를 확인하지 못했어. 다시 연결해줘.' });
+  });
+
+  it('prompt.submit이 거절되면 스테이징한 이미지를 해제하고 기존 거절 문구를 쓴다', async () => {
+    FakeSocket.handlers['prompt.submit'] = () => { throw rpcFailure(4001); };
+    const { registry, session } = await setup();
+    await registry.open('s1');
+    await expect(registry.send('s1', 'x', [imageAttachment('a'), imageAttachment('b')])).rejects.toThrow('전송 거절');
+    expect(methods()).toEqual(['image.attach_bytes', 'image.attach_bytes', 'prompt.submit', 'image.detach', 'image.detach']);
+    expect(session('s1')).toMatchObject({ uploading: false, running: false, uncertain: false,
+      notice: '서버가 메시지를 받지 않았어. 입력을 확인하고 다시 시도해줘.' });
+  });
+
+  it('prompt.submit 거절 뒤 해제가 불확실하면 uncertain과 해제 실패 문구다', async () => {
+    FakeSocket.handlers['prompt.submit'] = () => { throw rpcFailure(4001); };
+    FakeSocket.handlers['image.detach'] = () => { throw rpcFailure(5000); };
+    const { registry, session } = await setup();
+    await registry.open('s1');
+    await expect(registry.send('s1', 'x', [imageAttachment('a')])).rejects.toThrow('전송 실패 후 이미지 첨부 해제를 확인하지 못했어. 다시 연결해줘.');
+    expect(session('s1')).toMatchObject({ running: false, uncertain: true, notice: '전송 실패 후 이미지 첨부 해제를 확인하지 못했어. 다시 연결해줘.' });
+  });
+
+  it('prompt.submit이 불확실(4090 SESSION_OWNER_UNCONFIRMED)하면 이미지를 해제하지 않는다', async () => {
+    FakeSocket.handlers['prompt.submit'] = () => { throw rpcFailure(4090, { data: { reason: 'SESSION_OWNER_UNCONFIRMED' } }); };
+    const { registry, session } = await setup();
+    await registry.open('s1');
+    await expect(registry.send('s1', 'x', [imageAttachment('a')])).rejects.toThrow('전송 결과 미확인');
+    expect(session('s1')).toMatchObject({ running: false, uncertain: true });
+    expect(callsOf('image.detach')).toHaveLength(0);
+  });
+
+  it('prompt.submit이 단절로 끝나도 이미지를 해제하지 않고 재전송하지 않는다', async () => {
+    FakeSocket.handlers['prompt.submit'] = () => { socket().serverClose(); return { status: 'streaming' }; };
+    const { registry, session } = await setup();
+    await registry.open('s1');
+    await expect(registry.send('s1', 'x', [imageAttachment('a')])).rejects.toThrow('전송 결과 미확인');
+    expect(session('s1')).toMatchObject({ running: false, uncertain: true });
+    expect(callsOf('image.detach')).toHaveLength(0);
+    expect(callsOf('prompt.submit')).toHaveLength(1);
+  });
+
+  it('업로드 도중 소켓이 닫히면 이어서 보내지 않고 연결이 바뀐 불확실로 둔다', async () => {
+    FakeSocket.handlers['image.attach_bytes'] = () => { socket().serverClose(); return { attached: true, path: '/p.png' }; };
+    const { registry, session } = await setup();
+    await registry.open('s1');
+    await expect(registry.send('s1', 'x', [imageAttachment('a'), fileAttachment('f')]))
+      .rejects.toThrow('이미지 업로드 중 연결이 바뀌었어. 서버 기록을 확인해줘.');
+    expect(session('s1')).toMatchObject({ uploading: false, running: false, uncertain: true,
+      notice: '이미지 업로드 중 연결이 바뀌었어. 서버 기록을 확인해줘.' });
+    expect(methods()).toEqual(['image.attach_bytes']);
+  });
+
+  it('숫자 code 없는 업로드 오류(timeout)는 첨부 여부 불확실 문구이고 해제 호출은 0회다', async () => {
+    const { registry, session } = await setup();
+    await registry.open('s1');
+    // 가짜 소켓은 던진 오류를 numeric code 응답으로 바꾸므로, 클라이언트가 직접 timeout 오류를 내게 한다.
+    vi.mocked(JsonRpcGatewayClient.prototype.request).mockImplementationOnce(() => Promise.reject(new Error('timeout')));
+    await expect(registry.send('s1', 'x', [imageAttachment('a')]))
+      .rejects.toThrow('이미지 첨부 여부가 불확실해. 다시 연결해서 서버 상태를 확인해. 자동으로 재전송하지 않았어.');
+    expect(session('s1')).toMatchObject({ uploading: false, running: false, uncertain: true,
+      notice: '이미지 첨부 여부가 불확실해. 다시 연결해서 서버 상태를 확인해. 자동으로 재전송하지 않았어.' });
+    expect(callsOf('image.detach')).toHaveLength(0);
+    expect(callsOf('prompt.submit')).toHaveLength(0);
+  });
+
+  it.each(['유실', '형식 오류'])('두 번째 이미지 ACK %s이면 다음 텍스트를 막고 기존 런타임을 자동으로 닫지 않는다', async failure => {
+    const ctx = await setup('prof');
+    await ctx.registry.open('s1');
+    let uploads = 0;
+    vi.mocked(JsonRpcGatewayClient.prototype.request).mockImplementation(function (this: JsonRpcGatewayClient, ...args: unknown[]) {
+      const run = () => (realRequest as (...a: unknown[]) => Promise<unknown>).apply(this, args);
+      if (args[0] === 'image.attach_bytes' && ++uploads === 2) return run().then(() => {
+        if (failure === '유실') throw new Error('lost ACK');
+        return { attached: true };
+      });
+      return run();
+    } as never);
+    await expect(ctx.registry.send('s1', 'first', [imageAttachment('a'), imageAttachment('b')])).rejects.toMatchObject({ kind: 'uncertain' });
+    await expect(ctx.registry.send('s1', 'later')).rejects.toThrow('이전 이미지 첨부 상태');
+    await ctx.registry.reconnect();
+    await expect(ctx.registry.send('s1', 'later')).rejects.toThrow('이전 이미지 첨부 상태');
+    expect(callsOf('prompt.submit')).toHaveLength(0);
+    expect(callsOf('image.detach')).toHaveLength(0);
+    expect(callsOf('session.close')).toHaveLength(0);
+    FakeSocket.handlers['session.status'] = () => { throw rpcFailure(4001); };
+    FakeSocket.handlers['session.resume'] = params => ({ ...resumeResult(params), session_id: 'fresh-s1' });
+    await ctx.registry.reconnect();
+    await expect(ctx.registry.send('s1', 'safe')).resolves.toBe('sent');
+    expect(callsOf('prompt.submit').at(-1)?.params.session_id).toBe('fresh-s1');
+  });
+
+  it('파일 첨부 ACK가 사라지면 확인된 이미지 해제 성공 뒤에만 후속 제출한다', async () => {
+    const ctx = await setup('prof');
+    await ctx.registry.open('s1');
+    vi.mocked(JsonRpcGatewayClient.prototype.request).mockImplementation(function (this: JsonRpcGatewayClient, ...args: unknown[]) {
+      const run = () => (realRequest as (...a: unknown[]) => Promise<unknown>).apply(this, args);
+      return args[0] === 'file.attach' ? run().then(() => { throw new Error('lost ACK'); }) : run();
+    } as never);
+    await expect(ctx.registry.send('s1', 'first', [imageAttachment('a'), fileAttachment('f')])).rejects.toMatchObject({ kind: 'uncertain' });
+    FakeSocket.handlers['image.detach'] = () => { throw rpcFailure(5000); };
+    await ctx.registry.reconnect();
+    await expect(ctx.registry.send('s1', 'later')).rejects.toThrow('이전 이미지 첨부 상태');
+    expect(callsOf('prompt.submit')).toHaveLength(0);
+    FakeSocket.handlers['image.detach'] = () => ({ detached: true });
+    await ctx.registry.reconnect();
+    await expect(ctx.registry.send('s1', 'safe')).resolves.toBe('sent');
+    expect(callsOf('image.detach').at(-1)?.params).toMatchObject({ session_id: 'live-s1', profile: 'prof', path: '/srv/staged/img-1.png' });
+    expect(callsOf('session.close')).toHaveLength(0);
+  });
+
+  it('일부 경로만 해제되면 다음 복원에서 나머지만 해제한다', async () => {
+    const ctx = await setup('prof');
+    await ctx.registry.open('s1');
+    vi.mocked(JsonRpcGatewayClient.prototype.request).mockImplementation(function (this: JsonRpcGatewayClient, ...args: unknown[]) {
+      const run = () => (realRequest as (...a: unknown[]) => Promise<unknown>).apply(this, args);
+      return args[0] === 'file.attach' ? run().then(() => { throw new Error('lost ACK'); }) : run();
+    } as never);
+    await expect(ctx.registry.send('s1', 'first', [imageAttachment('a'), imageAttachment('b'), fileAttachment('f')])).rejects.toMatchObject({ kind: 'uncertain' });
+    FakeSocket.handlers['image.detach'] = params => {
+      if (params.path === '/srv/staged/img-2.png') throw rpcFailure(5000);
+      return { detached: true };
+    };
+    await ctx.registry.reconnect();
+    await expect(ctx.registry.send('s1', 'later')).rejects.toThrow('이전 이미지 첨부 상태');
+    FakeSocket.handlers['image.detach'] = () => ({ detached: true });
+    await ctx.registry.reconnect();
+    expect(callsOf('image.detach').map(call => call.params.path)).toEqual([
+      '/srv/staged/img-1.png', '/srv/staged/img-2.png', '/srv/staged/img-2.png',
+    ]);
+    await expect(ctx.registry.send('s1', 'safe')).resolves.toBe('sent');
+  });
+
+  it.each(['유실', '형식 오류'])('제출 ACK %s이면 이미 시작됐을 수 있는 턴의 이미지를 해제하지 않는다', async failure => {
+    const ctx = await setup();
+    await ctx.registry.open('s1');
+    vi.mocked(JsonRpcGatewayClient.prototype.request).mockImplementation(function (this: JsonRpcGatewayClient, ...args: unknown[]) {
+      const run = () => (realRequest as (...a: unknown[]) => Promise<unknown>).apply(this, args);
+      return args[0] === 'prompt.submit' ? run().then(() => {
+        if (failure === '유실') throw new Error('lost ACK');
+        return {};
+      }) : run();
+    } as never);
+    await expect(ctx.registry.send('s1', 'first', [imageAttachment('a')])).rejects.toMatchObject({ kind: 'uncertain' });
+    await ctx.registry.reconnect();
+    await expect(ctx.registry.send('s1', 'later')).rejects.toThrow('이전 이미지 첨부 상태');
+    expect(callsOf('prompt.submit')).toHaveLength(1);
+    expect(callsOf('image.detach')).toHaveLength(0);
+    expect(callsOf('session.close')).toHaveLength(0);
+  });
+
+  it.each(['steered', 'redirected'])('공식 %s 접수는 성공으로 처리하고 이후 입력을 막지 않는다', async status => {
+    const ctx = await setup();
+    await ctx.registry.open('s1');
+    FakeSocket.handlers['prompt.submit'] = () => ({ status });
+    await expect(ctx.registry.send('s1', 'first', [imageAttachment('a')])).resolves.toBe('sent');
+    socket().emit('message.complete', 'live-s1', { status: 'complete' });
+    await vi.waitFor(() => expect(ctx.session('s1').running).toBe(false));
+    await expect(ctx.registry.send('s1', 'later')).resolves.toBe('sent');
+    expect(callsOf('prompt.submit')).toHaveLength(2);
+  });
+
+  it('오래된 업로드 응답은 다른 프로필의 같은 runtime id를 막거나 큐를 바꾸지 않는다', async () => {
+    const ctx = await setup('first');
+    await ctx.registry.open('s1');
+    let finish!: (value: unknown) => void;
+    vi.mocked(JsonRpcGatewayClient.prototype.request).mockImplementation(function (this: JsonRpcGatewayClient, ...args: unknown[]) {
+      if (args[0] === 'image.attach_bytes') return new Promise(resolve => { finish = resolve; });
+      return (realRequest as (...a: unknown[]) => Promise<unknown>).apply(this, args);
+    } as never);
+    const old = ctx.registry.send('s1', 'first', [imageAttachment('a')]);
+    await vi.waitFor(() => expect(finish).toBeDefined());
+    await ctx.registry.signIn(BASE, 'second', 'login');
+    await vi.waitFor(() => expect(ctx.snap().connection).toBe('open'));
+    await ctx.registry.open('s1');
+    finish({ attached: true, path: '/old.png' });
+    await expect(old).rejects.toMatchObject({ kind: 'uncertain' });
+    await expect(ctx.registry.send('s1', 'second')).resolves.toBe('sent');
+    expect(callsOf('image.detach')).toHaveLength(0);
+    expect(callsOf('session.close')).toHaveLength(0);
+    await ctx.registry.signIn(BASE, 'first', 'login');
+    await vi.waitFor(() => expect(ctx.snap().connection).toBe('open'));
+    await ctx.registry.open('s1');
+    await expect(ctx.registry.send('s1', 'old scope')).rejects.toThrow('이전 이미지 첨부 상태');
+  });
+
+  it('영속 표식을 저장하지 못하면 이미지 RPC 전에 미전송으로 거절한다', async () => {
+    const ctx = await setup('prof');
+    await ctx.registry.open('s1');
+    storageFault.imageWrite = true;
+    await expect(ctx.registry.send('s1', 'draft', [imageAttachment('a')])).rejects.toMatchObject({ kind: 'rejected' });
+    expect(callsOf('image.attach_bytes')).toHaveLength(0);
+    expect(callsOf('prompt.submit')).toHaveLength(0);
+    storageFault.imageWrite = false;
+    await expect(ctx.registry.send('s1', 'after')).resolves.toBe('sent');
+  });
+
+  it.each([-32000, -32603, 5000])('이미지 RPC 내부 오류 %s는 접수 전 거절로 추정하지 않는다', async code => {
+    const ctx = await setup('prof');
+    await ctx.registry.open('s1');
+    FakeSocket.handlers['image.attach_bytes'] = () => { throw rpcFailure(code); };
+    await expect(ctx.registry.send('s1', 'draft', [imageAttachment('a')])).rejects.toMatchObject({ kind: 'uncertain' });
+    await expect(ctx.registry.send('s1', 'later')).rejects.toThrow('이전 이미지 첨부 상태');
+    expect(callsOf('prompt.submit')).toHaveLength(0);
+    expect(callsOf('session.close')).toHaveLength(0);
+  });
+
+  it.each([-32000, -32603])('제출 내부 오류 %s는 이미 접수됐을 수 있어 detach하지 않는다', async code => {
+    const ctx = await setup('prof');
+    await ctx.registry.open('s1');
+    FakeSocket.handlers['prompt.submit'] = () => { throw rpcFailure(code); };
+    await expect(ctx.registry.send('s1', 'draft', [imageAttachment('a')])).rejects.toMatchObject({ kind: 'uncertain' });
+    await ctx.registry.reconnect();
+    await expect(ctx.registry.send('s1', 'later')).rejects.toThrow('이전 이미지 첨부 상태');
+    expect(callsOf('image.detach')).toHaveLength(0);
+    expect(callsOf('session.close')).toHaveLength(0);
+  });
+
+  it('오래된 토큰은 같은 저장 세션의 새 영속 표식을 지우지 못한다', async () => {
+    const scope = { baseUrl: BASE, profile: 'prof' };
+    await imageJournal.mark(scope, 's1', { runtimeId: 'live-s1', token: 'new' });
+    expect(await imageJournal.clear(scope, 's1', { runtimeId: 'live-s1', token: 'old' })).toBe(false);
+    expect(await imageJournal.load(scope, 's1')).toEqual([{ runtimeId: 'live-s1', token: 'new' }]);
+    expect(await imageJournal.load({ ...scope, profile: 'other' }, 's1')).toEqual([]);
+  });
+
+  it('표식을 읽지 못하면 기존 전송 상태가 없다고 가정하지 않고 텍스트도 보내지 않는다', async () => {
+    const ctx = await setup('prof');
+    await ctx.registry.open('s1');
+    storageFault.imageRead = true;
+    await expect(ctx.registry.send('s1', 'draft')).rejects.toThrow('이미지 전송 상태를 확인하지 못했어');
+    expect(callsOf('prompt.submit')).toHaveLength(0);
+    storageFault.imageRead = false;
+    await expect(ctx.registry.send('s1', 'after')).resolves.toBe('sent');
+  });
+
+  it('이미지 RPC 전에 내용과 경로 없이 표식을 저장하고 새 Registry에서도 같은 runtime을 차단한다', async () => {
+    const first = await setup('prof');
+    await first.registry.open('s1');
+    let recorded = false;
+    FakeSocket.handlers['image.attach_bytes'] = () => {
+      const saved = [...store.entries()].filter(([key]) => key.startsWith('kawaii-hermes-image-'));
+      recorded = saved.length === 1 && saved[0][1].includes('live-s1') && !saved[0][1].includes('/srv/') && !saved[0][1].includes(pngBase64(0));
+      return { attached: true, path: '/srv/staged/a.png' };
+    };
+    let lost = false;
+    vi.mocked(JsonRpcGatewayClient.prototype.request).mockImplementation(function (this: JsonRpcGatewayClient, ...args: unknown[]) {
+      const run = () => (realRequest as (...a: unknown[]) => Promise<unknown>).apply(this, args);
+      if (args[0] === 'image.attach_bytes' && !lost) { lost = true; return run().then(() => { throw new Error('lost ACK'); }); }
+      return run();
+    } as never);
+    await expect(first.registry.send('s1', 'draft', [imageAttachment('a')])).rejects.toMatchObject({ kind: 'uncertain' });
+    expect(recorded).toBe(true);
+    first.registry.suspend();
+
+    const auth = fakeAuth();
+    let snap!: RegistrySnapshot;
+    const next = new SessionRegistry(value => { snap = value; }, {
+      auth: () => auth as unknown as AuthOwner, link: owner => new ConnectionOwner(owner), scope: fakeScope(), sleep: async () => undefined,
+    });
+    current = next;
+    await next.signIn(BASE, 'prof', 'login');
+    await vi.waitFor(() => expect(snap.connection).toBe('open'));
+    await next.open('s1');
+    await expect(next.send('s1', 'later')).rejects.toThrow('이전 이미지 첨부 상태');
+    expect(callsOf('prompt.submit')).toHaveLength(0);
+    expect(callsOf('session.close')).toHaveLength(0);
+    FakeSocket.handlers['session.status'] = () => { throw rpcFailure(4001); };
+    FakeSocket.handlers['session.resume'] = params => ({ ...resumeResult(params), session_id: 'new-runtime' });
+    await next.reconnect();
+    await expect(next.send('s1', 'safe')).resolves.toBe('sent');
+    expect([...store.keys()].filter(key => key.startsWith('kawaii-hermes-image-'))).toHaveLength(0);
+  });
+
+  it('표식 삭제 실패는 제출 성공 뒤에도 잠금을 유지하고 저장소 복구 후 다시 확인한다', async () => {
+    const ctx = await setup('prof');
+    await ctx.registry.open('s1');
+    FakeSocket.handlers['prompt.submit'] = () => { storageFault.imageDelete = true; return { status: 'streaming' }; };
+    await expect(ctx.registry.send('s1', 'first', [imageAttachment('a')])).resolves.toBe('sent');
+    socket().emit('message.complete', 'live-s1', { status: 'complete' });
+    await vi.waitFor(() => expect(ctx.session('s1').running).toBe(false));
+    await expect(ctx.registry.send('s1', 'later')).rejects.toThrow('이전 이미지 첨부 상태');
+    storageFault.imageDelete = false;
+    FakeSocket.handlers['session.status'] = () => { throw rpcFailure(4001); };
+    FakeSocket.handlers['session.resume'] = params => ({ ...resumeResult(params), session_id: 'new-runtime' });
+    await ctx.registry.reconnect();
+    expect([...store.keys()].filter(key => key.startsWith('kawaii-hermes-image-'))).toHaveLength(0);
+  });
+
+  it('선언과 다른 이미지는 네트워크 없이 거절한다', async () => {
+    const { registry, session } = await setup();
+    await registry.open('s1');
+    const bad: Attachment = { ...imageAttachment('bad'), size: 99 };
+    await expect(registry.send('s1', 'x', [bad])).rejects.toThrow('유효한 PNG, JPEG, WebP, GIF 이미지만 10MB까지 첨부할 수 있어.');
+    expect(methods()).toEqual([]);
+    expect(session('s1')).toMatchObject({ uploading: false, running: false, uncertain: false });
+  });
+
+  it('아직 열리지 않은 세션은 첨부가 있어도 아무것도 올리지 않는다', async () => {
+    const { registry, session } = await setup();
+    FakeSocket.handlers['session.resume'] = () => new Promise(() => undefined);
+    void registry.open('s1');
+    await vi.waitFor(() => expect(callsOf('session.resume')).toHaveLength(1));
+    await expect(registry.send('s1', 'x', [imageAttachment('a')])).rejects.toThrow('세션 준비 전');
+    expect(methods()).toEqual([]);
+    expect(session('s1').uploading).toBe(false);
+  });
+
+  /** 첫 image.attach_bytes를 release()가 불릴 때까지 붙잡아 업로드를 열어 둔다. 다른 요청은 그대로 보낸다. */
+  const holdFirstUpload = () => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let held = false;
+    vi.mocked(JsonRpcGatewayClient.prototype.request).mockImplementation(function (this: JsonRpcGatewayClient, ...args: unknown[]) {
+      const run = () => (realRequest as (...a: unknown[]) => Promise<unknown>).apply(this, args);
+      if (args[0] === 'image.attach_bytes' && !held) { held = true; return gate.then(run); }
+      return run();
+    } as never);
+    return release;
+  };
+
+  it.each([
+    ['같은 세대 replay_gap 복원이 running을 내려도', async (ctx: Awaited<ReturnType<typeof setup>>) => {
+      socket().emit('session.replay_gap', 'live-s1', {});
+      await vi.waitFor(() => expect(callsOf('session.resume')).toHaveLength(2));
+      await vi.waitFor(() => expect(ctx.session('s1').running).toBe(false));
+    }],
+    ['PC에서 시작한 턴의 message.complete가 running을 내려도', async (ctx: Awaited<ReturnType<typeof setup>>) => {
+      socket().emit('message.complete', 'live-s1', { status: 'complete' });
+      await vi.waitFor(() => expect(ctx.session('s1').running).toBe(false));
+    }],
+  ])('업로드 중 %s 두 번째 send는 아무 요청도 보내지 않고 상태를 바꾸지 않는다', async (_label, lowerRunning) => {
+    const ctx = await setup();
+    await ctx.registry.open('s1');
+    const release = holdFirstUpload();
+    const first = ctx.registry.send('s1', 'first', [imageAttachment('a', 1)]);
+    await vi.waitFor(() => expect(ctx.session('s1').uploading).toBe(true));
+    await lowerRunning(ctx);
+    expect(ctx.session('s1')).toMatchObject({ uploading: true, running: false });
+    const before = ctx.session('s1');
+    const callsBefore = FakeSocket.calls.length;
+    expect(await ctx.registry.send('s1', 'second', [imageAttachment('b', 2)])).toBe('not-sent');
+    expect(FakeSocket.calls).toHaveLength(callsBefore);
+    expect(ctx.session('s1')).toEqual(before);
+    release();
+    await first;
+    expect(callsOf('image.attach_bytes').map(call => call.params.content_base64)).toEqual([pngBase64(1)]);
+    expect(callsOf('prompt.submit')).toHaveLength(1);
+    expect(callsOf('prompt.submit')[0].params.text).toBe('first');
+    expect(callsOf('image.detach')).toHaveLength(0);
+    expect(ctx.session('s1').uploading).toBe(false);
+  });
+
+  it('제출 ACK를 기다리는 중 완료 이벤트와 화면 이탈이 있어도 전송 점유와 추적을 유지한다', async () => {
+    const ctx = await setup();
+    await ctx.registry.open('s1');
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    vi.mocked(JsonRpcGatewayClient.prototype.request).mockImplementation(function (this: JsonRpcGatewayClient, ...args: unknown[]) {
+      const run = () => (realRequest as (...a: unknown[]) => Promise<unknown>).apply(this, args);
+      return args[0] === 'prompt.submit' ? gate.then(run) : run();
+    } as never);
+    const first = ctx.registry.send('s1', 'first', [imageAttachment('a')]);
+    await vi.waitFor(() => expect(ctx.session('s1').uploading).toBe(false));
+    socket().emit('message.complete', 'live-s1', { status: 'complete' });
+    await vi.waitFor(() => expect(ctx.session('s1').running).toBe(false));
+    ctx.registry.leave('s1');
+    expect(ctx.registry.tracked).toContain('s1');
+    expect(await ctx.registry.send('s1', 'second')).toBe('not-sent');
+    release();
+    expect(await first).toBe('sent');
+    expect(callsOf('prompt.submit')).toHaveLength(1);
+  });
+
+  it('업로드 중에는 중단하지 않고 안내만 남긴다', async () => {
+    const ctx = await setup();
+    FakeSocket.handlers['image.attach_bytes'] = () => {
+      void ctx.registry.interrupt('s1');
+      return { attached: true, path: '/srv/staged/a.png' };
+    };
+    await ctx.registry.open('s1');
+    await ctx.registry.send('s1', 'x', [imageAttachment('a')]);
+    expect(callsOf('session.interrupt')).toHaveLength(0);
+    expect(ctx.session('s1').notice).toBe('첨부 업로드가 끝난 뒤 중단해줘.');
+  });
+});
+
+describe('SessionRegistry 이력 이미지 경계', () => {
+  it('사용자 이력의 context 뒤 이미지 suffix만 읽고 context 중간의 인용은 거절한다', async () => {
+    const text = '@file:/server/input.txt\n\nQA mixed\n\n--- Attached Context ---\n📄 @file:/server/input.txt (40 bytes)\n```text\n[Image attached at: /hidden.png]\n[screenshot]\n```\n\n[Image attached at: /server/qa.png]\n[screenshot]';
+    FakeSocket.handlers['session.history'] = () => ({ messages: [{ role: 'user', text }] });
+    const { registry, auth } = await setup();
+    await registry.open('s1');
+    auth.request.mockResolvedValueOnce({ dataUrl: 'value' });
+    await expect(registry.readHistoryImage('s1', '/server/qa.png')).resolves.toEqual({ dataUrl: 'value' });
+    expect(auth.request).toHaveBeenLastCalledWith('/api/fs/read-data-url?path=%2Fserver%2Fqa.png&session_id=s1');
+    await expect(registry.readHistoryImage('s1', '/hidden.png')).rejects.toThrow();
+  });
+  it('파일 context 뒤 이미지 표식에 한 줄이 더 이어진 이력도 같은 경로만 조회한다', async () => {
+    const text = '@file:/server/input.txt\n\nQA mixed\n\n--- Attached Context ---\n📄 @file:/server/input.txt (40 bytes)\n```text\n[Image attached at: /hidden.png]\n[screenshot]\n```\n\n[Image attached at: /server/qa.png]\n[screenshot]\n이어지는 서버 문장';
+    FakeSocket.handlers['session.history'] = () => ({ messages: [{ role: 'user', text }] });
+    const { registry, auth } = await setup();
+    await registry.open('s1');
+    auth.request.mockResolvedValueOnce({ dataUrl: 'value' });
+    await expect(registry.readHistoryImage('s1', '/server/qa.png')).resolves.toEqual({ dataUrl: 'value' });
+    await expect(registry.readHistoryImage('s1', '/hidden.png')).rejects.toThrow();
+  });
+  it('선택된 세션의 사용자 이미지 참조만 읽고 대화 전환 후 늦은 응답을 폐기한다', async () => {
+    FakeSocket.handlers['session.history'] = () => ({ messages: [
+      { role: 'user', text: '@image:"/서버/그림 a.png"' },
+      { role: 'assistant', text: '@image:/assistant.png' },
+    ] });
+    const { registry, auth } = await setup();
+    await registry.open('s1');
+    auth.request.mockResolvedValueOnce({ dataUrl: 'value' });
+    await expect(registry.readHistoryImage('s1', '/서버/그림 a.png')).resolves.toEqual({ dataUrl: 'value' });
+    expect(auth.request).toHaveBeenLastCalledWith('/api/fs/read-data-url?path=%2F%EC%84%9C%EB%B2%84%2F%EA%B7%B8%EB%A6%BC%20a.png&session_id=s1');
+    await expect(registry.readHistoryImage('s1', '/assistant.png')).rejects.toThrow();
+    await expect(registry.readHistoryImage('s1', '/임의')).rejects.toThrow();
+    let release!: (value: unknown) => void;
+    auth.request.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    const pending = registry.readHistoryImage('s1', '/서버/그림 a.png');
+    await registry.open('s2');
+    release({ dataUrl: 'old' });
+    await expect(pending).rejects.toThrow('대화나 연결이 바뀌었어');
+  });
+});
+
+describe('SessionRegistry 파일 접근 경계', () => {
+  it('현재 assistant 이력의 정규 링크만 허용하고 선택기 background 뒤에도 유지한다', async () => {
+    FakeSocket.handlers['session.history'] = () => ({ messages: [
+      { role: 'assistant', text: '[보고서](/server/a.txt)\n```\n[숨김](/secret)\n```' },
+      { role: 'user', text: '[사용자](/user.txt)' },
+    ] });
+    const { registry, auth } = await setup();
+    await registry.open('s1');
+    expect(() => registry.sessionFileAccess('s1', '/secret')).toThrow();
+    expect(() => registry.sessionFileAccess('s1', '/user.txt')).toThrow();
+    const access = registry.sessionFileAccess('s1', '/server/a.txt');
+    registry.suspend();
+    expect(access.current()).toBe(true);
+    await access.read();
+    expect(auth.request).toHaveBeenCalledWith('/api/fs/read-text?path=%2Fserver%2Fa.txt&session_id=s1');
+    const signal = new AbortController().signal;
+    await access.download(signal);
+    expect(auth.requestFile).toHaveBeenCalledWith('/api/fs/download?path=%2Fserver%2Fa.txt&session_id=s1', signal);
+    registry.leave('s1');
+    expect(access.current()).toBe(false);
+    await expect(access.read()).rejects.toThrow('현재 대화');
+  });
+  it('조회 중 세션이 바뀌면 늦은 파일 미리보기를 버린다', async () => {
+    FakeSocket.handlers['session.history'] = () => ({ messages: [{ role: 'assistant', text: '[a](/a.txt)' }] });
+    const { registry, auth } = await setup();
+    await registry.open('s1');
+    const access = registry.sessionFileAccess('s1', '/a.txt');
+    let release!: (value: unknown) => void;
+    auth.request.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    const pending = access.read();
+    await registry.open('s2');
+    release({ text: '이전 세션' });
+    await expect(pending).rejects.toThrow('현재 대화');
+  });
+
+  it('명시 프로필과 저장 세션 id를 원본과 미리보기·이미지 경로에 보낸다', async () => {
+    FakeSocket.handlers['session.history'] = () => ({ messages: [
+      { role: 'assistant', text: '[a](/workspace/a.txt)' }, { role: 'user', text: '@image:/srv/a.png' },
+    ] });
+    const { registry, auth } = await setup('work');
+    await registry.open('s1');
+    const access = registry.sessionFileAccess('s1', '/workspace/a.txt');
+    await access.read();
+    expect(auth.request).toHaveBeenCalledWith('/api/fs/read-text?path=%2Fworkspace%2Fa.txt&session_id=s1&profile=work');
+    const signal = new AbortController().signal;
+    await access.download(signal);
+    expect(auth.requestFile).toHaveBeenCalledWith('/api/fs/download?path=%2Fworkspace%2Fa.txt&session_id=s1&profile=work', signal);
+    await registry.readHistoryImage('s1', '/srv/a.png');
+    expect(auth.request).toHaveBeenCalledWith('/api/fs/read-data-url?path=%2Fsrv%2Fa.png&session_id=s1&profile=work');
+  });
+
+  it('자동 프로필이 같은 값으로 재확인되면 유지하고 다른 값 또는 빈 결과로 확정되면 이전 접근은 부활하지 않는다', async () => {
+    FakeSocket.handlers['session.history'] = () => ({ messages: [{ role: 'assistant', text: '[a](/a.txt)' }] });
+    const { registry } = await setup();
+    await registry.open('s1');
+    const unnamed = registry.sessionFileAccess('s1', '/a.txt');
+    registry.setFileProfile('');
+    expect(unnamed.current()).toBe(true);
+    registry.setFileProfile('work');
+    expect(unnamed.current()).toBe(false);
+    const known = registry.sessionFileAccess('s1', '/a.txt');
+    registry.suspend();
+    expect(known.current()).toBe(true);
+    registry.setFileProfile('work');
+    expect(known.current()).toBe(true);
+    registry.setFileProfile('other');
+    expect(known.current()).toBe(false);
+    registry.setFileProfile('work');
+    expect(known.current()).toBe(false);
+    const again = registry.sessionFileAccess('s1', '/a.txt');
+    registry.setFileProfile('');
+    expect(again.current()).toBe(false);
+  });
+
+  it('구형 경로는 OpenAPI가 공식 download 부재와 구형 경로를 확인하고 같은 활성 프로필일 때만 사용한다', async () => {
+    FakeSocket.handlers['session.history'] = () => ({ messages: [{ role: 'assistant', text: '[a](/srv/a.txt)' }] });
+    const { registry, auth } = await setup('work');
+    await registry.open('s1');
+    const access = registry.sessionFileAccess('s1', '/srv/a.txt');
+    auth.requestFile.mockRejectedValueOnce(new HttpError(404));
+    auth.request.mockImplementation(async path => path === '/openapi.json'
+      ? { openapi: '3.0.0', paths: { '/api/files/download': { get: {} } } }
+      : path === '/api/profiles/active' ? { current: 'work' } : {});
+    await access.download(new AbortController().signal);
+    expect(auth.requestFile.mock.calls.map(([path]) => path)).toEqual([
+      '/api/fs/download?path=%2Fsrv%2Fa.txt&session_id=s1&profile=work', '/api/files/download?path=%2Fsrv%2Fa.txt',
+    ]);
+    auth.requestFile.mockClear();
+    auth.requestFile.mockRejectedValueOnce(new HttpError(404));
+    auth.request.mockImplementation(async path => path === '/openapi.json'
+      ? { openapi: '3.0.0', paths: { '/api/fs/download': { get: {} }, '/api/files/download': { get: {} } } } : {});
+    await expect(access.download(new AbortController().signal)).rejects.toBeInstanceOf(HttpError);
+    expect(auth.requestFile).toHaveBeenCalledTimes(1);
+  });
+
+  it('workspace 파일의 404 또는 권한 오류를 구형 경로로 다시 요청하지 않는다', async () => {
+    FakeSocket.handlers['session.history'] = () => ({ messages: [{ role: 'assistant', text: '[a](/workspace/a.txt)' }] });
+    const { registry, auth } = await setup('work');
+    await registry.open('s1');
+    const access = registry.sessionFileAccess('s1', '/workspace/a.txt');
+    for (const code of [404, 403]) {
+      auth.requestFile.mockClear();
+      auth.requestFile.mockRejectedValueOnce(new HttpError(code));
+      await expect(access.download(new AbortController().signal)).rejects.toBeInstanceOf(HttpError);
+      expect(auth.requestFile).toHaveBeenCalledTimes(1);
+    }
+    expect(auth.request).not.toHaveBeenCalledWith('/openapi.json');
   });
 });
 

@@ -40,7 +40,7 @@ describe('전송 중 초안', () => {
     expect(drafts.get('new-session')).toMatchObject({ text: '홈 입력', sending: false });
     // 완료 스냅샷을 읽은 직후에도 사용자가 입력하면, 수거 시점의 최신 글을 돌려준다.
     drafts.updateText('new-session', '홈 입력과 추가 입력');
-    expect(drafts.consume('new-session', token)).toBe('홈 입력과 추가 입력');
+    expect(drafts.consume('new-session', token)).toEqual({ text: '홈 입력과 추가 입력', tray: [] });
     expect(drafts.get('new-session')).toBeUndefined();
   });
 
