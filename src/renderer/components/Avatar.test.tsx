@@ -1,5 +1,6 @@
 /** @vitest-environment jsdom */
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { Profiler } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { Avatar } from "./Avatar";
 
@@ -51,6 +52,81 @@ it("falls back to built-in when a layer image fails to load", async () => {
   fireEvent.error(document.querySelector(".avatar-layer")!);
   await waitFor(() => expect(document.querySelector(".avatar-image")).not.toBeNull());
   expect(document.querySelectorAll(".avatar-layer")).toHaveLength(0);
+});
+
+it.each(["full", "mini"] as const)("keeps the %s fallback when a layer fails during its commit", async (size) => {
+  stubManifest();
+  let failed = false;
+  render(<Profiler id="avatar" onRender={() => {
+    const selector = size === "mini" ? '.avatar-mini-image[src^="avatar://"]' : ".avatar-layer";
+    const image = document.querySelector<HTMLImageElement>(selector);
+    if (image && !failed) {
+      failed = true;
+      image.dispatchEvent(new Event("error"));
+    }
+  }}><Avatar state="idle" pack="my-pack" size={size === "mini" ? "mini" : undefined} /></Profiler>);
+  await waitFor(() => expect(failed).toBe(true));
+  if (size === "mini") {
+    await waitFor(() => expect(document.querySelector(".avatar-mini-image")?.getAttribute("src")).not.toContain("avatar://"));
+  } else {
+    await waitFor(() => expect(document.querySelector(".avatar-image")).not.toBeNull());
+  }
+  expect(document.querySelectorAll(".avatar-layer")).toHaveLength(0);
+});
+
+it("clears a failed pack on selection change without reviving it from an old image event", async () => {
+  stubManifest();
+  const { rerender } = render(<Avatar state="idle" pack="first" />);
+  await waitFor(() => expect(document.querySelectorAll(".avatar-layer")).toHaveLength(3));
+  const oldImage = document.querySelector(".avatar-layer")!;
+  fireEvent.error(oldImage);
+  await waitFor(() => expect(document.querySelector(".avatar-image")).not.toBeNull());
+
+  rerender(<Avatar state="idle" pack="second" />);
+  await waitFor(() => expect(document.querySelector(".avatar-layer")?.getAttribute("src")).toContain("avatar://pack/second/"));
+  fireEvent.error(oldImage);
+  expect(document.querySelectorAll(".avatar-layer")).toHaveLength(3);
+
+  fireEvent.error(document.querySelector(".avatar-layer")!);
+  await waitFor(() => expect(document.querySelector(".avatar-image")).not.toBeNull());
+  rerender(<Avatar state="idle" pack="first" />);
+  await waitFor(() => expect(document.querySelector(".avatar-layer")?.getAttribute("src")).toContain("avatar://pack/first/"));
+});
+
+it("does not render the previous manifest with a newly selected pack", async () => {
+  let resolveSecond!: (value: typeof manifest) => void;
+  const getAvatarManifest = vi.fn((pack: string) => pack === "first"
+    ? Promise.resolve(manifest)
+    : new Promise<typeof manifest>((resolve) => { resolveSecond = resolve; }));
+  Object.defineProperty(window, "agentClient", { configurable: true, value: { getAvatarManifest } });
+  const commits: string[][] = [];
+  const view = (pack: string) => <Profiler id="avatar" onRender={() => {
+    commits.push([...document.querySelectorAll<HTMLImageElement>(".avatar-layer")].map((image) => image.getAttribute("src")!));
+  }}><Avatar state="idle" pack={pack} /></Profiler>;
+  const { rerender } = render(view("first"));
+  await waitFor(() => expect(document.querySelectorAll(".avatar-layer")).toHaveLength(3));
+  commits.length = 0;
+
+  rerender(view("second"));
+  await waitFor(() => expect(getAvatarManifest).toHaveBeenCalledWith("second"));
+  expect(commits.flat().some((src) => src.startsWith("avatar://pack/second/"))).toBe(false);
+  expect(document.querySelector(".avatar-image")).not.toBeNull();
+  await act(async () => resolveSecond({ ...manifest, states: { idle: ["second.png"], working: ["second-work.png"] }, backLayers: [] }));
+  await waitFor(() => expect(document.querySelector(".avatar-layer")?.getAttribute("src")).toBe("avatar://pack/second/second.png"));
+});
+
+it("ignores a late manifest from the previously selected pack", async () => {
+  const pending = new Map<string, (value: typeof manifest) => void>();
+  const getAvatarManifest = vi.fn((pack: string) => new Promise<typeof manifest>((resolve) => { pending.set(pack, resolve); }));
+  Object.defineProperty(window, "agentClient", { configurable: true, value: { getAvatarManifest } });
+  const { rerender } = render(<Avatar state="idle" pack="first" />);
+  await waitFor(() => expect(pending.has("first")).toBe(true));
+  rerender(<Avatar state="idle" pack="second" />);
+  await waitFor(() => expect(pending.has("second")).toBe(true));
+  await act(async () => pending.get("second")!(manifest));
+  await waitFor(() => expect(document.querySelector(".avatar-layer")?.getAttribute("src")).toContain("avatar://pack/second/"));
+  await act(async () => pending.get("first")!(manifest));
+  expect(document.querySelector(".avatar-layer")?.getAttribute("src")).toContain("avatar://pack/second/");
 });
 
 it("falls back to the pack's idle layers for an unknown state, then to built-in without idle", async () => {
