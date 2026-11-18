@@ -1279,7 +1279,7 @@ describe('SessionRegistry 최근 활동', () => {
   it('도구 시작·완료는 tool_id별로 한 번만 기록하고 재생은 무시하며 인자·결과 원문은 담지 않는다', async () => {
     const { registry, snap } = await setup();
     await registry.open('s1');
-    socket().emit('tool.start', 'live-s1', { tool_id: 't1', name: 'shell', context: 'c'.repeat(200), args: { secret: 'arg-secret' } });
+    socket().emit('tool.start', 'live-s1', { tool_id: 't1', name: 'shell', context: 'c'.repeat(200), args: { secret: 'dummy' } });
     socket().emit('tool.complete', 'live-s1', { tool_id: 't1', name: 'shell', duration_s: 1.5, result: { error: true, output: 'result-secret' } });
     await vi.waitFor(() => expect(snap().activity).toHaveLength(2));
     // 재접속 재생: 같은 tool_id는 다시 넣지 않고, tool_id가 없는 도구 이벤트는 기록하지 않는다.
@@ -1291,7 +1291,7 @@ describe('SessionRegistry 최근 활동', () => {
     expect(activity.map(entry => entry.kind)).toEqual(['tool.complete', 'tool.start']);
     expect(activity[0]).toMatchObject({ tool: 'shell', durationS: 1.5, failed: true, runtimeSessionId: 'live-s1' });
     expect(activity[1].detail).toHaveLength(120);
-    expect(JSON.stringify(activity)).not.toContain('arg-secret');
+    expect(JSON.stringify(activity)).not.toContain('dummy');
     expect(JSON.stringify(activity)).not.toContain('result-secret');
   });
 
