@@ -49,16 +49,39 @@ function useAvatarManifest(pack: string | undefined): AvatarPackManifest | undef
   return manifest;
 }
 
+/** 팩마다 별도 수명으로 레이어 조회와 실패를 보관한다. */
+function AvatarArt({ state, pack, mini }: { state: string; pack?: string; mini: boolean }) {
+  const manifest = useAvatarManifest(pack);
+  const [layerError, setLayerError] = useState(false);
+  const layers = pack && manifest && !layerError ? resolveStateLayers(manifest, state) : undefined;
+  if (mini) {
+    const src = layers && pack ? avatarAssetUrl(pack, layers[0]) : EMOTES[state] ?? idleArt;
+    return <img
+      className="avatar-mini-image"
+      src={src}
+      alt=""
+      draggable={false}
+      onError={layers ? () => setLayerError(true) : undefined}
+    />;
+  }
+  return layers && pack
+    ? layers.map((rel) => <img
+      key={rel}
+      className="avatar-layer"
+      src={avatarAssetUrl(pack, rel)}
+      alt=""
+      draggable={false}
+      onError={() => setLayerError(true)}
+    />)
+    : <img className="avatar-image" src={EMOTES[state] ?? idleArt} alt="" draggable={false} />;
+}
+
 export function Avatar({ state, pack, size, reaction }: {
   state: string;
   pack?: string;
   size?: "mini";
   reaction?: { name: string; seq: number };
 }) {
-  const manifest = useAvatarManifest(pack);
-  // 실행 중 레이어 파일이 삭제·손상되면 부분 렌더 대신 내장 PNG로 내린다.
-  const [layerError, setLayerError] = useState(false);
-  useEffect(() => { setLayerError(false); }, [pack, manifest]);
   // 한 번만 재생되는 몸 움직임 — seq가 바뀌면 속성을 비웠다 다시 채워 같은 반응도 재생한다.
   const [liveReaction, setLiveReaction] = useState<string>();
   useEffect(() => {
@@ -74,19 +97,11 @@ export function Avatar({ state, pack, size, reaction }: {
     document.addEventListener("visibilitychange", onVisibility);
     return () => document.removeEventListener("visibilitychange", onVisibility);
   }, []);
-  const layers = pack && manifest && !layerError ? resolveStateLayers(manifest, state) : undefined;
   if (size === "mini") {
-    const src = layers && pack ? avatarAssetUrl(pack, layers[0]) : EMOTES[state] ?? idleArt;
     return (
       <span className={`avatar-mini avatar-${state}`} aria-hidden="true">
         <span className="avatar-mini-clip">
-          <img
-            className="avatar-mini-image"
-            src={src}
-            alt=""
-            draggable={false}
-            onError={() => setLayerError(true)}
-          />
+          <AvatarArt key={pack ?? ""} state={state} pack={pack} mini />
         </span>
       </span>
     );
@@ -107,25 +122,7 @@ export function Avatar({ state, pack, size, reaction }: {
       </div>
       <div className="avatar-glow" aria-hidden="true" />
       <div className="avatar-image-frame" aria-hidden="true">
-        {layers && pack
-          ? layers.map((rel) => (
-            <img
-              key={rel}
-              className="avatar-layer"
-              src={avatarAssetUrl(pack, rel)}
-              alt=""
-              draggable={false}
-              onError={() => setLayerError(true)}
-            />
-          ))
-          : (
-            <img
-              className="avatar-image"
-              src={EMOTES[state] ?? idleArt}
-              alt=""
-              draggable={false}
-            />
-          )}
+        <AvatarArt key={pack ?? ""} state={state} pack={pack} mini={false} />
       </div>
       <div className="avatar-orbit" aria-hidden="true">
         <span className="avatar-particle" />
