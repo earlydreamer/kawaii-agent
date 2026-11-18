@@ -24,13 +24,17 @@ export interface UploadDeps {
   stillCurrent(): boolean;
   /** 세션 요청이 싣는 프로필 범위(`host.scope()`). 없으면 싣지 않는다. */
   scope?: { profile?: string };
+  /** 이미지 RPC의 접수 불명과 확인된 경로를 호출 전에 기록한다. */
+  imageStarted?(paths: string[]): void | Promise<void>;
+  imageConfirmed?(paths: string[]): void;
+  imageRejected?(paths: string[]): void;
 }
 
 export type UploadOutcome =
   | { ok: true; prompt: string; stagedImagePaths: string[] }
   | { ok: false; kind: 'rejected' | 'uncertain'; message: string; stagedImagePaths: string[] };
 
-export type DetachDeps = Pick<UploadDeps, 'client' | 'runtimeId' | 'scope'>;
+export type DetachDeps = Pick<UploadDeps, 'client' | 'runtimeId' | 'scope'> & { stillCurrent?: () => boolean; onDetached?: (path: string) => void };
 
 const STALE_IMAGE = '이미지 업로드 중 연결이 바뀌었어. 서버 기록을 확인해줘.';
 const STALE_FILE = '파일 업로드 중 연결이 바뀌었어. 서버 기록을 확인해줘.';
@@ -44,6 +48,8 @@ const UNCERTAIN_FILE = '파일 첨부 여부가 불확실해. 다시 연결해�
 const METHOD_NOT_FOUND = -32601;
 /** 해제 대상이 이미 서버에 없다. */
 const NOT_FOUND = 4001;
+// 공식 image.attach_bytes가 이미지 큐를 수정하기 전에 반환하는 오류만 확정 거절로 본다.
+const IMAGE_PRE_ADMISSION_ERRORS = new Set([-32601, -32602, 4001, 4015, 4016, 4017, 4018, 5027]);
 
 const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' ? value as Record<string, unknown> : {};
@@ -70,7 +76,7 @@ export async function uploadAttachments(deps: UploadDeps, originalText: string, 
   const stale = (isFile: boolean): UploadOutcome =>
     ({ ok: false, kind: 'uncertain', message: isFile ? STALE_FILE : STALE_IMAGE, stagedImagePaths });
   const failed = (error: unknown, isFile: boolean): UploadOutcome => {
-    if (error instanceof JsonRpcGatewayError && typeof error.code === 'number') {
+    if (error instanceof JsonRpcGatewayError && typeof error.code === 'number' && (isFile || IMAGE_PRE_ADMISSION_ERRORS.has(error.code))) {
       const message = error.code === METHOD_NOT_FOUND
         ? (isFile ? UNSUPPORTED_FILE : UNSUPPORTED_IMAGE)
         : (isFile ? REJECTED_FILE : REJECTED_IMAGE);
@@ -81,6 +87,9 @@ export async function uploadAttachments(deps: UploadDeps, originalText: string, 
 
   for (const image of images) {
     if (!deps.stillCurrent()) return stale(false);
+    try { await deps.imageStarted?.([...stagedImagePaths]); }
+    catch { return { ok: false, kind: 'rejected', message: '이미지 전송 상태를 저장하지 못했어. 다시 시도해줘.', stagedImagePaths }; }
+    if (!deps.stillCurrent()) return stale(false);
     try {
       const result = record(await deps.client.request('image.attach_bytes', {
         session_id: deps.runtimeId, ...scope, content_base64: image.contentBase64, filename: imageFilename(image.mimeType),
@@ -90,7 +99,9 @@ export async function uploadAttachments(deps: UploadDeps, originalText: string, 
       // 형식이 어긋난 응답은 접수 여부를 알 수 없다(데스크톱도 일반 Error로 불확실 처리).
       if (result.attached !== true || !path) throw new Error('첨부 접수 상태를 확인하지 못했어.');
       stagedImagePaths.push(path);
+      deps.imageConfirmed?.([...stagedImagePaths]);
     } catch (error) {
+      if (error instanceof JsonRpcGatewayError && typeof error.code === 'number' && IMAGE_PRE_ADMISSION_ERRORS.has(error.code)) deps.imageRejected?.([...stagedImagePaths]);
       return deps.stillCurrent() ? failed(error, false) : stale(false);
     }
   }
@@ -118,11 +129,16 @@ export async function uploadAttachments(deps: UploadDeps, originalText: string, 
 export async function detachStagedImages(deps: DetachDeps, paths: string[]): Promise<'detached' | 'uncertain'> {
   let outcome: 'detached' | 'uncertain' = 'detached';
   for (const path of paths) {
+    if (deps.stillCurrent && !deps.stillCurrent()) return 'uncertain';
     try {
       const result = record(await deps.client.request('image.detach', { session_id: deps.runtimeId, ...(deps.scope ?? {}), path }));
+      if (deps.stillCurrent && !deps.stillCurrent()) return 'uncertain';
       if (typeof result.detached !== 'boolean') outcome = 'uncertain';
+      else deps.onDetached?.(path);
     } catch (error) {
-      if (!(error instanceof JsonRpcGatewayError && error.code === NOT_FOUND)) outcome = 'uncertain';
+      if (deps.stillCurrent && !deps.stillCurrent()) return 'uncertain';
+      if (error instanceof JsonRpcGatewayError && error.code === NOT_FOUND) deps.onDetached?.(path);
+      else outcome = 'uncertain';
     }
   }
   return outcome;

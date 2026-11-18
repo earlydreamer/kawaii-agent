@@ -13,6 +13,7 @@ import type { ServerRequest } from '../../../../../vendor/hermes-shared/src/json
 import { ConnectionOwner, type LinkState } from '../connection/connection-owner';
 import { ActivityLog, type ActivityEntry } from '../activity/activity-log';
 import type { Attachment } from '../attachments/attachment';
+import { imageJournal } from '../attachments/image-journal';
 import { extractImageRefs } from '../../../../../src/shared/image-references';
 import { sessionFileLinks } from '../../../../../src/shared/session-file-links';
 import type { FileAccess } from '../attachments/file-preview';
@@ -21,7 +22,7 @@ import { type ApprovalChoice, approvalResult, clarifyResult, type ParsedRequest,
 import { CronAuthority } from './cron-authority';
 import { clearScope, loadScope, type SessionScope, saveScope } from './persisted';
 import { parseCurrentProfile } from './profile-resolve';
-import { type SendResult, type SessionHints, SessionState, type SessionHost, type SessionSnapshot } from './session-state';
+import { type PendingImages, type SendResult, type SessionHints, SessionState, type SessionHost, type SessionSnapshot } from './session-state';
 
 export type { SessionSnapshot } from './session-state';
 
@@ -107,6 +108,8 @@ export class SessionRegistry {
   private warning = false;
   private focused?: string;
   private readonly states = new Map<string, SessionState>();
+  /** 동일 앱 수명에서 endpoint·프로필별 미확인 이미지 큐를 복원한다. */
+  private readonly pendingImages = new Map<string, Map<string, PendingImages>>();
   private readonly listeners = new Set<() => void>();
   private detach: (() => void)[] = [];
   private readonly cron: CronAuthority;
@@ -144,6 +147,14 @@ export class SessionRegistry {
         reconcile: (runtimeId, openIds, mark) => { this.logEnded(this.requests.reconcile(runtimeId, openIds, mark)); },
         has: runtimeId => this.requests.list().some(entry => entry.runtimeSessionId === runtimeId),
       },
+      pendingImages: () => {
+        const key = JSON.stringify([this.auth?.baseUrl ?? '', this.profile]);
+        let scoped = this.pendingImages.get(key);
+        if (!scoped) this.pendingImages.set(key, scoped = new Map());
+        return scoped;
+      },
+      imageScope: () => ({ baseUrl: this.auth?.baseUrl ?? '', profile: this.profile }),
+      imageJournal,
     };
   }
 
