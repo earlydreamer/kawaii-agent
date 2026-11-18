@@ -6,6 +6,7 @@ import type { Attachment } from '../attachments/attachment';
 import { ConnectionOwner } from '../connection/connection-owner';
 import { SessionRegistry, type RegistryDeps, type RegistrySnapshot, type ScopeStorage } from './session-registry';
 import type { SessionScope } from './persisted';
+import { finishDraftSend, InflightDrafts } from '../../ui/inflight-drafts';
 
 const store = vi.hoisted(() => new Map<string, string>());
 
@@ -342,6 +343,8 @@ describe('SessionRegistry 복원', () => {
     expect(registry.tracked).toEqual([]);
     socket().emit('message.start', 'live-s1', { turn_id: 'pc-turn' });
     await vi.waitFor(() => expect(registry.tracked).toEqual(['s1']));
+    await registry.interrupt('s1');
+    expect(callsOf('session.interrupt')).toHaveLength(1);
     const before = callsOf('session.resume').length;
     FakeSocket.handlers['session.resume'] = params => ({ session_id: `live-${params.session_id}`, stored_session_id: params.session_id,
       messages: [], info: {}, running: true, inflight: { streaming: true, assistant: '' } });
@@ -394,6 +397,44 @@ describe('SessionRegistry 복원', () => {
 });
 
 describe('SessionRegistry 전송', () => {
+  it('다른 곳에서 시작된 턴이나 없는 세션은 전송하지 않았다고 돌려준다', async () => {
+    const { registry } = await setup();
+    await registry.open('s1');
+    socket().emit('message.start', 'live-s1', { turn_id: 'pc-turn' });
+    await frames();
+    await expect(registry.send('s1', 'draft')).resolves.toBe('not-sent');
+    await expect(registry.send('missing', 'draft')).resolves.toBe('not-sent');
+    expect(callsOf('prompt.submit')).toHaveLength(0);
+  });
+
+  it('cron 판정이 끝나기 전 PC 턴이 시작되면 전송하지 않았다고 돌려준다', async () => {
+    const auth = fakeAuth();
+    let finish!: (value: unknown) => void;
+    let pending = false;
+    auth.request.mockImplementation(async (path: string) => {
+      if (!path.startsWith('/api/sessions/s1?')) return {};
+      if (pending) return new Promise(resolve => { finish = resolve; });
+      return { profile: 'p', source: 'cron', ended_at: 1 };
+    });
+    const { registry } = await setup('p', auth);
+    await registry.open('s1', { listedSource: 'cron' });
+    const drafts = new InflightDrafts();
+    const scope = {};
+    drafts.activate(scope);
+    const token = drafts.begin(scope, 's1', 'draft')!;
+    pending = true;
+    const sending = finishDraftSend(drafts, 's1', token, () => registry.send('s1', 'draft'));
+    await vi.waitFor(() => expect(finish).toBeDefined());
+    drafts.updateText('s1', 'next draft');
+    await expect(registry.send('s1', 'duplicate')).resolves.toBe('not-sent');
+    socket().emit('message.start', 'live-s1', { turn_id: 'pc-turn' });
+    await frames();
+    finish({ profile: 'p', source: 'cron', ended_at: 1 });
+    await sending;
+    expect(drafts.get('s1')).toMatchObject({ text: 'draft\n\nnext draft', sending: false });
+    expect(callsOf('prompt.submit')).toHaveLength(0);
+  });
+
   it('서버 오류 응답은 running을 끄고 고정 안내를 남기며, 서버 원문은 노출하지 않고 재전송하지 않는다', async () => {
     FakeSocket.handlers['prompt.submit'] = () => { throw Object.assign(new Error('x'), { code: 4001 }); };
     const { registry, session } = await setup();
@@ -857,6 +898,107 @@ describe('SessionRegistry 파일 접근 경계', () => {
 describe('SessionRegistry cron', () => {
   const cronId = 'cron_job_20260101_000000';
 
+  it.each(['401', '403', '형식', '프로필'])('기존 허용 뒤 판정 불가(%s)는 이전 런타임의 재추적과 중단을 막고 다시 확인하면 복구한다', async failure => {
+    const auth = fakeAuth();
+    let mode = 'ok';
+    auth.request.mockImplementation(async (path: string) => {
+      if (!path.startsWith(`/api/sessions/${cronId}?`)) return {};
+      if (mode === '401' || mode === '403') throw new HttpError(Number(mode));
+      if (mode === '형식') return [];
+      if (mode === '프로필') return { profile: 'other', source: 'cron', ended_at: 1 };
+      return { profile: 'p', source: 'cron', ended_at: 1 };
+    });
+    const { registry, session } = await setup('p', auth);
+    await registry.open(cronId);
+    expect(session(cronId).runtimeId).toBe(`live-${cronId}`);
+    mode = failure;
+    await registry.open(cronId);
+    expect(session(cronId).runtimeId).toBeUndefined();
+    expect(registry.tracked).not.toContain(cronId);
+    socket().emit('message.start', `live-${cronId}`, { turn_id: 'pc-turn' });
+    await frames();
+    expect(registry.tracked).not.toContain(cronId);
+    expect(session(cronId).running).toBe(false);
+    await registry.interrupt(cronId);
+    expect(callsOf('session.interrupt')).toHaveLength(0);
+    socket().serverClose();
+    await vi.waitFor(() => expect(FakeSocket.instances.length).toBeGreaterThan(1));
+    await frames();
+    expect(callsOf('session.resume')).toHaveLength(1);
+    mode = 'ok';
+    await registry.open(cronId);
+    expect(session(cronId).runtimeId).toBe(`live-${cronId}`);
+    socket().emit('message.start', `live-${cronId}`, { turn_id: 'new-turn' });
+    await registry.interrupt(cronId);
+    expect(callsOf('session.interrupt')).toHaveLength(1);
+  });
+
+  it('늦게 끝난 오래된 판정은 새로 허용한 런타임을 없애지 않는다', async () => {
+    const auth = fakeAuth();
+    let rejectOld!: (error: Error) => void;
+    let mode = 'ok';
+    auth.request.mockImplementation(async (path: string) => {
+      if (!path.startsWith(`/api/sessions/${cronId}?`)) return {};
+      if (mode === 'pending') return new Promise((_resolve, reject) => { rejectOld = reject; });
+      return { profile: 'p', source: 'cron', ended_at: 1 };
+    });
+    const { registry, session } = await setup('p', auth);
+    await registry.open(cronId);
+    mode = 'pending';
+    const old = registry.open(cronId);
+    await vi.waitFor(() => expect(rejectOld).toBeDefined());
+    mode = 'ok';
+    await registry.open(cronId);
+    rejectOld(new HttpError(403));
+    await old;
+    expect(session(cronId).runtimeId).toBe(`live-${cronId}`);
+    expect(registry.tracked).toContain(cronId);
+    await registry.interrupt(cronId);
+    expect(callsOf('session.interrupt')).toHaveLength(1);
+  });
+
+  it('전송 직전 권한 판정 실패도 이전 런타임 제어를 막는다', async () => {
+    const auth = fakeAuth();
+    let allowed = true;
+    auth.request.mockImplementation(async (path: string) => {
+      if (!path.startsWith(`/api/sessions/${cronId}?`)) return {};
+      if (!allowed) throw new HttpError(403);
+      return { profile: 'p', source: 'cron', ended_at: 1 };
+    });
+    const { registry, session } = await setup('p', auth);
+    await registry.open(cronId);
+    allowed = false;
+    await expect(registry.send(cronId, 'draft')).rejects.toMatchObject({ kind: 'rejected' });
+    expect(session(cronId).runtimeId).toBeUndefined();
+    socket().emit('message.start', `live-${cronId}`, { turn_id: 'pc-turn' });
+    await registry.interrupt(cronId);
+    expect(callsOf('prompt.submit')).toHaveLength(0);
+    expect(callsOf('session.interrupt')).toHaveLength(0);
+    expect(registry.tracked).not.toContain(cronId);
+  });
+
+  it('이전 연결의 늦은 판정 실패는 새 연결에서 복원한 상태를 바꾸지 않는다', async () => {
+    const auth = fakeAuth();
+    let rejectOld!: (error: Error) => void;
+    let pending = false;
+    auth.request.mockImplementation(async (path: string) => {
+      if (!path.startsWith(`/api/sessions/${cronId}?`)) return {};
+      if (pending) return new Promise((_resolve, reject) => { rejectOld = reject; });
+      return { profile: 'p', source: 'cron', ended_at: 1 };
+    });
+    const { registry, session } = await setup('p', auth);
+    await registry.open(cronId);
+    pending = true;
+    const old = registry.open(cronId);
+    await vi.waitFor(() => expect(rejectOld).toBeDefined());
+    socket().serverClose();
+    await vi.waitFor(() => expect(callsOf('session.resume')).toHaveLength(2));
+    rejectOld(new HttpError(403));
+    await old;
+    expect(session(cronId).runtimeId).toBe(`live-${cronId}`);
+    expect(registry.tracked).toContain(cronId);
+  });
+
   it('읽기 전용 cron은 resume 없이 REST 이력을 읽어 readOnly로 보이고 send를 거절한다', async () => {
     const auth = fakeAuth();
     auth.request.mockImplementation(async (path: string) => {
@@ -891,6 +1033,26 @@ describe('SessionRegistry cron', () => {
     await registry.send(cronId, 'hi');
     expect(callsOf('prompt.submit')).toHaveLength(1);
     expect(auth.request.mock.calls.filter(([path]) => path.startsWith(`/api/sessions/${cronId}?`))).toHaveLength(2);
+  });
+
+  it('일반 조회 실패는 같은 연결의 이전 허용 판정을 유지한다', async () => {
+    const auth = fakeAuth();
+    let failed = false;
+    auth.request.mockImplementation(async (path: string) => {
+      if (!path.startsWith(`/api/sessions/${cronId}?`)) return {};
+      if (failed) throw new HttpError(500);
+      return { profile: 'p', source: 'cron', ended_at: 1 };
+    });
+    const { registry, session } = await setup('p', auth);
+    await registry.open(cronId);
+    failed = true;
+    await registry.open(cronId);
+    expect(session(cronId).runtimeId).toBe(`live-${cronId}`);
+    expect(registry.tracked).toContain(cronId);
+    await expect(registry.send(cronId, '유효한 판정')).resolves.toBe('sent');
+    await registry.interrupt(cronId);
+    expect(callsOf('prompt.submit')).toHaveLength(1);
+    expect(callsOf('session.interrupt')).toHaveLength(1);
   });
 
   it('CronAuthorityFailure는 notice로 보이고 열지 않는다', async () => {
@@ -1177,6 +1339,76 @@ const resumeResult = (params: Record<string, unknown>, open?: unknown[]) => ({
 });
 
 describe('SessionRegistry 허용·질문 요청', () => {
+  it('인증 만료 뒤 소켓 닫기가 지연돼도 새 요청을 받거나 응답하지 않는다', async () => {
+    const { registry, auth, snap } = await setup();
+    await registry.open('s1');
+    sendRequest('before', 'approval', approvalParams('live-s1', 'before'));
+    await vi.waitFor(() => expect(snap().requests).toHaveLength(1));
+    vi.spyOn(ConnectionOwner.prototype, 'stop').mockImplementationOnce(() => undefined);
+    auth.setState('reauth-required');
+    expect(snap().connection).toBe('open');
+    expect(snap().auth.authenticated).toBe(false);
+    sendRequest('new-approval', 'approval', approvalParams('live-s1', 'after'));
+    sendRequest('new-clarify', 'clarify', clarifyParams('live-s1'));
+    await frames();
+    expect(snap().requests.map(item => [item.wireId, item.stale])).toEqual([['before', true]]);
+    await expect(registry.respondApproval('before', 'once')).rejects.toThrow('연결이 바뀌어');
+    await expect(registry.ws('session.list', {})).rejects.toThrow('연결이 열려 있지 않아');
+    expect(FakeSocket.replies).toHaveLength(0);
+  });
+
+  it('인증 만료 뒤 이전 요청을 stale로 두고 새 승인·질문과 지연 재전달을 받거나 답하지 않는다', async () => {
+    const handlerSpy = vi.spyOn(ConnectionOwner.prototype, 'setRequestHandler');
+    const { registry, auth, snap } = await setup();
+    await registry.open('s1');
+    sendRequest('old-approval', 'approval', approvalParams('live-s1', 'req-1'));
+    sendRequest('old-clarify', 'clarify', clarifyParams('live-s1'));
+    await vi.waitFor(() => expect(snap().requests).toHaveLength(2));
+    const oldSocket = socket();
+    const oldHandler = handlerSpy.mock.calls[0][0]!;
+    auth.setState('reauth-required');
+    expect(snap().auth.authenticated).toBe(false);
+    expect(oldSocket.readyState).toBe(3);
+    expect(snap().requests.map(item => [item.wireId, item.stale])).toEqual([['old-approval', true], ['old-clarify', true]]);
+
+    for (const [id, method, params] of [
+      ['old-approval', 'approval', approvalParams('live-s1', 'req-1')],
+      ['new-approval', 'approval', approvalParams('live-s1', 'req-2')],
+      ['old-clarify', 'clarify', clarifyParams('live-s1')],
+      ['new-clarify', 'clarify', clarifyParams('live-s1')],
+    ] as const) {
+      const respond = vi.fn(), fail = vi.fn();
+      expect(oldHandler({ id, method, params, respond, fail })).toBe(true);
+      expect(respond).not.toHaveBeenCalled();
+      expect(fail).not.toHaveBeenCalled();
+    }
+    expect(snap().requests.map(item => [item.wireId, item.stale])).toEqual([['old-approval', true], ['old-clarify', true]]);
+    await expect(registry.respondApproval('old-approval', 'once')).rejects.toThrow('연결이 바뀌어');
+    await expect(registry.respondClarify('old-clarify', { q1: 'a' })).rejects.toThrow('연결이 바뀌어');
+    expect(FakeSocket.replies).toHaveLength(0);
+    const before = FakeSocket.instances.length;
+    await registry.foreground();
+    await registry.reconnect();
+    expect(FakeSocket.instances).toHaveLength(before);
+
+    await registry.signIn(BASE, '', 'login');
+    await vi.waitFor(() => expect(snap().connection).toBe('open'));
+    const oldRespond = vi.fn(), oldFail = vi.fn();
+    expect(oldHandler({ id: 'fresh-approval', method: 'approval', params: approvalParams('live-s1', 'req-3'), respond: oldRespond, fail: oldFail })).toBe(true);
+    expect(oldRespond).not.toHaveBeenCalled();
+    expect(oldFail).not.toHaveBeenCalled();
+    expect(snap().requests).toHaveLength(0);
+    sendRequest('fresh-approval', 'approval', approvalParams('live-s1', 'req-3'));
+    sendRequest('fresh-clarify', 'clarify', clarifyParams('live-s1'));
+    await vi.waitFor(() => expect(snap().requests).toHaveLength(2));
+    oldSocket.emit('request.cancel', 'live-s1', { id: 'fresh-approval', method: 'approval' });
+    expect(snap().requests).toHaveLength(2);
+    await registry.respondApproval('fresh-approval', 'once');
+    await registry.respondClarify('fresh-clarify', { q1: 'a' });
+    expect(replyFor('fresh-approval')).toMatchObject({ result: { choice: 'once', all: false } });
+    expect(replyFor('fresh-clarify')).toMatchObject({ result: { answers: { q1: 'a' } } });
+  });
+
   it('approval 요청은 목록에 들어가고 세션 이름과 표시 id를 함께 보인다', async () => {
     const { registry, snap } = await setup();
     await registry.open('s1', { title: '내 세션' });
@@ -1420,7 +1652,7 @@ describe('SessionRegistry 최근 활동', () => {
   it('도구 시작·완료는 tool_id별로 한 번만 기록하고 재생은 무시하며 인자·결과 원문은 담지 않는다', async () => {
     const { registry, snap } = await setup();
     await registry.open('s1');
-    socket().emit('tool.start', 'live-s1', { tool_id: 't1', name: 'shell', context: 'c'.repeat(200), args: { secret: 'arg-secret' } });
+    socket().emit('tool.start', 'live-s1', { tool_id: 't1', name: 'shell', context: 'c'.repeat(200), args: { secret: 'dummy' } });
     socket().emit('tool.complete', 'live-s1', { tool_id: 't1', name: 'shell', duration_s: 1.5, result: { error: true, output: 'result-secret' } });
     await vi.waitFor(() => expect(snap().activity).toHaveLength(2));
     // 재접속 재생: 같은 tool_id는 다시 넣지 않고, tool_id가 없는 도구 이벤트는 기록하지 않는다.
@@ -1432,7 +1664,7 @@ describe('SessionRegistry 최근 활동', () => {
     expect(activity.map(entry => entry.kind)).toEqual(['tool.complete', 'tool.start']);
     expect(activity[0]).toMatchObject({ tool: 'shell', durationS: 1.5, failed: true, runtimeSessionId: 'live-s1' });
     expect(activity[1].detail).toHaveLength(120);
-    expect(JSON.stringify(activity)).not.toContain('arg-secret');
+    expect(JSON.stringify(activity)).not.toContain('dummy');
     expect(JSON.stringify(activity)).not.toContain('result-secret');
   });
 

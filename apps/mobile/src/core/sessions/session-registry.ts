@@ -20,7 +20,7 @@ import { type PendingRequest, RequestBook } from '../requests/request-book';
 import { type ApprovalChoice, approvalResult, clarifyResult, type ParsedRequest, parseServerRequest } from '../requests/server-request';
 import { CronAuthority } from './cron-authority';
 import { clearScope, loadScope, type SessionScope, saveScope } from './persisted';
-import { type SessionHints, SessionState, type SessionHost, type SessionSnapshot } from './session-state';
+import { type SendResult, type SessionHints, SessionState, type SessionHost, type SessionSnapshot } from './session-state';
 
 export type { SessionSnapshot } from './session-state';
 
@@ -123,7 +123,7 @@ export class SessionRegistry {
     this.requests = new RequestBook({ now: () => (this.deps.now ?? Date.now)(), changed: () => this.publish() });
     this.activityLog = new ActivityLog({ now: () => (this.deps.now ?? Date.now)(), changed: () => this.publish() });
     this.host = {
-      client: () => (this.link?.state === 'open' ? this.link.client : undefined),
+      client: () => (this.authState.authenticated && this.link?.state === 'open' ? this.link.client : undefined),
       scope: () => (this.profile ? { profile: this.profile } : {}),
       generation: () => this.generation,
       rest: path => this.rest(path),
@@ -260,11 +260,14 @@ export class SessionRegistry {
     this.warning = false;
     // The cancel button follows the auth state, not the phase: a background trip during the browser login must not hide it.
     this.detach.push(auth.onState(state => {
-      this.setAuth({ signingIn: state === 'signing-in' });
       if (state === 'reauth-required') {
         this.newGeneration(false);
-        this.setAuth({ phase: '다시 로그인 필요', authenticated: false, notice: '로그인이 만료됐어. 다시 로그인해줘.' });
-      }
+        this.authState = { ...this.authState, signingIn: false, phase: '다시 로그인 필요', authenticated: false, notice: '로그인이 만료됐어. 다시 로그인해줘.' };
+        this.requests.newGeneration(this.generation);
+        // REST 인증이 만료돼도 기존 WebSocket은 서버에서 자동으로 닫히지 않을 수 있다.
+        this.link?.stop();
+        this.publish();
+      } else this.setAuth({ signingIn: state === 'signing-in' });
     }));
     this.setAuth({ phase: '저장 로그인 확인', authenticated: false, notice: '' });
     // 브라우저로 넘어가는 경우는 둘뿐이다: 이 서버에 저장된 로그인이 없거나, 서버가 저장된 토큰을 확정 거절(reauth)했다.
@@ -296,10 +299,12 @@ export class SessionRegistry {
     checkCurrent();
     const link = this.deps.link(auth);
     this.link = link;
-    link.setRequestHandler(request => this.onRequest(request));
+    link.setRequestHandler(request => this.onRequest(link, request));
     this.detach.push(
       link.onState((state, warning) => this.onLink(state, warning)),
-      link.client.onEvent(event => this.onEvent(event)),
+      link.client.onEvent(event => {
+        if (this.authState.authenticated && this.link === link && link.state === 'open') this.onEvent(event);
+      }),
     );
     this.setAuth({ authenticated: true });
     await this.restoreScope(run, gatewayBase(baseUrl), this.profile);
@@ -351,8 +356,10 @@ export class SessionRegistry {
   }
 
   /** approval·clarify만 받는다. 형태가 틀리면 -32602, 그 밖의 method는 false로 돌려 공식 기본값(-32601)에 맡긴다. */
-  private onRequest(request: ServerRequest): boolean {
+  private onRequest(link: ConnectionOwner, request: ServerRequest): boolean {
     if (request.method !== 'approval' && request.method !== 'clarify') return false;
+    // 끊어진 연결의 지연 프레임에 거절을 보내면 서버 요청 자체를 끝낼 수 있다.
+    if (!this.authState.authenticated || this.link !== link || link.state !== 'open') return true;
     const parsed = parseServerRequest(request.id, request.method, request.params);
     if (!parsed) {
       request.fail(-32602, 'Unsupported or invalid server request');
@@ -520,14 +527,14 @@ export class SessionRegistry {
   async respondApproval(wireId: string, choice: ApprovalChoice): Promise<void> {
     const entry = this.requests.list().find(candidate => candidate.wireId === wireId);
     if (!entry || entry.kind !== 'approval') throw new Error('이미 처리된 요청이야.');
-    this.requests.respond(wireId, approvalResult(choice), this.generation, this.link?.state === 'open');
+    this.requests.respond(wireId, approvalResult(choice), this.generation, this.authState.authenticated && this.link?.state === 'open');
     this.logAnswered(entry);
   }
 
   async respondClarify(wireId: string, answers: Record<string, string>): Promise<void> {
     const entry = this.requests.list().find(candidate => candidate.wireId === wireId);
     if (!entry || entry.kind !== 'clarify') throw new Error('이미 처리된 요청이야.');
-    this.requests.respond(wireId, clarifyResult(entry.questions, answers), this.generation, this.link?.state === 'open');
+    this.requests.respond(wireId, clarifyResult(entry.questions, answers), this.generation, this.authState.authenticated && this.link?.state === 'open');
     this.logAnswered(entry);
   }
 

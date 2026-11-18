@@ -173,8 +173,8 @@ export function HermesProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signIn = useCallback((server: string, profile: string, mode: SignInMode) => run(async () => {
-    inflightDrafts.clear();
     const next: Scope = { baseUrl: gatewayBase(server), profile: profile.trim() };
+    inflightDrafts.activate(next);
     scopeRef.current = next;
     profileRef.current = next.profile;
     setActiveProfile(next.profile);
@@ -308,8 +308,8 @@ export function HermesProvider({ children }: { children: ReactNode }) {
 
   // 로그아웃·재로그인 필요로 인증이 풀리면 이전 계정의 목록을 남기지 않는다.
   useEffect(() => {
-    if (!snap.auth.authenticated) { resetData(); inflightDrafts.clear(); }
-  }, [snap.auth.authenticated, resetData, inflightDrafts]);
+    if (!snap.auth.authenticated) resetData();
+  }, [snap.auth.authenticated, resetData]);
 
   // 세션이 끝나면 목록의 시각·미리보기가 바뀌므로 다시 읽는다.
   useEffect(() => current.onSessionsChanged(() => { if (readyRef.current) void refreshList(); }), [current, refreshList]);
@@ -335,7 +335,7 @@ export function HermesProvider({ children }: { children: ReactNode }) {
     signIn,
     ...actions,
     inflightDrafts,
-    logout: () => run(() => { inflightDrafts.clear(); return current.logout(); }),
+    logout: () => run(() => { inflightDrafts.activate(null); return current.logout(); }),
     reconnect: () => run(() => current.reconnect()),
     debugAuth: action => run(() => current.debugAuth(action)),
     serverInput, profileInput, setServerInput, setProfileInput,
