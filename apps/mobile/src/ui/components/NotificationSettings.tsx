@@ -70,7 +70,7 @@ export function NotificationSettings() {
       secureTextEntry={secret} autoCapitalize="none" autoCorrect={false} placeholder={placeholder} placeholderTextColor={palette.ink3}
       style={[styles.input, { color: palette.ink1, borderColor: palette.surface2, backgroundColor: palette.surface3 }]} />
   </View>;
-  const label = mode.mode === 'on' ? `상시 연결 켜짐 · ntfy ${mode.ntfy === 'connected' ? '연결됨' : mode.ntfy === 'reconnecting' ? '다시 연결 중' : '연결 중'}`
+  const label = mode.mode === 'on' ? (mode.notifications ? `상시 연결 켜짐 · ntfy ${mode.ntfy === 'connected' ? '연결됨' : mode.ntfy === 'reconnecting' ? '다시 연결 중' : '연결 중'}` : '워치를 위해 상시 연결 중')
     : mode.mode === 'starting' ? '상시 연결 시작 중' : mode.mode === 'stopping' ? '상시 연결 중지 중' : '일반 모드';
 
   return <View style={styles.section}>
@@ -91,7 +91,7 @@ export function NotificationSettings() {
         const value = config(); await saveNtfyConfig(sc, value); if (!current()) return;
         setSavedToken(value.token); setSavedServer(value.server); setToken(''); setClearToken(false); setMessage('폰에 ntfy 설정을 저장했어.');
       }), !key)}
-      {mode.mode === 'on'
+      {mode.notifications
         ? button('상시 알림 끄기', () => void run(async (_sc, current) => { await appRuntime.stopNotifications(); if (current()) setMessage('상시 알림을 껐어.'); }))
         : button('상시 알림 켜기', () => void run(async (_sc, current) => {
           const value = config(); await appRuntime.startNotifications(value); if (!current()) return;

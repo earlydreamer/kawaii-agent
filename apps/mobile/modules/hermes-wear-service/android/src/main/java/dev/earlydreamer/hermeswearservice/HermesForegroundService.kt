@@ -37,6 +37,7 @@ class HermesForegroundService : Service(), HeadlessJsTaskEventListener {
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     if (intent?.action == ACTION_STOP) {
+      WatchTransport.disconnect(this, true)
       WearServiceState.error = "user-stopped"
       WearServiceState.stopped()
       stopForeground(STOP_FOREGROUND_REMOVE)
@@ -88,6 +89,7 @@ class HermesForegroundService : Service(), HeadlessJsTaskEventListener {
   }
 
   override fun onDestroy() {
+    WatchTransport.disconnect(this, false)
     WearServiceState.stopped()
     val id = taskId
     taskId = null

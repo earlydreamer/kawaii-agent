@@ -69,6 +69,41 @@ describe('buildInbox 섹션', () => {
     expect(sessionIds(find(buildInbox(rows, null, [], {}, 'all', { profile: '' }), '기타'))).toEqual(['o1']);
   });
 
+  it('목록의 hermes 출처 워치 세션은 원래 출처를 유지하며 내 대화에 한 번 표시한다', () => {
+    const rows = [
+      row('watch', { source: 'hermes', title: '워치에서 시작한 대화', preview: '시험 대화', lastActive: 5 }),
+      row('recent', { source: 'gui', lastActive: 9 }),
+      row('old', { source: 'cli', lastActive: 1 }),
+      row('other-hermes', { source: 'hermes', lastActive: 8 }),
+    ];
+    const original = structuredClone(rows);
+    const options = { profile: 'p', watchId: 'watch' };
+    const sections = buildInbox(rows, null, [pin('old')], {}, 'all', options);
+    const mine = find(sections, '내 대화');
+    expect(sessionIds(mine)).toEqual(['old', 'recent', 'watch']);
+    expect(session(mine.data[2])).toMatchObject({ id: 'watch', source: 'hermes', sourceLabel: 'hermes',
+      title: '워치에서 시작한 대화', preview: '시험 대화', lastActive: 5, badges: ['워치'], pinned: false, pressable: true });
+    expect(sessionIds(find(sections, '기타'))).toEqual(['other-hermes']);
+    expect(sessionIds(find(buildInbox(rows, null, [pin('old')], {}, 'conversation', options), '내 대화')))
+      .toEqual(['old', 'recent', 'watch']);
+    expect(rows).toEqual(original);
+  });
+
+  it('목록의 워치 세션을 고정하면 내 대화의 고정 순서를 따르고 중복 표시하지 않는다', () => {
+    const rows = [row('recent', { source: 'gui', lastActive: 9 }), row('watch', { source: 'hermes', lastActive: 1 })];
+    const sections = buildInbox(rows, null, [pin('watch')], {}, 'all', { profile: 'p', watchId: 'watch' });
+    const mine = find(sections, '내 대화');
+    expect(sessionIds(mine)).toEqual(['watch', 'recent']);
+    expect(session(mine.data[0])).toMatchObject({ source: 'hermes', pinned: true, badges: ['워치'] });
+    expect(sections.flatMap(section => sessionIds(section)).filter(id => id === 'watch')).toHaveLength(1);
+  });
+
+  it('검증된 워치 ID가 없으면 hermes 출처는 기존처럼 기타로 남는다', () => {
+    const rows = [row('ordinary', { source: 'hermes' })];
+    expect(sessionIds(find(buildInbox(rows, null, [], {}, 'all', { profile: 'p' }), '기타'))).toEqual(['ordinary']);
+    expect(buildInbox(rows, null, [], {}, 'conversation', { profile: 'p' })).toEqual([]);
+  });
+
   it('행은 최근 활동순이다', () => {
     const sections = buildInbox([row('old', { source: 'cli', lastActive: 1 }), row('new', { source: 'cli', lastActive: 9 })], null, [], {}, 'all', { profile: '' });
     expect(sessionIds(sections[0])).toEqual(['new', 'old']);

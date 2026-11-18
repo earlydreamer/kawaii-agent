@@ -10,6 +10,13 @@ interface NativeService {
   batteryExempt(): boolean;
   openBatterySettings(): Promise<void>;
   addListener(name: 'onStateChanged', listener: (state: ServiceStatus) => void): { remove(): void };
+  addListener(name: 'onWatchCommand', listener: (event: { origin: string; json: string }) => void): { remove(): void };
+  addListener(name: 'onWatchRecovery', listener: () => void): { remove(): void };
+  addListener(name: 'onWatchPublication', listener: (event: { path: string; epoch: string; id: string; success: boolean }) => void): { remove(): void };
+  activateWatch(scope: string, epoch: string): void;
+  deactivateWatch(explicit: boolean): void;
+  publishWatch(path: string, json: string, id: string): void;
+  consumeWatchRecovery(scope: string): boolean;
 }
 
 const native = Platform.OS === 'android' ? requireOptionalNativeModule<NativeService>('HermesWearService') : null;
@@ -23,4 +30,11 @@ export const service = {
   batteryExempt: () => native?.batteryExempt() ?? false,
   openBatterySettings: () => native?.openBatterySettings() ?? Promise.resolve(),
   listen: (listener: (state: ServiceStatus) => void) => native?.addListener('onStateChanged', listener),
+  listenWatch: (listener: (event: { origin: string; json: string }) => void) => native?.addListener('onWatchCommand', listener),
+  listenWatchRecovery: (listener: () => void) => native?.addListener('onWatchRecovery', listener),
+  listenWatchPublication: (listener: (event: { path: string; epoch: string; id: string; success: boolean }) => void) => native?.addListener('onWatchPublication', listener),
+  activateWatch: (scope: string, epoch: string) => native?.activateWatch(scope, epoch),
+  deactivateWatch: (explicit: boolean) => native?.deactivateWatch(explicit),
+  publishWatch: (path: string, value: object, id = '') => native?.publishWatch(path, JSON.stringify(value), id),
+  consumeWatchRecovery: (scope: string) => native?.consumeWatchRecovery(scope) ?? false,
 };

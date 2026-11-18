@@ -17,6 +17,31 @@ function setup() {
 }
 
 describe('상시 모드 생명주기', () => {
+  it('워치와 ntfy를 각각 켜고 마지막 기능을 끌 때만 서비스를 중지한다', async () => {
+    const ctx = setup(); await ctx.owner.setScope(scope);
+    vi.mocked(ctx.deps.service.stop).mockClear();
+    await ctx.owner.start(scope);
+    expect(ctx.owner.status).toMatchObject({ mode: 'on', watch: true, notifications: false });
+    expect(ctx.deps.startNtfy).not.toHaveBeenCalled();
+    await ctx.owner.start(scope, config);
+    expect(ctx.owner.status).toMatchObject({ watch: true, notifications: true });
+    await ctx.owner.stopNotifications();
+    expect(ctx.owner.status).toMatchObject({ mode: 'on', watch: true, notifications: false });
+    expect(ctx.deps.service.stop).not.toHaveBeenCalled();
+    await ctx.owner.stopWatch();
+    expect(ctx.owner.status.mode).toBe('off');
+    expect(ctx.deps.service.stop).toHaveBeenCalledOnce();
+  });
+  it('ntfy를 유지하며 워치만 끌 수 있다', async () => {
+    const ctx = setup(); await ctx.owner.setScope(scope); await ctx.owner.start(scope, config);
+    vi.mocked(ctx.deps.service.stop).mockClear();
+    vi.mocked(ctx.deps.stopNtfy).mockClear();
+    await ctx.owner.start(scope);
+    await ctx.owner.stopWatch();
+    expect(ctx.owner.status).toMatchObject({ mode: 'on', watch: false, notifications: true });
+    expect(ctx.deps.service.stop).not.toHaveBeenCalled();
+    expect(ctx.deps.stopNtfy).not.toHaveBeenCalled();
+  });
   it('실제 서비스와 headless 양쪽이 준비됐을 때만 켠다', async () => {
     const ctx = setup(); await ctx.owner.setScope(scope); await ctx.owner.start(scope, config);
     expect(ctx.owner.status.mode).toBe('on');

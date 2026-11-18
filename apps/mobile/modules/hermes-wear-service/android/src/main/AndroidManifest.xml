@@ -7,5 +7,12 @@
       <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
         android:value="User-enabled persistent Hermes and ntfy connections for conversation notifications" />
     </service>
+    <service android:name="dev.earlydreamer.hermeswearservice.WatchCommandService"
+      android:exported="true">
+      <intent-filter>
+        <action android:name="com.google.android.gms.wearable.DATA_CHANGED" />
+        <data android:scheme="wear" android:host="*" android:path="/hermes/command" />
+      </intent-filter>
+    </service>
   </application>
 </manifest>
