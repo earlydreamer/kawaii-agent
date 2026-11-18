@@ -32,11 +32,11 @@ export function SettingsScreen() {
   const editable = !busy && !auth.authenticated;
 
   // 서버 주소가 잘못되면 로그인 호출 없이 입력칸 아래에 이유를 보인다.
-  const login = (saved: boolean) => {
+  const login = () => {
     const result = normalizeServerInput(server);
     if (!result.ok) { setServerError(result.message); return; }
     setServerError('');
-    void signIn(result.url, profile.trim(), saved);
+    void signIn(result.url, profile.trim(), 'login');
   };
 
   return <ScrollView style={{ backgroundColor: palette.canvas }} contentContainerStyle={styles.content}
@@ -62,8 +62,7 @@ export function SettingsScreen() {
     </Field>
 
     {!auth.authenticated && <View style={styles.actions}>
-      <ActionButton palette={palette} label="로그인" disabled={busy} onPress={() => login(false)} />
-      <ActionButton palette={palette} label="저장된 로그인으로 연결" disabled={busy} onPress={() => login(true)} />
+      <ActionButton palette={palette} label="로그인" disabled={busy} onPress={login} />
     </View>}
     {auth.signingIn && <View style={styles.actions}>
       <ActionButton palette={palette} label="로그인 취소" onPress={cancelLogin} />

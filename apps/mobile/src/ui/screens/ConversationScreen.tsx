@@ -1,11 +1,13 @@
 import { useNavigation, useRoute, type NavigationProp, type RouteProp } from '@react-navigation/native';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { FlatList, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View, useColorScheme } from 'react-native';
+import { FlatList, Pressable, StyleSheet, Text, TextInput, View, useColorScheme, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CharacterStage } from '../components/CharacterStage';
+import { KeyboardAvoidingScreen } from '../components/KeyboardAvoidingScreen';
+import { RequestCard, useTapLock } from '../components/RequestCard';
 import { useHermes } from '../hermes-provider';
 import { finishDraftSend } from '../inflight-drafts';
-import { visibleMessages, type VisibleMessage } from '../inbox-model';
+import { sessionDisplayName, visibleMessages, type VisibleMessage } from '../inbox-model';
 import type { RootStackParamList } from '../navigation';
 import { deriveStage } from '../stage-status';
 import { palettes, themeFor, typography } from '../theme';
@@ -19,7 +21,9 @@ export function ConversationScreen() {
   const { storedId } = useRoute<RouteProp<RootStackParamList, 'Conversation'>>().params;
   const navigation = useNavigation<NavigationProp<RootStackParamList>>();
   const insets = useSafeAreaInsets();
-  const { snap, scope, stageTick, send, interrupt, leave, inflightDrafts } = useHermes();
+  const { height: windowHeight } = useWindowDimensions();
+  const lock = useTapLock();
+  const { snap, scope, list, stageTick, send, interrupt, leave, inflightDrafts, respondApproval, respondClarify } = useHermes();
   const session = snap.sessions[storedId];
   const [localText, setLocalText] = useState('');
   const pending = useSyncExternalStore(inflightDrafts.subscribe, () => inflightDrafts.get(storedId));
@@ -48,10 +52,16 @@ export function ConversationScreen() {
   }, [navigation, session?.title]);
 
   const messages = useMemo(() => visibleMessages(session?.messages ?? []), [session?.messages]);
+  // 이 대화의 요청만 무대와 도킹 카드에 반영한다(storedId 또는 runtime id가 같은 것).
+  const runtimeId = session?.runtimeId;
+  const mine = useMemo(
+    () => snap.requests.filter(request => request.storedId === storedId || (!!runtimeId && request.runtimeSessionId === runtimeId)),
+    [snap.requests, storedId, runtimeId]);
   const stage = useMemo(
-    () => deriveStage({ ...snap, sessions: session ? { [storedId]: session } : {} }, Date.now()),
+    () => deriveStage({ ...snap, sessions: session ? { [storedId]: session } : {}, requests: mine }, Date.now()),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [snap, session, storedId, stageTick]);
+    [snap, session, storedId, mine, stageTick]);
+  const docked = mine[0];
 
   if (!session) {
     return <View style={[styles.empty, { backgroundColor: palette.canvas }]}>
@@ -79,8 +89,7 @@ export function ConversationScreen() {
     <Text selectable style={[typography.body, { color: palette.ink1 }]}>{body}</Text>
   </View>;
 
-  return <KeyboardAvoidingView style={[styles.screen, { backgroundColor: palette.canvas }]}
-    behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+  return <KeyboardAvoidingScreen style={[styles.screen, { backgroundColor: palette.canvas }]}>
     <View style={[styles.stage, { borderBottomColor: palette.surface2 }]}>
       <CharacterStage compact face={stage.face} line={stage.line} />
     </View>
@@ -95,6 +104,13 @@ export function ConversationScreen() {
       onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: false })}
       keyboardShouldPersistTaps="handled"
     />
+    {docked && <View style={styles.dock}>
+      <RequestCard key={docked.wireId} lock={lock} request={docked} maxBodyHeight={Math.round(windowHeight * 0.45)} sessionName={sessionDisplayName(storedId, session.title, list.sessions)}
+        respondApproval={respondApproval} respondClarify={respondClarify} />
+      <Pressable accessibilityRole="button" onPress={() => navigation.navigate('Tabs', { screen: 'Activity' })} style={styles.more}>
+        <Text style={[typography.secondary, { color: palette.accentText }]}>{mine.length > 1 ? `외 ${mine.length - 1}건 · 활동 탭에서 보기` : '활동 탭에서 보기'}</Text>
+      </Pressable>
+    </View>}
     <View style={[styles.composer, { borderTopColor: palette.surface2, backgroundColor: palette.surface3, paddingBottom: Math.max(insets.bottom, 8) }]}>
       {session.readOnly
         ? <Text style={[typography.secondary, { color: palette.ink3 }]}>{READ_ONLY_TEXT}</Text>
@@ -114,7 +130,7 @@ export function ConversationScreen() {
             </Pressable>}
         </View>}
     </View>
-  </KeyboardAvoidingView>;
+  </KeyboardAvoidingScreen>;
 }
 
 const styles = StyleSheet.create({
@@ -126,6 +142,8 @@ const styles = StyleSheet.create({
   bubble: { borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8, maxWidth: '85%' },
   user: { alignSelf: 'flex-end' },
   assistant: { alignSelf: 'flex-start' },
+  dock: { paddingHorizontal: 12, paddingTop: 8, gap: 4 },
+  more: { minHeight: 44, justifyContent: 'center' },
   composer: { borderTopWidth: StyleSheet.hairlineWidth, paddingHorizontal: 12, paddingTop: 8 },
   inputRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8 },
   input: { flex: 1, borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 8, fontSize: 16, maxHeight: 120 },

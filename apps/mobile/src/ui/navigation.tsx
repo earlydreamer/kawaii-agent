@@ -1,10 +1,11 @@
-import { DarkTheme, DefaultTheme, NavigationContainer, type Theme } from '@react-navigation/native';
+import { DarkTheme, DefaultTheme, NavigationContainer, type NavigatorScreenParams, type Theme } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { useFonts } from 'expo-font';
 import { StyleSheet, View, useColorScheme } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { fontAssets } from './fonts';
+import { useHermes } from './hermes-provider';
 import { ActivityScreen } from './screens/ActivityScreen';
 import { ConversationScreen } from './screens/ConversationScreen';
 import { HomeScreen } from './screens/HomeScreen';
@@ -12,7 +13,7 @@ import { InboxScreen } from './screens/InboxScreen';
 import { SettingsScreen } from './screens/SettingsScreen';
 import { palettes, themeFor, typography, type Palette } from './theme';
 
-export type RootStackParamList = { Tabs: undefined; Settings: undefined; Conversation: { storedId: string } };
+export type RootStackParamList = { Tabs: NavigatorScreenParams<TabParamList> | undefined; Settings: undefined; Conversation: { storedId: string } };
 export type TabParamList = { Charlotte: undefined; Inbox: undefined; Activity: undefined };
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
@@ -36,6 +37,7 @@ function navigationTheme(palette: Palette, dark: boolean): Theme {
 
 // 탭 바 배경은 데스크톱 기준으로 라이트는 surface3, 다크는 surface1을 쓴다.
 function TabNavigator({ palette, dark }: { palette: Palette; dark: boolean }) {
+  const { stage } = useHermes();
   return <Tab.Navigator
     screenOptions={{
       headerShown: false,
@@ -46,7 +48,7 @@ function TabNavigator({ palette, dark }: { palette: Palette; dark: boolean }) {
     }}>
     <Tab.Screen name="Charlotte" component={HomeScreen} options={{ tabBarLabel: '샬럿', tabBarIcon: () => null }} />
     <Tab.Screen name="Inbox" component={InboxScreen} options={{ tabBarLabel: '대화함', tabBarIcon: () => null }} />
-    <Tab.Screen name="Activity" component={ActivityScreen} options={{ tabBarLabel: '활동', tabBarIcon: () => null }} />
+    <Tab.Screen name="Activity" component={ActivityScreen} options={{ tabBarLabel: '활동', tabBarIcon: () => null, tabBarBadge: stage.waitingCount > 0 ? stage.waitingCount : undefined }} />
   </Tab.Navigator>;
 }
 

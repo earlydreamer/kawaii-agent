@@ -2,10 +2,16 @@ import { describe, expect, it } from 'vitest';
 import type { SessionListItem } from '../../../src/shared/session-list';
 import type { CronJobRow } from '../src/core/sessions/cron';
 import type { SessionPin } from '../src/core/sessions/pins';
+import type { RequestView } from '../src/core/sessions/session-registry';
 import type { SessionSnapshot } from '../src/core/sessions/session-state';
-import { buildInbox, pickHomeCards, relativeTime, visibleMessages, type InboxItem, type InboxSection } from '../src/ui/inbox-model';
+import { buildInbox, pickHomeCards, relativeTime, sessionDisplayName, visibleMessages, type InboxItem, type InboxSection } from '../src/ui/inbox-model';
 
 const row = (id: string, change: Partial<SessionListItem> = {}): SessionListItem => ({ id, title: `제목 ${id}`, lastActive: 1000, ...change });
+
+const request = (wireId: string, change: Partial<RequestView> = {}): RequestView => ({
+  wireId, kind: 'approval', runtimeSessionId: `rt-${wireId}`, requestId: wireId, choices: ['once', 'deny'], questions: [],
+  receivedAt: 1, generation: 1, seq: 1, stale: false, sending: false, ...change,
+});
 
 const job = (id: string, change: Partial<CronJobRow> = {}): CronJobRow => ({
   id, name: `잡 ${id}`, enabled: true, state: 'scheduled', running: false, ...change,
@@ -52,6 +58,15 @@ describe('buildInbox 섹션', () => {
     expect(titles(buildInbox(mixed, [job('j1')], [], {}, 'conversation', { profile: 'p' }))).toEqual(['내 대화']);
     expect(titles(buildInbox(mixed, [job('j1')], [], {}, 'telegram', { profile: 'p' }))).toEqual(['Telegram']);
     expect(titles(buildInbox(mixed, [job('j1')], [], {}, 'cron', { profile: 'p' }))).toEqual(['자동 실행', '최근 실행 세션']);
+  });
+
+  it('gui 출처 세션은 내 대화 칩과 섹션에 들어가고 기타로 가지 않는다', () => {
+    const rows = [row('g1', { source: 'gui' }), row('o1', { source: 'mystery' })];
+    const conversation = buildInbox(rows, null, [], {}, 'conversation', { profile: '' });
+    expect(titles(conversation)).toEqual(['내 대화']);
+    expect(sessionIds(conversation[0])).toEqual(['g1']);
+    expect(session(conversation[0].data[0])).toMatchObject({ sourceLabel: '앱', source: 'gui' });
+    expect(sessionIds(find(buildInbox(rows, null, [], {}, 'all', { profile: '' }), '기타'))).toEqual(['o1']);
   });
 
   it('행은 최근 활동순이다', () => {
@@ -215,6 +230,10 @@ describe('pickHomeCards', () => {
     expect(cards[1]).toMatchObject({ title: '아침 요약', source: 'cron' });
   });
 
+  it('gui 출처 세션도 최근 대화 카드가 된다', () => {
+    expect(pickHomeCards([row('g1', { source: 'gui' })]).map(card => [card.heading, card.id])).toEqual([['최근 대화 이어가기', 'g1']]);
+  });
+
   it('데이터가 없는 카드는 숨긴다', () => {
     expect(pickHomeCards([])).toEqual([]);
     expect(pickHomeCards([row('c1', { source: 'cli' })]).map(card => card.heading)).toEqual(['최근 대화 이어가기']);
@@ -222,6 +241,81 @@ describe('pickHomeCards', () => {
 
   it('cron_output 행은 카드로 만들지 않는다', () => {
     expect(pickHomeCards([row('cron_output:1', { source: 'cron_output' })])).toEqual([]);
+  });
+});
+
+describe('buildInbox 허용 대기 배지', () => {
+  it('storedId가 맞는 stale 아닌 요청이 있으면 허용 대기를 실행 중보다 앞에 단다', () => {
+    const sections = buildInbox([row('a', { source: 'cli' })], null, [], { a: snap('a', { running: true }) }, 'all', { profile: '', requests: [request('r1', { storedId: 'a' })] });
+    expect(session(sections[0].data[0]).badges).toEqual(['허용 대기', '실행 중']);
+  });
+
+  it('stale 요청은 배지를 달지 않는다', () => {
+    const sections = buildInbox([row('a', { source: 'cli' })], null, [], {}, 'all', { profile: '', requests: [request('r1', { storedId: 'a', stale: true })] });
+    expect(session(sections[0].data[0]).badges).toEqual([]);
+  });
+
+  it('storedId가 없는 요청은 어떤 행에도 배지를 달지 않는다', () => {
+    const sections = buildInbox([row('a', { source: 'cli' })], null, [], {}, 'all', { profile: '', requests: [request('r1')] });
+    expect(session(sections[0].data[0]).badges).toEqual([]);
+  });
+
+  it('목록 밖 고정 행에도 허용 대기를 앞에 단다', () => {
+    const sections = buildInbox([], null, [pin('gone', { title: '대화', missing: true })], {}, 'all', { profile: '', requests: [request('r1', { storedId: 'gone' })] });
+    expect(session(find(sections, '고정 (목록 밖)').data[0]).badges).toEqual(['허용 대기', '찾을 수 없음']);
+  });
+});
+
+describe('pickHomeCards 허용 대기 카드', () => {
+  it('가장 오래된 stale 아닌 요청 하나를 맨 앞 카드로 두고 세션 이름과 명령을 보인다', () => {
+    const cards = pickHomeCards([row('c1', { source: 'cli' })], [
+      request('r0', { storedId: 'c1', stale: true, command: '오래된 명령' }),
+      request('r1', { storedId: 'c1', title: '배포 대화', command: 'npm test' }),
+      request('r2', { storedId: 'c1', command: '두 번째' }),
+    ]);
+    expect(cards[0]).toMatchObject({ kind: 'request', heading: '허용 대기', wireId: 'r1', id: 'c1', title: '배포 대화', preview: 'npm test' });
+    expect(cards.filter(card => card.kind === 'request')).toHaveLength(1);
+  });
+
+  it('명령이 없는 승인은 명령 실행 허용이 필요해를, 긴 명령은 앞 80자를 보인다', () => {
+    const [none] = pickHomeCards([row('c1', { source: 'cli' })], [request('r1', { storedId: 'c1' })]);
+    expect(none.preview).toBe('명령 실행 허용이 필요해');
+    const [long] = pickHomeCards([row('c1', { source: 'cli' })], [request('r1', { storedId: 'c1', command: 'x'.repeat(100) })]);
+    expect(long.preview).toBe('x'.repeat(80));
+  });
+
+  it('질문 요청은 첫 질문 앞 80자를 보이고 세션을 알면 제목이 없어도 제목 없는 대화다', () => {
+    const questions = [{ qid: 'q1', question: '배포할 브랜치는?'.padEnd(100, '가'), choices: [], multiSelect: false }];
+    const [card] = pickHomeCards([], [request('r1', { storedId: 'c1', kind: 'clarify', choices: [], questions })]);
+    expect(card).toMatchObject({ kind: 'request', title: '제목 없는 대화' });
+    expect(card.preview).toBe(questions[0].question.slice(0, 80));
+  });
+
+  it('storedId가 없는 요청도 카드를 만들고 제목이 비면 알 수 없는 세션을 쓴다', () => {
+    const cards = pickHomeCards([row('c1', { source: 'cli' })], [request('r1', { title: '' })]);
+    expect(cards.map(card => card.kind)).toEqual(['request', 'conversation']);
+    expect(cards[0]).toMatchObject({ kind: 'request', wireId: 'r1', id: '', title: '알 수 없는 세션' });
+  });
+
+  it('세션을 아는 요청의 제목이 비면 목록이 나중에 준 제목을 쓰고 없으면 제목 없는 대화를 쓴다', () => {
+    const listed = [row('c1', { source: 'cli', title: 'Phone app connection test' })];
+    expect(pickHomeCards(listed, [request('r1', { storedId: 'c1' })])[0].title).toBe('Phone app connection test');
+    expect(pickHomeCards(listed, [request('r1', { storedId: 'c1', title: '직접 연 제목' })])[0].title).toBe('직접 연 제목');
+    expect(pickHomeCards([row('c1', { source: 'cli', title: null })], [request('r1', { storedId: 'c1', title: ' ' })])[0].title).toBe('제목 없는 대화');
+  });
+
+  it('세션을 아는 요청의 제목이 비면 목록이 나중에 준 제목을 쓰고 없으면 제목 없는 대화를 쓴다', () => {
+    const listed = [row('c1', { source: 'cli', title: 'Phone app connection test' })];
+    expect(pickHomeCards(listed, [request('r1', { storedId: 'c1' })])[0].title).toBe('Phone app connection test');
+    expect(pickHomeCards(listed, [request('r1', { storedId: 'c1', title: '직접 연 제목' })])[0].title).toBe('직접 연 제목');
+    expect(pickHomeCards([row('c1', { source: 'cli', title: null })], [request('r1', { storedId: 'c1', title: ' ' })])[0].title).toBe('제목 없는 대화');
+  });
+
+  it('요청 카드 뒤에 기존 카드 순서를 두고 전체는 세 장을 넘지 않는다', () => {
+    const cards = pickHomeCards([
+      row('c1', { source: 'cli', lastActive: 9 }), row('x1', { source: 'cron', lastActive: 9 }), row('t1', { source: 'telegram', lastActive: 9 }),
+    ], [request('r1', { storedId: 'c1' })]);
+    expect(cards.map(card => card.kind)).toEqual(['request', 'conversation', 'cron']);
   });
 });
 
@@ -251,5 +345,34 @@ describe('visibleMessages', () => {
     ]);
     expect(list.map(entry => [entry.role, entry.text])).toEqual([['user', '안녕'], ['assistant', '반가워'], ['assistant', '본문만 있음']]);
     expect(new Set(list.map(entry => entry.key)).size).toBe(3);
+  });
+});
+
+describe('sessionDisplayName', () => {
+  it('제목이 있으면 그대로 쓴다', () => {
+    expect(sessionDisplayName('c1', ' 배포 점검 ')).toBe('배포 점검');
+  });
+
+  it('세션을 알면 제목이 없거나 비어 있어도 제목 없는 대화다', () => {
+    expect(sessionDisplayName('c1', undefined)).toBe('제목 없는 대화');
+    expect(sessionDisplayName('c1', null)).toBe('제목 없는 대화');
+    expect(sessionDisplayName('c1', '  ')).toBe('제목 없는 대화');
+  });
+
+  it('세션을 모르면 알 수 없는 세션이다', () => {
+    expect(sessionDisplayName(undefined, undefined)).toBe('알 수 없는 세션');
+    expect(sessionDisplayName(undefined, '  ')).toBe('알 수 없는 세션');
+  });
+
+  it('열 때 받은 자리표시 제목은 목록의 제목이나 미리보기로 바꾼다', () => {
+    const list = [row('c1', { title: 'Phone app connection test' }), row('c2', { title: null, preview: '안녕' })];
+    expect(sessionDisplayName('c1', '제목 없는 대화', list)).toBe('Phone app connection test');
+    expect(sessionDisplayName('c1', undefined, list)).toBe('Phone app connection test');
+    expect(sessionDisplayName('c2', undefined, list)).toBe('안녕');
+    expect(sessionDisplayName('c3', '제목 없는 대화', list)).toBe('제목 없는 대화');
+  });
+
+  it('세션 자신의 제목이 목록보다 앞선다', () => {
+    expect(sessionDisplayName('c1', '내가 붙인 이름', [row('c1', { title: '목록 제목' })])).toBe('내가 붙인 이름');
   });
 });

@@ -10,6 +10,7 @@ import { isSyntheticCronOutput } from '../../../../../src/shared/cron-run';
 import { parseSessionMessagesPage } from '../../../../../src/shared/session-history';
 import { admitSegmentDelta, admitSegmentSeal, segmentStamp, suffixPrefixOverlap, type SegmentCursor } from '../../../../../src/shared/stream-segments';
 import { readStableHistory } from '../../protocol';
+import type { ActivityEntry } from '../activity/activity-log';
 import { type CronAuthority, ReadOnlyCronError } from './cron-authority';
 import { SendFailure, type SendResult } from './send-result';
 
@@ -52,10 +53,19 @@ export interface SessionHost {
   now(): number;
   sleep(ms: number): Promise<void>;
   changed(): void;
+  /** 최근 활동 한 건을 기록한다. 같은 key는 무시된다. changed는 기록 쪽이 맡는다. */
+  activity(entry: Omit<ActivityEntry, 'at'>): void;
   /** 실행이 끝났다(목록 갱신 요청·추적 해제 판단). */
   ended(state: SessionState): void;
   /** 지금 화면이 보고 있는 세션. */
   focused(): string | undefined;
+  /** 허용·질문 대기 요청. resume 대조와 추적 해제 판단에 쓴다. */
+  requests: {
+    mark(): number;
+    reconcile(runtimeId: string, openIds: string[] | undefined, mark: number): void;
+    /** 이 runtime id의 요청이 하나라도 있다(stale 포함). */
+    has(runtimeId: string): boolean;
+  };
 }
 
 const record = (value: unknown): Record<string, unknown> =>
@@ -187,13 +197,19 @@ export class SessionState {
       if (!current()) return;
       this.opening = true;
       this.buffered = [];
+      const mark = this.host.requests.mark();
       const result = await this.requestResume(client, current);
       if (!current()) return;
       this.applyResume(result);
+      // 대조는 이번 resume이 아직 유효할 때만 한다(이전 세대 결과가 요청을 내리면 안 된다).
+      const open = (result as { open_requests?: unknown }).open_requests;
+      this.host.requests.reconcile(result.session_id, Array.isArray(open)
+        ? open.flatMap(entry => (typeof (entry as { id?: unknown } | null)?.id === 'string' ? [(entry as { id: string }).id] : []))
+        : undefined, mark);
       this.ready = true;
       await this.refreshHistory(client, generation);
       // 복원한 세션이 이미 끝났고 화면도 보고 있지 않으면 추적에서 내린다(snapshot은 남는다).
-      if (current() && !this.snap.running && this.host.focused() !== this.storedId) {
+      if (current() && !this.snap.running && this.host.focused() !== this.storedId && !this.hasRequests()) {
         this.release();
         this.host.changed();
       }
@@ -276,6 +292,7 @@ export class SessionState {
   private apply(event: GatewayEvent) {
     this.revision++;
     const payload = record(event.payload);
+    this.logActivity(event, payload);
     if (event.type === 'message.start') {
       // 이미 받은 턴의 start가 다시 오면(재접속 재생) 새 턴이 아니다.
       const turnId = typeof payload.turn_id === 'string' ? payload.turn_id : '';
@@ -318,6 +335,36 @@ export class SessionState {
       } else finish();
     } else if (event.type === 'error') {
       this.set({ notice: '서버 오류 이벤트를 받았어. 상태를 확인해줘.' });
+    }
+  }
+
+  /** 도구·턴·오류 이벤트를 최근 활동에 남긴다. 원문 인자·결과는 담지 않는다. */
+  private logActivity(event: GatewayEvent, payload: Record<string, unknown>) {
+    const runtimeId = this.snap.runtimeId;
+    if (!runtimeId) return;
+    if (event.type === 'tool.start' || event.type === 'tool.complete') {
+      const toolId = typeof payload.tool_id === 'string' ? payload.tool_id : '';
+      if (!toolId) return;
+      const tool = typeof payload.name === 'string' ? payload.name : undefined;
+      if (event.type === 'tool.start') {
+        const context = typeof payload.context === 'string' ? payload.context.slice(0, 120) : '';
+        this.host.activity({ key: `${runtimeId}:${toolId}:start`, kind: 'tool.start', runtimeSessionId: runtimeId,
+          ...(tool ? { tool } : {}), ...(context ? { detail: context } : {}) });
+      } else {
+        const durationS = typeof payload.duration_s === 'number' && Number.isFinite(payload.duration_s) ? payload.duration_s : undefined;
+        this.host.activity({ key: `${runtimeId}:${toolId}:complete`, kind: 'tool.complete', runtimeSessionId: runtimeId,
+          ...(tool ? { tool } : {}), ...(durationS !== undefined ? { durationS } : {}),
+          failed: Boolean(record(payload.result).error) });
+      }
+    } else if (event.type === 'message.complete') {
+      const status = typeof payload.status === 'string' && payload.status ? payload.status : 'complete';
+      const turnId = typeof payload.turn_id === 'string' ? payload.turn_id : '';
+      this.host.activity({ key: `${runtimeId}:${turnId || this.revision}:turn`, kind: 'turn', runtimeSessionId: runtimeId,
+        status, failed: status === 'error' });
+    } else if (event.type === 'error') {
+      const message = typeof payload.message === 'string' ? payload.message.slice(0, 120) : undefined;
+      this.host.activity({ key: `${runtimeId}:error:${this.revision}`, kind: 'error', runtimeSessionId: runtimeId,
+        failed: true, ...(message !== undefined ? { detail: message } : {}) });
     }
   }
 
@@ -389,6 +436,18 @@ export class SessionState {
     } catch {
       this.set({ notice: '중단 요청을 보내지 못했어. 상태를 확인해줘.' });
     }
+  }
+
+  /** 요청이 와서 추적에서 내려가 있던 세션을 다시 추적한다(A1 message.start 재추적과 같은 규칙). 바뀌었으면 true. */
+  retrackForRequest(): boolean {
+    if (this.wantsResume || this.refused || this.snap.readOnly) return false;
+    this.wantsResume = true;
+    return true;
+  }
+
+  /** 이 세션에 허용·질문 요청이 걸려 있다. 걸려 있는 동안은 추적을 풀지 않는다. */
+  hasRequests(): boolean {
+    return this.snap.runtimeId !== undefined && this.host.requests.has(this.snap.runtimeId);
   }
 
   /** 추적(복원 대상)에서만 내린다. 스냅샷은 남겨 완료·실패·불확실 표시가 계속 보인다. 다시 open하면 resume한다. */

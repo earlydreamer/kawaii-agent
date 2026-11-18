@@ -8,8 +8,15 @@ import { SESSION_LIST_CRON_SOURCE, SESSION_LIST_INTERNAL_SOURCES, type SessionLi
 
 export type SessionArea = "conversation" | "telegram" | "messaging" | "cron" | "api" | "other";
 
-/** 로컬 사람 대화 출처 — 공식 Desktop의 LOCAL_SESSION_SOURCE_IDS와 동일한 집합. */
-const LOCAL_SOURCES = new Set(["cli", "codex", "desktop", "gateway", "local", "tui"]);
+/**
+ * 로컬 사람 대화 출처. 공식 Desktop의 LOCAL_SESSION_SOURCE_IDS에서 내부 출처(kanban·oneshot,
+ * INTERNAL_SOURCES로 먼저 거른다)와 범위 밖인 acp를 뺀 집합에 `gui`를 더한 것이다.
+ * `gui`는 공식 백엔드가 desktop과 같은 표면으로 묶고(gateway/session_policy.py SURFACES·SURFACE_GROUPS),
+ * 공식 Desktop도 session.create를 source 'gui'로 보내지만(apps/desktop canonical-protocol.ts),
+ * 공식 Desktop 목록의 LOCAL_SESSION_SOURCE_IDS에는 없다.
+ * 이 앱(모바일 포함)이 만든 세션이 gui로 돌아오므로 내 대화로 둔다. [REVISE] docs/hermes-api-contract.md 참고.
+ */
+const LOCAL_SOURCES = new Set(["cli", "codex", "desktop", "gateway", "gui", "local", "tui"]);
 /** API 성 출처. 공식은 messaging에 두지만 탐색 표면에서는 자동 흐름과 함께 별도 영역으로 둔다. */
 const API_SOURCES = new Set(["api", "api_server", "webhook"]);
 /** Telegram 외 외부 메신저 출처 — 공식 Desktop의 MESSAGING_SESSION_SOURCE_IDS에서 telegram·api 계열을 뺀 집합. */
@@ -38,7 +45,7 @@ export function sessionSourceLabel(source?: string): string | undefined {
   const labels: Record<string, string> = {
     api: "API", api_server: "API", bluebubbles: "iMessage", cli: "CLI", codex: "Codex",
     cron: "자동 실행", desktop: "데스크톱", discord: "Discord", email: "Email",
-    gateway: "Gateway", homeassistant: "Home Assistant", kanban: "Kanban", local: "로컬",
+    gateway: "Gateway", gui: "앱", homeassistant: "Home Assistant", kanban: "Kanban", local: "로컬",
     matrix: "Matrix", mattermost: "Mattermost", oneshot: "일회성", photon: "iMessage",
     qqbot: "QQ", signal: "Signal", slack: "Slack", sms: "SMS", subagent: "서브에이전트",
     telegram: "Telegram", tool: "도구", tui: "TUI", webhook: "Webhook", weixin: "WeChat",

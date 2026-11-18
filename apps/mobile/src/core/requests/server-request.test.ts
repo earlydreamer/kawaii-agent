@@ -1,0 +1,170 @@
+import { describe, expect, it } from 'vitest';
+import { approvalLabel, approvalResult, clarifyResult, parseServerRequest, type ClarifyQuestionView } from './server-request';
+
+const approval = (extra: Record<string, unknown> = {}) => ({
+  session_id: 'rt-1',
+  request_id: 'req-1',
+  choices: ['once', 'session', 'always', 'deny'],
+  command: 'npm test',
+  description: '테스트 실행',
+  ...extra,
+});
+
+const clarify = (questions: unknown, extra: Record<string, unknown> = {}) => ({
+  session_id: 'rt-2',
+  questions,
+  ...extra,
+});
+
+describe('parseServerRequest', () => {
+  it('정상 approval을 표시 id와 함께 파싱한다', () => {
+    expect(parseServerRequest('wire-1', 'approval', approval())).toEqual({
+      wireId: 'wire-1',
+      kind: 'approval',
+      runtimeSessionId: 'rt-1',
+      requestId: 'req-1',
+      command: 'npm test',
+      description: '테스트 실행',
+      choices: ['once', 'session', 'always', 'deny'],
+      questions: [],
+    });
+  });
+
+  it('정상 clarify는 표시 id를 wire id로 쓴다', () => {
+    const parsed = parseServerRequest('wire-2', 'clarify', clarify([{ qid: 'q1', question: '어느 쪽?', choices: ['A', 'B'] }]));
+    expect(parsed).toEqual({
+      wireId: 'wire-2',
+      kind: 'clarify',
+      runtimeSessionId: 'rt-2',
+      requestId: 'wire-2',
+      choices: [],
+      questions: [{ qid: 'q1', question: '어느 쪽?', choices: ['A', 'B'], multiSelect: false }],
+    });
+  });
+
+  it('지원하지 않는 method는 undefined다', () => {
+    expect(parseServerRequest('w', 'sudo', approval())).toBeUndefined();
+  });
+
+  it('id가 빈 문자열이거나 session_id가 없으면 undefined다', () => {
+    expect(parseServerRequest('', 'approval', approval())).toBeUndefined();
+    expect(parseServerRequest('w', 'approval', approval({ session_id: '' }))).toBeUndefined();
+    expect(parseServerRequest('w', 'approval', approval({ session_id: 3 }))).toBeUndefined();
+    expect(parseServerRequest('w', 'clarify', { questions: [] })).toBeUndefined();
+  });
+
+  it('approval의 request_id가 빈 문자열이거나 없으면 undefined다', () => {
+    expect(parseServerRequest('w', 'approval', approval({ request_id: '' }))).toBeUndefined();
+    expect(parseServerRequest('w', 'approval', approval({ request_id: undefined }))).toBeUndefined();
+  });
+
+  it('approval의 choices가 배열이 아니거나 비어 있으면 undefined다', () => {
+    expect(parseServerRequest('w', 'approval', approval({ choices: 'once' }))).toBeUndefined();
+    expect(parseServerRequest('w', 'approval', approval({ choices: undefined }))).toBeUndefined();
+    expect(parseServerRequest('w', 'approval', approval({ choices: [] }))).toBeUndefined();
+  });
+
+  it('알 수 없는 선택지만 있는 approval은 undefined다', () => {
+    expect(parseServerRequest('w', 'approval', approval({ choices: ['maybe', 'later'] }))).toBeUndefined();
+  });
+
+  it('알려진 값과 섞인 choices는 알려진 값만 서버 순서대로 남긴다', () => {
+    const parsed = parseServerRequest('w', 'approval', approval({ choices: ['deny', 'x', 'once', 1] }));
+    expect(parsed?.choices).toEqual(['deny', 'once']);
+  });
+
+  it('command와 description은 문자열일 때만 넣는다', () => {
+    const parsed = parseServerRequest('w', 'approval', approval({ command: 7, description: null }));
+    expect(parsed).toBeDefined();
+    expect(parsed).not.toHaveProperty('command');
+    expect(parsed).not.toHaveProperty('description');
+  });
+
+  it('clarify의 questions가 배열이 아니면 undefined다', () => {
+    expect(parseServerRequest('w', 'clarify', clarify('q1'))).toBeUndefined();
+    expect(parseServerRequest('w', 'clarify', clarify(undefined))).toBeUndefined();
+  });
+
+  it('qid가 없거나 빈 문자열인 질문이 하나라도 있으면 undefined다', () => {
+    expect(parseServerRequest('w', 'clarify', clarify([{ question: '없음' }]))).toBeUndefined();
+    expect(parseServerRequest('w', 'clarify', clarify([{ qid: '', question: '빈 값' }]))).toBeUndefined();
+    expect(parseServerRequest('w', 'clarify', clarify([{ qid: 'a', question: 'ok' }, { qid: 3 }]))).toBeUndefined();
+    expect(parseServerRequest('w', 'clarify', clarify(['bad']))).toBeUndefined();
+  });
+
+  it('clarify 선택지는 문자열만 남기고 multi_select는 true일 때만 켠다', () => {
+    const parsed = parseServerRequest('w', 'clarify', clarify([
+      { qid: 'q', question: '고르기', choices: ['a', 2, 'b'], multi_select: true },
+    ]));
+    expect(parsed?.questions[0]).toEqual({ qid: 'q', question: '고르기', choices: ['a', 'b'], multiSelect: true });
+    const single = parseServerRequest('w', 'clarify', clarify([{ qid: 'q', question: 'x', multi_select: 'yes' }]));
+    expect(single?.questions[0].multiSelect).toBe(false);
+  });
+
+  it('잠긴 답 문자열과 null은 보존하고 그 밖의 답 값은 버린다', () => {
+    const parsed = parseServerRequest('w', 'clarify', clarify([
+      { qid: 'a', question: 'A' },
+      { qid: 'b', question: 'B' },
+      { qid: 'c', question: 'C' },
+      { qid: 'd', question: 'D' },
+    ], { answers: { a: 'x', b: null, c: 5 } }));
+    const byId = Object.fromEntries((parsed?.questions ?? []).map((q) => [q.qid, q.answer]));
+    expect(byId).toEqual({ a: 'x', b: null, c: undefined, d: undefined });
+    expect(parsed?.questions[2]).not.toHaveProperty('answer');
+    expect(parsed?.questions[3]).not.toHaveProperty('answer');
+  });
+
+  it('answers가 객체가 아니면 잠긴 답 없이 파싱한다', () => {
+    const parsed = parseServerRequest('w', 'clarify', clarify([{ qid: 'a', question: 'A' }], { answers: 'nope' }));
+    expect(parsed?.questions[0]).not.toHaveProperty('answer');
+  });
+});
+
+describe('approvalResult', () => {
+  it('선택을 { choice, all: false } 형태로 만든다', () => {
+    expect(approvalResult('session')).toEqual({ choice: 'session', all: false });
+  });
+});
+
+describe('clarifyResult', () => {
+  const single: ClarifyQuestionView = { qid: 'a', question: 'A', choices: [], multiSelect: false };
+  const multi: ClarifyQuestionView = { qid: 'm', question: 'M', choices: ['x', 'y'], multiSelect: true };
+
+  it('답을 qid 키로 담는다', () => {
+    expect(clarifyResult([single], { a: '좋아' })).toEqual({ answers: { a: '좋아' } });
+  });
+
+  it('다중 선택 답은 줄바꿈으로 나눠 JSON 문자열로 직렬화한다', () => {
+    expect(clarifyResult([multi], { m: 'x\n\ny' })).toEqual({ answers: { m: '["x","y"]' } });
+  });
+
+  it('이미 잠긴 질문은 응답에서 뺀다', () => {
+    const locked: ClarifyQuestionView = { ...single, qid: 'l', answer: 'x' };
+    const nullLocked: ClarifyQuestionView = { ...single, qid: 'n', answer: null };
+    expect(clarifyResult([locked, nullLocked, single], { a: '새 답' })).toEqual({ answers: { a: '새 답' } });
+  });
+
+  it('하나라도 답이 비면 거절한다', () => {
+    const message = '각 질문의 답을 입력해줘.';
+    expect(() => clarifyResult([single], { a: '' })).toThrow(message);
+    expect(() => clarifyResult([single], { a: '   ' })).toThrow(message);
+    expect(() => clarifyResult([single], {})).toThrow(message);
+    expect(() => clarifyResult([single, multi], { a: '좋아' })).toThrow(message);
+  });
+
+  it('잠긴 질문의 빈 답은 거절 사유가 아니다', () => {
+    const locked: ClarifyQuestionView = { ...single, answer: 'x' };
+    expect(clarifyResult([locked], {})).toEqual({ answers: {} });
+  });
+});
+
+describe('approvalLabel', () => {
+  it('데스크톱과 같은 선택지 문구를 쓴다', () => {
+    expect(approvalLabel).toEqual({
+      once: '이번 한 번 허용',
+      session: '이 세션 동안 허용',
+      always: '항상 허용',
+      deny: '거부',
+    });
+  });
+});

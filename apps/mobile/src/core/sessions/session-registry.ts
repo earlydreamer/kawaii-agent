@@ -5,15 +5,32 @@
  */
 import * as SecureStore from 'expo-secure-store';
 import type { GatewayEvent, SessionCreateResult } from '../../../../../vendor/hermes-shared/src/gateway-events';
+import { GatewayReauthRequiredError } from '../../../../../vendor/hermes-shared/src/websocket-url';
 import { gatewayBase } from '../../protocol';
 import { AuthOwner } from '../auth/auth-owner';
 import { systemLoginBrowser } from '../auth/login-browser';
+import type { ServerRequest } from '../../../../../vendor/hermes-shared/src/json-rpc-channel';
 import { ConnectionOwner, type LinkState } from '../connection/connection-owner';
+import { ActivityLog, type ActivityEntry } from '../activity/activity-log';
+import { type PendingRequest, RequestBook } from '../requests/request-book';
+import { type ApprovalChoice, approvalResult, clarifyResult, type ParsedRequest, parseServerRequest } from '../requests/server-request';
 import { CronAuthority } from './cron-authority';
 import { clearScope, loadScope, type SessionScope, saveScope } from './persisted';
 import { type SendResult, type SessionHints, SessionState, type SessionHost, type SessionSnapshot } from './session-state';
 
 export type { SessionSnapshot } from './session-state';
+
+/**
+ * signIn 방식. 'saved'는 앱을 열 때의 자동 연결로 저장된 로그인만 쓰고 브라우저를 열지 않는다.
+ * 'login'은 사용자가 누른 로그인으로, 저장된 로그인을 먼저 쓰고 없거나 서버가 거절했을 때만 브라우저 로그인으로 넘어간다.
+ */
+export type SignInMode = 'saved' | 'login';
+
+/** 대기 요청 한 건과 그 세션의 표시용 값. 세션을 찾지 못하면 storedId·title이 없다. */
+export interface RequestView extends PendingRequest {
+  storedId?: string;
+  title?: string;
+}
 
 export interface RegistrySnapshot {
   auth: { phase: string; signingIn: boolean; authenticated: boolean; notice: string };
@@ -22,6 +39,17 @@ export interface RegistrySnapshot {
   generation: number;
   focused?: string;
   sessions: Record<string, SessionSnapshot>;
+  /** 허용·질문 대기 요청, 오래된 것부터. */
+  requests: RequestView[];
+  /** 이 앱이 연결된 동안 받은 최근 활동, 최신 먼저. */
+  activity: ActivityEntry[];
+}
+
+/** 활동 기록용 요청 문구. 승인은 명령, 질문은 첫 질문을 120자까지 쓴다. */
+function requestDetail(entry: ParsedRequest): string {
+  if (entry.kind === 'approval') return entry.command ? entry.command.slice(0, 120) : '명령 실행 허용';
+  const first = entry.questions[0]?.question;
+  return first ? first.slice(0, 120) : '질문';
 }
 
 /** 마지막 연결 스코프 저장소. 테스트는 메모리 구현을 주입한다. */
@@ -73,6 +101,8 @@ export class SessionRegistry {
   private readonly listeners = new Set<() => void>();
   private detach: (() => void)[] = [];
   private readonly cron: CronAuthority;
+  private readonly requests: RequestBook;
+  private readonly activityLog: ActivityLog;
   private readonly host: SessionHost;
   private readonly store: ScopeStorage;
   /** 저장 대상 스코프. 로그인이 끝나 복원 판정이 끝난 뒤에만 채운다. */
@@ -86,8 +116,10 @@ export class SessionRegistry {
       detail: (id, profile) => this.rest(`/api/sessions/${encodeURIComponent(id)}?profile=${encodeURIComponent(profile)}`),
       generation: () => this.generation,
     });
+    this.requests = new RequestBook({ now: () => (this.deps.now ?? Date.now)(), changed: () => this.publish() });
+    this.activityLog = new ActivityLog({ now: () => (this.deps.now ?? Date.now)(), changed: () => this.publish() });
     this.host = {
-      client: () => (this.link?.state === 'open' ? this.link.client : undefined),
+      client: () => (this.authState.authenticated && this.link?.state === 'open' ? this.link.client : undefined),
       scope: () => (this.profile ? { profile: this.profile } : {}),
       generation: () => this.generation,
       rest: path => this.rest(path),
@@ -95,8 +127,14 @@ export class SessionRegistry {
       now: () => (this.deps.now ?? Date.now)(),
       sleep: ms => (this.deps.sleep ?? (wait => new Promise<void>(resolve => setTimeout(resolve, wait))))(ms),
       changed: () => this.publish(),
+      activity: entry => this.activityLog.add(entry),
       ended: state => this.onEnded(state),
       focused: () => this.focused,
+      requests: {
+        mark: () => this.requests.mark(),
+        reconcile: (runtimeId, openIds, mark) => { this.logEnded(this.requests.reconcile(runtimeId, openIds, mark)); },
+        has: runtimeId => this.requests.list().some(entry => entry.runtimeSessionId === runtimeId),
+      },
     };
   }
 
@@ -123,8 +161,20 @@ export class SessionRegistry {
   private snapshot(): RegistrySnapshot {
     const sessions: Record<string, SessionSnapshot> = {};
     for (const [id, state] of this.states) sessions[id] = state.snapshot;
+    const requests = this.requests.list().map((entry): RequestView => {
+      const state = [...this.states.values()].find(candidate => candidate.runtimeId === entry.runtimeSessionId);
+      return { ...entry, ...(state ? { storedId: state.storedId, ...(state.snapshot.title ? { title: state.snapshot.title } : {}) } : {}) };
+    });
     return { auth: { ...this.authState }, connection: this.connection, warning: this.warning,
-      generation: this.generation, focused: this.focused, sessions };
+      generation: this.generation, focused: this.focused, sessions, requests, activity: this.activityLog.list() };
+  }
+
+  /** 서버가 요청을 내려 끝난 항목을 활동에 남긴다. 대조·취소 경로에서만 부른다(dropStale는 남기지 않는다). */
+  private logEnded(removed: PendingRequest[]) {
+    for (const entry of removed) {
+      this.activityLog.add({ key: `ended:${entry.wireId}:${this.generation}`, kind: 'request.ended',
+        runtimeSessionId: entry.runtimeSessionId, detail: requestDetail(entry) });
+    }
   }
 
   private publish() {
@@ -191,9 +241,11 @@ export class SessionRegistry {
     this.scopeKey = undefined;
     this.scopeReady = false;
     this.savedScope = '';
+    this.requests.clear();
+    this.activityLog.clear();
   }
 
-  async signIn(baseUrl: string, profile: string, saved: boolean): Promise<void> {
+  async signIn(baseUrl: string, profile: string, mode: SignInMode): Promise<void> {
     this.teardown();
     const run = this.signInRun;
     const checkCurrent = () => { if (run !== this.signInRun) throw new Error('이전 로그인 진행은 폐기했어.'); };
@@ -204,29 +256,51 @@ export class SessionRegistry {
     this.warning = false;
     // The cancel button follows the auth state, not the phase: a background trip during the browser login must not hide it.
     this.detach.push(auth.onState(state => {
-      this.setAuth({ signingIn: state === 'signing-in' });
       if (state === 'reauth-required') {
         this.newGeneration(false);
-        this.setAuth({ phase: '다시 로그인 필요', authenticated: false, notice: '로그인이 만료됐어. 다시 로그인해줘.' });
-      }
+        this.authState = { ...this.authState, signingIn: false, phase: '다시 로그인 필요', authenticated: false, notice: '로그인이 만료됐어. 다시 로그인해줘.' };
+        this.requests.newGeneration(this.generation);
+        // REST 인증이 만료돼도 기존 WebSocket은 서버에서 자동으로 닫히지 않을 수 있다.
+        this.link?.stop();
+        this.publish();
+      } else this.setAuth({ signingIn: state === 'signing-in' });
     }));
-    this.setAuth({ phase: saved ? '저장 로그인 확인' : '공식 브라우저 로그인', authenticated: false, notice: '' });
-    if (saved) {
-      if (!await auth.loadSaved()) throw new Error('이 서버에 저장된 로그인이 없어. 먼저 로그인해줘.');
+    this.setAuth({ phase: '저장 로그인 확인', authenticated: false, notice: '' });
+    // 브라우저로 넘어가는 경우는 둘뿐이다: 이 서버에 저장된 로그인이 없거나, 서버가 저장된 토큰을 확정 거절(reauth)했다.
+    // 네트워크 오류·timeout·5xx·서버 주소 오류는 그대로 던져 설정 화면이 이유를 보이게 한다.
+    let needsBrowser = false;
+    let notice = '';
+    if (!await auth.loadSaved()) {
+      if (mode === 'saved') throw new Error('이 서버에 저장된 로그인이 없어. 먼저 로그인해줘.');
+      needsBrowser = true;
     } else {
-      await auth.login();
+      try {
+        await auth.request('/api/auth/me');
+      } catch (error) {
+        if (mode !== 'login' || !(error instanceof GatewayReauthRequiredError)) throw error;
+        needsBrowser = true;
+        notice = '저장된 로그인이 만료돼서 다시 로그인할게.';
+      }
     }
     checkCurrent();
-    await auth.request('/api/auth/me');
+    if (needsBrowser) {
+      this.setAuth({ phase: '공식 브라우저 로그인', authenticated: false, notice });
+      await auth.login();
+      checkCurrent();
+      await auth.request('/api/auth/me');
+    }
     checkCurrent();
     // 단일 세션 검증판이 남긴 선택 키는 더 쓰지 않는다.
     await SecureStore.deleteItemAsync(legacySelectionKey).catch(() => undefined);
     checkCurrent();
     const link = this.deps.link(auth);
     this.link = link;
+    link.setRequestHandler(request => this.onRequest(link, request));
     this.detach.push(
       link.onState((state, warning) => this.onLink(state, warning)),
-      link.client.onEvent(event => this.onEvent(event)),
+      link.client.onEvent(event => {
+        if (this.authState.authenticated && this.link === link && link.state === 'open') this.onEvent(event);
+      }),
     );
     this.setAuth({ authenticated: true });
     await this.restoreScope(run, gatewayBase(baseUrl), this.profile);
@@ -253,6 +327,7 @@ export class SessionRegistry {
     if (state === 'open') {
       this.warning = false;
       this.newGeneration(true);
+      this.requests.newGeneration(this.generation);
       this.setAuth({ phase: '연결·복원 중', notice: '' });
       void this.restoreAll();
     } else if (state === 'reconnecting') {
@@ -270,7 +345,27 @@ export class SessionRegistry {
   private async restoreAll(): Promise<void> {
     const generation = this.generation;
     await Promise.all([...this.states.values()].map(state => state.restore()));
-    if (generation === this.generation) this.setAuth({ phase: '준비' });
+    if (generation !== this.generation) return;
+    // 추적 상태가 없는 세션의 stale 요청은 다시 전달될 길이 없으니 내린다.
+    this.requests.dropStale(new Set([...this.states.values()].flatMap(state => (state.wantsResume && state.runtimeId ? [state.runtimeId] : []))));
+    this.setAuth({ phase: '준비' });
+  }
+
+  /** approval·clarify만 받는다. 형태가 틀리면 -32602, 그 밖의 method는 false로 돌려 공식 기본값(-32601)에 맡긴다. */
+  private onRequest(link: ConnectionOwner, request: ServerRequest): boolean {
+    if (request.method !== 'approval' && request.method !== 'clarify') return false;
+    // 끊어진 연결의 지연 프레임에 거절을 보내면 서버 요청 자체를 끝낼 수 있다.
+    if (!this.authState.authenticated || this.link !== link || link.state !== 'open') return true;
+    const parsed = parseServerRequest(request.id, request.method, request.params);
+    if (!parsed) {
+      request.fail(-32602, 'Unsupported or invalid server request');
+      return true;
+    }
+    if (this.requests.add(request, parsed, this.generation)) {
+      const owner = [...this.states.values()].find(state => state.runtimeId === parsed.runtimeSessionId);
+      if (owner?.retrackForRequest()) this.publish();
+    }
+    return true;
   }
 
   private onEvent(event: GatewayEvent) {
@@ -279,12 +374,22 @@ export class SessionRegistry {
       if (owner) void owner.restore();
       return;
     }
+    const payload = event.payload && typeof event.payload === 'object' ? event.payload as Record<string, unknown> : {};
+    if (event.type === 'request.cancel' && event.session_id) {
+      if (typeof payload.id === 'string' && typeof payload.method === 'string') {
+        const removed = this.requests.cancel(payload.id, payload.method, event.session_id);
+        if (removed) this.logEnded([removed]);
+      }
+    } else if (event.type === 'approval.cancelled' && event.session_id) {
+      const ids = Array.isArray(payload.request_ids) ? payload.request_ids.filter((id): id is string => typeof id === 'string') : [];
+      this.logEnded(this.requests.cancelApprovals(event.session_id, ids));
+    }
     for (const state of this.states.values()) state.receive(event);
   }
 
   private onEnded(state: SessionState) {
     for (const listener of this.listeners) listener();
-    if (this.focused !== state.storedId && !state.snapshot.running && this.states.get(state.storedId) === state) {
+    if (this.focused !== state.storedId && !state.snapshot.running && !state.hasRequests() && this.states.get(state.storedId) === state) {
       state.release();
       this.publish();
     }
@@ -358,8 +463,29 @@ export class SessionRegistry {
   leave(storedId: string) {
     if (this.focused === storedId) this.focused = undefined;
     const state = this.states.get(storedId);
-    if (state && !state.snapshot.running) state.release();
+    if (state && !state.snapshot.running && !state.hasRequests()) state.release();
     this.publish();
+  }
+
+  /** 허용·질문 요청에 답한다. 전송 전 검사와 거절 문구는 RequestBook이 정한다. */
+  async respondApproval(wireId: string, choice: ApprovalChoice): Promise<void> {
+    const entry = this.requests.list().find(candidate => candidate.wireId === wireId);
+    if (!entry || entry.kind !== 'approval') throw new Error('이미 처리된 요청이야.');
+    this.requests.respond(wireId, approvalResult(choice), this.generation, this.authState.authenticated && this.link?.state === 'open');
+    this.logAnswered(entry);
+  }
+
+  async respondClarify(wireId: string, answers: Record<string, string>): Promise<void> {
+    const entry = this.requests.list().find(candidate => candidate.wireId === wireId);
+    if (!entry || entry.kind !== 'clarify') throw new Error('이미 처리된 요청이야.');
+    this.requests.respond(wireId, clarifyResult(entry.questions, answers), this.generation, this.authState.authenticated && this.link?.state === 'open');
+    this.logAnswered(entry);
+  }
+
+  /** 응답을 보낸 뒤에만 부른다(전송 실패는 기록하지 않는다). */
+  private logAnswered(entry: PendingRequest) {
+    this.activityLog.add({ key: `answered:${entry.wireId}:${this.generation}`, kind: 'request.answered',
+      runtimeSessionId: entry.runtimeSessionId, detail: requestDetail(entry) });
   }
 
   onSessionsChanged(listener: () => void): () => void {
