@@ -1,0 +1,256 @@
+/**
+ * 대화함·홈 카드·대화 화면이 쓰는 순수 모델. 화면은 이 결과를 그대로 그린다.
+ * 분류는 데스크톱과 같은 `session-groups`를 쓰고, 서버가 준 값만 보인다(읽음 수치나 진행률은 만들지 않는다).
+ */
+import { isSyntheticCronOutput } from '../../../../src/shared/cron-run';
+import { groupTelegramSessions, sessionSourceLabel, sortByActivity, splitSessionsByArea } from '../../../../src/shared/session-groups';
+import type { SessionListItem } from '../../../../src/shared/session-list';
+import type { CronJobRow } from '../core/sessions/cron';
+import type { SessionPin } from '../core/sessions/pins';
+import type { SessionSnapshot } from '../core/sessions/session-state';
+
+export type InboxFilter = 'all' | 'conversation' | 'telegram' | 'cron';
+
+export const inboxFilters: { value: InboxFilter; label: string }[] = [
+  { value: 'all', label: '전체' },
+  { value: 'conversation', label: '내 대화' },
+  { value: 'telegram', label: 'Telegram' },
+  { value: 'cron', label: '자동' },
+];
+
+export const CRON_PROFILE_NOTICE = '프로필을 지정하면 자동 실행을 볼 수 있어.';
+const UNTITLED = '제목 없는 대화';
+
+interface ItemBase { key: string; depth: number }
+export interface SessionItem extends ItemBase {
+  kind: 'session';
+  id: string;
+  title: string;
+  preview?: string;
+  source?: string;
+  sourceLabel?: string;
+  lastActive?: number;
+  badges: string[];
+  pinned: boolean;
+  missing: boolean;
+  cron: boolean;
+  /** false면 눌러도 열지 않는다(backing session이 없는 cron_output, 찾을 수 없는 고정). */
+  pressable: boolean;
+  /** false면 길게 눌러도 고정을 바꾸지 않는다(cron_output은 고정할 수 없다). */
+  pinnable: boolean;
+}
+export interface HeaderItem extends ItemBase { kind: 'header'; title: string }
+export interface CronJobItem extends ItemBase {
+  kind: 'cronJob';
+  jobId: string;
+  title: string;
+  schedule?: string;
+  lastRunAt?: string;
+  badges: string[];
+}
+export interface NoticeItem extends ItemBase { kind: 'notice'; text: string }
+export type InboxItem = SessionItem | HeaderItem | CronJobItem | NoticeItem;
+export interface InboxSection { key: string; title: string; data: InboxItem[] }
+
+export interface InboxOptions {
+  profile: string;
+  /** 잡 아래에서 이미 읽은 실행 id. 이 행은 최근 실행 세션에서 뺀다. */
+  loadedRunIds?: Set<string>;
+}
+
+// 데스크톱 cron 실행 저장 ID(`cron_<잡 id>_YYYYMMDD_HHMMSS`)에서 잡 id를 읽는다.
+const cronJobIdOf = (id: string): string | undefined => /^cron_(.+)_\d{8}_\d{6}$/.exec(id.trim())?.[1];
+
+/** registry가 추적하는 세션의 상태를 배지로 옮긴다. 허용 대기 배지는 A2에서 붙인다. */
+function registryBadges(snapshot?: SessionSnapshot): string[] {
+  if (!snapshot) return [];
+  const badges: string[] = [];
+  if (snapshot.running) badges.push('실행 중');
+  if (snapshot.failed) badges.push('실패');
+  if (snapshot.uncertain) badges.push('전송 확인 필요');
+  return badges;
+}
+
+const titleOf = (item: SessionListItem): string => (item.title?.trim() ? item.title : item.preview?.trim() ? item.preview : UNTITLED);
+
+function listedRow(item: SessionListItem, pinned: boolean, registry: Record<string, SessionSnapshot>, depth: number): SessionItem {
+  const output = isSyntheticCronOutput(item.id, item.source);
+  const title = item.title?.trim() ? item.title : undefined;
+  return {
+    kind: 'session', key: `session:${item.id}`, depth,
+    id: item.id,
+    title: titleOf(item),
+    ...(title && item.preview ? { preview: item.preview } : {}),
+    ...(item.source ? { source: item.source } : {}),
+    ...(sessionSourceLabel(item.source) ? { sourceLabel: sessionSourceLabel(item.source) } : {}),
+    ...((item.lastActive ?? item.startedAt) !== undefined ? { lastActive: item.lastActive ?? item.startedAt } : {}),
+    badges: registryBadges(registry[item.id]),
+    pinned, missing: false, cron: item.source === 'cron',
+    pressable: !output, pinnable: !output,
+  };
+}
+
+function unlistedPinRow(pin: SessionPin, registry: Record<string, SessionSnapshot>): SessionItem {
+  const output = isSyntheticCronOutput(pin.id, pin.source);
+  const badges = [...registryBadges(registry[pin.id])];
+  if (pin.missing) badges.push('찾을 수 없음');
+  return {
+    kind: 'session', key: `pin:${pin.id}`, depth: 0,
+    id: pin.id,
+    title: pin.title || pin.preview || UNTITLED,
+    ...(pin.title && pin.preview ? { preview: pin.preview } : {}),
+    ...(pin.source ? { source: pin.source, sourceLabel: sessionSourceLabel(pin.source) } : {}),
+    badges, pinned: true, missing: !!pin.missing, cron: pin.source === 'cron',
+    pressable: !pin.missing && !output, pinnable: !output,
+  };
+}
+
+/** 고정 행을 앞에 두고 나머지는 최근 활동순으로 둔다. */
+function rowsWithPinsFirst(list: SessionListItem[], pinnedIds: Set<string>, registry: Record<string, SessionSnapshot>): SessionItem[] {
+  const sorted = [...list].sort(sortByActivity);
+  const pinned = sorted.filter(item => pinnedIds.has(item.id));
+  const rest = sorted.filter(item => !pinnedIds.has(item.id));
+  return [...pinned, ...rest].map(item => listedRow(item, pinnedIds.has(item.id), registry, 0));
+}
+
+function telegramItems(list: SessionListItem[], pinnedIds: Set<string>, registry: Record<string, SessionSnapshot>): InboxItem[] {
+  const pinned = [...list].filter(item => pinnedIds.has(item.id)).sort(sortByActivity).map(item => listedRow(item, true, registry, 0));
+  const items: InboxItem[] = [...pinned];
+  for (const bot of groupTelegramSessions(list.filter(item => !pinnedIds.has(item.id)))) {
+    const botKey = bot.transportProfile ?? '';
+    items.push({ kind: 'header', key: `tg-bot:${botKey}`, depth: 0, title: bot.transportProfile || '봇 미확인' });
+    for (const room of bot.rooms) {
+      const roomKey = `${botKey}/${room.chatId ?? ''}`;
+      items.push({ kind: 'header', key: `tg-room:${roomKey}`, depth: 1, title: room.label || '방 미확인' });
+      for (const thread of room.threads) {
+        items.push({
+          kind: 'header', key: `tg-thread:${roomKey}/${thread.key}`, depth: 2,
+          title: thread.threadId ? (thread.label ? `토픽: ${thread.label}` : '토픽') : '토픽 없음',
+        });
+        for (const item of thread.sessions) items.push(listedRow(item, false, registry, 3));
+      }
+    }
+  }
+  return items;
+}
+
+/**
+ * 대화함 섹션을 만든다. 칩이 정하는 영역만 남기고 비어 있는 섹션은 만들지 않는다.
+ * cronJobs가 null이면 아직 읽지 못했거나(프로필 있음) 읽을 수 없는(프로필 없음) 상태다.
+ */
+export function buildInbox(
+  sessions: SessionListItem[],
+  cronJobs: CronJobRow[] | null,
+  pins: SessionPin[],
+  registry: Record<string, SessionSnapshot>,
+  filter: InboxFilter,
+  options: InboxOptions,
+): InboxSection[] {
+  const pinnedIds = new Set(pins.map(pin => pin.id));
+  const listedIds = new Set(sessions.map(item => item.id));
+  const areas = splitSessionsByArea(sessions);
+  const show = (area: InboxFilter) => filter === 'all' || filter === area;
+  const out: InboxSection[] = [];
+
+  // 목록 밖 고정: 서버 목록에 없어 분류할 source가 없으므로 따로 둔다. cron 고정만 자동 칩에, 나머지는 내 대화 칩에 보인다.
+  const orphanPins = pins
+    .filter(pin => !listedIds.has(pin.id))
+    .filter(pin => filter === 'all' || (pin.source === 'cron' ? filter === 'cron' : filter === 'conversation'));
+  if (orphanPins.length) {
+    out.push({ key: 'pins', title: '고정 (목록 밖)', data: orphanPins.map(pin => unlistedPinRow(pin, registry)) });
+  }
+
+  if (show('conversation') && areas.conversations.length) {
+    out.push({ key: 'conversation', title: '내 대화', data: rowsWithPinsFirst(areas.conversations, pinnedIds, registry) });
+  }
+  if (show('telegram') && areas.telegram.length) {
+    out.push({ key: 'telegram', title: 'Telegram', data: telegramItems(areas.telegram, pinnedIds, registry) });
+  }
+  if (filter === 'all') {
+    if (areas.messaging.length) out.push({ key: 'messaging', title: '그 외 메신저', data: rowsWithPinsFirst(areas.messaging, pinnedIds, registry) });
+    if (areas.api.length) out.push({ key: 'api', title: 'API 요청', data: rowsWithPinsFirst(areas.api, pinnedIds, registry) });
+  }
+  if (show('cron')) {
+    const jobItems: InboxItem[] = cronJobs
+      ? cronJobs.map(entry => ({
+        kind: 'cronJob', key: `job:${entry.id}`, depth: 0, jobId: entry.id, title: entry.name,
+        ...(entry.scheduleDisplay ? { schedule: entry.scheduleDisplay } : {}),
+        ...(entry.lastRunAt ? { lastRunAt: entry.lastRunAt } : {}),
+        badges: [...(entry.running ? ['실행 중'] : []), ...(entry.enabled ? [] : ['꺼짐'])],
+      }))
+      : !options.profile ? [{ kind: 'notice', key: 'cron-profile', depth: 0, text: CRON_PROFILE_NOTICE }] : [];
+    if (jobItems.length) out.push({ key: 'cron-jobs', title: '자동 실행', data: jobItems });
+
+    const jobIds = new Set((cronJobs ?? []).map(entry => entry.id));
+    const loaded = options.loadedRunIds ?? new Set<string>();
+    // 고정한 실행은 잡에 묶여 있어도 눈에 띄게 이 섹션 맨 위에 둔다.
+    const unmapped = areas.cron.filter(item => {
+      if (pinnedIds.has(item.id)) return true;
+      const jobId = cronJobIdOf(item.id);
+      return !loaded.has(item.id) && !(jobId !== undefined && jobIds.has(jobId));
+    });
+    if (unmapped.length) out.push({ key: 'cron-runs', title: '최근 실행 세션', data: rowsWithPinsFirst(unmapped, pinnedIds, registry) });
+  }
+  if (filter === 'all' && areas.other.length) {
+    out.push({ key: 'other', title: '기타', data: rowsWithPinsFirst(areas.other, pinnedIds, registry) });
+  }
+  return out;
+}
+
+export interface HomeCard {
+  kind: 'conversation' | 'cron' | 'telegram';
+  heading: string;
+  id: string;
+  title: string;
+  preview?: string;
+  source?: string;
+  lastActive?: number;
+}
+
+function toCard(kind: HomeCard['kind'], heading: string, item: SessionListItem | undefined): HomeCard[] {
+  if (!item || isSyntheticCronOutput(item.id, item.source)) return [];
+  const title = item.title?.trim() ? item.title : undefined;
+  return [{
+    kind, heading, id: item.id,
+    title: titleOf(item),
+    ...(title && item.preview ? { preview: item.preview } : {}),
+    ...(item.source ? { source: item.source } : {}),
+    ...((item.lastActive ?? item.startedAt) !== undefined ? { lastActive: item.lastActive ?? item.startedAt } : {}),
+  }];
+}
+
+/** 홈 카드: 영역별 최근 활동 1건씩 최대 3장. 서버가 읽음 정보를 주지 않으므로 "최근"으로만 표시한다. */
+export function pickHomeCards(sessions: SessionListItem[]): HomeCard[] {
+  const areas = splitSessionsByArea(sessions);
+  const top = (list: SessionListItem[]) => [...list].sort(sortByActivity)[0];
+  return [
+    ...toCard('conversation', '최근 대화 이어가기', top(areas.conversations)),
+    ...toCard('cron', '최근 자동 실행', top(areas.cron)),
+    ...toCard('telegram', '최근 Telegram 대화', top(areas.telegram)),
+  ];
+}
+
+/** 목록·카드의 상대 시각. 서버 시각이 없으면 빈 문자열이다. */
+export function relativeTime(ms: number | undefined, nowMs: number): string {
+  if (ms === undefined) return '';
+  const diff = Math.max(0, nowMs - ms);
+  if (diff < 60_000) return '방금';
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}분 전`;
+  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}시간 전`;
+  return `${Math.floor(diff / 86_400_000)}일 전`;
+}
+
+export interface VisibleMessage { key: string; role: 'user' | 'assistant'; text: string }
+
+/** 대화 화면에 그릴 메시지: user·assistant의 글자가 있는 것만, 서버 순서 그대로. */
+export function visibleMessages(messages: { role: string; text?: string | null; content?: unknown; row_id?: number | null }[]): VisibleMessage[] {
+  const out: VisibleMessage[] = [];
+  messages.forEach((message, index) => {
+    if (message.role !== 'user' && message.role !== 'assistant') return;
+    const text = typeof message.text === 'string' && message.text.trim() ? message.text
+      : typeof message.content === 'string' && message.content.trim() ? message.content : '';
+    if (!text) return;
+    out.push({ key: `${index}-${message.row_id ?? ''}`, role: message.role, text });
+  });
+  return out;
+}

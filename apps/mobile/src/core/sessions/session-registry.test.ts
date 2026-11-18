@@ -1,0 +1,847 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { JsonRpcGatewayClient } from '../../../../../vendor/hermes-shared/src/json-rpc-gateway';
+import { HttpError, type AuthOwner } from '../auth/auth-owner';
+import { ConnectionOwner } from '../connection/connection-owner';
+import { SessionRegistry, type RegistryDeps, type RegistrySnapshot, type ScopeStorage } from './session-registry';
+import type { SessionScope } from './persisted';
+import { finishDraftSend, InflightDrafts } from '../../ui/inflight-drafts';
+
+const store = vi.hoisted(() => new Map<string, string>());
+
+vi.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
+vi.mock('expo-secure-store', () => ({
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'WHEN_UNLOCKED_THIS_DEVICE_ONLY',
+  getItemAsync: async (key: string) => store.get(key) ?? null,
+  setItemAsync: async (key: string, value: string) => { store.set(key, value); },
+  deleteItemAsync: async (key: string) => { store.delete(key); },
+}));
+vi.mock('expo-crypto', () => ({
+  CryptoDigestAlgorithm: { SHA256: 'SHA-256' },
+  CryptoEncoding: { BASE64: 'base64' },
+  getRandomBytesAsync: async (length: number) => new Uint8Array(length).fill(7),
+  randomUUID: () => 'state-part',
+  digestStringAsync: async () => 'chal+lenge/==',
+}));
+vi.mock('expo-modules-core', () => ({ requireOptionalNativeModule: () => null }));
+vi.mock('expo-web-browser', () => ({ openBrowserAsync: async () => ({ type: 'dismiss' }) }));
+
+const BASE = 'https://example.test';
+
+type Handler = (params: Record<string, unknown>) => unknown;
+
+/** Gateway stand-in: answers each request with a handler result, or an error frame if the handler throws. */
+class FakeSocket extends EventTarget {
+  static OPEN = 1;
+  static instances: FakeSocket[] = [];
+  static calls: { method: string; params: Record<string, unknown> }[] = [];
+  static handlers: Record<string, Handler> = {};
+  readyState = 0;
+
+  constructor(readonly url: string, readonly protocols: string[]) {
+    super();
+    FakeSocket.instances.push(this);
+    queueMicrotask(() => {
+      this.readyState = 1;
+      this.dispatchEvent(new Event('open'));
+    });
+  }
+
+  send(raw: string) {
+    const frame = JSON.parse(raw) as { id: string; method: string; params: Record<string, unknown> };
+    FakeSocket.calls.push({ method: frame.method, params: frame.params });
+    queueMicrotask(() => this.reply(frame.id, frame.method, frame.params));
+  }
+
+  private reply(id: string, method: string, params: Record<string, unknown>) {
+    if (this.readyState !== 1) return;
+    const handler = FakeSocket.handlers[method] ?? defaults[method] ?? (() => ({}));
+    try {
+      const result = handler(params);
+      this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ jsonrpc: '2.0', id, result }) }));
+    } catch (error) {
+      const { code = -32000, serverMessage = 'fake failure secret-token', data } = error as { code?: number; serverMessage?: string; data?: unknown };
+      this.dispatchEvent(new MessageEvent('message', {
+        data: JSON.stringify({ jsonrpc: '2.0', id, error: { code, message: serverMessage, data } }),
+      }));
+    }
+  }
+
+  /** A server event for a runtime session. */
+  emit(type: string, session_id: string, payload: Record<string, unknown> = {}) {
+    this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ jsonrpc: '2.0', method: 'event', params: { type, session_id, payload } }) }));
+  }
+
+  close() { this.readyState = 3; this.dispatchEvent(new Event('close')); }
+  serverClose() { this.close(); }
+}
+
+const defaults: Record<string, Handler> = {
+  'client.capabilities': () => ({ declines_not_shown: true }),
+  'session.create': () => ({ session_id: 'live-new', stored_session_id: 'stored-new', messages: [], info: {}, message_count: 0 }),
+  'session.resume': params => ({ session_id: `live-${params.session_id}`, stored_session_id: params.session_id, messages: [], info: {}, running: false }),
+  'session.history': () => ({ count: 0, messages: [] }),
+  'prompt.submit': () => ({ status: 'streaming' }),
+  'session.interrupt': () => ({ status: 'interrupted' }),
+};
+
+function fakeAuth() {
+  const listeners = new Set<(state: string) => void>();
+  return {
+    baseUrl: BASE,
+    loadSaved: vi.fn(async () => true),
+    login: vi.fn(async () => undefined),
+    request: vi.fn(async (_path: string): Promise<unknown> => ({})),
+    mintTicket: vi.fn(async () => 'ticket'),
+    onState: vi.fn((listener: (state: string) => void) => {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    }),
+    setState: (state: string) => { for (const listener of listeners) listener(state); },
+    logout: vi.fn(async () => undefined),
+    cancelLogin: vi.fn(),
+    debugForceRefresh: vi.fn(async () => undefined),
+    debugCorruptRefreshToken: vi.fn(async () => undefined),
+  };
+}
+
+const callsOf = (method: string) => FakeSocket.calls.filter(call => call.method === method);
+const socket = () => FakeSocket.instances.at(-1)!;
+const frames = () => new Promise<void>(resolve => setTimeout(resolve, 20));
+
+let current: SessionRegistry | undefined;
+
+/** 메모리 안의 보관 스코프. 처음 값을 주면 그 값이 저장된 상태로 시작한다. */
+function fakeScope(initial: SessionScope | null = null) {
+  let value = initial;
+  const saves: SessionScope[] = [];
+  const scope: ScopeStorage & { value: () => SessionScope | null; saves: SessionScope[] } = {
+    value: () => value,
+    saves,
+    load: vi.fn(async () => value),
+    save: vi.fn(async (next: SessionScope) => { value = next; saves.push(next); }),
+    clear: vi.fn(async () => { value = null; }),
+  };
+  return scope;
+}
+
+async function setup(profile = '', auth = fakeAuth(), scope = fakeScope()) {
+  let snap!: RegistrySnapshot;
+  const deps: RegistryDeps = {
+    auth: () => auth as unknown as AuthOwner,
+    link: owner => new ConnectionOwner(owner),
+    now: () => 1_000,
+    sleep: async () => undefined,
+    scope,
+  };
+  const registry = new SessionRegistry(next => { snap = next; }, deps);
+  current = registry;
+  await registry.signIn(BASE, profile, true);
+  await vi.waitFor(() => expect(snap.auth.phase).toBe('준비'));
+  return { registry, auth, scope, snap: () => snap, session: (id: string) => snap.sessions[id] };
+}
+
+beforeEach(() => {
+  store.clear();
+  FakeSocket.instances = [];
+  FakeSocket.calls = [];
+  FakeSocket.handlers = {};
+  vi.stubGlobal('WebSocket', FakeSocket);
+  vi.spyOn(JsonRpcGatewayClient.prototype, 'request');
+});
+
+afterEach(async () => {
+  await current?.logout();
+  current = undefined;
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe('SessionRegistry 이벤트 라우팅과 스트리밍', () => {
+  it('이벤트는 runtime id로 해당 세션에만 반영하고 두 세션이 동시에 running일 수 있다', async () => {
+    const { registry, session } = await setup();
+    await registry.open('s1');
+    await registry.open('s2');
+    socket().emit('message.start', 'live-s1');
+    socket().emit('message.delta', 'live-s1', { text: 'A' });
+    socket().emit('message.start', 'live-s2');
+    socket().emit('message.delta', 'live-s2', { text: 'B' });
+    await vi.waitFor(() => expect(session('s2').streaming).toBe('B'));
+    expect(session('s1')).toMatchObject({ running: true, streaming: 'A' });
+    expect(session('s2')).toMatchObject({ running: true, streaming: 'B' });
+  });
+
+  it('같은 stamp는 한 번만, 일부 겹치면 겹치지 않는 부분만, stamp가 없으면 그대로 붙인다', async () => {
+    const { registry, session } = await setup();
+    await registry.open('s1');
+    const stamp = (offset: number) => ({ turn_id: 't1', segment: 0, offset });
+    socket().emit('message.delta', 'live-s1', { text: 'Hello', ...stamp(0) });
+    socket().emit('message.delta', 'live-s1', { text: 'Hello', ...stamp(0) });
+    await vi.waitFor(() => expect(session('s1').streaming).toBe('Hello'));
+    socket().emit('message.delta', 'live-s1', { text: 'loWorld', ...stamp(3) });
+    await vi.waitFor(() => expect(session('s1').streaming).toBe('HelloWorld'));
+    socket().emit('message.delta', 'live-s1', { text: '!' });
+    socket().emit('message.delta', 'live-s1', { text: '!' });
+    await vi.waitFor(() => expect(session('s1').streaming).toBe('HelloWorld!!'));
+  });
+
+  it('이미 봉인한 segment의 interim은 무시하고, 새 봉인은 말풍선으로 남긴다', async () => {
+    const { registry, session } = await setup();
+    await registry.open('s1');
+    socket().emit('message.delta', 'live-s1', { text: 'one', turn_id: 't1', segment: 0, offset: 0 });
+    socket().emit('message.interim', 'live-s1', { text: 'one', turn_id: 't1', segment: 0 });
+    socket().emit('message.interim', 'live-s1', { text: 'one', turn_id: 't1', segment: 0 });
+    socket().emit('message.delta', 'live-s1', { text: 'two', turn_id: 't1', segment: 1, offset: 0 });
+    await vi.waitFor(() => expect(session('s1').streaming).toBe('two'));
+    expect(session('s1').messages.filter(m => m.text === 'one')).toHaveLength(1);
+    socket().emit('message.interim', 'live-s1', { text: 'stale', turn_id: 't1', segment: 0 });
+    await frames();
+    expect(session('s1').messages.some(m => m.text === 'stale')).toBe(false);
+    expect(session('s1').streaming).toBe('two');
+  });
+
+  it('resume 중 받은 delta는 버퍼에 두고 inflight.assistant와 겹치는 앞부분을 잘라 낸 뒤 반영한다', async () => {
+    FakeSocket.handlers['session.resume'] = params => {
+      socket().emit('message.delta', 'live-s1', { text: 'lo world', turn_id: 't1', segment: 0, offset: 3 });
+      return { session_id: 'live-s1', stored_session_id: params.session_id, messages: [], info: {}, running: true,
+        inflight: { assistant: 'Hello wor', streaming: true } };
+    };
+    const { registry, session } = await setup();
+    await registry.open('s1');
+    expect(session('s1')).toMatchObject({ running: true, streaming: 'Hello world' });
+    // 커서가 잘라 낸 뒤의 끝(11)을 가리키므로 이어지는 delta는 그대로 붙는다.
+    socket().emit('message.delta', 'live-s1', { text: '!', turn_id: 't1', segment: 0, offset: 11 });
+    await vi.waitFor(() => expect(session('s1').streaming).toBe('Hello world!'));
+  });
+
+  it('message.complete의 status별로 lastDoneAt·failed를 구분한다', async () => {
+    const { registry, session } = await setup();
+    for (const [id, status] of [['s1', 'complete'], ['s2', 'error'], ['s3', 'interrupted']]) {
+      await registry.open(id);
+      socket().emit('message.start', `live-${id}`);
+      await vi.waitFor(() => expect(session(id).running).toBe(true));
+      socket().emit('message.complete', `live-${id}`, { status });
+      await vi.waitFor(() => expect(session(id).running).toBe(false));
+    }
+    expect(session('s1').lastDoneAt).toBe(1_000);
+    expect(session('s1').failed).toBe(false);
+    expect(session('s2').failed).toBe(true);
+    expect(session('s2').lastDoneAt).toBeUndefined();
+    expect(session('s3').failed).toBe(false);
+    expect(session('s3').lastDoneAt).toBeUndefined();
+  });
+
+  it('focused 세션의 완료는 이력을 다시 읽고 목록 갱신을 알리며 failed/lastDoneAt를 남기고 새 전송이 failed를 지운다', async () => {
+    const { registry, session } = await setup();
+    const changed = vi.fn();
+    registry.onSessionsChanged(changed);
+    await registry.open('s1');
+    const before = callsOf('session.history').length;
+    socket().emit('message.complete', 'live-s1', { status: 'error' });
+    await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
+    expect(callsOf('session.history').length).toBeGreaterThan(before);
+    expect(session('s1')).toMatchObject({ failed: true, running: false });
+    expect(session('s1').lastDoneAt).toBeUndefined();
+    socket().emit('message.complete', 'live-s1', { status: 'complete' });
+    await vi.waitFor(() => expect(session('s1').lastDoneAt).toBe(1_000));
+    // 가장 최근 턴의 결과가 이긴다: 뒤의 complete가 실패 표시를 지운다.
+    expect(session('s1').failed).toBe(false);
+    socket().emit('message.complete', 'live-s1', { status: 'error' });
+    await vi.waitFor(() => expect(session('s1').failed).toBe(true));
+    socket().emit('message.start', 'live-s1', { turn_id: 'tn' });
+    await vi.waitFor(() => expect(session('s1').failed).toBe(false));
+  });
+
+  it('실행이 끝났는데 focused가 아닌 세션은 추적을 해제하고, leave는 실행 중이 아닌 세션만 해제한다', async () => {
+    const { registry, snap } = await setup();
+    await registry.open('s1');
+    await registry.open('s2');
+    socket().emit('message.start', 'live-s1');
+    await vi.waitFor(() => expect(snap().sessions.s1.running).toBe(true));
+    registry.leave('s2');
+    expect(snap().sessions.s2).toBeDefined();
+    expect(registry.tracked).toEqual(['s1']);
+    // s1은 focused가 아니고 실행 중이라 남아 있다가, 끝나면 해제된다.
+    socket().emit('message.complete', 'live-s1', { status: 'complete' });
+    await vi.waitFor(() => expect(registry.tracked).toEqual([]));
+    // 끝난 세션은 snapshot에 남아 완료 표시를 보인다.
+    expect(snap().sessions.s1.lastDoneAt).toBe(1_000);
+
+    await registry.open('s3');
+    socket().emit('message.start', 'live-s3');
+    await vi.waitFor(() => expect(snap().sessions.s3.running).toBe(true));
+    registry.leave('s3');
+    expect(snap().sessions.s3).toBeDefined();
+    expect(snap().focused).toBeUndefined();
+  });
+});
+
+describe('SessionRegistry 복원', () => {
+  it('끝나서 추적에서 내린 세션과 leave한 불확실 세션은 snapshot에 남고 재연결 때 resume하지 않으며 다시 open하면 resume한다', async () => {
+    const { registry, snap } = await setup();
+    await registry.open('s1');
+    await registry.open('s2');
+    socket().emit('message.start', 'live-s1');
+    await vi.waitFor(() => expect(snap().sessions.s1.running).toBe(true));
+    socket().emit('message.complete', 'live-s1', { status: 'complete' });
+    await vi.waitFor(() => expect(registry.tracked).toEqual(['s2']));
+    expect(snap().sessions.s1.lastDoneAt).toBe(1_000);
+    FakeSocket.handlers['prompt.submit'] = () => { socket().serverClose(); return { status: 'streaming' }; };
+    await registry.send('s2', 'x').catch(() => undefined);
+    expect(snap().sessions.s2.uncertain).toBe(true);
+    registry.leave('s2');
+    expect(registry.tracked).toEqual([]);
+    expect(snap().sessions.s2.uncertain).toBe(true);
+    delete FakeSocket.handlers['prompt.submit'];
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    await frames();
+    expect(callsOf('session.resume')).toHaveLength(2);
+    await registry.open('s1');
+    expect(callsOf('session.resume')).toHaveLength(3);
+    expect(registry.tracked).toEqual(['s1']);
+  });
+
+  it('소켓이 다시 열리면 추적 중인 모든 세션을 resume하고 이력을 다시 읽는다', async () => {
+    const { registry, snap } = await setup();
+    FakeSocket.handlers['session.history'] = () => ({ count: 1, messages: [{ role: 'assistant', text: 'server truth' }] });
+    await registry.open('s1');
+    await registry.open('s2');
+    expect(callsOf('session.resume')).toHaveLength(2);
+    socket().serverClose();
+    await vi.waitFor(() => expect(callsOf('session.resume')).toHaveLength(4));
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    expect(callsOf('session.resume').slice(2).map(call => call.params.session_id).sort()).toEqual(['s1', 's2']);
+    expect(snap().sessions.s1.messages).toEqual([{ role: 'assistant', text: 'server truth' }]);
+  });
+
+  it('release 중 진행 중이던 resume 뒤에도 그 runtime id의 이벤트를 버퍼에 쌓지 않고 반영한다', async () => {
+    const { registry, session } = await setup();
+    await registry.open('s1');
+    registry.leave('s1');
+    const opening = registry.open('s1');
+    registry.leave('s1'); // resume 응답 전에 떠남
+    await opening;
+    socket().emit('message.delta', 'live-s1', { text: 'live' });
+    await vi.waitFor(() => expect(session('s1').streaming).toBe('live'));
+  });
+
+  it('추적에서 내린 세션이 새 턴 message.start를 받으면 다시 추적하고, 재연결 뒤 복원되어 complete가 실행 중을 지운다', async () => {
+    const { registry, snap } = await setup();
+    await registry.open('s1');
+    registry.leave('s1');
+    expect(registry.tracked).toEqual([]);
+    socket().emit('message.start', 'live-s1', { turn_id: 'pc-turn' });
+    await vi.waitFor(() => expect(registry.tracked).toEqual(['s1']));
+    await registry.interrupt('s1');
+    expect(callsOf('session.interrupt')).toHaveLength(1);
+    const before = callsOf('session.resume').length;
+    FakeSocket.handlers['session.resume'] = params => ({ session_id: `live-${params.session_id}`, stored_session_id: params.session_id,
+      messages: [], info: {}, running: true, inflight: { streaming: true, assistant: '' } });
+    socket().serverClose();
+    await vi.waitFor(() => expect(callsOf('session.resume').length).toBe(before + 1));
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    socket().emit('message.complete', 'live-s1', { status: 'complete' });
+    await vi.waitFor(() => expect(snap().sessions.s1.running).toBe(false));
+  });
+
+  it('다시 열 때 source 힌트와 title을 갱신해 저장 값에도 반영한다', async () => {
+    const auth = fakeAuth();
+    auth.request.mockImplementation(async (path: string) => (path.startsWith('/api/sessions/c1?') ? { profile: 'p', source: 'cron', ended_at: 1 } : {}));
+    const scope = fakeScope(null);
+    const { registry, session } = await setup('p', auth, scope);
+    await registry.open('c1');
+    expect(session('c1').source).toBeUndefined();
+    await registry.open('c1', { listedSource: 'cron', title: '아침 점검' });
+    expect(session('c1').title).toBe('아침 점검');
+    await vi.waitFor(() => expect(scope.value()?.tracked).toEqual([{ id: 'c1', source: 'cron' }]));
+  });
+
+  it('barrier가 false면 그 세션 resume은 건너뛴다', async () => {
+    const { registry } = await setup();
+    await registry.open('s1');
+    vi.spyOn(JsonRpcGatewayClient.prototype, 'sessionReplayBarrier').mockResolvedValue(false);
+    socket().serverClose();
+    await vi.waitFor(() => expect(FakeSocket.instances.length).toBeGreaterThan(1));
+    await frames();
+    expect(callsOf('session.resume')).toHaveLength(1);
+  });
+
+  it('session.replay_gap은 그 세션만 resume한다', async () => {
+    const { registry } = await setup();
+    await registry.open('s1');
+    await registry.open('s2');
+    socket().emit('session.replay_gap', 'live-s2', {});
+    await vi.waitFor(() => expect(callsOf('session.resume')).toHaveLength(3));
+    expect(callsOf('session.resume').at(-1)?.params.session_id).toBe('s2');
+  });
+
+  it.each([[4009, 3], [4007, 2]])('resume 오류 %i는 총 %i번 시도하고 새 세션 생성으로 대신하지 않는다', async (code, attempts) => {
+    FakeSocket.handlers['session.resume'] = () => { throw Object.assign(new Error('x'), { code }); };
+    const { registry, session } = await setup();
+    await registry.open('s1');
+    expect(callsOf('session.resume')).toHaveLength(attempts);
+    expect(callsOf('session.create')).toHaveLength(0);
+    expect(session('s1').notice).toContain('복원하지 못했어');
+  });
+});
+
+describe('SessionRegistry 전송', () => {
+  it('다른 곳에서 시작된 턴이나 없는 세션은 전송하지 않았다고 돌려준다', async () => {
+    const { registry } = await setup();
+    await registry.open('s1');
+    socket().emit('message.start', 'live-s1', { turn_id: 'pc-turn' });
+    await frames();
+    await expect(registry.send('s1', 'draft')).resolves.toBe('not-sent');
+    await expect(registry.send('missing', 'draft')).resolves.toBe('not-sent');
+    expect(callsOf('prompt.submit')).toHaveLength(0);
+  });
+
+  it('cron 판정이 끝나기 전 PC 턴이 시작되면 전송하지 않았다고 돌려준다', async () => {
+    const auth = fakeAuth();
+    let finish!: (value: unknown) => void;
+    let pending = false;
+    auth.request.mockImplementation(async (path: string) => {
+      if (!path.startsWith('/api/sessions/s1?')) return {};
+      if (pending) return new Promise(resolve => { finish = resolve; });
+      return { profile: 'p', source: 'cron', ended_at: 1 };
+    });
+    const { registry } = await setup('p', auth);
+    await registry.open('s1', { listedSource: 'cron' });
+    const drafts = new InflightDrafts();
+    const scope = {};
+    drafts.activate(scope);
+    const token = drafts.begin(scope, 's1', 'draft')!;
+    pending = true;
+    const sending = finishDraftSend(drafts, 's1', token, () => registry.send('s1', 'draft'));
+    await vi.waitFor(() => expect(finish).toBeDefined());
+    drafts.updateText('s1', 'next draft');
+    await expect(registry.send('s1', 'duplicate')).resolves.toBe('not-sent');
+    socket().emit('message.start', 'live-s1', { turn_id: 'pc-turn' });
+    await frames();
+    finish({ profile: 'p', source: 'cron', ended_at: 1 });
+    await sending;
+    expect(drafts.get('s1')).toMatchObject({ text: 'draft\n\nnext draft', sending: false });
+    expect(callsOf('prompt.submit')).toHaveLength(0);
+  });
+
+  it('서버 오류 응답은 running을 끄고 고정 안내를 남기며, 서버 원문은 노출하지 않고 재전송하지 않는다', async () => {
+    FakeSocket.handlers['prompt.submit'] = () => { throw Object.assign(new Error('x'), { code: 4001 }); };
+    const { registry, session } = await setup();
+    await registry.open('s1');
+    await expect(registry.send('s1', 'hi')).rejects.toThrow();
+    expect(session('s1')).toMatchObject({ running: false, uncertain: false });
+    expect(session('s1').notice).not.toContain('secret-token');
+    expect(session('s1').notice).not.toBe('');
+    expect(callsOf('prompt.submit')).toHaveLength(1);
+  });
+
+  it('4090 SESSION_OWNER_UNCONFIRMED는 거절이 아니라 불확실이다', async () => {
+    FakeSocket.handlers['prompt.submit'] = () => { throw Object.assign(new Error('x'), { code: 4090, data: { reason: 'SESSION_OWNER_UNCONFIRMED' } }); };
+    const { registry, session } = await setup();
+    await registry.open('s1');
+    await expect(registry.send('s1', 'hi')).rejects.toThrow('전송 결과 미확인');
+    expect(session('s1')).toMatchObject({ running: false, uncertain: true,
+      notice: '소유자가 메시지 접수를 확인하지 못했어. 이미 큐에 들어갔을 수 있으니 대화 기록을 먼저 확인해. 자동으로 재전송하지 않았어.' });
+    expect(callsOf('prompt.submit')).toHaveLength(1);
+  });
+
+  it('그 밖의 4090(동시 실행 상한)은 서버 안내문을 notice로 보인다', async () => {
+    FakeSocket.handlers['prompt.submit'] = () => { throw Object.assign(new Error('x'), { code: 4090, serverMessage: '동시 실행 상한이야.' }); };
+    const { registry, session } = await setup();
+    await registry.open('s1');
+    await expect(registry.send('s1', 'hi')).rejects.toThrow();
+    expect(session('s1')).toMatchObject({ running: false, uncertain: false, notice: '동시 실행 상한이야.' });
+  });
+
+  it('status가 없는 message.complete는 완료로 본다', async () => {
+    const { registry, session } = await setup();
+    await registry.open('s1');
+    socket().emit('message.complete', 'live-s1', {});
+    await vi.waitFor(() => expect(session('s1').lastDoneAt).toBe(1_000));
+    expect(session('s1').failed).toBe(false);
+  });
+
+  it('timeout·단절은 running을 끄고 uncertain으로 두며 재전송하지 않는다', async () => {
+    FakeSocket.handlers['prompt.submit'] = () => { socket().serverClose(); return { status: 'streaming' }; };
+    const { registry, session } = await setup();
+    await registry.open('s1');
+    await expect(registry.send('s1', 'hi')).rejects.toThrow('전송 결과 미확인');
+    expect(session('s1')).toMatchObject({ running: false, uncertain: true });
+    expect(callsOf('prompt.submit')).toHaveLength(1);
+  });
+
+  it('prompt.submit은 1,800,000ms timeout으로 해당 세션 runtime id에 보내고, 재연결 뒤에도 재전송하지 않는다', async () => {
+    const { registry, snap } = await setup();
+    await registry.open('s1');
+    await registry.send('s1', 'once');
+    expect(JsonRpcGatewayClient.prototype.request).toHaveBeenCalledWith('prompt.submit',
+      expect.objectContaining({ session_id: 'live-s1', text: 'once' }), 1_800_000);
+    socket().serverClose();
+    await vi.waitFor(() => expect(callsOf('session.resume')).toHaveLength(2));
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    expect(callsOf('prompt.submit')).toHaveLength(1);
+  });
+
+  it('연결이 reconnecting이면 send는 아무것도 보내지 않는다', async () => {
+    const { registry, snap } = await setup();
+    await registry.open('s1');
+    socket().serverClose();
+    expect(snap().connection).toBe('reconnecting');
+    await expect(registry.send('s1', 'while reconnecting')).rejects.toThrow('세션 준비 전');
+    expect(callsOf('prompt.submit')).toHaveLength(0);
+  });
+
+  it('아직 열리지 않은 세션에 send하면 notice를 남기고 거절하며 prompt.submit을 보내지 않는다', async () => {
+    const { registry, session } = await setup();
+    FakeSocket.handlers['session.resume'] = () => new Promise(() => undefined);
+    void registry.open('s1');
+    await vi.waitFor(() => expect(callsOf('session.resume')).toHaveLength(1));
+    await expect(registry.send('s1', 'too early')).rejects.toThrow('세션 준비 전');
+    expect(session('s1').notice).toBe('아직 대화를 여는 중이야. 잠시 뒤 다시 보내줘.');
+    expect(callsOf('prompt.submit')).toHaveLength(0);
+  });
+
+  it('create는 새 세션을 만들어 focused로 두고 interrupt는 session.interrupt를 보낸다', async () => {
+    const { registry, snap } = await setup('prof');
+    const id = await registry.create();
+    expect(id).toBe('stored-new');
+    expect(callsOf('session.create')[0].params).toMatchObject({ profile: 'prof', source: 'gui', close_on_disconnect: false });
+    expect(callsOf('session.create')[0].params.idempotency_key).toEqual(expect.any(String));
+    expect(snap().focused).toBe('stored-new');
+    await registry.interrupt(id);
+    expect(callsOf('session.interrupt')[0].params).toMatchObject({ session_id: 'live-new', profile: 'prof' });
+  });
+});
+
+describe('SessionRegistry cron', () => {
+  const cronId = 'cron_job_20260101_000000';
+
+  it.each(['401', '403', '형식', '프로필'])('기존 허용 뒤 판정 불가(%s)는 이전 런타임의 재추적과 중단을 막고 다시 확인하면 복구한다', async failure => {
+    const auth = fakeAuth();
+    let mode = 'ok';
+    auth.request.mockImplementation(async (path: string) => {
+      if (!path.startsWith(`/api/sessions/${cronId}?`)) return {};
+      if (mode === '401' || mode === '403') throw new HttpError(Number(mode));
+      if (mode === '형식') return [];
+      if (mode === '프로필') return { profile: 'other', source: 'cron', ended_at: 1 };
+      return { profile: 'p', source: 'cron', ended_at: 1 };
+    });
+    const { registry, session } = await setup('p', auth);
+    await registry.open(cronId);
+    expect(session(cronId).runtimeId).toBe(`live-${cronId}`);
+    mode = failure;
+    await registry.open(cronId);
+    expect(session(cronId).runtimeId).toBeUndefined();
+    expect(registry.tracked).not.toContain(cronId);
+    socket().emit('message.start', `live-${cronId}`, { turn_id: 'pc-turn' });
+    await frames();
+    expect(registry.tracked).not.toContain(cronId);
+    expect(session(cronId).running).toBe(false);
+    await registry.interrupt(cronId);
+    expect(callsOf('session.interrupt')).toHaveLength(0);
+    socket().serverClose();
+    await vi.waitFor(() => expect(FakeSocket.instances.length).toBeGreaterThan(1));
+    await frames();
+    expect(callsOf('session.resume')).toHaveLength(1);
+    mode = 'ok';
+    await registry.open(cronId);
+    expect(session(cronId).runtimeId).toBe(`live-${cronId}`);
+    socket().emit('message.start', `live-${cronId}`, { turn_id: 'new-turn' });
+    await registry.interrupt(cronId);
+    expect(callsOf('session.interrupt')).toHaveLength(1);
+  });
+
+  it('늦게 끝난 오래된 판정은 새로 허용한 런타임을 없애지 않는다', async () => {
+    const auth = fakeAuth();
+    let rejectOld!: (error: Error) => void;
+    let mode = 'ok';
+    auth.request.mockImplementation(async (path: string) => {
+      if (!path.startsWith(`/api/sessions/${cronId}?`)) return {};
+      if (mode === 'pending') return new Promise((_resolve, reject) => { rejectOld = reject; });
+      return { profile: 'p', source: 'cron', ended_at: 1 };
+    });
+    const { registry, session } = await setup('p', auth);
+    await registry.open(cronId);
+    mode = 'pending';
+    const old = registry.open(cronId);
+    await vi.waitFor(() => expect(rejectOld).toBeDefined());
+    mode = 'ok';
+    await registry.open(cronId);
+    rejectOld(new HttpError(403));
+    await old;
+    expect(session(cronId).runtimeId).toBe(`live-${cronId}`);
+    expect(registry.tracked).toContain(cronId);
+    await registry.interrupt(cronId);
+    expect(callsOf('session.interrupt')).toHaveLength(1);
+  });
+
+  it('전송 직전 권한 판정 실패도 이전 런타임 제어를 막는다', async () => {
+    const auth = fakeAuth();
+    let allowed = true;
+    auth.request.mockImplementation(async (path: string) => {
+      if (!path.startsWith(`/api/sessions/${cronId}?`)) return {};
+      if (!allowed) throw new HttpError(403);
+      return { profile: 'p', source: 'cron', ended_at: 1 };
+    });
+    const { registry, session } = await setup('p', auth);
+    await registry.open(cronId);
+    allowed = false;
+    await expect(registry.send(cronId, 'draft')).rejects.toMatchObject({ kind: 'rejected' });
+    expect(session(cronId).runtimeId).toBeUndefined();
+    socket().emit('message.start', `live-${cronId}`, { turn_id: 'pc-turn' });
+    await registry.interrupt(cronId);
+    expect(callsOf('prompt.submit')).toHaveLength(0);
+    expect(callsOf('session.interrupt')).toHaveLength(0);
+    expect(registry.tracked).not.toContain(cronId);
+  });
+
+  it('이전 연결의 늦은 판정 실패는 새 연결에서 복원한 상태를 바꾸지 않는다', async () => {
+    const auth = fakeAuth();
+    let rejectOld!: (error: Error) => void;
+    let pending = false;
+    auth.request.mockImplementation(async (path: string) => {
+      if (!path.startsWith(`/api/sessions/${cronId}?`)) return {};
+      if (pending) return new Promise((_resolve, reject) => { rejectOld = reject; });
+      return { profile: 'p', source: 'cron', ended_at: 1 };
+    });
+    const { registry, session } = await setup('p', auth);
+    await registry.open(cronId);
+    pending = true;
+    const old = registry.open(cronId);
+    await vi.waitFor(() => expect(rejectOld).toBeDefined());
+    socket().serverClose();
+    await vi.waitFor(() => expect(callsOf('session.resume')).toHaveLength(2));
+    rejectOld(new HttpError(403));
+    await old;
+    expect(session(cronId).runtimeId).toBe(`live-${cronId}`);
+    expect(registry.tracked).toContain(cronId);
+  });
+
+  it('읽기 전용 cron은 resume 없이 REST 이력을 읽어 readOnly로 보이고 send를 거절한다', async () => {
+    const auth = fakeAuth();
+    auth.request.mockImplementation(async (path: string) => {
+      if (path.includes('/messages?')) return { session_id: cronId, messages: [
+        { id: 2, role: 'assistant', content: 'done', timestamp: 1700000100 }, { id: 1, role: 'user', content: 'go', timestamp: 1700000000 }] };
+      if (path === `/api/sessions/${cronId}?profile=p`) throw new Error('boom'); // 처음 보는 읽기 실패는 fail closed
+      return {};
+    });
+    const { registry, session } = await setup('p', auth);
+    await registry.open(cronId);
+    expect(callsOf('session.resume')).toHaveLength(0);
+    expect(auth.request).toHaveBeenCalledWith(`/api/sessions/${cronId}/messages?profile=p&limit=60&order=latest`);
+    expect(session(cronId).readOnly).toBe(true);
+    expect(session(cronId).messages).toEqual([
+      expect.objectContaining({ role: 'user', text: 'go', row_id: 1, timestamp: 1700000000 }),
+      expect.objectContaining({ role: 'assistant', text: 'done', row_id: 2, timestamp: 1700000100 }),
+    ]);
+    await expect(registry.send(cronId, 'hi')).rejects.toThrow('읽기 전용 세션');
+    expect(session(cronId).notice).toBe('자동 실행 결과는 읽기만 할 수 있어.');
+    expect(callsOf('prompt.submit')).toHaveLength(0);
+    expect(registry.tracked).toEqual([]);
+  });
+
+  it('쓰기 가능한 cron은 resume하고 전송 직전에 다시 판정한다', async () => {
+    const auth = fakeAuth();
+    auth.request.mockImplementation(async (path: string) => (path.startsWith(`/api/sessions/${cronId}?`)
+      ? { profile: 'p', source: 'cron', ended_at: 1 } : {}));
+    const { registry, session } = await setup('p', auth);
+    await registry.open(cronId);
+    expect(session(cronId).readOnly).toBe(false);
+    expect(callsOf('session.resume')).toHaveLength(1);
+    await registry.send(cronId, 'hi');
+    expect(callsOf('prompt.submit')).toHaveLength(1);
+    expect(auth.request.mock.calls.filter(([path]) => path.startsWith(`/api/sessions/${cronId}?`))).toHaveLength(2);
+  });
+
+  it('일반 조회 실패는 같은 연결의 이전 허용 판정을 유지한다', async () => {
+    const auth = fakeAuth();
+    let failed = false;
+    auth.request.mockImplementation(async (path: string) => {
+      if (!path.startsWith(`/api/sessions/${cronId}?`)) return {};
+      if (failed) throw new HttpError(500);
+      return { profile: 'p', source: 'cron', ended_at: 1 };
+    });
+    const { registry, session } = await setup('p', auth);
+    await registry.open(cronId);
+    failed = true;
+    await registry.open(cronId);
+    expect(session(cronId).runtimeId).toBe(`live-${cronId}`);
+    expect(registry.tracked).toContain(cronId);
+    await expect(registry.send(cronId, '유효한 판정')).resolves.toBe('sent');
+    await registry.interrupt(cronId);
+    expect(callsOf('prompt.submit')).toHaveLength(1);
+    expect(callsOf('session.interrupt')).toHaveLength(1);
+  });
+
+  it('CronAuthorityFailure는 notice로 보이고 열지 않는다', async () => {
+    const auth = fakeAuth();
+    auth.request.mockImplementation(async (path: string) => {
+      if (path.startsWith(`/api/sessions/${cronId}?`)) throw new HttpError(401);
+      return {};
+    });
+    const { registry, session } = await setup('p', auth);
+    await registry.open(cronId);
+    expect(session(cronId).notice).toContain('권한');
+    expect(callsOf('session.resume')).toHaveLength(0);
+    expect(auth.request.mock.calls.some(([path]) => path.includes('/messages?'))).toBe(false);
+  });
+
+  it('cron_output id는 열지 않고 안내만 보인다', async () => {
+    const { registry, session } = await setup('p');
+    await registry.open('cron_output:job:1');
+    expect(session('cron_output:job:1').notice).toBe('이 항목은 대화 세션이 아닌 예약 실행 출력이야. 실행 이력의 미리보기에서 확인해줘.');
+    expect(callsOf('session.resume')).toHaveLength(0);
+    expect(registry.tracked).toEqual([]);
+  });
+
+  it('목록 행 source가 cron이면 이름이 일반이어도 판정한다', async () => {
+    const auth = fakeAuth();
+    auth.request.mockImplementation(async (path: string) => { if (path.startsWith('/api/sessions/plain?')) throw new Error('x'); return { messages: [] }; });
+    const { registry, session } = await setup('p', auth);
+    await registry.open('plain', { listedSource: 'cron' });
+    expect(session('plain').readOnly).toBe(true);
+    expect(callsOf('session.resume')).toHaveLength(0);
+  });
+});
+
+describe('SessionRegistry 보관 스코프', () => {
+  const cronWritable = (path: string) => (path.startsWith('/api/sessions/s1?')
+    ? { profile: 'p', source: 'cron', ended_at: 1 } : {});
+
+  it('저장된 서버가 다르면 이전 추적과 focused를 열지 않고 새 스코프로 덮어쓴다', async () => {
+    const scope = fakeScope({ baseUrl: 'https://other.test', profile: 'p', focused: 's1', tracked: [{ id: 's1' }] });
+    const { registry, snap } = await setup('p', fakeAuth(), scope);
+    expect(callsOf('session.resume')).toHaveLength(0);
+    expect(registry.tracked).toEqual([]);
+    expect(snap().focused).toBeUndefined();
+    expect(scope.value()).toEqual({ baseUrl: BASE, profile: 'p', tracked: [] });
+  });
+
+  it('저장된 프로필이 다르면 이전 추적을 열지 않는다', async () => {
+    const scope = fakeScope({ baseUrl: BASE, profile: 'other', tracked: [{ id: 's1' }] });
+    const { registry } = await setup('p', fakeAuth(), scope);
+    expect(callsOf('session.resume')).toHaveLength(0);
+    expect(registry.tracked).toEqual([]);
+    expect(scope.value()).toEqual({ baseUrl: BASE, profile: 'p', tracked: [] });
+  });
+
+  it('같은 스코프면 저장된 추적 세션을 storedSource 힌트와 함께 열고 focused를 되살린다', async () => {
+    const auth = fakeAuth();
+    auth.request.mockImplementation(async (path: string) => cronWritable(path));
+    const scope = fakeScope({ baseUrl: BASE, profile: 'p', focused: 's2', tracked: [{ id: 's1', source: 'cron' }, { id: 's2' }] });
+    const { registry, snap } = await setup('p', auth, scope);
+    expect(auth.request).toHaveBeenCalledWith('/api/sessions/s1?profile=p');
+    await vi.waitFor(() => expect(callsOf('session.resume')).toHaveLength(2));
+    // 복원한 세션이 끝나 있고 화면도 보지 않으면 추적에서 내린다. focused는 되살리지 않는다.
+    await vi.waitFor(() => expect(registry.tracked).toEqual([]));
+    expect(snap().focused).toBeUndefined();
+    expect(Object.keys(snap().sessions).sort()).toEqual(['s1', 's2']);
+  });
+
+  it('복원하지 못한 세션은 그 세션 notice가 되고 signIn은 실패하지 않는다', async () => {
+    const auth = fakeAuth();
+    auth.request.mockImplementation(async (path: string) => {
+      if (path.startsWith('/api/sessions/s1?')) throw new HttpError(401);
+      return {};
+    });
+    const scope = fakeScope({ baseUrl: BASE, profile: 'p', tracked: [{ id: 's1', source: 'cron' }] });
+    const { session } = await setup('p', auth, scope);
+    expect(session('s1').notice).toContain('권한');
+    expect(callsOf('session.resume')).toHaveLength(0);
+  });
+
+  it('추적이 바뀔 때마다 저장하고, 실행이 끝나 해제된 세션은 저장하지 않는다', async () => {
+    const scope = fakeScope();
+    const { registry } = await setup('p', fakeAuth(), scope);
+    await registry.open('s1');
+    await registry.open('s2');
+    await vi.waitFor(() => expect(scope.value()?.tracked).toEqual([{ id: 's1' }, { id: 's2' }]));
+    expect(scope.value()).toMatchObject({ baseUrl: BASE, profile: 'p', focused: 's2' });
+    socket().emit('message.start', 'live-s1');
+    registry.leave('s2');
+    await vi.waitFor(() => expect(scope.value()?.tracked).toEqual([{ id: 's1' }]));
+    expect(scope.value()?.focused).toBeUndefined();
+    socket().emit('message.complete', 'live-s1', { status: 'complete' });
+    await vi.waitFor(() => expect(scope.value()?.tracked).toEqual([]));
+  });
+
+  it('로그아웃하면 저장된 스코프를 지운다', async () => {
+    const scope = fakeScope();
+    const { registry } = await setup('p', fakeAuth(), scope);
+    await registry.open('s1');
+    await vi.waitFor(() => expect(scope.value()?.tracked).toEqual([{ id: 's1' }]));
+    await registry.logout();
+    expect(scope.clear).toHaveBeenCalledTimes(1);
+    expect(scope.value()).toBeNull();
+  });
+});
+
+describe('SessionRegistry 로그인·로그아웃 (Conversation 시나리오)', () => {
+  it('foreground는 이미 open이면 ticket을 다시 발급하지 않는다', async () => {
+    const { registry, auth, snap } = await setup();
+    expect(snap().connection).toBe('open');
+    expect(auth.mintTicket).toHaveBeenCalledTimes(1);
+    await registry.foreground();
+    expect(auth.mintTicket).toHaveBeenCalledTimes(1);
+  });
+
+  it('signIn 중 suspend하면 link를 시작하지 않고 foreground가 연결한다', async () => {
+    const auth = fakeAuth();
+    let open!: () => void;
+    auth.login.mockImplementationOnce(() => new Promise<undefined>(resolve => { open = () => resolve(undefined); }));
+    let snap!: RegistrySnapshot;
+    const registry = new SessionRegistry(next => { snap = next; }, { auth: () => auth as unknown as AuthOwner, link: o => new ConnectionOwner(o) });
+    current = registry;
+    const signing = registry.signIn(BASE, '', false);
+    await vi.waitFor(() => expect(auth.login).toHaveBeenCalledTimes(1));
+    auth.setState('signing-in');
+    expect(snap.auth.signingIn).toBe(true);
+    registry.suspend();
+    expect(snap.auth.phase).toBe('공식 브라우저 로그인');
+    open();
+    await signing;
+    expect(FakeSocket.instances).toHaveLength(0);
+    await registry.foreground();
+    await vi.waitFor(() => expect(snap.connection).toBe('open'));
+  });
+
+  it('첫 dial이 실패해도 signIn은 resolve되고 재연결 상태를 보인다', async () => {
+    const auth = fakeAuth();
+    auth.mintTicket.mockRejectedValueOnce(new Error('ticket 실패'));
+    let snap!: RegistrySnapshot;
+    const registry = new SessionRegistry(next => { snap = next; }, { auth: () => auth as unknown as AuthOwner, link: o => new ConnectionOwner(o) });
+    current = registry;
+    await expect(registry.signIn(BASE, '', false)).resolves.toBeUndefined();
+    expect(snap.auth.authenticated).toBe(true);
+    expect(snap.connection).toBe('reconnecting');
+  });
+
+  it('로그아웃은 세션을 비우고 성공 안내를 남기며, 자격 삭제 실패는 reject하고 재시도 안내를 남긴다', async () => {
+    const { registry, auth, snap } = await setup();
+    await registry.open('s1');
+    auth.logout.mockRejectedValueOnce(new Error('keychain busy'));
+    await expect(registry.logout()).rejects.toThrow('keychain busy');
+    expect(snap().auth.authenticated).toBe(false);
+    expect(snap().auth.notice.startsWith('저장된 로그인을 지우지 못했어')).toBe(true);
+    expect(snap().sessions).toEqual({});
+    await registry.logout();
+    expect(snap().auth.notice).toContain('지웠어');
+  });
+
+  it('reauth-required는 다시 로그인 필요로 바꾸고, debugAuth는 검증 안내를 남긴다', async () => {
+    const { registry, auth, snap } = await setup();
+    await registry.debugAuth('refresh');
+    expect(auth.debugForceRefresh).toHaveBeenCalled();
+    expect(snap().auth.notice).toContain('강제 refresh');
+    await registry.debugAuth('corrupt');
+    expect(snap().auth.notice).toContain('무효');
+    auth.setState('reauth-required');
+    expect(snap().auth).toMatchObject({ phase: '다시 로그인 필요', authenticated: false });
+  });
+
+  it('연결 세대가 바뀌면 generation이 오른다', async () => {
+    const { snap } = await setup();
+    const before = snap().generation;
+    socket().serverClose();
+    await vi.waitFor(() => expect(snap().generation).toBeGreaterThan(before));
+  });
+});

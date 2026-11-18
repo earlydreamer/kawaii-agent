@@ -6,12 +6,13 @@ import { StyleSheet, View, useColorScheme } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { fontAssets } from './fonts';
 import { ActivityScreen } from './screens/ActivityScreen';
+import { ConversationScreen } from './screens/ConversationScreen';
 import { HomeScreen } from './screens/HomeScreen';
 import { InboxScreen } from './screens/InboxScreen';
 import { SettingsScreen } from './screens/SettingsScreen';
 import { palettes, themeFor, typography, type Palette } from './theme';
 
-export type RootStackParamList = { Tabs: undefined; Settings: undefined };
+export type RootStackParamList = { Tabs: undefined; Settings: undefined; Conversation: { storedId: string } };
 export type TabParamList = { Charlotte: undefined; Inbox: undefined; Activity: undefined };
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
@@ -69,6 +70,7 @@ export function AppNavigator() {
           {() => <TabNavigator palette={palette} dark={dark} />}
         </Stack.Screen>
         <Stack.Screen name="Settings" component={SettingsScreen} options={{ title: '설정' }} />
+        <Stack.Screen name="Conversation" component={ConversationScreen} options={{ title: '대화' }} />
       </Stack.Navigator>
     </NavigationContainer>
   </SafeAreaProvider>;

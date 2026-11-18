@@ -1,0 +1,255 @@
+import { describe, expect, it } from 'vitest';
+import type { SessionListItem } from '../../../src/shared/session-list';
+import type { CronJobRow } from '../src/core/sessions/cron';
+import type { SessionPin } from '../src/core/sessions/pins';
+import type { SessionSnapshot } from '../src/core/sessions/session-state';
+import { buildInbox, pickHomeCards, relativeTime, visibleMessages, type InboxItem, type InboxSection } from '../src/ui/inbox-model';
+
+const row = (id: string, change: Partial<SessionListItem> = {}): SessionListItem => ({ id, title: `제목 ${id}`, lastActive: 1000, ...change });
+
+const job = (id: string, change: Partial<CronJobRow> = {}): CronJobRow => ({
+  id, name: `잡 ${id}`, enabled: true, state: 'scheduled', running: false, ...change,
+});
+
+const pin = (id: string, change: Partial<SessionPin> = {}): SessionPin => ({ id, pinnedAt: 1, ...change });
+
+const snap = (storedId: string, change: Partial<SessionSnapshot> = {}): SessionSnapshot => ({
+  storedId, messages: [], streaming: '', running: false, uncertain: false, readOnly: false, failed: false, notice: '', ...change,
+});
+
+const titles = (sections: InboxSection[]) => sections.map(section => section.title);
+const sessionIds = (section: InboxSection) => section.data.filter(item => item.kind === 'session').map(item => item.kind === 'session' ? item.id : '');
+const find = (sections: InboxSection[], title: string): InboxSection => {
+  const section = sections.find(entry => entry.title === title);
+  if (!section) throw new Error(`섹션 없음: ${title}`);
+  return section;
+};
+const session = (item: InboxItem) => {
+  if (item.kind !== 'session') throw new Error('세션 행이 아니야');
+  return item;
+};
+
+const mixed: SessionListItem[] = [
+  row('c1', { source: 'cli' }),
+  row('t1', { source: 'telegram', origin: { platform: 'telegram', transportProfile: 'bot-a', chatId: '10', chatName: '가족방' } }),
+  row('m1', { source: 'discord' }),
+  row('a1', { source: 'api_server' }),
+  row('x1', { source: 'cron' }),
+  row('o1', { source: 'mystery' }),
+];
+
+describe('buildInbox 섹션', () => {
+  it('전체는 내 대화·Telegram·그 외 메신저·API 요청·자동 실행·기타를 순서대로 둔다', () => {
+    const sections = buildInbox(mixed, [job('j1')], [], {}, 'all', { profile: 'p' });
+    expect(titles(sections)).toEqual(['내 대화', 'Telegram', '그 외 메신저', 'API 요청', '자동 실행', '최근 실행 세션', '기타']);
+  });
+
+  it('비어 있는 섹션은 만들지 않는다', () => {
+    expect(titles(buildInbox([row('c1', { source: 'cli' })], null, [], {}, 'all', { profile: 'p' }))).toEqual(['내 대화']);
+  });
+
+  it('칩은 해당 영역만 남긴다', () => {
+    expect(titles(buildInbox(mixed, [job('j1')], [], {}, 'conversation', { profile: 'p' }))).toEqual(['내 대화']);
+    expect(titles(buildInbox(mixed, [job('j1')], [], {}, 'telegram', { profile: 'p' }))).toEqual(['Telegram']);
+    expect(titles(buildInbox(mixed, [job('j1')], [], {}, 'cron', { profile: 'p' }))).toEqual(['자동 실행', '최근 실행 세션']);
+  });
+
+  it('행은 최근 활동순이다', () => {
+    const sections = buildInbox([row('old', { source: 'cli', lastActive: 1 }), row('new', { source: 'cli', lastActive: 9 })], null, [], {}, 'all', { profile: '' });
+    expect(sessionIds(sections[0])).toEqual(['new', 'old']);
+  });
+});
+
+describe('buildInbox Telegram 트리', () => {
+  it('봇 → 방 → 토픽 → 세션 순서로 머리글을 둔다', () => {
+    const sessions = [row('t1', { source: 'telegram', origin: { transportProfile: 'bot-a', chatId: '10', chatName: '가족방', threadId: '7', chatTopic: '장보기' } })];
+    const section = find(buildInbox(sessions, null, [], {}, 'telegram', { profile: '' }), 'Telegram');
+    expect(section.data.map(item => item.kind === 'header' ? item.title : session(item).id)).toEqual(['bot-a', '가족방', '토픽: 장보기', 't1']);
+    expect(section.data.map(item => item.depth)).toEqual([0, 1, 2, 3]);
+  });
+
+  it('라벨이 없으면 봇 미확인·토픽 없음을 쓴다', () => {
+    const sessions = [row('t1', { source: 'telegram', origin: { platform: 'telegram', chatId: '10', chatName: '가족방' } })];
+    const section = find(buildInbox(sessions, null, [], {}, 'telegram', { profile: '' }), 'Telegram');
+    const headers = section.data.filter(item => item.kind === 'header').map(item => item.kind === 'header' ? item.title : '');
+    expect(headers).toEqual(['봇 미확인', '가족방', '토픽 없음']);
+  });
+});
+
+describe('buildInbox 자동 실행', () => {
+  it('잡마다 한 줄이고 서버가 준 값만 쓴다', () => {
+    const sections = buildInbox([], [job('j1', { scheduleDisplay: '매일 9시', lastRunAt: '2026-11-14', running: true }), job('j2', { enabled: false })], [], {}, 'cron', { profile: 'p' });
+    const items = find(sections, '자동 실행').data;
+    expect(items).toHaveLength(2);
+    expect(items[0]).toMatchObject({ kind: 'cronJob', jobId: 'j1', title: '잡 j1', schedule: '매일 9시', badges: ['실행 중'] });
+    expect(items[1]).toMatchObject({ kind: 'cronJob', jobId: 'j2', badges: ['꺼짐'] });
+  });
+
+  it('잡 id로 만든 실행 세션은 잡 아래로 묶고 매핑이 없으면 최근 실행 세션에 둔다', () => {
+    const sessions = [
+      row('cron_j1_20261114_090000', { source: 'cron' }),
+      row('cron_gone_20261114_090000', { source: 'cron' }),
+    ];
+    const sections = buildInbox(sessions, [job('j1')], [], {}, 'cron', { profile: 'p' });
+    expect(sessionIds(find(sections, '최근 실행 세션'))).toEqual(['cron_gone_20261114_090000']);
+  });
+
+  it('펼쳐서 읽은 실행 id도 매핑된 것으로 본다', () => {
+    const sections = buildInbox([row('x1', { source: 'cron' })], [job('j1')], [], {}, 'cron', { profile: 'p', loadedRunIds: new Set(['x1']) });
+    expect(titles(sections)).toEqual(['자동 실행']);
+  });
+
+  it('프로필이 없으면 안내 한 줄을 두고 cron 세션은 최근 실행 세션에 둔다', () => {
+    const sections = buildInbox([row('x1', { source: 'cron' })], null, [], {}, 'cron', { profile: '' });
+    expect(find(sections, '자동 실행').data).toEqual([{ kind: 'notice', key: 'cron-profile', text: '프로필을 지정하면 자동 실행을 볼 수 있어.', depth: 0 }]);
+    expect(sessionIds(find(sections, '최근 실행 세션'))).toEqual(['x1']);
+  });
+
+  it('잡 목록을 아직 못 읽었고 프로필이 있으면 잡 줄 없이 세션만 둔다', () => {
+    const sections = buildInbox([row('x1', { source: 'cron' })], null, [], {}, 'cron', { profile: 'p' });
+    expect(titles(sections)).toEqual(['최근 실행 세션']);
+  });
+});
+
+describe('buildInbox 배지', () => {
+  it('registry의 실행 중·실패·전송 확인 필요를 배지로 단다', () => {
+    const sections = buildInbox(
+      [row('a', { source: 'cli' }), row('b', { source: 'cli' }), row('c', { source: 'cli' }), row('d', { source: 'cli' })],
+      null, [],
+      { a: snap('a', { running: true }), b: snap('b', { failed: true }), c: snap('c', { uncertain: true }), d: snap('d') },
+      'all', { profile: '' });
+    const byId = Object.fromEntries(sections[0].data.map(item => [session(item).id, session(item).badges]));
+    expect(byId).toEqual({ a: ['실행 중'], b: ['실패'], c: ['전송 확인 필요'], d: [] });
+  });
+
+  it('여러 상태가 겹치면 실행 중 → 실패 → 전송 확인 필요 순서로 모두 단다', () => {
+    const sections = buildInbox([row('a', { source: 'cli' })], null, [], { a: snap('a', { running: true, failed: true, uncertain: true }) }, 'all', { profile: '' });
+    expect(session(sections[0].data[0]).badges).toEqual(['실행 중', '실패', '전송 확인 필요']);
+  });
+});
+
+describe('buildInbox 고정', () => {
+  it('고정 행은 해당 섹션 맨 위에 두고 나머지에서는 중복하지 않는다', () => {
+    const sessions = [row('a', { source: 'cli', lastActive: 9 }), row('b', { source: 'cli', lastActive: 5 }), row('c', { source: 'cli', lastActive: 1 })];
+    const sections = buildInbox(sessions, null, [pin('c')], {}, 'all', { profile: '' });
+    expect(sessionIds(sections[0])).toEqual(['c', 'a', 'b']);
+    expect(session(sections[0].data[0]).pinned).toBe(true);
+    expect(session(sections[0].data[1]).pinned).toBe(false);
+  });
+
+  it('고정한 Telegram 세션은 트리 위에 평평하게 둔다', () => {
+    const sessions = [
+      row('t1', { source: 'telegram', origin: { transportProfile: 'bot-a', chatId: '10', chatName: '방' } }),
+      row('t2', { source: 'telegram', origin: { transportProfile: 'bot-a', chatId: '10', chatName: '방' } }),
+    ];
+    const section = find(buildInbox(sessions, null, [pin('t2')], {}, 'telegram', { profile: '' }), 'Telegram');
+    expect(section.data[0]).toMatchObject({ kind: 'session', id: 't2', pinned: true, depth: 0 });
+    expect(section.data.filter(item => item.kind === 'session').map(item => session(item).id)).toEqual(['t2', 't1']);
+  });
+
+  it('고정한 cron 세션은 매핑된 잡이 있어도 최근 실행 세션 맨 위에 둔다', () => {
+    const sessions = [row('cron_j1_20261114_090000', { source: 'cron' }), row('cron_gone_20261113_090000', { source: 'cron' })];
+    const sections = buildInbox(sessions, [job('j1')], [pin('cron_j1_20261114_090000', { source: 'cron' })], {}, 'cron', { profile: 'p' });
+    expect(sessionIds(find(sections, '최근 실행 세션'))).toEqual(['cron_j1_20261114_090000', 'cron_gone_20261113_090000']);
+  });
+
+  it('목록 밖 고정은 별도 섹션에 두고 missing이면 찾을 수 없음을 단다', () => {
+    const sections = buildInbox([row('a', { source: 'cli' })], null, [pin('gone', { title: '사라진 대화', missing: true }), pin('kept', { title: '남은 대화' })], {}, 'all', { profile: 'p' });
+    expect(titles(sections)).toEqual(['고정 (목록 밖)', '내 대화']);
+    const [first, second] = find(sections, '고정 (목록 밖)').data.map(session);
+    expect(first).toMatchObject({ id: 'gone', title: '사라진 대화', missing: true, badges: ['찾을 수 없음'], pinned: true });
+    expect(second).toMatchObject({ id: 'kept', missing: false, badges: [] });
+  });
+
+  it('목록 밖 고정은 칩에 따라 보인다: cron 고정은 자동 칩, 그 밖은 내 대화 칩', () => {
+    const pins = [pin('gone', { title: '대화' }), pin('cron_z_20261114_090000', { source: 'cron' })];
+    const conversation = buildInbox([], null, pins, {}, 'conversation', { profile: '' });
+    expect(sessionIds(find(conversation, '고정 (목록 밖)'))).toEqual(['gone']);
+    const cron = buildInbox([], null, pins, {}, 'cron', { profile: '' });
+    expect(sessionIds(find(cron, '고정 (목록 밖)'))).toEqual(['cron_z_20261114_090000']);
+    expect(buildInbox([], null, pins, {}, 'telegram', { profile: '' })).toEqual([]);
+  });
+
+  it('목록에 있는 고정은 최신 제목을 쓰고 missing을 달지 않는다', () => {
+    const sections = buildInbox([row('a', { source: 'cli', title: '새 제목' })], null, [pin('a', { title: '옛 제목', missing: true })], {}, 'all', { profile: '' });
+    expect(session(sections[0].data[0])).toMatchObject({ title: '새 제목', missing: false, badges: [] });
+  });
+});
+
+describe('buildInbox 행', () => {
+  it('제목이 없으면 preview를 제목으로 쓰고 둘 다 없으면 제목 없는 대화로 둔다', () => {
+    const sections = buildInbox(
+      [row('a', { source: 'cli', title: null, preview: '미리보기', lastActive: 3 }), row('b', { source: 'cli', title: null, lastActive: 2 }), row('c', { source: 'cli', title: '제목', preview: '내용', lastActive: 1 })],
+      null, [], {}, 'all', { profile: '' });
+    const [a, b, c] = sections[0].data.map(session);
+    expect([a.title, a.preview]).toEqual(['미리보기', undefined]);
+    expect([b.title, b.preview]).toEqual(['제목 없는 대화', undefined]);
+    expect([c.title, c.preview]).toEqual(['제목', '내용']);
+  });
+
+  it('출처 라벨과 cron 여부와 열기 힌트를 담는다', () => {
+    const sections = buildInbox([row('a', { source: 'discord' }), row('x', { source: 'cron' })], null, [], {}, 'all', { profile: '' });
+    expect(session(find(sections, '그 외 메신저').data[0])).toMatchObject({ sourceLabel: 'Discord', source: 'discord', cron: false, pressable: true });
+    expect(session(find(sections, '최근 실행 세션').data[0])).toMatchObject({ sourceLabel: '자동 실행', cron: true });
+  });
+
+  it('cron_output 행은 누를 수 없고 고정할 수 없다', () => {
+    // sessionArea는 cron_output을 기타로 분류한다. 분류는 바꾸지 않고 행의 동작만 막는다.
+    const sections = buildInbox([row('cron_output:1', { source: 'cron_output' })], null, [], {}, 'all', { profile: 'p' });
+    const only = session(find(sections, '기타').data[0]);
+    expect(only).toMatchObject({ pressable: false, pinnable: false });
+  });
+});
+
+describe('pickHomeCards', () => {
+  it('내 대화·자동 실행·Telegram의 최상위 한 줄씩 최대 세 장을 만든다', () => {
+    const cards = pickHomeCards([
+      row('c-old', { source: 'cli', lastActive: 1 }), row('c-new', { source: 'cli', lastActive: 9 }),
+      row('x1', { source: 'cron', lastActive: 5, title: '아침 요약' }),
+      row('t1', { source: 'telegram', lastActive: 7 }), row('t0', { source: 'telegram', lastActive: 2 }),
+      row('m1', { source: 'discord', lastActive: 100 }),
+    ]);
+    expect(cards.map(card => [card.heading, card.id])).toEqual([
+      ['최근 대화 이어가기', 'c-new'], ['최근 자동 실행', 'x1'], ['최근 Telegram 대화', 't1'],
+    ]);
+    expect(cards[1]).toMatchObject({ title: '아침 요약', source: 'cron' });
+  });
+
+  it('데이터가 없는 카드는 숨긴다', () => {
+    expect(pickHomeCards([])).toEqual([]);
+    expect(pickHomeCards([row('c1', { source: 'cli' })]).map(card => card.heading)).toEqual(['최근 대화 이어가기']);
+  });
+
+  it('cron_output 행은 카드로 만들지 않는다', () => {
+    expect(pickHomeCards([row('cron_output:1', { source: 'cron_output' })])).toEqual([]);
+  });
+});
+
+describe('relativeTime', () => {
+  const NOW = 10_000_000_000;
+  it('단위별로 줄여 보인다', () => {
+    expect(relativeTime(NOW - 10_000, NOW)).toBe('방금');
+    expect(relativeTime(NOW - 5 * 60_000, NOW)).toBe('5분 전');
+    expect(relativeTime(NOW - 3 * 3_600_000, NOW)).toBe('3시간 전');
+    expect(relativeTime(NOW - 2 * 86_400_000, NOW)).toBe('2일 전');
+  });
+  it('시각이 없거나 미래면 빈 문자열이거나 방금이다', () => {
+    expect(relativeTime(undefined, NOW)).toBe('');
+    expect(relativeTime(NOW + 5000, NOW)).toBe('방금');
+  });
+});
+
+describe('visibleMessages', () => {
+  it('user·assistant의 글자 있는 메시지만 순서대로 보인다', () => {
+    const list = visibleMessages([
+      { role: 'user', text: '안녕' },
+      { role: 'tool', text: '도구 출력' },
+      { role: 'assistant', text: '' },
+      { role: 'assistant', text: '반가워', row_id: 4 },
+      { role: 'system', text: '시스템' },
+      { role: 'assistant', content: '본문만 있음' },
+    ]);
+    expect(list.map(entry => [entry.role, entry.text])).toEqual([['user', '안녕'], ['assistant', '반가워'], ['assistant', '본문만 있음']]);
+    expect(new Set(list.map(entry => entry.key)).size).toBe(3);
+  });
+});

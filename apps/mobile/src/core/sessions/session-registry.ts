@@ -1,0 +1,387 @@
+/**
+ * 모바일 세션 레지스트리: 인증 하나와 WS 연결 하나 위에서 여러 세션을 storedId로 추적하고,
+ * 이벤트를 event.session_id(runtime id)로 해당 세션에만 반영한다. 화면은 이 클래스만 소비한다.
+ * 마지막 서버·프로필과 추적 세션은 `persisted.ts`에 저장하고, 같은 스코프로 로그인할 때만 다시 연다.
+ */
+import * as SecureStore from 'expo-secure-store';
+import type { GatewayEvent, SessionCreateResult } from '../../../../../vendor/hermes-shared/src/gateway-events';
+import { gatewayBase } from '../../protocol';
+import { AuthOwner } from '../auth/auth-owner';
+import { systemLoginBrowser } from '../auth/login-browser';
+import { ConnectionOwner, type LinkState } from '../connection/connection-owner';
+import { CronAuthority } from './cron-authority';
+import { clearScope, loadScope, type SessionScope, saveScope } from './persisted';
+import { type SendResult, type SessionHints, SessionState, type SessionHost, type SessionSnapshot } from './session-state';
+
+export type { SessionSnapshot } from './session-state';
+
+export interface RegistrySnapshot {
+  auth: { phase: string; signingIn: boolean; authenticated: boolean; notice: string };
+  connection: LinkState;
+  warning: boolean;
+  generation: number;
+  focused?: string;
+  sessions: Record<string, SessionSnapshot>;
+}
+
+/** 마지막 연결 스코프 저장소. 테스트는 메모리 구현을 주입한다. */
+export interface ScopeStorage {
+  load(): Promise<SessionScope | null>;
+  save(scope: SessionScope): Promise<void>;
+  clear(): Promise<void>;
+}
+
+export interface RegistryDeps {
+  auth(baseUrl: string): AuthOwner;
+  link(auth: AuthOwner): ConnectionOwner;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+  scope?: ScopeStorage;
+}
+
+const defaultScope: ScopeStorage = { load: loadScope, save: saveScope, clear: clearScope };
+
+// One AuthOwner per server for the whole process, like Desktop's single coordinator.
+const authOwners = new Map<string, AuthOwner>();
+
+const defaultDeps: RegistryDeps = {
+  auth: baseUrl => {
+    const key = gatewayBase(baseUrl);
+    let owner = authOwners.get(key);
+    if (!owner) authOwners.set(key, owner = new AuthOwner(key, systemLoginBrowser));
+    return owner;
+  },
+  link: auth => new ConnectionOwner(auth),
+};
+
+const initialAuth = { phase: '대기', signingIn: false, authenticated: false, notice: '' };
+const notConnected = '연결이 열려 있지 않아.';
+const legacySelectionKey = 'kawaii-hermes-probe-session';
+
+export class SessionRegistry {
+  private auth?: AuthOwner;
+  private link?: ConnectionOwner;
+  private profile = '';
+  private generation = 0;
+  private signInRun = 0;
+  private inForeground = true;
+  private authState = { ...initialAuth };
+  private connection: LinkState = 'idle';
+  private warning = false;
+  private focused?: string;
+  private readonly states = new Map<string, SessionState>();
+  private readonly listeners = new Set<() => void>();
+  private detach: (() => void)[] = [];
+  private readonly cron: CronAuthority;
+  private readonly host: SessionHost;
+  private readonly store: ScopeStorage;
+  /** 저장 대상 스코프. 로그인이 끝나 복원 판정이 끝난 뒤에만 채운다. */
+  private scopeKey?: { baseUrl: string; profile: string };
+  private scopeReady = false;
+  private savedScope = '';
+
+  constructor(private readonly changed: (snap: RegistrySnapshot) => void, private readonly deps: RegistryDeps = defaultDeps) {
+    this.store = deps.scope ?? defaultScope;
+    this.cron = new CronAuthority({
+      detail: (id, profile) => this.rest(`/api/sessions/${encodeURIComponent(id)}?profile=${encodeURIComponent(profile)}`),
+      generation: () => this.generation,
+    });
+    this.host = {
+      client: () => (this.link?.state === 'open' ? this.link.client : undefined),
+      scope: () => (this.profile ? { profile: this.profile } : {}),
+      generation: () => this.generation,
+      rest: path => this.rest(path),
+      cron: this.cron,
+      now: () => (this.deps.now ?? Date.now)(),
+      sleep: ms => (this.deps.sleep ?? (wait => new Promise<void>(resolve => setTimeout(resolve, wait))))(ms),
+      changed: () => this.publish(),
+      ended: state => this.onEnded(state),
+      focused: () => this.focused,
+    };
+  }
+
+  /** 추적 중인 세션 id. 저장 스코프가 이 목록을 저장한다. 거절·읽기 전용·해제된 세션은 제외한다. */
+  get tracked(): string[] {
+    return [...this.states.values()].filter(state => state.wantsResume).map(state => state.storedId);
+  }
+
+  get rest(): (path: string) => Promise<unknown> {
+    return path => {
+      if (!this.auth) return Promise.reject(new Error('로그인이 필요해.'));
+      return this.auth.request(path);
+    };
+  }
+
+  get ws(): (method: string, params: object) => Promise<unknown> {
+    return (method, params) => {
+      const client = this.host.client();
+      if (!client) return Promise.reject(new Error(notConnected));
+      return client.request(method, params as Record<string, unknown>);
+    };
+  }
+
+  private snapshot(): RegistrySnapshot {
+    const sessions: Record<string, SessionSnapshot> = {};
+    for (const [id, state] of this.states) sessions[id] = state.snapshot;
+    return { auth: { ...this.authState }, connection: this.connection, warning: this.warning,
+      generation: this.generation, focused: this.focused, sessions };
+  }
+
+  private publish() {
+    this.changed(this.snapshot());
+    this.persistScope();
+  }
+
+  /** 추적 집합이나 focused가 바뀌었을 때만 쓴다. 복원 전·로그아웃 뒤에는 쓰지 않는다. */
+  private persistScope() {
+    if (!this.scopeKey || !this.scopeReady) return;
+    const tracked = this.tracked;
+    const next: SessionScope = {
+      ...this.scopeKey,
+      ...(this.focused && tracked.includes(this.focused) ? { focused: this.focused } : {}),
+      tracked: tracked.map(id => {
+        const source = this.states.get(id)?.snapshot.source;
+        return source ? { id, source } : { id };
+      }),
+    };
+    const json = JSON.stringify(next);
+    if (json === this.savedScope) return;
+    this.savedScope = json;
+    this.store.save(next).catch(() => { if (this.savedScope === json) this.savedScope = ''; });
+  }
+
+  /** 같은 서버·프로필이면 저장된 추적을 storedSource 힌트와 함께 연다. 다르면 이전 값을 쓰지 않고 새 스코프로 덮어쓴다. */
+  private async restoreScope(run: number, baseUrl: string, profile: string): Promise<void> {
+    const saved = await this.store.load().catch(() => null);
+    if (run !== this.signInRun) return;
+    this.scopeKey = { baseUrl, profile };
+    if (saved && saved.baseUrl === baseUrl && saved.profile === profile) {
+      const refs = saved.tracked.filter((ref, index, all) => all.findIndex(other => other.id === ref.id) === index);
+      // 열기 실패는 그 세션의 notice로 남고 로그인은 실패시키지 않는다.
+      // focused는 되살리지 않는다: 화면이 그 세션으로 가지 않으면 추적이 영영 남기 때문이다.
+      await Promise.all(refs.map(ref => this.openState(ref.id, { storedSource: ref.source }).catch(() => undefined)));
+      if (run !== this.signInRun) return;
+    }
+    this.scopeReady = true;
+    this.savedScope = '';
+    this.publish();
+  }
+
+  private setAuth(patch: Partial<typeof initialAuth>) {
+    this.authState = { ...this.authState, ...patch };
+    this.publish();
+  }
+
+  /** 연결 세대가 바뀌면 cron 판정과 진행 중 확인을 버린다. */
+  private newGeneration(reset: boolean) {
+    this.generation++;
+    if (reset) this.cron.reset();
+  }
+
+  private teardown() {
+    this.newGeneration(true);
+    this.signInRun++;
+    this.link?.stop();
+    for (const off of this.detach) off();
+    this.detach = [];
+    this.link = undefined;
+    for (const state of this.states.values()) state.detached = true;
+    this.states.clear();
+    this.focused = undefined;
+    this.scopeKey = undefined;
+    this.scopeReady = false;
+    this.savedScope = '';
+  }
+
+  async signIn(baseUrl: string, profile: string, saved: boolean): Promise<void> {
+    this.teardown();
+    const run = this.signInRun;
+    const checkCurrent = () => { if (run !== this.signInRun) throw new Error('이전 로그인 진행은 폐기했어.'); };
+    this.profile = profile.trim();
+    const auth = this.deps.auth(baseUrl);
+    this.auth = auth;
+    this.connection = 'idle';
+    this.warning = false;
+    // The cancel button follows the auth state, not the phase: a background trip during the browser login must not hide it.
+    this.detach.push(auth.onState(state => {
+      this.setAuth({ signingIn: state === 'signing-in' });
+      if (state === 'reauth-required') {
+        this.newGeneration(false);
+        this.setAuth({ phase: '다시 로그인 필요', authenticated: false, notice: '로그인이 만료됐어. 다시 로그인해줘.' });
+      }
+    }));
+    this.setAuth({ phase: saved ? '저장 로그인 확인' : '공식 브라우저 로그인', authenticated: false, notice: '' });
+    if (saved) {
+      if (!await auth.loadSaved()) throw new Error('이 서버에 저장된 로그인이 없어. 먼저 로그인해줘.');
+    } else {
+      await auth.login();
+    }
+    checkCurrent();
+    await auth.request('/api/auth/me');
+    checkCurrent();
+    // 단일 세션 검증판이 남긴 선택 키는 더 쓰지 않는다.
+    await SecureStore.deleteItemAsync(legacySelectionKey).catch(() => undefined);
+    checkCurrent();
+    const link = this.deps.link(auth);
+    this.link = link;
+    this.detach.push(
+      link.onState((state, warning) => this.onLink(state, warning)),
+      link.client.onEvent(event => this.onEvent(event)),
+    );
+    this.setAuth({ authenticated: true });
+    await this.restoreScope(run, gatewayBase(baseUrl), this.profile);
+    // A failed first dial is not a failed sign-in: the link keeps redialing and shows its own state.
+    if (this.inForeground) await link.start().catch(() => undefined);
+  }
+
+  cancelLogin() { this.auth?.cancelLogin(); }
+
+  /** Verification builds only: drive the real refresh paths for acceptance C04 and C05. */
+  async debugAuth(action: 'refresh' | 'corrupt'): Promise<void> {
+    if (!this.auth) return;
+    if (action === 'refresh') {
+      await this.auth.debugForceRefresh();
+      this.setAuth({ notice: '[검증] 강제 refresh를 마쳤어.' });
+    } else {
+      await this.auth.debugCorruptRefreshToken();
+      this.setAuth({ notice: '[검증] refresh token을 무효로 바꿨어. 다시 연결하면 재로그인이 필요해야 해.' });
+    }
+  }
+
+  private onLink(state: LinkState, warning: boolean) {
+    this.connection = state;
+    if (state === 'open') {
+      this.warning = false;
+      this.newGeneration(true);
+      this.setAuth({ phase: '연결·복원 중', notice: '' });
+      void this.restoreAll();
+    } else if (state === 'reconnecting') {
+      this.newGeneration(false);
+      this.warning = warning;
+      this.setAuth({ phase: '다시 연결 중' });
+    } else if (state === 'connecting') {
+      this.setAuth({ phase: '연결·복원 중' });
+    } else {
+      this.publish();
+    }
+  }
+
+  /** After every (re)open: restore every tracked session (resume + history); each reports its own failure. */
+  private async restoreAll(): Promise<void> {
+    const generation = this.generation;
+    await Promise.all([...this.states.values()].map(state => state.restore()));
+    if (generation === this.generation) this.setAuth({ phase: '준비' });
+  }
+
+  private onEvent(event: GatewayEvent) {
+    if (event.type === 'session.replay_gap') {
+      const owner = [...this.states.values()].find(state => state.runtimeId === event.session_id);
+      if (owner) void owner.restore();
+      return;
+    }
+    for (const state of this.states.values()) state.receive(event);
+  }
+
+  private onEnded(state: SessionState) {
+    for (const listener of this.listeners) listener();
+    if (this.focused !== state.storedId && !state.snapshot.running && this.states.get(state.storedId) === state) {
+      state.release();
+      this.publish();
+    }
+  }
+
+  /** App returned to the foreground: reconnect only if the socket is not already open. */
+  async foreground(): Promise<void> {
+    this.inForeground = true;
+    if (!this.link || !this.authState.authenticated || this.link.state === 'open') return;
+    await this.link.start();
+  }
+
+  /** Explicit "reconnect and restore" from the user. */
+  async reconnect(): Promise<void> {
+    if (!this.link || !this.authState.authenticated) return;
+    if (this.link.state === 'open') return this.restoreAll();
+    await this.link.start();
+  }
+
+  suspend(count = true) {
+    void count;
+    this.inForeground = false;
+    // Before sign-in completes (a browser login in progress) leave the phase and the login alone.
+    if (!this.authState.authenticated) return;
+    this.newGeneration(false);
+    this.link?.stop();
+    this.setAuth({ phase: '백그라운드·연결 닫힘' });
+  }
+
+  async open(storedId: string, hints: SessionHints = {}): Promise<void> {
+    this.focused = storedId;
+    await this.openState(storedId, hints);
+  }
+
+  private async openState(storedId: string, hints: SessionHints): Promise<void> {
+    let state = this.states.get(storedId);
+    if (!state) {
+      state = new SessionState(storedId, this.host, hints);
+      this.states.set(storedId, state);
+    }
+    this.publish();
+    await state.open(hints);
+  }
+
+  async create(): Promise<string> {
+    const client = this.host.client();
+    if (!client) throw new Error(notConnected);
+    const generation = this.generation;
+    const result = await client.request<SessionCreateResult>('session.create', {
+      ...this.host.scope(), source: 'gui', close_on_disconnect: false,
+      idempotency_key: `kawaii-mobile-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+    });
+    if (generation !== this.generation) throw new Error('연결이 바뀌어 새 세션을 열지 못했어. 다시 시도해줘.');
+    const state = new SessionState(result.stored_session_id, this.host);
+    state.adoptCreated(result);
+    this.states.set(result.stored_session_id, state);
+    this.focused = result.stored_session_id;
+    this.publish();
+    return result.stored_session_id;
+  }
+
+  async send(storedId: string, text: string): Promise<SendResult> {
+    return this.states.get(storedId)?.send(text) ?? 'not-sent';
+  }
+
+  async interrupt(storedId: string): Promise<void> {
+    await this.states.get(storedId)?.interrupt();
+  }
+
+  /** 화면을 떠남: focused를 풀고, 실행 중이 아닌 세션은 추적을 해제한다. */
+  leave(storedId: string) {
+    if (this.focused === storedId) this.focused = undefined;
+    const state = this.states.get(storedId);
+    if (state && !state.snapshot.running) state.release();
+    this.publish();
+  }
+
+  onSessionsChanged(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  }
+
+  async logout(): Promise<void> {
+    this.teardown();
+    try {
+      await this.auth?.logout();
+      await SecureStore.deleteItemAsync(legacySelectionKey);
+      await this.store.clear();
+    } catch (error) {
+      this.connection = 'idle';
+      this.authState = { ...initialAuth, notice: '저장된 로그인을 지우지 못했어. 다음 실행 때 다시 불러올 수 있으니 로그아웃을 한 번 더 해줘.' };
+      this.publish();
+      throw error;
+    }
+    this.connection = 'idle';
+    this.warning = false;
+    this.authState = { ...initialAuth, notice: '이 앱의 로컬 로그인을 지웠어. 서버 자격 철회와는 별개야.' };
+    this.publish();
+  }
+}

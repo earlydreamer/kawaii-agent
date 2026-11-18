@@ -1,8 +1,15 @@
-# Kawaii Hermes 모바일 (A0 기반)
+# Kawaii Hermes 모바일 (A1 대화함·대화)
 
-Hermes 에이전트에 연결하는 캐릭터형 모바일 앱의 기반 셸이다. 하단 탭(샬럿·대화함·활동)과 설정 화면에서 서버 주소 입력·공식 로그인을 제공한다. 홈 무대는 연결 상태(`대기 중 · 연결됨` 등)를 보여준다. 대화 전송·첨부·알림·관리 기능은 A0 범위 밖이다.
+Hermes 에이전트에 연결하는 캐릭터형 모바일 앱이다. 하단 탭은 샬럿·대화함·활동이고, 설정 화면에서 서버 주소를 넣고 공식 로그인을 한다.
 
-Android 실기 검증은 이 앱의 공식 client 재사용 경계를 확인하는 데서 시작했다. 한 OS의 결과를 다른 OS의 성공으로 해석하지 않는다. A0의 실기 인수 체크리스트와 결과 칸은 [Android A0 검증 기록](../../docs/validation/2026-11-13-android-a0-foundation.md)에 있다. 결과가 채워지기 전까지 A0를 완료로 보지 않는다.
+- 대화함: PC·Telegram·자동 실행 세션을 출처별 묶음으로 보여 준다. 출처 칩으로 거르고, 길게 눌러 고정한다.
+- 대화 화면: 여러 세션을 동시에 이어 가며 스트리밍과 중단을 지원한다. 서버가 쓰기 불가로 판정한 예약 실행은 읽기만 한다.
+- 홈: 무대가 여러 세션의 실행·완료·실패와 연결 상태를 보여 주고, 최근 대화 카드와 새 대화 입력칸이 있다.
+- 앱은 마지막 서버·프로필과 추적 중인 세션을 기억하고, 시작할 때 저장된 로그인으로 다시 연결한다.
+
+허용 요청(A2), 첨부(A3), 알림(A4), 워치(A5)는 아직 범위 밖이다.
+
+Android 실기 검증은 이 앱의 공식 client 재사용 경계를 확인하는 데서 시작했다. 한 OS의 결과를 다른 OS의 성공으로 해석하지 않는다. 실기 인수 체크리스트와 결과 칸은 [Android A0 검증 기록](../../docs/validation/2026-11-13-android-a0-foundation.md)과 [Android A1 검증 기록](../../docs/validation/2026-11-15-android-a1-conversations.md)에 있다. 결과가 채워지기 전까지 해당 단계를 완료로 보지 않는다.
 
 ## 확인할 경계
 
@@ -52,7 +59,7 @@ Windows에서 native 빌드를 하려면 아래 두 가지를 먼저 갖춘다. 
 
 Windows의 긴 worktree 경로에서는 Ninja의 디렉터리 생성과 CMake manifest 재생성이 실패했다. 임시 드라이브 별칭만으로는 의존성의 실제 경로가 줄어들지 않았다. 검증 빌드는 선택한 커밋의 `apps/mobile`·`vendor/hermes-shared`·`src/shared`·`src/renderer/assets/char`·`src/renderer.css`를 `git archive`로 추출해 짧은 실제 경로에서 `npm ci`·prebuild·위 명령을 실행한다. 앱이 `src/shared`와 캐릭터 PNG를 앱 바깥 경로에서 참조하므로 이 경로들을 함께 추출한다. 원래 worktree에서 소스를 수정하고, 빌드 사본은 해당 커밋의 재현용으로 사용한다. 2026-10-20 probe 빌드는 `<short-build-dir>`에서 했다. A0 빌드는 `<short-build-dir>`에서 시도했으나 APK 생성에 실패했다(native CMake 단계의 Windows 경로 길이 제한). 경로와 실제 결과는 [Android 검증 기록](../../docs/validation/2026-10-20-rn-android-client.md)과 [A0 검증 기록](../../docs/validation/2026-11-13-android-a0-foundation.md)에 남긴다.
 
-설정 화면에서 다음 순서로 확인한다. 실기 체크리스트 전체는 A0 검증 기록에 있다.
+설정 화면에서 다음 순서로 확인한다. 실기 체크리스트 전체는 A0·A1 검증 기록에 있다.
 
 1. 서버 주소를 입력하고 `로그인`으로 브라우저 로그인을 마치면 앱으로 돌아온다.
 2. 하단 탭을 오가며 홈 무대가 `대기 중 · 연결됨`으로 바뀌는지 확인한다.
@@ -66,7 +73,7 @@ Windows의 긴 worktree 경로에서는 Ninja의 디렉터리 생성과 CMake ma
 - `auth/native-access-token.ts`: Desktop의 native token coordinator를 그대로 옮겼다(출처 SHA는 파일 머리). refresh는 서버별 한 번만 진행하고, `/auth/native/refresh`의 401만 재로그인으로 처리한다.
 - `auth/auth-owner.ts`: API·ticket이 401이면 강제 refresh 1번 뒤 재시도, 403이면 재로그인. 로그인은 앱 안 취소 버튼과 5분 기한이 있다. Android는 Custom Tabs(`expo-web-browser`), iOS는 loopback 모듈의 Safari sheet를 연다. iOS Keychain은 `WHEN_UNLOCKED_THIS_DEVICE_ONLY`.
 - `connection/connection-owner.ts`: 연결마다 ticket을 새로 발급한다(subprotocol). 앱이 닫지 않은 연결이 끊기면 공식 `reconnectBackoffDelayMs`로 다시 연결하고, 5분 넘게 실패하면 경고한다. server request는 Desktop과 같은 기준으로 나눈다. window-owned 요청(`preview.*`, `terminal.read`, `theme.apply`, `window.read`, `tour`)에만 `decline()`(NOT_SHOWN)으로 답하고, 나머지는 공식 기본값 `-32601`로 넘긴다. 모든 client가 decline하면 서버가 NOT_SHOWN JSON을 승인·secret·sudo의 답으로 확정하기 때문이다.
-- `conversation/conversation.ts`: `prompt.submit` timeout은 Desktop과 같은 30분. ACK가 불확실한 prompt는 자동 재전송하지 않는다. profile은 RPC 파라미터로만 보낸다(`/api/ws`는 profile query를 읽지 않는다).
+- `sessions/session-state.ts`: `prompt.submit` timeout은 Desktop과 같은 30분. ACK가 불확실한 prompt는 자동 재전송하지 않는다. profile은 RPC 파라미터로만 보낸다(`/api/ws`는 profile query를 읽지 않는다).
 
 검증 빌드에서만 `EXPO_PUBLIC_DEBUG_AUTH=1`을 `.env.local`에 넣으면 설정 화면에 `[검증] 강제 refresh`와 `[검증] refresh token 무효화` 버튼이 나온다. A0에서 이 버튼은 검증 화면이 제거된 뒤 설정 화면으로 옮겨졌다. 실기 인수 C04(refresh 성공·저장)와 C05(refresh 거절→재로그인)를 서버 설정을 바꾸지 않고 실제 서버 경로로 확인하기 위한 것이다. 제품 빌드에서는 이 값을 넣지 않는다.
 
@@ -76,7 +83,7 @@ Android 로그인은 Custom Tabs로 열린다. 로그인 완료 페이지가 앱
 
 - 자체 native 코드는 OS별 PKCE loopback 수신기다. iOS는 앱 안에 시스템 `SFSafariViewController`를 표시하고 `Network` listener를 유지한다. 인증·RPC·대화·복원 TypeScript와 공식 client는 공유한다.
 - 통신 client는 재사용해도 인증 owner, OS 생명주기와 대화 상태 조정은 앱이 구현한다. 공유한 source 줄 수를 절약 공수나 장애 감소율로 바꾸지 않는다.
-- 범위 밖 server request에는 공식 client 기본 동작이 적용된다. A0 셸에는 대화 화면이 없다. 대화 화면은 A1에서 들어오며, 그 전까지 PC와 폰의 동시 승인 처리는 인수하지 않았다.
+- 범위 밖 server request에는 공식 client 기본 동작이 적용된다. 허용·질문 요청의 화면은 A2에서 들어오며, 그 전까지 PC와 폰의 동시 승인 처리는 인수하지 않았다.
 - 타입 검사·원본 테스트·JS 번들·APK·실기 로그인·대화·복원은 각각 별도 증거다. 양 OS의 실기 성공만으로 SwiftUI·Kotlin 두 앱 대비 실제 비용 우위를 확정하지 않는다.
 
 Android와 iPhone에서 로그인·대화·짧은 background 복원·프로세스 재시작 복원을 확인했다. 정확한 source·환경·관측값과 미검증 경계는 [Android 기록](../../docs/validation/2026-10-20-rn-android-client.md)과 [iOS 기록](../../docs/validation/2026-10-21-rn-ios-client.md)에 있다. 이 결과를 제품 전체 기능의 인수나 native 대비 비용 우위로 확대하지 않는다.

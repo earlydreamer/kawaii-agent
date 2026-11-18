@@ -3,7 +3,7 @@ import { applyDisplayEvent } from "../../shared/display-messages";
 import { randomUUID } from "node:crypto";
 import type { DeliveryStatus, HarnessEvent } from "../../shared/events";
 import type { SteerResult } from "../../shared/ipc";
-import { admitSegmentDelta, admitSegmentSeal, segmentStamp, type SegmentCursor } from "../../shared/stream-segments";
+import { admitSegmentDelta, admitSegmentSeal, segmentStamp, suffixPrefixOverlap, type SegmentCursor } from "../../shared/stream-segments";
 import type { ApprovalChoice, HermesMessage, MessageImage } from "../../shared/protocol";
 import type { GatewayImage } from "./gateway-image";
 import type { GatewayFile } from "./gateway-file";
@@ -1263,23 +1263,4 @@ function clarifyQuestions(payload: Row) {
     ...(Object.hasOwn(answers, string(row.qid)) && (typeof answers[string(row.qid)] === "string" || answers[string(row.qid)] === null)
       ? { answer: answers[string(row.qid)] as string | null } : {}),
   }));
-}
-
-// A resume snapshot may already contain deltas received while its RPC was in
-// flight. Trim only their exact overlap; later frames remain live observations.
-function suffixPrefixOverlap(snapshot: string, pending: string): number {
-  if (!snapshot || !pending) return 0;
-  const prefix = new Array<number>(pending.length).fill(0);
-  for (let i = 1, matched = 0; i < pending.length; i++) {
-    while (matched && pending[i] !== pending[matched]) matched = prefix[matched - 1];
-    if (pending[i] === pending[matched]) matched++;
-    prefix[i] = matched;
-  }
-  let matched = 0;
-  for (let i = 0; i < snapshot.length; i++) {
-    const character = snapshot[i];
-    while (matched && (matched === pending.length || character !== pending[matched])) matched = prefix[matched - 1];
-    if (character === pending[matched]) matched++;
-  }
-  return matched;
 }

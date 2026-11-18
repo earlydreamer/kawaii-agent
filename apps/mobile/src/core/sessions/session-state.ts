@@ -1,0 +1,398 @@
+/**
+ * 모바일 세션 하나의 상태: 열기(resume 또는 읽기 전용 이력)·이력 재조회·전송·스트리밍.
+ * 연결과 인증은 SessionRegistry가 갖고, 이 클래스는 SessionHost를 통해서만 접근한다.
+ * 서버가 준 값만 반영하고 성공·진행률을 추정하지 않는다. 전송은 어떤 경우에도 자동 재전송하지 않는다.
+ */
+import type { GatewayEvent, SessionCreateResult, SessionHistoryResult, SessionResumeResult, TranscriptMessage } from '../../../../../vendor/hermes-shared/src/gateway-events';
+import { JsonRpcGatewayError } from '../../../../../vendor/hermes-shared/src/json-rpc-channel';
+import type { JsonRpcGatewayClient } from '../../../../../vendor/hermes-shared/src/json-rpc-gateway';
+import { isSyntheticCronOutput } from '../../../../../src/shared/cron-run';
+import { parseSessionMessagesPage } from '../../../../../src/shared/session-history';
+import { admitSegmentDelta, admitSegmentSeal, segmentStamp, suffixPrefixOverlap, type SegmentCursor } from '../../../../../src/shared/stream-segments';
+import { readStableHistory } from '../../protocol';
+import { type CronAuthority, ReadOnlyCronError } from './cron-authority';
+import { SendFailure, type SendResult } from './send-result';
+
+export { SendFailure, type SendResult } from './send-result';
+
+export interface SessionSnapshot {
+  storedId: string;
+  runtimeId?: string;
+  title?: string;
+  source?: string;
+  messages: TranscriptMessage[];
+  streaming: string;
+  running: boolean;
+  uncertain: boolean;
+  readOnly: boolean;
+  failed: boolean;
+  notice: string;
+  lastDoneAt?: number;
+}
+
+export interface SessionHints { listedSource?: string; storedSource?: string; title?: string }
+
+/** Desktop PROMPT_SUBMIT_REQUEST_TIMEOUT_MS: the ACK of a long turn can take minutes. */
+export const promptSubmitTimeoutMs = 1_800_000;
+export const CRON_OUTPUT_NOTICE = '이 항목은 대화 세션이 아닌 예약 실행 출력이야. 실행 이력의 미리보기에서 확인해줘.';
+const RESTORE_FAILED_NOTICE = '복원하지 못했어. 다시 연결해줘. 메시지는 자동 재전송하지 않아.';
+const SUBMIT_REJECTED_NOTICE = '서버가 메시지를 받지 않았어. 입력을 확인하고 다시 시도해줘.';
+const OWNER_UNCONFIRMED_NOTICE = '소유자가 메시지 접수를 확인하지 못했어. 이미 큐에 들어갔을 수 있으니 대화 기록을 먼저 확인해. 자동으로 재전송하지 않았어.';
+const CAP_NOTICE = '동시에 실행할 수 있는 세션 수를 채웠어. 다른 세션의 실행이 끝난 뒤 다시 시도해.';
+const SUBMIT_UNCERTAIN_NOTICE = '전송 결과를 확인하지 못했어. 자동 재전송하지 않으니 복원 후 이력을 확인해줘.';
+
+/** 레지스트리가 세션에 빌려주는 연결·인증 접근. */
+export interface SessionHost {
+  /** 소켓이 열려 있을 때만 client를 돌려준다. */
+  client(): JsonRpcGatewayClient | undefined;
+  scope(): { profile?: string };
+  generation(): number;
+  rest(path: string): Promise<unknown>;
+  cron: CronAuthority;
+  now(): number;
+  sleep(ms: number): Promise<void>;
+  changed(): void;
+  /** 실행이 끝났다(목록 갱신 요청·추적 해제 판단). */
+  ended(state: SessionState): void;
+  /** 지금 화면이 보고 있는 세션. */
+  focused(): string | undefined;
+}
+
+const record = (value: unknown): Record<string, unknown> =>
+  value && typeof value === 'object' ? value as Record<string, unknown> : {};
+
+/** REST 이력 행의 at은 ms, 게이트웨이 행의 timestamp는 epoch 초다. 같은 단위(초)로 맞춘다. */
+function restToTranscript(page: ReturnType<typeof parseSessionMessagesPage>): TranscriptMessage[] {
+  return [...page.messages].sort((a, b) => a.id - b.id).map(item => ({
+    role: item.role, text: item.text, row_id: item.id, display_kind: item.displayKind, name: item.toolName,
+    ...(item.at !== undefined ? { timestamp: item.at / 1000 } : {}),
+  }));
+}
+
+export class SessionState {
+  private snap: SessionSnapshot;
+  private hints: SessionHints;
+  private cursor?: SegmentCursor;
+  private streamTurnId = '';
+  private revision = 0;
+  private resumeRun = 0;
+  private authorityRun = 0;
+  private sendPending = false;
+  private buffered: GatewayEvent[] = [];
+  private ready = false;
+  /** resume 중에는 다른 세션 것 포함 모든 이벤트를 버퍼에 둔다. */
+  opening = false;
+  /** 재연결 복원 대상인가(읽기 전용·거절·열기 실패는 아니다). */
+  wantsResume = false;
+  refused = false;
+  detached = false;
+
+  constructor(storedId: string, private readonly host: SessionHost, hints: SessionHints = {}) {
+    this.hints = hints;
+    this.snap = { storedId, source: hints.listedSource ?? hints.storedSource, messages: [], streaming: '', running: false,
+      uncertain: false, readOnly: false, failed: false, notice: '' };
+  }
+
+  get storedId() { return this.snap.storedId; }
+  get runtimeId() { return this.snap.runtimeId; }
+  get snapshot(): SessionSnapshot { return this.snap; }
+
+  private set(patch: Partial<SessionSnapshot>) {
+    this.snap = { ...this.snap, ...patch };
+    if (!this.detached) this.host.changed();
+  }
+
+  /** 새로 만든 세션: resume 없이 곧바로 준비 상태다. */
+  adoptCreated(result: SessionCreateResult) {
+    this.wantsResume = true;
+    this.ready = true;
+    this.cursor = undefined;
+    this.streamTurnId = '';
+    this.set({ runtimeId: result.session_id, messages: result.messages ?? [], streaming: '', running: false, notice: '' });
+  }
+
+  async open(hints: SessionHints): Promise<void> {
+    const authorityRun = ++this.authorityRun;
+    this.hints = { listedSource: hints.listedSource ?? this.hints.listedSource, storedSource: hints.storedSource ?? this.hints.storedSource };
+    const id = this.storedId;
+    const source = this.hints.listedSource ?? this.hints.storedSource;
+    const title = hints.title?.trim();
+    if ((source && source !== this.snap.source) || (title && title !== this.snap.title)) {
+      this.set({ ...(source ? { source } : {}), ...(title ? { title } : {}) });
+    }
+    if (isSyntheticCronOutput(id, source)) {
+      this.blockRuntime();
+      this.set({ readOnly: true, notice: CRON_OUTPUT_NOTICE });
+      return;
+    }
+    const generation = this.host.generation();
+    const current = () => !this.detached && generation === this.host.generation() && authorityRun === this.authorityRun;
+    try {
+      await this.host.cron.requireWritable(id, this.host.scope().profile, generation, this.hints);
+    } catch (error) {
+      if (!current()) return;
+      this.blockRuntime();
+      if (error instanceof ReadOnlyCronError) {
+        this.set({ readOnly: true });
+        await this.openReadOnly(generation, current);
+      } else {
+        // 판정 불가(권한·형식·연결 세대 변경)는 열지 않고 안내만 보인다.
+        this.set({ notice: error instanceof Error ? error.message : '예약 실행 상태를 확인하지 못했어.' });
+      }
+      return;
+    }
+    if (!current()) return;
+    this.refused = false;
+    this.wantsResume = true;
+    this.set({ readOnly: false, notice: '' });
+    if (this.ready) return;
+    if (this.host.client()) await this.restore();
+  }
+
+  /** 판정이 불가능한 이전 런타임은 다시 추적하거나 제어하지 않는다. */
+  private blockRuntime() {
+    this.refused = true;
+    this.release();
+    this.set({ runtimeId: undefined, running: false, streaming: '' });
+  }
+
+  private async openReadOnly(generation: number, current: () => boolean) {
+    this.ready = false;
+    const profile = this.host.scope().profile;
+    if (!profile) {
+      this.set({ readOnly: true, runtimeId: undefined, running: false, streaming: '', notice: '프로필을 지정하면 이 예약 실행의 이력을 볼 수 있어.' });
+      return;
+    }
+    try {
+      const value = await this.host.rest(`/api/sessions/${encodeURIComponent(this.storedId)}/messages?profile=${encodeURIComponent(profile)}&limit=60&order=latest`);
+      if (!current() || generation !== this.host.generation()) return;
+      const page = parseSessionMessagesPage(value, this.storedId);
+      this.set({ readOnly: true, runtimeId: undefined, running: false, streaming: '', messages: restToTranscript(page), notice: '' });
+    } catch {
+      if (current()) this.set({ readOnly: true, notice: '예약 실행 이력을 읽지 못했어.' });
+    }
+  }
+
+  /** resume(필요하면 replay barrier 뒤)과 이력 재조회. 소켓 재연결·replay_gap·열기에서 쓴다. */
+  async restore(): Promise<void> {
+    if (!this.wantsResume || this.detached) return;
+    const client = this.host.client();
+    if (!client) return;
+    const run = ++this.resumeRun;
+    const generation = this.host.generation();
+    const current = () => !this.detached && run === this.resumeRun && generation === this.host.generation() && client === this.host.client();
+    this.ready = false;
+    try {
+      if (this.snap.runtimeId && (await client.sessionReplayBarrier(this.snap.runtimeId)) === false) return;
+      if (!current()) return;
+      this.opening = true;
+      this.buffered = [];
+      const result = await this.requestResume(client, current);
+      if (!current()) return;
+      this.applyResume(result);
+      this.ready = true;
+      await this.refreshHistory(client, generation);
+      // 복원한 세션이 이미 끝났고 화면도 보고 있지 않으면 추적에서 내린다(snapshot은 남는다).
+      if (current() && !this.snap.running && this.host.focused() !== this.storedId) {
+        this.release();
+        this.host.changed();
+      }
+    } catch {
+      if (current()) this.set({ notice: RESTORE_FAILED_NOTICE });
+    } finally {
+      if (run === this.resumeRun) { this.opening = false; this.buffered = []; }
+    }
+  }
+
+  /** 데스크톱 resumeConversation: 4009는 총 3번, 4007은 총 2번, 1초 간격. 새 세션 생성으로 대신하지 않는다. */
+  private async requestResume(client: JsonRpcGatewayClient, current: () => boolean): Promise<SessionResumeResult> {
+    for (let attempt = 1; ; attempt++) {
+      if (!current()) throw new Error('stale resume');
+      try {
+        return await client.request<SessionResumeResult>('session.resume', {
+          session_id: this.storedId, ...this.host.scope(), source: 'gui', close_on_disconnect: false,
+        });
+      } catch (error) {
+        const code = error instanceof JsonRpcGatewayError ? error.code : undefined;
+        if (!(code === 4009 ? attempt < 3 : code === 4007 && attempt === 1)) throw error;
+        await this.host.sleep(1000);
+      }
+    }
+  }
+
+  private applyResume(result: SessionResumeResult) {
+    const live = result.session_id;
+    const inflight = record(result.inflight);
+    const snapshotText = typeof inflight.assistant === 'string' ? inflight.assistant : '';
+    this.cursor = undefined;
+    this.streamTurnId = '';
+    this.set({
+      runtimeId: live,
+      messages: Array.isArray(result.messages) ? result.messages : this.snap.messages,
+      running: result.running === true || inflight.streaming === true,
+      streaming: snapshotText,
+      uncertain: false,
+      notice: '',
+    });
+    // resume 중 받은 이벤트: 스냅샷에 이미 들어 있는 delta 앞부분은 잘라 낸다(데스크톱 gateway-conversation.ts와 같음).
+    const buffered = this.buffered.filter(event => event.session_id === live);
+    this.buffered = [];
+    this.opening = false;
+    const pendingText = buffered.filter(event => event.type === 'message.delta')
+      .map(event => String(record(event.payload).text ?? '')).join('');
+    let represented = suffixPrefixOverlap(snapshotText, pendingText);
+    for (const event of buffered) {
+      if (represented && event.type === 'message.delta') {
+        const payload = record(event.payload);
+        const text = String(payload.text ?? '');
+        const skip = Math.min(represented, text.length);
+        represented -= skip;
+        if (skip === text.length) continue;
+        const offset = payload.offset;
+        this.apply({ ...event, payload: { ...payload, text: text.slice(skip),
+          ...(typeof offset === 'number' && Number.isInteger(offset) && offset >= 0 ? { offset: offset + skip } : {}) } });
+      } else this.apply(event);
+    }
+  }
+
+  private async refreshHistory(client: JsonRpcGatewayClient, generation: number) {
+    const runtimeId = this.snap.runtimeId;
+    if (!runtimeId) return;
+    const result = await readStableHistory({
+      current: () => !this.detached && generation === this.host.generation() && client === this.host.client() && runtimeId === this.snap.runtimeId,
+      revision: () => this.revision,
+      barrier: () => client.sessionReplayBarrier(runtimeId),
+      read: () => client.request<SessionHistoryResult>('session.history', { session_id: runtimeId, ...this.host.scope() }),
+    });
+    if (result) this.set({ messages: result.messages, ...(!this.snap.running ? { streaming: '' } : {}) });
+  }
+
+  /** 레지스트리가 모든 이벤트를 넘긴다. resume 중이면 버퍼에, 아니면 이 세션 것만 반영한다. */
+  receive(event: GatewayEvent) {
+    if (this.opening) { this.buffered.push(event); return; }
+    if (this.snap.runtimeId && event.session_id === this.snap.runtimeId) this.apply(event);
+  }
+
+  private apply(event: GatewayEvent) {
+    this.revision++;
+    const payload = record(event.payload);
+    if (event.type === 'message.start') {
+      // 이미 받은 턴의 start가 다시 오면(재접속 재생) 새 턴이 아니다.
+      const turnId = typeof payload.turn_id === 'string' ? payload.turn_id : '';
+      if (turnId && turnId === this.streamTurnId) return;
+      if (turnId) this.streamTurnId = turnId;
+      // 새 턴의 시작: 이전 실패 표시는 지우고, 추적에서 내린 세션이면 다시 추적한다(PC에서 시작한 턴 등).
+      if (!this.wantsResume && !this.refused && !this.snap.readOnly) this.wantsResume = true;
+      this.set({ running: true, failed: false, ...(!this.snap.running ? { streaming: '' } : {}) });
+    } else if (event.type === 'message.delta') {
+      let text = typeof payload.text === 'string' ? payload.text : '';
+      const stamp = segmentStamp(payload);
+      if (stamp) {
+        const admitted = admitSegmentDelta(this.cursor, stamp, text);
+        this.cursor = admitted.cursor;
+        text = admitted.text;
+        if (!text) return;
+      }
+      this.set({ streaming: this.snap.streaming + text, running: true });
+    } else if (event.type === 'message.interim') {
+      const stamp = segmentStamp(payload);
+      if (stamp) {
+        const admitted = admitSegmentSeal(this.cursor, stamp);
+        this.cursor = admitted.cursor;
+        if (!admitted.fresh) return; // 이미 봉인한 segment의 재전송
+      }
+      const text = typeof payload.text === 'string' ? payload.text : '';
+      this.set({ streaming: '', running: true, ...(text ? { messages: [...this.snap.messages, { role: 'assistant', text }] } : {}) });
+    } else if (event.type === 'message.complete') {
+      const status = typeof payload.status === 'string' && payload.status ? payload.status : 'complete';
+      this.set({ running: false,
+        ...(status === 'complete' ? { lastDoneAt: this.host.now() } : {}),
+        // 가장 최근 턴의 결과가 이긴다: error만 실패를 남기고 complete·interrupted는 지운다.
+        failed: status === 'error' });
+      const client = this.host.client();
+      const finish = () => { if (!this.detached) this.host.ended(this); };
+      if (client) {
+        void this.refreshHistory(client, this.host.generation())
+          .catch(() => this.set({ notice: '완료 이벤트 이후 이력 재조회가 필요해.' }))
+          .finally(finish);
+      } else finish();
+    } else if (event.type === 'error') {
+      this.set({ notice: '서버 오류 이벤트를 받았어. 상태를 확인해줘.' });
+    }
+  }
+
+  async send(text: string): Promise<SendResult> {
+    if (this.sendPending || this.snap.running || !text.trim()) return 'not-sent';
+    this.sendPending = true;
+    try { return await this.sendLocked(text); }
+    finally { this.sendPending = false; }
+  }
+
+  private async sendLocked(text: string): Promise<SendResult> {
+    const client = this.host.client();
+    const runtimeId = this.snap.runtimeId;
+    // 조용히 버리면 화면이 입력을 지운 채 메시지가 사라진다. 거절을 알리고 prompt.submit은 보내지 않는다.
+    if (this.refused && !this.snap.readOnly) return 'not-sent';
+    if (this.snap.readOnly) {
+      this.set({ notice: '자동 실행 결과는 읽기만 할 수 있어.' });
+      throw new SendFailure('rejected', '읽기 전용 세션');
+    }
+    if (!client || !runtimeId || !this.ready) {
+      this.set({ notice: '아직 대화를 여는 중이야. 잠시 뒤 다시 보내줘.' });
+      throw new SendFailure('rejected', '세션 준비 전');
+    }
+    const generation = this.host.generation();
+    const scope = this.host.scope();
+    const authorityRun = ++this.authorityRun;
+    const stillCurrent = () => !this.detached && generation === this.host.generation() && client === this.host.client()
+      && runtimeId === this.snap.runtimeId && authorityRun === this.authorityRun;
+    try {
+      await this.host.cron.requireWritable(this.storedId, scope.profile, generation, this.hints);
+    } catch (error) {
+      if (!stillCurrent()) return 'not-sent';
+      this.blockRuntime();
+      this.set({ notice: error instanceof Error ? error.message : '이 세션에는 보낼 수 없어.',
+        ...(error instanceof ReadOnlyCronError ? { readOnly: true } : {}) });
+      throw new SendFailure('rejected', error instanceof Error ? error.message : '이 세션에는 보낼 수 없어.');
+    }
+    if (!stillCurrent() || !this.ready || this.snap.running || this.snap.readOnly || this.refused) return 'not-sent';
+    this.set({ running: true, streaming: '', notice: '', failed: false, uncertain: false });
+    try {
+      await client.request('prompt.submit', { session_id: runtimeId, ...scope, text, surface: 'gui' }, promptSubmitTimeoutMs);
+    } catch (error) {
+      const reason = error instanceof JsonRpcGatewayError ? (error.data as { reason?: unknown } | undefined)?.reason : undefined;
+      if (error instanceof JsonRpcGatewayError && error.code === 4090 && reason === 'SESSION_OWNER_UNCONFIRMED') {
+        // 소유자가 접수를 확인하지 못한 4090은 큐에 들어갔을 수 있어 거절이 아니라 불확실이다(데스크톱과 같음).
+        this.set({ running: false, uncertain: true, notice: OWNER_UNCONFIRMED_NOTICE });
+        throw new SendFailure('uncertain', '전송 결과 미확인');
+      }
+      if (error instanceof JsonRpcGatewayError && typeof error.code === 'number') {
+        // 서버가 명시적으로 거절했다. 4090(동시 실행 상한)만 서버의 정적 안내문을 쓰고, 나머지는 고정 문구다.
+        this.set({ running: false, notice: error.code === 4090 ? (error.message && error.message !== 'Hermes RPC failed' ? error.message : CAP_NOTICE) : SUBMIT_REJECTED_NOTICE });
+        throw new SendFailure('rejected', '전송 거절');
+      }
+      // ACK가 접수 뒤에 사라졌을 수 있다: 재전송하지 않고 복원이 진실을 보인다.
+      this.set({ running: false, uncertain: true, notice: SUBMIT_UNCERTAIN_NOTICE });
+      throw new SendFailure('uncertain', '전송 결과 미확인');
+    }
+    await this.refreshHistory(client, generation)
+      .catch(() => this.set({ notice: '전송은 됐지만 이력을 다시 읽지 못했어. 다시 연결·복원으로 확인해줘.' }));
+    return 'sent';
+  }
+
+  async interrupt(): Promise<void> {
+    const client = this.host.client();
+    const runtimeId = this.snap.runtimeId;
+    if (!client || !runtimeId || this.refused || this.snap.readOnly) return;
+    try {
+      await client.request('session.interrupt', { session_id: runtimeId, ...this.host.scope() });
+    } catch {
+      this.set({ notice: '중단 요청을 보내지 못했어. 상태를 확인해줘.' });
+    }
+  }
+
+  /** 추적(복원 대상)에서만 내린다. 스냅샷은 남겨 완료·실패·불확실 표시가 계속 보인다. 다시 open하면 resume한다. */
+  release() { this.wantsResume = false; this.ready = false; this.resumeRun++; this.opening = false; this.buffered = []; }
+
+  setNotice(notice: string) { this.set({ notice }); }
+}
