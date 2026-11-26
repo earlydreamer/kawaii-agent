@@ -1883,6 +1883,23 @@ describe('SessionRegistry 허용·질문 요청', () => {
     expect(snap().requests).toEqual([]);
   });
 
+  it('대상을 밝히지 않은 폴더·사이트 approval은 카드 없이 -32602로 답한다', async () => {
+    const { snap } = await setup();
+    sendRequest('srq-nopath', 'approval', approvalParams('live-s1', 'r-np', { command: '', kind: 'access' }));
+    sendRequest('srq-nohost', 'approval', approvalParams('live-s1', 'r-nh', { command: '', kind: 'network', host: ' ' }));
+    await vi.waitFor(() => expect(replyFor('srq-nopath')).toMatchObject({ error: { code: -32602 } }));
+    await vi.waitFor(() => expect(replyFor('srq-nohost')).toMatchObject({ error: { code: -32602 } }));
+    expect(snap().requests).toEqual([]);
+  });
+
+  it('폴더 approval은 대상과 함께 목록에 넣는다', async () => {
+    const { snap } = await setup();
+    sendRequest('srq-folder', 'approval', approvalParams('live-s1', 'r-f', { command: '', kind: 'access', path: '/srv/data', access: 'read_write' }));
+    await vi.waitFor(() => expect(snap().requests).toHaveLength(1));
+    expect(snap().requests[0].target).toEqual({ kind: 'access', path: '/srv/data', access: 'read_write' });
+    expect(replyFor('srq-folder')).toBeUndefined();
+  });
+
   it('sudo는 처리기가 false를 돌려 -32601로 두고 목록에 넣지 않는다', async () => {
     const { snap } = await setup();
     sendRequest('srq-sudo', 'sudo', { session_id: 'live-s1' });

@@ -80,6 +80,21 @@ describe('parseServerRequest', () => {
     expect(parsed).not.toHaveProperty('description');
   });
 
+  it('폴더·사이트 approval은 대상을 담고, 명령 approval에는 target이 없다', () => {
+    expect(parseServerRequest('w', 'approval', approval({ command: '', kind: 'access', path: '/srv', access: 'read', risk: '읽기만 해' })))
+      .toMatchObject({ kind: 'approval', target: { kind: 'access', path: '/srv', access: 'read', risk: '읽기만 해' } });
+    expect(parseServerRequest('w', 'approval', approval({ kind: 'network', host: 'api.example.com', label: 'Web' })))
+      .toMatchObject({ target: { kind: 'network', host: 'api.example.com', label: 'Web' } });
+    expect(parseServerRequest('w', 'approval', approval({ kind: 'command' }))).not.toHaveProperty('target');
+    expect(parseServerRequest('w', 'approval', approval())).not.toHaveProperty('target');
+  });
+
+  it('대상을 밝히지 않은 폴더·사이트 approval은 undefined다', () => {
+    expect(parseServerRequest('w', 'approval', approval({ kind: 'access' }))).toBeUndefined();
+    expect(parseServerRequest('w', 'approval', approval({ kind: 'access', path: '   ' }))).toBeUndefined();
+    expect(parseServerRequest('w', 'approval', approval({ kind: 'network', path: '/srv' }))).toBeUndefined();
+  });
+
   it('clarify의 questions가 배열이 아니면 undefined다', () => {
     expect(parseServerRequest('w', 'clarify', clarify('q1'))).toBeUndefined();
     expect(parseServerRequest('w', 'clarify', clarify(undefined))).toBeUndefined();
