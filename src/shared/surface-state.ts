@@ -1,5 +1,6 @@
 import type { DeliveryStatus, HarnessEvent } from "./events";
 import type { ApprovalChoice, ConnectionSummary, MessageImage } from "./protocol";
+import type { ApprovalTarget } from "./approval-target";
 import type { GatewayNotice, SessionProgress } from "./session-progress";
 
 /** Stored-session anchor plus main-generated generation/run tokens; live IDs stay in main. */
@@ -13,6 +14,8 @@ export interface ActionReference {
 
 export interface PendingAction extends ActionReference {
   command?: string;
+  /** 폴더·사이트 승인 카드의 대상. 없으면 명령 카드다. */
+  target?: ApprovalTarget;
   choices: ApprovalChoice[];
   questions?: Array<{ id: string; question: string; choices: string[]; multiSelect: boolean; answer?: string | null }>;
   submission?: "sending" | "uncertain";

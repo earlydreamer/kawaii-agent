@@ -1,0 +1,56 @@
+/**
+ * 승인 요청이 명령이 아니라 폴더(`access`)나 사이트(`network`)를 묻는 경우의 대상.
+ * 공식 v0.23.4 `ApprovalRequestParams.kind`와 Desktop `store/prompts.ts`의 `approvalKindFields`를 따른다.
+ * `kind`가 없거나 알 수 없는 값이면 명령 카드로 읽는다.
+ */
+export type ApprovalTarget =
+  | { kind: "access"; path: string; access?: "read" | "read_write"; risk?: string }
+  | { kind: "network"; host: string; label?: string; risk?: string };
+
+// 그려지지 않거나 줄을 끝내거나 주변 글자 순서를 바꾸는 코드 포인트. 공식 Desktop처럼 escape로 보여 준다.
+const HIDDEN_CHARS = /[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}⠀]/gu;
+// U+0020이 아닌 공백류와 U+2423은 이름 안에서 escape로 보여, 공백만 다른 두 이름이 같아 보이지 않게 한다.
+const LOOKALIKE_SPACES = /(?! )[\p{Zs}␣]/gu;
+
+function escapeHiddenChar(char: string): string {
+  const code = char.codePointAt(0) ?? 0;
+  const hex = code.toString(16);
+  return code < 0x100 ? `\\x${hex.padStart(2, "0")}` : code < 0x10000 ? `\\u${hex.padStart(4, "0")}` : `\\U${hex.padStart(8, "0")}`;
+}
+
+/** 보낸 쪽의 설명 문장: 앞뒤 공백을 자르고 숨은 문자를 보이게 한다. */
+function wireText(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value.trim().replace(HIDDEN_CHARS, escapeHiddenChar) : undefined;
+}
+
+/** 폴더·사이트·라벨 이름: 자르지 않고, 양끝 공백은 "␣"로 보여 준다. 공백뿐인 이름은 이름이 아니다. */
+function nameText(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim()
+    ? value.replace(HIDDEN_CHARS, escapeHiddenChar).replace(LOOKALIKE_SPACES, escapeHiddenChar)
+      .replace(/^ +| +$/g, (spaces) => "␣".repeat(spaces.length))
+    : undefined;
+}
+
+function isTargetKind(kind: unknown): kind is "access" | "network" {
+  return kind === "access" || kind === "network";
+}
+
+export function approvalTarget(payload: Record<string, unknown>): ApprovalTarget | undefined {
+  if (!isTargetKind(payload.kind)) return undefined;
+  const risk = wireText(payload.risk);
+  if (payload.kind === "access") {
+    const path = nameText(payload.path);
+    if (!path) return undefined;
+    const access = payload.access === "read" || payload.access === "read_write" ? payload.access : undefined;
+    return { kind: "access", path, ...(access ? { access } : {}), ...(risk ? { risk } : {}) };
+  }
+  const host = nameText(payload.host);
+  if (!host) return undefined;
+  const label = nameText(payload.label);
+  return { kind: "network", host, ...(label ? { label } : {}), ...(risk ? { risk } : {}) };
+}
+
+/** 폴더·사이트 요청인데 대상을 밝히지 않은 경우. 공식 계약상 카드 없이 오류로 거절한다. */
+export function approvalNamesNothing(payload: Record<string, unknown>): boolean {
+  return isTargetKind(payload.kind) && !approvalTarget(payload);
+}

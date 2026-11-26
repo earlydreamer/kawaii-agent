@@ -2,10 +2,16 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { ApprovalChoice } from "../../shared/protocol";
 import { actionKey, type ActionReference, type PendingAction } from "../../shared/surface-state";
 import { approvalLabel } from "../lib/format";
+import type { ApprovalTarget } from "../../shared/approval-target";
 
 const DEFERRED_CHOICES: ReadonlyArray<{ choice: ApprovalChoice; description: string }> = [
   { choice: "session", description: "같은 종류 명령은 이 세션에서 다시 묻지 않아" },
   { choice: "always", description: "프로필 설정에 저장돼 재시작 뒤에도 유지돼" },
+];
+// 폴더·사이트 카드에서 once는 샌드박스를 끌 때까지, always는 규칙 저장이다(공식 v0.23.4 계약).
+const TARGET_DEFERRED_CHOICES: ReadonlyArray<{ choice: ApprovalChoice; description: string }> = [
+  { choice: "session", description: "이 세션에서는 다시 묻지 않아" },
+  { choice: "always", description: "규칙으로 저장돼 샌드박스를 다시 켜도 유지돼" },
 ];
 
 /**
@@ -35,7 +41,8 @@ export function ActionCard({
   useEffect(() => { if (menuOpen) menuItemRefs.current[0]?.focus(); }, [menuOpen]);
   const disabled = busy || Boolean(action?.submission);
   const isClarify = action?.kind === "clarify";
-  const menuChoices = DEFERRED_CHOICES.filter(({ choice }) => action?.choices.includes(choice));
+  const menuChoices = (action?.target ? TARGET_DEFERRED_CHOICES : DEFERRED_CHOICES)
+    .filter(({ choice }) => action?.choices.includes(choice));
   async function respond(send: () => Promise<void>) {
     const submitted = key;
     setBusy(true);
@@ -104,7 +111,8 @@ export function ActionCard({
         </fieldset>)}
         <button className="primary-button" type="submit" disabled={disabled}>답변 보내기</button>
       </form> : <>
-      <pre>{action?.command ?? "세부 명령은 Hermes가 제공하지 않았어."}</pre>
+      {action?.target ? <ApprovalTargetView target={action.target} />
+        : <pre>{action?.command || "세부 명령은 Hermes가 제공하지 않았어."}</pre>}
       <div className="action-buttons">
         {action?.choices.includes("deny") ? (
           <button
@@ -160,13 +168,31 @@ export function ActionCard({
             className="primary-button"
             disabled={disabled || !action}
             onClick={() => action && void respond(() => onResolve("once", action))}
+            title={action?.target ? "샌드박스를 끌 때까지 허용해" : undefined}
           >
-            {approvalLabel("once")}
+            {action?.target ? "허용" : approvalLabel("once")}
           </button>
         ) : null}
       </div>
       </>}
     </>
+  );
+}
+
+/** 폴더·사이트 승인 카드가 묻는 대상과 위험 문구. 이름은 main이 숨은 문자를 escape한 그대로 그린다. */
+function ApprovalTargetView({ target }: { target: ApprovalTarget }) {
+  return (
+    <div className="approval-target">
+      <dl>
+        {target.kind === "access" ? <>
+          <dt>폴더</dt><dd><code>{target.path}</code></dd>
+          {target.access ? <><dt>권한</dt><dd>{target.access === "read_write" ? "읽기·쓰기" : "읽기 전용"}</dd></> : null}
+        </> : <>
+          <dt>사이트</dt><dd>{target.label ? <>{target.label} <code>{target.host}</code></> : <code>{target.host}</code>}</dd>
+        </>}
+      </dl>
+      {target.risk ? <p className="approval-risk">{target.risk}</p> : null}
+    </div>
   );
 }
 

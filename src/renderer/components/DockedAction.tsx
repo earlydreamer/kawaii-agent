@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { ApprovalChoice } from "../../shared/protocol";
 import { actionKey, type ActionReference, type PendingAction } from "../../shared/surface-state";
 import { ActionCard } from "./ActionCard";
+import { approvalCopy } from "../lib/format";
 
 /**
  * 현재 세션의 승인·질문을 컴포저 위에 고정하는 도킹 카드.
@@ -20,6 +21,7 @@ export function DockedAction({
   const key = actionKey(action);
   useEffect(() => { setCopied(false); }, [key]);
   const isClarify = action.kind === "clarify";
+  const copy = approvalCopy(action.target);
 
   async function copyCommand() {
     if (!action.command) return;
@@ -28,14 +30,14 @@ export function DockedAction({
   }
 
   return (
-    <section className="docked-action" role="group" aria-label={isClarify ? "질문 응답 요청" : "명령 실행 허용 요청"}>
+    <section className="docked-action" role="group" aria-label={isClarify ? "질문 응답 요청" : copy.group}>
       <div className="docked-action-head">
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true" className="docked-action-icon">
           <path d="M8 2.2 15 13.6H1L8 2.2Z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
           <path d="M8 6.4v3.2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
           <circle cx="8" cy="11.6" r="0.9" fill="currentColor" />
         </svg>
-        <b>{isClarify ? "질문에 답해줄래?" : "이 명령을 실행해도 될까?"}</b>
+        <b>{isClarify ? "질문에 답해줄래?" : copy.docked}</b>
         {!isClarify && action.command ? (
           <button
             type="button"

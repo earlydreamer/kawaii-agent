@@ -1,3 +1,5 @@
+import { approvalNamesNothing } from "../../shared/approval-target";
+
 export interface GatewayEvent {
   type: string;
   session_id?: string;
@@ -16,6 +18,8 @@ export function serverRequestEvent(value: unknown): GatewayEvent | undefined {
   if (frame.method === "approval" && (typeof params.request_id !== "string" || !params.request_id)) return;
   if (frame.method === "approval" && (!Array.isArray(params.choices)
     || !params.choices.some((choice) => ["once", "session", "always", "deny"].includes(choice)))) return;
+  // A folder or site request that names no folder or site gets an error and no card (v0.23.4 contract).
+  if (frame.method === "approval" && approvalNamesNothing(params)) return;
   if (frame.method === "clarify" && !Array.isArray(params.questions)) return;
   return { type: `${frame.method}.request`, session_id: params.session_id, serverRequestId: frame.id,
     payload: { ...params, request_id: frame.method === "approval" ? params.request_id : frame.id } };

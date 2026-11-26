@@ -1,4 +1,5 @@
 import type { ApprovalChoice } from "../../shared/protocol";
+import type { ApprovalTarget } from "../../shared/approval-target";
 import type { WindowRole } from "../types";
 
 export function resolveWindowRole(): WindowRole {
@@ -68,6 +69,16 @@ export function connectionStateLabel(state: string): string {
       error: "연결 오류",
     }[state] ?? state
   );
+}
+
+/** 승인 카드 종류별 문구. 대상이 없으면 명령 카드다. */
+export function approvalCopy(target?: ApprovalTarget) {
+  if (target?.kind === "access") return { title: "폴더 접근을 허용할까?", docked: "이 폴더 접근을 허용해도 될까?",
+    group: "폴더 접근 허용 요청", subject: "요청", pending: "폴더 접근 허용이 필요해" };
+  if (target?.kind === "network") return { title: "사이트 접속을 허용할까?", docked: "이 사이트 접속을 허용해도 될까?",
+    group: "사이트 접속 허용 요청", subject: "요청", pending: "사이트 접속 허용이 필요해" };
+  return { title: "명령 실행을 허용할까?", docked: "이 명령을 실행해도 될까?",
+    group: "명령 실행 허용 요청", subject: "명령", pending: "명령 실행 허용이 필요해" };
 }
 
 export function approvalLabel(choice: ApprovalChoice): string {
