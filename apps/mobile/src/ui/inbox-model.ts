@@ -10,6 +10,7 @@ import type { SessionListItem } from '../../../../src/shared/session-list';
 import type { CronJobRow } from '../core/sessions/cron';
 import type { SessionPin } from '../core/sessions/pins';
 import type { RequestView } from '../core/sessions/session-registry';
+import { approvalCopy } from '../core/requests/approval-target';
 import type { SessionSnapshot } from '../core/sessions/session-state';
 
 export type InboxFilter = 'all' | 'conversation' | 'telegram' | 'cron';
@@ -247,10 +248,10 @@ export interface HomeCard {
   wireId?: string;
 }
 
-/** 허용 대기 카드: 부제는 승인이면 명령, 질문이면 첫 질문의 앞 80자다. storedId가 없으면 id는 빈 문자열이다. */
+/** 허용 대기 카드: 부제는 승인이면 명령(폴더·사이트는 대상), 질문이면 첫 질문의 앞 80자다. storedId가 없으면 id는 빈 문자열이다. */
 function requestCard(request: RequestView, list: readonly SessionListItem[]): HomeCard {
   const text = request.kind === 'approval'
-    ? request.command || '명령 실행 허용이 필요해'
+    ? (request.target ? approvalCopy(request.target).detail : request.command || approvalCopy().pending)
     : request.questions[0]?.question || '질문에 답해줘';
   return {
     kind: 'request', heading: '허용 대기', id: request.storedId ?? '', wireId: request.wireId,

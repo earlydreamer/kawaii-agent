@@ -19,6 +19,7 @@ import { sessionFileLinks } from '../../../../../src/shared/session-file-links';
 import type { FileAccess } from '../attachments/file-preview';
 import { type PendingRequest, RequestBook } from '../requests/request-book';
 import { type ApprovalChoice, approvalResult, clarifyResult, type ParsedRequest, parseServerRequest } from '../requests/server-request';
+import { approvalCopy } from '../requests/approval-target';
 import { CronAuthority } from './cron-authority';
 import { clearScope, loadScope, type SessionScope, saveScope } from './persisted';
 import { parseCurrentProfile } from './profile-resolve';
@@ -57,9 +58,10 @@ export interface RegistrySnapshot {
 export type RegistryNotice = { kind: 'request'; storedId: string; wireId: string }
   | { kind: 'complete' | 'error'; storedId: string };
 
-/** 활동 기록용 요청 문구. 승인은 명령, 질문은 첫 질문을 120자까지 쓴다. */
+/** 활동 기록용 요청 문구. 승인은 명령(폴더·사이트는 대상), 질문은 첫 질문을 120자까지 쓴다. */
 function requestDetail(entry: ParsedRequest): string {
-  if (entry.kind === 'approval') return entry.command ? entry.command.slice(0, 120) : '명령 실행 허용';
+  if (entry.kind === 'approval' && entry.target) return approvalCopy(entry.target).detail.slice(0, 120);
+  if (entry.kind === 'approval') return entry.command ? entry.command.slice(0, 120) : approvalCopy().detail;
   const first = entry.questions[0]?.question;
   return first ? first.slice(0, 120) : '질문';
 }
