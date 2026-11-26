@@ -89,6 +89,12 @@ it("refuses a folder or site approval that names nothing and shows a named one w
   socket.receive({ id: "nameless", method: "approval", params: { session_id: "live-a", request_id: "q", choices: ["once", "deny"], kind: "access" } });
   expect(event).not.toHaveBeenCalled();
   expect(socket.sent.at(-1)).toMatchObject({ id: "nameless", error: { code: -32602 } });
+  // The same request restored from a resume snapshot is refused the same way, not as an unknown method.
+  const resume = rpc.request("session.resume");
+  socket.receive({ id: socket.sent.find(f => f.method === "session.resume")!.id, result: { open_requests: [
+    { id: "restored-nameless", method: "approval", params: { session_id: "live-a", request_id: "r", choices: ["once", "deny"], kind: "network" } }] } });
+  await resume;
+  expect(socket.sent.at(-1)).toMatchObject({ id: "restored-nameless", error: { code: -32602 } });
 
   const { c } = conversation(); await c.open();
   c.event({ type: "approval.request", session_id: "live-a", payload: { request_id: "legacy", kind: "network", choices: ["once", "deny"] } });

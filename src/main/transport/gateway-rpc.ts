@@ -25,6 +25,13 @@ export function serverRequestEvent(value: unknown): GatewayEvent | undefined {
     payload: { ...params, request_id: frame.method === "approval" ? params.request_id : frame.id } };
 }
 
+/** A supported method with bad params is -32602; any other method is -32601. Live and restored requests alike. */
+function refusedServerRequest(method: unknown): { code: number; message: string } {
+  return method === "approval" || method === "clarify"
+    ? { code: -32602, message: "Invalid server request" }
+    : { code: -32601, message: "Unsupported server request" };
+}
+
 /** 서버가 `error.data.reason`으로 알리는 정적 식별자만 허용한다. 자유 텍스트는 받지 않는다. */
 export type GatewayRpcReason = "SESSION_OWNER_BUSY" | "SESSION_OWNER_UNCONFIRMED" | "SESSION_NOT_OWNED";
 
@@ -123,8 +130,7 @@ export class GatewayRpc {
           const event = serverRequestEvent(frame);
           if (!event) {
             try { socket.send(JSON.stringify({ jsonrpc: "2.0", id: frame.id,
-              error: { code: ["approval", "clarify"].includes(frame.method) ? -32602 : -32601,
-                message: "Unsupported or invalid server request" } })); } catch { this.close(); }
+              error: refusedServerRequest(frame.method) })); } catch { this.close(); }
             return;
           }
           if (this.cancelledRequests.has(event.serverRequestId!) || this.serverRequests.has(event.serverRequestId!)) return;
@@ -156,7 +162,7 @@ export class GatewayRpc {
                 // Unsupported prompts may have been created while disconnected. Do not
                 // advertise support then strand those requests after a resume either.
                 try { socket.send(JSON.stringify({ jsonrpc: "2.0", id: value.id,
-                  error: { code: -32601, message: "Unsupported server request" } })); } catch { this.close(); }
+                  error: refusedServerRequest(value.method) })); } catch { this.close(); }
               }
             }
           }
