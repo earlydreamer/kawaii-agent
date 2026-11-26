@@ -1,20 +1,20 @@
 {
   "repository": "https://github.com/NousResearch/hermes-agent",
-  "tag": "v0.22.7",
-  "sourceSha": "b200f5bc60e31588ba2cb60e288029c4a54ba5fa",
+  "tag": "v0.23.4",
+  "sourceSha": "8fc0374447313e276f6b9a2764bfc750190c966a",
   "byteSource": "git show SHA:path (raw bytes, no checkout conversion)",
   "files": [
     {
       "upstreamPath": "apps/shared/src/json-rpc-gateway.ts",
       "path": "src/json-rpc-gateway.ts",
-      "sha256": "8c05143279be1e807244861289731ce7c84ae6b9ebbd65938d137c51392bd968",
-      "bytes": 31501
+      "sha256": "01552cb558fc63fa77ed8fe0f655dbc17d56d54e6a8b7cd71e5871d755caeac4",
+      "bytes": 32416
     },
     {
       "upstreamPath": "apps/shared/src/json-rpc-channel.ts",
       "path": "src/json-rpc-channel.ts",
-      "sha256": "66761ee467d78ab449225407fd9a7056f969e55713189dd0d01700ddb92c3baa",
-      "bytes": 24592
+      "sha256": "eaf38b983bfe63a654ab55e88cac51c109cd6177bdd3128da662c5b7952046e4",
+      "bytes": 27097
     },
     {
       "upstreamPath": "apps/shared/src/gateway-events.ts",
@@ -25,8 +25,8 @@
     {
       "upstreamPath": "apps/shared/src/gateway-contract.generated.ts",
       "path": "src/gateway-contract.generated.ts",
-      "sha256": "55199ebe7504192f0fe22e97b8b19505097c4d382c598afa4acbedae4e6a0f6b",
-      "bytes": 268627
+      "sha256": "68fa550034a583dd15ec23cce929f2d9680b2ad1d778a6b9964e4575c2963504",
+      "bytes": 288260
     },
     {
       "upstreamPath": "apps/shared/src/websocket-url.ts",
@@ -43,8 +43,8 @@
     {
       "upstreamPath": "apps/shared/src/json-rpc-channel.test.ts",
       "path": "src/json-rpc-channel.test.ts",
-      "sha256": "f39000b55f952fc0e45c60af6a7b5c9695135c62d60aad312126fc1090636b5b",
-      "bytes": 15861
+      "sha256": "45b0e5a9abe04323b07ab9afb687e31ea9d97522942a731baa7f8a8b45e8576a",
+      "bytes": 20398
     },
     {
       "upstreamPath": "apps/shared/src/json-rpc-gateway-connect.test.ts",

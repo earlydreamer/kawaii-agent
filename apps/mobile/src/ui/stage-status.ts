@@ -1,5 +1,6 @@
 import type { RegistrySnapshot } from '../core/sessions/session-registry';
 import type { Face } from './character';
+import { approvalCopy } from '../core/requests/approval-target';
 
 // 완료 직후 끝났어! 표정을 유지하는 시간이다. 정확히 4000ms는 아직 끝났어로 본다.
 const doneWindowMs = 4000;
@@ -15,7 +16,7 @@ export function deriveStage(snap: RegistrySnapshot, nowMs: number): { face: Face
   if (pre) return { ...pre, runningCount, waitingCount };
 
   if (waiting.length === 1) {
-    const line = waiting[0].kind === 'approval' ? '명령 실행 허용이 필요해' : '질문에 답해줘';
+    const line = waiting[0].kind === 'approval' ? approvalCopy(waiting[0].target).pending : '질문에 답해줘';
     return { face: 'awaiting', line, runningCount, waitingCount };
   }
   if (waiting.length >= 2) return { face: 'awaiting', line: `허용 대기 ${waitingCount}건`, runningCount, waitingCount };

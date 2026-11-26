@@ -3,6 +3,7 @@
  * 형태 검증은 데스크톱 gateway-rpc.ts serverRequestEvent와 같고, 응답 형태는 데스크톱 respondClarify와 같다.
  * 화면·연결·전송은 이 모듈을 쓰는 쪽이 맡고, 여기서는 순수 변환만 한다.
  */
+import { approvalNamesNothing, approvalTarget, type ApprovalTarget } from './approval-target';
 
 export type ApprovalChoice = 'once' | 'session' | 'always' | 'deny';
 
@@ -23,6 +24,8 @@ export interface ParsedRequest {
   requestId: string;
   command?: string;
   description?: string;
+  /** approval만. 폴더(`access`)·사이트(`network`) 요청의 대상. 없으면 명령 카드다. */
+  target?: ApprovalTarget;
   /** approval만. 알려진 값만, 서버 순서 유지. clarify는 []. */
   choices: ApprovalChoice[];
   /** clarify만. approval은 []. */
@@ -78,6 +81,9 @@ export function parseServerRequest(id: string, method: string, params: Record<st
     if (!isNonEmptyString(params.request_id)) return undefined;
     const choices = parseApprovalChoices(params.choices);
     if (!choices) return undefined;
+    // 대상을 밝히지 않은 폴더·사이트 요청은 카드 없이 거절한다(공식 v0.23.4 계약).
+    if (approvalNamesNothing(params)) return undefined;
+    const target = approvalTarget(params);
     return {
       wireId: id,
       kind: 'approval',
@@ -85,6 +91,7 @@ export function parseServerRequest(id: string, method: string, params: Record<st
       requestId: params.request_id,
       ...(command !== undefined ? { command } : {}),
       ...(description !== undefined ? { description } : {}),
+      ...(target ? { target } : {}),
       choices,
       questions: [],
     };

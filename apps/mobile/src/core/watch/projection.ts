@@ -1,6 +1,7 @@
 import type { RegistrySnapshot, RequestView } from '../sessions/session-registry';
 import { visibleMessages } from '../../ui/inbox-model';
 import { deriveStage } from '../../ui/stage-status';
+import { approvalCopy } from '../requests/approval-target';
 
 /** JSON 직렬화 뒤 UTF-8 크기를 계산한다. DataItem 상한보다 충분히 작은 64 KiB를 쓴다. */
 export function speechPayloadFits(hints: string, dictionary: string[]): boolean {
@@ -65,7 +66,7 @@ export function watchState(snapshot: RegistrySnapshot, storedId: string, ready: 
     connected: true, fresh: false,
     ...(session.running && interruptId ? { interruptId } : {}),
     ...(bubble ? { bubble: bubble.slice(0, 2000) } : {}),
-    ...(approval ? { approval: { requestId: approval.requestId, text: approval.description || '명령 실행 허용',
+    ...(approval ? { approval: { requestId: approval.requestId, text: approval.target ? approvalCopy(approval.target).detail : approval.description || approvalCopy().detail,
       ...(approval.command ? { command: approval.command } : {}), choices: approval.choices } } : {}),
   };
 }
