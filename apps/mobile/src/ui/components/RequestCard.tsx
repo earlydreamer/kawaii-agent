@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useColorScheme } from 'react-native';
 import { approvalLabel, type ApprovalChoice } from '../../core/requests/server-request';
+import { approvalCopy, approvalTargetRows } from '../../core/requests/approval-target';
 import type { RequestView } from '../../core/sessions/session-registry';
 import { toUserMessage } from '../error-message';
 import { palettes, themeFor, typography } from '../theme';
@@ -10,6 +11,11 @@ const STALE_TEXT = '다시 확인 중이야.';
 const MORE_DESCRIPTION: Partial<Record<ApprovalChoice, string>> = {
   session: '같은 종류 명령은 이 세션에서 다시 묻지 않아',
   always: '프로필 설정에 저장돼 재시작 뒤에도 유지돼',
+};
+// 폴더·사이트 카드에서 once는 샌드박스를 끌 때까지, always는 규칙 저장이다(공식 v0.23.4 계약, 데스크톱 카드와 같은 문구).
+const TARGET_MORE_DESCRIPTION: Partial<Record<ApprovalChoice, string>> = {
+  session: '이 세션에서는 다시 묻지 않아',
+  always: '규칙으로 저장돼 샌드박스를 다시 켜도 유지돼',
 };
 
 // 첫 탭 직후 다음 요청이 같은 자리에 그려질 수 있어, 새로 나타난 카드는 잠깐 눌림을 무시해 연속 탭이 다음 요청에 닿지 않게 한다.
@@ -54,6 +60,8 @@ export function RequestCard({ request, sessionName, respondApproval, respondClar
 
   const locked = busy || request.sending || request.stale;
   const isApproval = request.kind === 'approval';
+  const target = isApproval ? request.target : undefined;
+  const copy = approvalCopy(target);
 
   const run = async (operation: () => Promise<void>) => {
     if (locked || Date.now() < readyAt.current || (lock && Date.now() < lock.current)) return;
@@ -91,13 +99,22 @@ export function RequestCard({ request, sessionName, respondApproval, respondClar
 
   const head = <>
     {!!error && <Text accessibilityRole="alert" style={[typography.secondary, { color: palette.error }]}>{error}</Text>}
-    <Text style={[typography.body, { color: palette.ink1 }]}>{isApproval ? '명령 실행을 허용할까?' : '질문에 답해줄래?'}</Text>
-    <Text style={[typography.caption, { color: palette.ink3 }]}>{`'${sessionName}' 세션의 ${isApproval ? '명령' : '질문'}`}</Text>
+    <Text style={[typography.body, { color: palette.ink1 }]}>{isApproval ? copy.title : '질문에 답해줄래?'}</Text>
+    <Text style={[typography.caption, { color: palette.ink3 }]}>{`'${sessionName}' 세션의 ${isApproval ? copy.subject : '질문'}`}</Text>
     {request.stale && <Text accessibilityRole="alert" style={[typography.secondary, { color: palette.warn }]}>{STALE_TEXT}</Text>}
   </>;
 
   const approvalBody = <>
-    {request.command
+    {target
+      // 폴더·사이트 이름은 숨은 문자를 escape한 그대로 그린다.
+      ? <View style={[styles.target, { backgroundColor: palette.surface1, borderColor: palette.surface2 }]}>
+        {approvalTargetRows(target).map(row => <View key={row.label} style={styles.targetRow}>
+          <Text style={[typography.caption, styles.targetLabel, { color: palette.ink3 }]}>{row.label}</Text>
+          <Text selectable style={[styles.mono, styles.targetValue, { color: palette.ink1 }]}>{row.value}</Text>
+        </View>)}
+        {!!target.risk && <Text style={[typography.secondary, { color: palette.warn }]}>{target.risk}</Text>}
+      </View>
+      : request.command
       ? <ScrollView nestedScrollEnabled style={[styles.command, { backgroundColor: palette.surface1, borderColor: palette.surface2 }]}>
         <Text selectable style={[styles.mono, { color: palette.ink1 }]}>{request.command}</Text>
       </ScrollView>
@@ -105,7 +122,7 @@ export function RequestCard({ request, sessionName, respondApproval, respondClar
     {!!request.description && <Text style={[typography.secondary, { color: palette.ink2 }]}>{request.description}</Text>}
     {more && extras.map(choice => <View key={choice} style={styles.extra}>
       {button(labelOf(choice), () => choose(choice), 'outline')}
-      <Text style={[typography.caption, { color: palette.ink3 }]}>{MORE_DESCRIPTION[choice]}</Text>
+      <Text style={[typography.caption, { color: palette.ink3 }]}>{(target ? TARGET_MORE_DESCRIPTION : MORE_DESCRIPTION)[choice]}</Text>
     </View>)}
   </>;
 
@@ -144,7 +161,7 @@ export function RequestCard({ request, sessionName, respondApproval, respondClar
       {has('deny') && button(approvalLabel.deny, () => choose('deny'), 'quiet')}
       <View style={styles.spacer} />
       {extras.length > 0 && button('다른 선택', () => setMore(value => !value), 'outline', { expanded: more })}
-      {has('once') && button(approvalLabel.once, () => choose('once'), 'primary')}
+      {has('once') && button(target ? '허용' : approvalLabel.once, () => choose('once'), 'primary')}
     </View>
     : <View style={styles.row}>
       <View style={styles.spacer} />
@@ -165,6 +182,10 @@ const styles = StyleSheet.create({
   body: { gap: 8 },
   command: { borderWidth: 1, borderRadius: 8, padding: 10, maxHeight: COMMAND_MAX_HEIGHT },
   mono: { fontFamily: Platform.select({ android: 'monospace', ios: 'Menlo' }), fontSize: 13, lineHeight: 19 },
+  target: { borderWidth: 1, borderRadius: 8, padding: 10, gap: 4 },
+  targetRow: { flexDirection: 'row', gap: 8, alignItems: 'baseline' },
+  targetLabel: { minWidth: 36 },
+  targetValue: { flexShrink: 1 },
   row: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
   spacer: { flexGrow: 1 },
   extra: { gap: 4, alignItems: 'flex-start' },
