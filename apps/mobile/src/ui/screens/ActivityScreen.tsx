@@ -60,6 +60,16 @@ export function ActivityScreen() {
 
   const heading = (text: string) => <Text accessibilityRole="header" style={[typography.eyebrow, styles.heading, { color: palette.ink3 }]}>{text}</Text>;
 
+  // 대화함처럼 연결을 먼저 안내한다. 로그인이 만료된 뒤 남은 요청·활동이 있으면 아래 목록을 그대로 보인다.
+  if (!snap.auth.authenticated && requests.length === 0 && snap.activity.length === 0) {
+    return <View style={[styles.empty, { backgroundColor: palette.canvas, paddingTop: insets.top }]}>
+      <Text style={[typography.secondary, { color: palette.ink3 }]}>서버에 연결하면 요청과 활동이 여기에 모여.</Text>
+      <Pressable accessibilityRole="button" accessibilityLabel="설정 열기" hitSlop={12} onPress={() => navigation.navigate('Settings')}>
+        <Text style={[typography.secondary, { color: palette.accentText }]}>설정 열기</Text>
+      </Pressable>
+    </View>;
+  }
+
   return <ScrollView style={{ backgroundColor: palette.canvas }}
     contentContainerStyle={[styles.content, { paddingTop: insets.top + 16 }]} keyboardShouldPersistTaps="handled">
     {heading('대기 중인 요청')}
@@ -111,6 +121,7 @@ export function ActivityScreen() {
 }
 
 const styles = StyleSheet.create({
+  empty: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 16, gap: 12 },
   content: { paddingHorizontal: 16, paddingBottom: 32, gap: 8 },
   heading: { marginTop: 12 },
   request: { gap: 4 },
