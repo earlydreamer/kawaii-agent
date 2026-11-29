@@ -2,7 +2,9 @@
 
 ## v0.22.2 기준 확인 (H22-00)
 
-[REVISE 2026-11-05] 현재 안정판 기준은 공식 `v0.22.7`(`b200f5bc60e31588ba2cb60e288029c4a54ba5fa`, 2026-11-03 발행)이다. v0.22.5 대비 앱 소비 RPC·REST의 제거는 없다. 응답 조각에 붙은 `turn_id`·`segment`·`offset`으로 재전송 조각을 거르는 처리는 #404에서 공식 Desktop 규칙대로 반영했다. v0.22.7 격리 실행(기본 9단계, `owner-queue`, `owner-steer`, `unconfirmed`)은 통과했다. 판정과 후속 후보는 [v0.22.7 source 대조 기록](validation/2026-11-05-h22-v0227-source-diff.md)에 있다.
+[REVISE 2026-11-26] 공식 최신 안정판 `v0.23.4`(`8fc0374447313e276f6b9a2764bfc750190c966a`, 2026-11-24 발행)를 v0.22.7과 source로 대조했다. 앱 소비 RPC·이벤트·REST의 제거는 없고 스키마 변경은 선택 필드 추가뿐이다. `approval` 서버 요청에 `kind`(`access` 폴더·`network` 사이트)가 생겨, 대상과 위험 문구를 카드에 보여 주고 대상 없는 요청은 `-32602`로 거절하도록 반영했다. 턴 종료 뒤 카드 유지와 거절 사유는 보류했다. v0.23.4 격리 실행(기본 9단계, `owner-queue`, `owner-steer`, `unconfirmed`)이 통과해 현재 안정판 실행 기준은 v0.23.4다. 판정과 후속 후보는 [v0.23.4 source 대조 기록](validation/2026-11-26-v0234-source-diff.md)에 있다.
+
+[REVISE 2026-11-05] 직전 안정판 기준은 공식 `v0.22.7`(`b200f5bc60e31588ba2cb60e288029c4a54ba5fa`, 2026-11-03 발행)이다. v0.22.5 대비 앱 소비 RPC·REST의 제거는 없다. 응답 조각에 붙은 `turn_id`·`segment`·`offset`으로 재전송 조각을 거르는 처리는 #404에서 공식 Desktop 규칙대로 반영했다. v0.22.7 격리 실행(기본 9단계, `owner-queue`, `owner-steer`, `unconfirmed`)은 통과했다. 판정과 후속 후보는 [v0.22.7 source 대조 기록](validation/2026-11-05-h22-v0227-source-diff.md)에 있다.
 
 [REVISE 2026-10-31] 직전 안정판 source 비교 기준은 공식 `v0.22.5`(`56b6a31fededdf7364e1a0a79548d144e7fd81a3`, 2026-10-22 발행)다. v0.22.2 대비 앱 소비 RPC의 제거는 없지만 `prompt.submit`의 소유자 FIFO 응답과 4090 접수 불확실 의미가 바뀌었다. 판정과 후속 후보는 [v0.22.5 source 대조 기록](validation/2026-10-31-h22-v0225-source-diff.md). 이 절의 나머지 기록과 live 인수는 아직 v0.22.2 기준이다. 이전 기준은 공식 `v0.22.2`의 `d923a5eb487a17c0a68801bba9ef0f56c81040a8`이다. 아래의 `057dcdf` 등 과거 설치 source와 과거 live 기록은 당시 증거로 보존하며, 모든 설명이 이번 안정판에서 다시 인수됐다는 뜻은 아니다. [이번 격리 검증과 미확인 경계](validation/2026-10-19-h22-00-stable-gateway.md), [기능별 후속 작업](plans/2026-10-19-hermes-stable-wrapper-update-plan.md)을 함께 읽는다.
 
@@ -135,7 +137,7 @@
 
 [REVISE] 2026-10-17 실제 NAS에서 기존 앱 계약과 live consumer의 차이를 확인했다. 기존 계약은 `approval.request` 이벤트 → `approval.respond(session_id, request_id, choice, all:false)` RPC의 `resolved` 결과이며, 질문은 `clarify.request` → `clarify.respond`였다. 이 기록과 이전 검증 결과는 구형 Gateway에 대한 호환 경로로 보존한다.
 
-현재 NAS의 `tui_gateway/server_requests.py`·`contracts/server_requests.py`에 맞춰 각 소켓에서 세션을 열기 전에 `client.capabilities {server_requests:true}`를 선언한다. 서버→클라이언트 `approval`·`clarify` 요청의 JSON-RPC 문자열 `id`는 승인 queue의 `request_id`와 별개다. 승인·질문은 기존 UI를 재사용하며, 응답은 서버 요청의 `id`로 `{choice, all:false}` 또는 `{answers}` JSON-RPC result를 보낸다. 지원하지 않는 요청은 고정된 오류로 거절하며 비밀 입력·GUI 제어 같은 새 기능을 지원한다고 해석하지 않는다.
+현재 NAS의 `tui_gateway/server_requests.py`·`contracts/server_requests.py`에 맞춰 각 소켓에서 세션을 열기 전에 `client.capabilities {server_requests:true}`를 선언한다. 서버→클라이언트 `approval`·`clarify` 요청의 JSON-RPC 문자열 `id`는 승인 queue의 `request_id`와 별개다. 승인·질문은 기존 UI를 재사용하며, 응답은 서버 요청의 `id`로 `{choice, all:false}` 또는 `{answers}` JSON-RPC result를 보낸다. 지원하지 않는 요청은 고정된 오류로 거절하며 비밀 입력·GUI 제어 같은 새 기능을 지원한다고 해석하지 않는다. [REVISE 2026-11-26] v0.23.4의 `approval.kind`가 `access`·`network`이면 `path`·`access` 또는 `host`·`label`과 `risk`를 카드에 보여 주고, 대상이 없으면 `-32602`로 거절한다. `kind`가 없거나 알 수 없으면 명령 카드다. 이 두 종류의 카드는 공식처럼 턴 종료 뒤에 남기지 않고 아직 실행과 함께 정리한다.
 
 서버 응답 프레임에는 별도 ACK가 없으므로 로컬 전송만으로 완료 처리하지 않는다. `session.events.since`의 `open_requests`에서 해당 요청이 끝났는지 확인하고, 단절·확인 실패는 접수 불확실로 유지하며 자동 재전송하지 않는다. `request.cancel`은 같은 세션의 같은 서버 요청 ID만 제거하고 실행 완료로 바꾸지 않는다. 재연결 시 지원을 다시 선언하고 `session.resume.open_requests`의 모든 승인·질문을 복원한다. 이 배열은 최신 서버의 권위 있는 대기 목록이며, 배열이 없는 구형 서버에서만 기존 `pending_approval`·`pending_clarify` 복원을 사용한다. 지원 선언을 모르는 구형 서버의 오류는 기존 흐름을 막지 않는다.
 

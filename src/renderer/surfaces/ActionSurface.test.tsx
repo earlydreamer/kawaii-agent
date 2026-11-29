@@ -36,6 +36,26 @@ it("forwards the displayed approval ID and keeps a failed response actionable", 
   expect(screen.getByRole("button", { name: "거부" })).toHaveProperty("disabled", false);
 });
 
+it("names the folder or site a sandbox asks for instead of an empty command", async () => {
+  const resolve = vi.fn().mockResolvedValue(undefined);
+  const base = { generation: 1, sessionId: "stored", runId: "display-only", actionId: "folder", kind: "approval" as const,
+    command: "", choices: ["once", "always", "deny"] as Array<"once" | "always" | "deny"> };
+  const view = render(<ActionSurface action={{ ...base, target: { kind: "access", path: "/srv/data", access: "read", risk: "Reads your notes" } }}
+    onResolve={resolve} onClarify={vi.fn()} />);
+  expect(screen.getByRole("heading", { name: "폴더 접근을 허용할까?" })).toBeTruthy();
+  expect(screen.getByText("/srv/data")).toBeTruthy();
+  expect(screen.getByText("읽기 전용")).toBeTruthy();
+  expect(screen.getByText("Reads your notes")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "명령 복사" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "허용" }));
+  await waitFor(() => expect(resolve).toHaveBeenCalledWith("once", expect.objectContaining({ actionId: "folder" })));
+
+  view.rerender(<ActionSurface action={{ ...base, actionId: "site", target: { kind: "network", host: "api.example.com", label: "Web search" } }}
+    onResolve={resolve} onClarify={vi.fn()} />);
+  expect(screen.getByRole("heading", { name: "사이트 접속을 허용할까?" })).toBeTruthy();
+  expect(screen.getByText("api.example.com")).toBeTruthy();
+});
+
 it("sends the original clarify request and question IDs with entered answers", async () => {
   const clarify = vi.fn().mockResolvedValue(undefined);
   render(<ActionSurface action={{ generation: 1, sessionId: "stored", runId: "display-only", actionId: "server-question", kind: "clarify", choices: [],

@@ -7,7 +7,7 @@ import {
   type ImageAttachment,
 } from "../../shared/protocol";
 import type { PendingAction } from "../types";
-import { sanitizePreview } from "./format";
+import { approvalCopy, sanitizePreview } from "./format";
 
 export type PetStatus = "idle" | "working" | "awaiting" | "done" | "error";
 
@@ -54,7 +54,7 @@ export function derivePetStatus(input: PetStatusInput): PetStatusResult {
       badge: pending.length > 1 ? pending.length : undefined,
       bubble: {
         kind: "approval",
-        text: pending.length > 1 ? `허용 대기 ${pending.length}건` : "명령 실행 허용이 필요해",
+        text: pending.length > 1 ? `허용 대기 ${pending.length}건` : approvalCopy(pending[0].target).pending,
       },
       face: "awaiting-action",
     };

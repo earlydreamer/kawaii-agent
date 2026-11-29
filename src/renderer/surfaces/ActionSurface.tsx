@@ -3,6 +3,7 @@ import type { ApprovalChoice, ConnectionSummary } from "../../shared/protocol";
 import { actionKey, type ActionReference } from "../../shared/surface-state";
 import type { PendingAction } from "../types";
 import { ActionCard } from "../components/ActionCard";
+import { approvalCopy } from "../lib/format";
 
 export function ActionSurface({
   action,
@@ -22,6 +23,7 @@ export function ActionSurface({
     ? connection?.sessions?.find((session) => session.id === action.sessionId)?.title?.trim() || action.sessionId
     : undefined;
   const isClarify = action?.kind === "clarify";
+  const copy = approvalCopy(action?.target);
 
   async function copyCommand() {
     if (!action?.command) return;
@@ -33,10 +35,10 @@ export function ActionSurface({
     <main className="action-surface">
       <header className="action-header drag-region">
         <div className="action-header-text">
-          <h1>{isClarify ? "질문에 답해줄래?" : "명령 실행을 허용할까?"}</h1>
+          <h1>{isClarify ? "질문에 답해줄래?" : copy.title}</h1>
           <p>{isClarify
             ? (actionSession ? `'${actionSession}' 세션의 질문` : "Hermes의 질문")
-            : (actionSession ? `'${actionSession}' 세션의 명령` : "Hermes의 명령")}</p>
+            : (actionSession ? `'${actionSession}' 세션의 ${copy.subject}` : `Hermes의 ${copy.subject}`)}</p>
         </div>
         {!isClarify && action?.command ? (
           <button

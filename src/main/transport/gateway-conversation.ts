@@ -8,6 +8,7 @@ import type { ApprovalChoice, HermesMessage, MessageImage } from "../../shared/p
 import type { GatewayImage } from "./gateway-image";
 import type { GatewayFile } from "./gateway-file";
 import { GatewayRpcError, serverRequestEvent, type GatewayEvent } from "./gateway-rpc";
+import { approvalNamesNothing, approvalTarget } from "../../shared/approval-target";
 import { sessionFileLinks } from "../../shared/session-file-links";
 import { userMessageDisplayText } from "../../shared/user-message-text";
 import { durableRowId, lastReplyTarget, rebindSurvivors, type LastReplyTarget } from "../../shared/session-rewrite";
@@ -133,7 +134,8 @@ export class GatewayConversation {
       sessionId: this.identity!.storedId, runId: this.runId!,
       actionId: string(action.payload.request_id), kind: action.kind, order: action.order,
       submission: action.submission,
-      ...(action.kind === "approval" ? { command: string(action.payload.command), choices: approvalChoices(action.payload.choices) }
+      ...(action.kind === "approval" ? { command: string(action.payload.command), choices: approvalChoices(action.payload.choices),
+        ...withTarget(action.payload) }
         : { questions: clarifyQuestions(action.payload), choices: [] }),
     }));
   }
@@ -527,7 +529,7 @@ export class GatewayConversation {
         // This frame may postdate the server's snapshot, even though it arrived
         // before the resume reply. Absence in that snapshot cannot retire it.
         if (id && event.serverRequestId) bufferedServerActions.add(key);
-        if (!id || this.actions.has(key) || this.resolvedActions.has(key)
+        if (!id || this.actions.has(key) || this.resolvedActions.has(key) || namesNothing(kind, payload)
           || (event.serverRequestId && this.cancelledServerRequests.has(event.serverRequestId))) continue;
         ++this.revision;
         this.actions.set(key, { kind, payload, serverRequestId: event.serverRequestId,
@@ -547,7 +549,7 @@ export class GatewayConversation {
       for (const [kind, payload] of [["approval", result.pending_approval], ["clarify", result.pending_clarify]] as const) {
         if (openRequests) continue; // Modern snapshots enumerate ALL requests; the legacy fields report only the oldest.
         const value = record(payload), id = string(value.request_id), key = actionId(kind, id);
-        if (!id || this.resolvedActions.has(key)) continue;
+        if (!id || this.resolvedActions.has(key) || namesNothing(kind, value)) continue;
         const existing = this.actions.get(key);
         if (existing) {
           for (const [previousKey, previous] of this.actions) {
@@ -1023,7 +1025,8 @@ export class GatewayConversation {
       if (!id) return;
       const kind = event.type === "approval.request" ? "approval" : "clarify";
       const key = actionId(kind, id);
-      if (this.resolvedActions.has(key) || (event.serverRequestId && this.cancelledServerRequests.has(event.serverRequestId))) return;
+      if (this.resolvedActions.has(key) || namesNothing(kind, payload)
+        || (event.serverRequestId && this.cancelledServerRequests.has(event.serverRequestId))) return;
       const existing = this.actions.get(key);
       if (existing && (!event.serverRequestId || existing.serverRequestId === event.serverRequestId)) return;
       if (!this.runId) this.beginTurn();
@@ -1250,6 +1253,14 @@ function displayMedia(value: unknown): unknown {
     return Object.fromEntries(Object.entries(row).map(([key, item]) => [key, displayMedia(item)]));
   }
   return value;
+}
+/** A folder or site request with nothing to name is never parked (official Desktop `approvalNamesNothing`). */
+function namesNothing(kind: "approval" | "clarify", payload: Row): boolean {
+  return kind === "approval" && approvalNamesNothing(payload);
+}
+function withTarget(payload: Row) {
+  const target = approvalTarget(payload);
+  return target ? { target } : {};
 }
 function approvalChoices(value: unknown): ApprovalChoice[] {
   return Array.isArray(value) ? value.filter((choice): choice is ApprovalChoice => ["once", "session", "always", "deny"].includes(choice)) : ["once", "deny"];
