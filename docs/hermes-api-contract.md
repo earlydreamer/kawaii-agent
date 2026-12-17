@@ -1,4 +1,4 @@
-# Agent Surface의 Hermes Gateway 계약
+# Kawaii Hermes의 Hermes Gateway 계약
 
 ## v0.22.2 기준 확인 (H22-00)
 
@@ -166,11 +166,10 @@ browser-control, jobs/cron 관리 API는 사용하지 않는다.
 ## Production transport 판정
 
 [CONFIRMED source/static] 세 HTTP 후보를 여섯 축으로 비교한 결과, 위 Hermes
-commit에는 full-mode production transport가 없다. 세부 판정과 source 위치는
-[transport ADR](adr/hermes-production-transport.md)에 있다.
+commit에는 full-mode production transport가 없다. 세부 판정은 아래 표와 source 근거에 정리한다.
 
 [CONFIRMED historical runtime] 2026-08-30~31의 인증된 로컬 probe 결과는
-병합하지 않은 [PR #71](https://github.com/earlydreamer/kawaii-agent-desktop/pull/71)
+병합하지 않은 과거 프로토타입 검증(legacy#71)
 exact HEAD `d205d371049f742ddd408a596f89953307aba492`에 보존한다.
 
 [UNKNOWN] #77 문서 HEAD에서는 live Hermes probe를 다시 실행하지 않았다.

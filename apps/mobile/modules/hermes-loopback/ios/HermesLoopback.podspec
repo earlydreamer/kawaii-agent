@@ -5,8 +5,8 @@ Pod::Spec.new do |s|
   s.description = s.summary
   s.license = { :type => 'MIT' }
   s.author = 'Kawaii Hermes contributors'
-  s.homepage = 'https://github.com/earlydreamer/kawaii-agent-desktop'
-  s.source = { :git => 'https://github.com/earlydreamer/kawaii-agent-desktop.git' }
+  s.homepage = 'https://github.com/earlydreamer/kawaii-hermes'
+  s.source = { :git => 'https://github.com/earlydreamer/kawaii-hermes.git' }
   s.platform = :ios, '16.4'
   s.swift_version = '5.9'
   s.static_framework = true

@@ -16,7 +16,7 @@
   <a href="#두-가지-사용-모드">사용 모드</a> ·
   <a href="#주요-기능">주요 기능</a> ·
   <a href="#시작하기">시작하기</a> ·
-  <a href="https://github.com/earlydreamer/kawaii-agent-desktop/issues">피드백</a>
+  <a href="https://github.com/earlydreamer/kawaii-hermes/issues">피드백</a>
 </p>
 
 ## 소개
@@ -90,8 +90,8 @@ Kawaii Hermes는 현재 개발 중이며 Windows에서 소스로 실행할 수 �
 Git, Node.js 22 계열의 최신 버전과 npm을 준비한 뒤 PowerShell에서 실행합니다.
 
 ```powershell
-git clone https://github.com/earlydreamer/kawaii-agent-desktop.git
-cd kawaii-agent-desktop
+git clone https://github.com/earlydreamer/kawaii-hermes.git
+cd kawaii-hermes
 npm ci
 npm start
 ```
@@ -106,10 +106,14 @@ npm start
 
 ## 피드백과 기여
 
-사용 중 생긴 문제나 제안은 [GitHub Issues](https://github.com/earlydreamer/kawaii-agent-desktop/issues)에 남겨 주세요. 문제를 재현한 순서와 기대한 동작을 알려주면 확인하는 데 도움이 됩니다.
+사용 중 생긴 문제나 제안은 [GitHub Issues](https://github.com/earlydreamer/kawaii-hermes/issues)에 남겨 주세요. 문제를 재현한 순서와 기대한 동작을 알려주면 확인하는 데 도움이 됩니다.
 
 코드와 문서 수정은 Pull Request로 제안할 수 있습니다. 큰 변경은 먼저 이슈에서 방향을 이야기해 주세요.
 
 ## 관련 프로젝트
 
 [Hermes Agent](https://github.com/NousResearch/hermes-agent)는 이 앱이 연결하는 에이전트입니다. Kawaii Hermes는 Hermes를 위한 별도의 캐릭터 데스크톱 앱으로 개발하고 있습니다.
+
+## 라이선스
+
+소스 코드는 [MIT License](LICENSE)를 따릅니다. 다만 `src/renderer/assets/char/` 아래의 내장 캐릭터 일러스트와 표정 이미지는 MIT 라이선스 적용 대상이 아니며 별도 권리가 유보됩니다.
