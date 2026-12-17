@@ -21,10 +21,41 @@ playwright-report/
 .cache/
 .eslintcache
 
-# Local environment and secrets
+# Local environment, secrets, keys, and certificates
 .env
 .env.*
 !.env.example
+*.pem
+*.key
+*.p8
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.crt
+*.cer
+*.mobileprovision
+*.secret
+*.secrets
+secrets/
+credentials.json
+service-account*.json
+
+# Local runtime state, profiles, databases, and mobile release artifacts
+user-data/
+userData/
+*.sqlite
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm
+*.jsonl
+*.apk
+*.aab
+*.ipa
+.kawaii-apk-stage-*
+.kawaii-apk-lock-*
+local.properties
 
 # Logs and package-manager diagnostics
 *.log
@@ -33,18 +64,44 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 
-# OS and editor state
+# OS, editor, and temporary backup files
 .DS_Store
 Thumbs.db
+Desktop.ini
 .idea/
 .vscode/*.code-workspace
+*.bak
+*.orig
+*.swp
+*.tmp
+tmp/
 
-# Project-local gstack runtime and generated skill copies
+# Local AI agent tools, skills, and internal working documents
 .agents/
+.claude/
+.codex/
+.cursor/
 .gstack/
-
-# Agent session continuation artifacts
 .omo/
+.opencode/
+AGENTS.md
+AGENTS.local.md
+CLAUDE.md
+CLAUDE.local.md
+HANDOFF.md
+HANDOFF.*.md
+TODOS.md
+*.local.md
+docs/adr/
+docs/design/
+docs/handoffs/
+docs/history/
+docs/plans/
+docs/purupuru-integration-research.md
+docs/research/
+docs/reviews/
+docs/validation/
+docs/workflow.md
 
 # Project-local git worktrees
 .worktrees/

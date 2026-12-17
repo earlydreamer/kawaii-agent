@@ -1,7 +1,6 @@
 # Gateway REST와 에이전트 런타임의 설정 해석 불일치
 
-이슈: [#174](https://github.com/earlydreamer/kawaii-agent-desktop/issues/174) (parent #125)
-기록 기준: 설치된 공식 Hermes source `057dcdf` 정적 확인, 이슈 등록 2026-09-09 · 문서화 2026-09-18
+기록 기준: 공식 Hermes source `057dcdf` 정적 확인 (2026-09-18)
 
 이 문서는 앱의 **알려진 경계**다. Gateway REST가 보고하는 설정 상태와 에이전트 런타임이
 실제 적용하는 상태가 갈리는 지점을 모은다. 서버 쪽 해석 차이는 이 앱 저장소의 수정만으로
@@ -79,15 +78,8 @@
   낸다. `_discover_all`의 `return_exceptions=True`가 삼켜 **그 서버는 도구를 0개
   등록한다**.
 
-## 노출도 기록
-
-2026-09-09 기준 로컬 프로필 8개를 형태만 검사한 결과 `mcp_servers.*.enabled` 문자열 0건,
-`skills.disabled` 문자열 0건, `skills.platform_disabled` 0건이다. 이 수치는 당시 형태 검사
-기록이며 현재 프로필의 노출도는 재확인하지 않았다. 해당 형태는 `hermes config set`이나
-대시보드 JSON 편집기 사용 시 실제가 된다.
-
 ## 후속 범위
 
-- 앱 UI의 "서버 설정 상태" 단정 문구를 위 취급 규칙으로 바꾸는 수정은 별도 Issue에서 한다.
+- 앱 UI의 "서버 설정 상태" 단정 문구를 위 취급 규칙으로 바꾸는 수정은 별도 작업에서 다룬다.
 - 서버 쪽 해석 통일(REST와 런타임의 파서 일치)은 Hermes upstream 범위다 — 이 저장소에서
   추진하지 않는다.

@@ -18,7 +18,7 @@
 실행(Python 3.10+, 의존성은 scripts/requirements.txt):
   python -m pip install -r scripts/requirements.txt
   python scripts/split-emotes.py \
-      --sheet "<hermes-runtime>/profiles/charlotte/assets/emotes/charlotte/source-spritesheet.png" \
+      --sheet "<path-to-source-spritesheet.png>" \
       --out-dir <임시 출력 디렉터리> \
       --app-dir src/renderer/assets/char
 

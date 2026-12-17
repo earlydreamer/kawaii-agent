@@ -30,8 +30,20 @@ yarn-error.*
 .DS_Store
 *.pem
 
-# local env files
-.env*.local
+# local env files, signing keys, and release artifacts
+.env
+.env.*
+!.env.example
+*.keystore
+*.pfx
+*.crt
+*.cer
+*.apk
+*.aab
+*.ipa
+.kawaii-apk-stage-*
+.kawaii-apk-lock-*
+local.properties
 .cache-autolinking.json
 
 # typescript

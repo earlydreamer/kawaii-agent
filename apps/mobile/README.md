@@ -13,7 +13,7 @@ Android 대화에서 `+`를 눌러 갤러리 사진, 카메라 사진, 일반 �
 
 사진과 파일은 Android 시스템 선택기로 고릅니다. 첨부 기능에서 요청하는 Android 권한은 촬영할 때의 카메라 권한입니다. 파일을 저장할 때는 시스템 폴더 선택기로 폴더를 고르며, 앱은 그 폴더 트리에 대한 영구 읽기·쓰기 접근을 받고 해제하지 않습니다. Android는 앱별 영구 접근 개수에 상한을 두므로(문서화된 플랫폼 한도로 API 29는 128개, API 30 이상은 512개이며 이 앱에서 측정하지 않았습니다) 저장 위치는 고정된 폴더 하나를 고르는 것을 권장합니다.
 
-Android 실기 검증은 이 앱의 공식 client 재사용 경계를 확인하는 데서 시작했다. 한 OS의 결과를 다른 OS의 성공으로 해석하지 않는다. 실기 인수 체크리스트와 결과 칸은 [Android A0 검증 기록](../../docs/validation/2026-11-13-android-a0-foundation.md), [Android A1 검증 기록](../../docs/validation/2026-11-15-android-a1-conversations.md), [Android A2 검증 기록](../../docs/validation/2026-11-15-android-a2-activity.md), [Android A3 검증 기록](../../docs/validation/2026-11-16-android-a3-attachments.md)에 있다. 결과가 채워지기 전까지 해당 단계를 완료로 보지 않는다.
+Android 실기 검증은 이 앱의 공식 client 재사용 경계를 확인하는 데서 시작했다. 한 OS의 결과를 다른 OS의 성공으로 해석하지 않는다.
 
 ## 확인할 경계
 
@@ -29,7 +29,7 @@ Hermes의 메시징 Gateway가 사용하는 ntfy 서버 주소와 인증은 Herm
 
 폰의 알림 설정에는 사용할 ntfy 주소와 **Hermes가 발행하는 토픽**, 필요한 경우 폰의 ntfy 토큰을 입력합니다. Hermes에서 대화를 받을 입력 토픽과 폰이 구독할 발행 토픽은 각각 선택할 수 있습니다. 자동 실행 목록의 배달 대상이 별도 토픽 또는 다른 채널로 설정됐다면 해당 작업의 결과는 그 대상으로 갑니다.
 
-`상시 알림 켜기`로 Android 서비스를 시작합니다. 알림 권한을 거부하면 일반 모드가 유지됩니다. 상주 알림에서 `중지`를 누르면 상시 연결을 끝냅니다. 앱을 열어 둔 동안에는 같은 내용을 시스템 알림으로 띄우지 않습니다. ntfy 알림을 누르면 자동 실행 목록이 열리고, Hermes의 허용·질문 알림을 누르면 활동에서 현재 요청을 확인합니다. 실기 항목과 검증 결과는 [Android A4 검증 기록](../../docs/validation/2026-11-16-android-a4-notifications.md)에 있습니다.
+`상시 알림 켜기`로 Android 서비스를 시작합니다. 알림 권한을 거부하면 일반 모드가 유지됩니다. 상주 알림에서 `중지`를 누르면 상시 연결을 끝냅니다. 앱을 열어 둔 동안에는 같은 내용을 시스템 알림으로 띄우지 않습니다. ntfy 알림을 누르면 자동 실행 목록이 열리고, Hermes의 허용·질문 알림을 누르면 활동에서 현재 요청을 확인합니다.
 
 ## Galaxy Watch
 
@@ -37,7 +37,7 @@ Hermes의 메시징 Gateway가 사용하는 ntfy 서버 주소와 인증은 Herm
 
 워치는 전용 대화 한 개를 사용합니다. 폰의 대화함에서 `워치`가 표시된 대화를 열 수 있습니다. 폰 설정에서 음성 인식 힌트와 사전을 편집합니다. 워치에서 사용하는 음성 서비스 키는 워치에 입력합니다.
 
-폰 서비스가 사라지면 워치에 연결 안내가 표시됩니다. 폰에서 복구 알림을 누르면 현재 로그인으로 연결을 다시 시작할 수 있습니다. 빌드와 검증 범위는 [Android A5 검증 기록](../../docs/validation/2026-11-16-android-a5-watch.md)에 있습니다.
+폰 서비스가 사라지면 워치에 연결 안내가 표시됩니다. 폰에서 복구 알림을 누르면 현재 로그인으로 연결을 다시 시작할 수 있습니다.
 
 ## 로컬 준비
 
@@ -105,9 +105,9 @@ try {
 
 같은 출력 폴더에 대한 동시 실행은 잠금으로 막습니다. 작업이 중단되면 결과 폴더 옆에 `.kawaii-apk-stage-*` 임시 폴더나 `.kawaii-apk-lock-*` 잠금이 남을 수 있습니다. 같은 출력으로 다시 실행하면 남은 잠금의 경로가 오류 메시지에 표시됩니다. 실행 중인 작업이 없는지 확인한 후 해당 임시 폴더와 잠금 폴더를 직접 정리합니다. 16KiB 옵션은 APK 안의 공유 라이브러리 ZIP 정렬을 확인하며 라이브러리 자체의 16KiB 페이지 호환성 전체를 검증하지는 않습니다.
 
-Windows의 긴 worktree 경로에서는 Ninja의 디렉터리 생성과 CMake manifest 재생성이 실패했다. 임시 드라이브 별칭만으로는 의존성의 실제 경로가 줄어들지 않았다. 검증 빌드는 선택한 커밋의 `apps/mobile`·`vendor/hermes-shared`·`src/shared`·`src/renderer/assets/char`·`src/renderer.css`를 `git archive`로 추출해 짧은 실제 경로에서 `npm ci`·prebuild·위 명령을 실행한다. 앱이 `src/shared`와 캐릭터 PNG를 앱 바깥 경로에서 참조하므로 이 경로들을 함께 추출한다. 원래 worktree에서 소스를 수정하고, 빌드 사본은 해당 커밋의 재현용으로 사용한다. 2026-10-20 probe 빌드는 `<short-build-dir>`에서 했다. A0 빌드는 `<short-build-dir>`에서 시도했으나 APK 생성에 실패했다(native CMake 단계의 Windows 경로 길이 제한). 경로와 실제 결과는 [Android 검증 기록](../../docs/validation/2026-10-20-rn-android-client.md)과 [A0 검증 기록](../../docs/validation/2026-11-13-android-a0-foundation.md)에 남긴다.
+Windows의 긴 경로에서는 Ninja의 디렉터리 생성과 CMake manifest 재생성이 실패할 수 있다. 임시 드라이브 별칭만으로는 의존성의 실제 경로가 줄어들지 않으므로, 경로가 길다면 선택한 커밋의 `apps/mobile`·`vendor/hermes-shared`·`src/shared`·`src/renderer/assets/char`·`src/renderer.css`를 `git archive`로 짧은 실제 경로에 추출해 `npm ci`·prebuild·위 명령을 실행한다. 앱이 `src/shared`와 캐릭터 PNG를 앱 바깥 경로에서 참조하므로 이 경로들을 함께 추출한다.
 
-설정 화면에서 다음 순서로 확인한다. 실기 체크리스트 전체는 A0·A1 검증 기록에 있다.
+설정 화면에서 다음 순서로 확인한다.
 
 1. 서버 주소를 입력하고 `로그인`을 누른다. 버튼은 하나다. 저장된 로그인이 있으면 브라우저 없이 연결하고, 저장된 로그인이 없거나 서버가 저장된 토큰을 거절했을 때만 브라우저 로그인을 연다. 네트워크 오류·timeout·5xx·잘못된 서버 주소는 브라우저를 열지 않고 이유를 보인다.
 2. 하단 탭을 오가며 홈 무대가 `대기 중 · 연결됨`으로 바뀌는지 확인한다.
@@ -136,7 +136,7 @@ iOS 로그인 중 앱이 suspend되어 시스템이 loopback 수신기를 닫으
 - 범위 밖 server request에는 공식 client 기본 동작이 적용된다. 허용·질문 요청의 화면은 A2에서 들어오며, 그 전까지 PC와 폰의 동시 승인 처리는 인수하지 않았다.
 - 타입 검사·원본 테스트·JS 번들·APK·실기 로그인·대화·복원은 각각 별도 증거다. 양 OS의 실기 성공만으로 SwiftUI·Kotlin 두 앱 대비 실제 비용 우위를 확정하지 않는다.
 
-Android와 iPhone에서 로그인·대화·짧은 background 복원·프로세스 재시작 복원을 확인했다. 정확한 source·환경·관측값과 미검증 경계는 [Android 기록](../../docs/validation/2026-10-20-rn-android-client.md)과 [iOS 기록](../../docs/validation/2026-10-21-rn-ios-client.md)에 있다. 이 결과를 제품 전체 기능의 인수나 native 대비 비용 우위로 확대하지 않는다.
+Android와 iPhone에서 로그인·대화·짧은 background 복원·프로세스 재시작 복원을 확인했다. 이 결과를 제품 전체 기능의 인수나 native 대비 비용 우위로 확대하지 않는다.
 
 ## iOS 원격 실기 검증
 
