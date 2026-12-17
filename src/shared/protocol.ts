@@ -842,6 +842,8 @@ export interface ConnectionSummary {
   /** 같은 URL로 재연결해도 이전 관리 요청 결과를 다시 표시하지 않는다. */
   generation?: number;
   baseUrl?: string;
+  /** 로컬 Gateway가 다른 포트로 다시 떠도 유지되는 설치·프로필 식별자. */
+  localTargetId?: string;
   mode?: ConnectionMode;
   routing?: ProfileRouting;
   profileId?: string;
@@ -870,6 +872,8 @@ export interface ConnectionSummary {
   sessionListLoading?: boolean;
   sessionListError?: string;
   sessionId?: string;
+  /** 예약 실행의 쓰기 권한이 확인되지 않아 기록만 열어 둔 상태. */
+  sessionReadOnly?: boolean;
   /** 현재 연결 스코프에 고정된 세션 — 사용자 고정 순서. 목록 밖 항목은 서버 보강 결과를 담는다. */
   pinnedSessions?: SessionPin[];
   /** 이 프로세스가 소유한 live 세션 중 run이 진행 중인 수 */

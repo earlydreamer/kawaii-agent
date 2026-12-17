@@ -411,7 +411,7 @@ function SessionRow({ id, title, preview, time, current, pinned, missing, badges
     <li className={`browser-row${current ? " current" : ""}`}>
       <div className="browser-row-line">
         <div className="browser-row-main">
-          <strong>{title}</strong>
+          <strong title={title}>{title}</strong>
           {preview && preview !== title ? <small>{preview}</small> : null}
           <span className="browser-row-meta">
             {current ? <span className="browser-chip current">현재</span> : null}

@@ -18,6 +18,7 @@ const settings: StoredSettings = {
 function agentClientMock() {
   return {
     toggleCharacterWindow: vi.fn(async () => undefined),
+    showCharacterWindow: vi.fn(async () => undefined),
     petDragTo: vi.fn(async () => undefined),
     setCompanionDetached: vi.fn(async () => undefined),
     setClickThrough: vi.fn(async () => undefined),
@@ -85,7 +86,8 @@ describe("PetSurface context menu", () => {
 
     const menu = screen.getByRole("menu");
     fireEvent.click(within(menu).getByRole("menuitem", { name: "대화 창 열기" }));
-    expect(agentClient.toggleCharacterWindow).toHaveBeenCalledOnce();
+    expect(agentClient.showCharacterWindow).toHaveBeenCalledOnce();
+    expect(agentClient.toggleCharacterWindow).not.toHaveBeenCalled();
 
     fireEvent.contextMenu(container.querySelector(".pet-surface")!);
     fireEvent.click(screen.getByRole("menuitem", { name: "다시 합치기" }));
@@ -153,7 +155,7 @@ describe("PetSurface file drop", () => {
     fireEvent.drop(surface, { dataTransfer: { files: [file] } });
 
     await waitFor(() => expect(agentClient.attachPetFiles).toHaveBeenCalledWith(
-      expect.objectContaining({ file: expect.objectContaining({ name: "note.txt", path: "C:/dropped/x" }) }),
+      expect.objectContaining({ file: [expect.objectContaining({ name: "note.txt", path: "C:/dropped/x" })] }),
     ));
   });
 });

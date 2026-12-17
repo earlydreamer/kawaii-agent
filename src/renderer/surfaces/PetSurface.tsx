@@ -13,6 +13,7 @@ export function PetSurface({
   characterState,
   reaction,
   error,
+  petFailure,
   lastDoneAt,
   settings,
 }: {
@@ -22,6 +23,7 @@ export function PetSurface({
   characterState: string;
   reaction?: { name: string; seq: number };
   error?: string;
+  petFailure?: string;
   lastDoneAt?: number;
   settings?: StoredSettings;
 }) {
@@ -30,7 +32,7 @@ export function PetSurface({
   const [dropActive, setDropActive] = useState(false);
   const [notice, setNotice] = useState<string>();
   const status = derivePetStatus({
-    connection, pendingActions, activeRuns, characterState, error, lastDoneAt, now,
+    connection, pendingActions, activeRuns, characterState, error, petFailure, lastDoneAt, now,
   });
   const drag = useRef<{ pointerId: number; offsetX: number; offsetY: number; moved: boolean } | undefined>(undefined);
   const frame = useRef(0);
@@ -108,15 +110,20 @@ export function PetSurface({
     setDropActive(false);
     const files = [...event.dataTransfer.files];
     if (!files.length) return;
+    if (connection.sessionReadOnly) {
+      flashNotice("읽기 전용 대화에는 첨부할 수 없어.");
+      return;
+    }
     void droppedFilesToAttachments(files, connection.mode === "local-attach").then((result) => {
       if (!result.image && !result.file) {
         flashNotice(result.error ?? "첨부할 수 있는 파일이 없어.");
         return;
       }
-      // 읽는 동안 세션이 바뀔 수 있으니 드롭 시점의 세션을 실어 보낸다 — 대화 창이 불일치면 버린다.
+      // 대화 창에도 제외 사유를 전달한다. 창이 열려 펫의 말풍선을 가려도 확인할 수 있다.
+      if (result.error) flashNotice(result.error);
       void window.agentClient.attachPetFiles({
-        image: result.image, file: result.file, sessionId: connection.sessionId,
-      });
+        ...result, sessionId: connection.sessionId, generation: connection.generation,
+      }).catch(() => flashNotice("첨부를 넘기지 못했어. 현재 대화를 확인하고 다시 놓아줘."));
     });
   }
 
@@ -158,7 +165,7 @@ export function PetSurface({
       </div>
       {menuOpen ? (
         <div className="pet-menu" role="menu" onPointerDown={(event) => event.stopPropagation()}>
-          <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); void window.agentClient.toggleCharacterWindow(); }}>
+          <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); void window.agentClient.showCharacterWindow(); }}>
             대화 창 열기
           </button>
           <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); void window.agentClient.setCompanionDetached(false); }}>

@@ -15,6 +15,8 @@ import { SessionCompressionDialog } from "../components/SessionCompressionDialog
 import { compressionIsBusy } from "../../shared/session-progress";
 import type { GatewayNotice, SessionProgress } from "../../shared/session-progress";
 import { ComposerCard, type ComposerCommand, type ComposerCommandBody } from "../components/ComposerCard";
+import { sessionArea } from "../../shared/session-groups";
+import { isCronRunSessionId, isSyntheticCronOutput } from "../../shared/cron-run";
 import { DockedAction } from "../components/DockedAction";
 import { cycleSheetSnap, getSheetSnap, shiftSheetSnap, storeSheetSnap, type SheetSnap } from "../lib/sheet-snap";
 
@@ -86,7 +88,7 @@ export function CharacterSurface({
   const [sessionCreating, setSessionCreating] = useState(false);
   const [sheetSnap, setSheetSnap] = useState<SheetSnap>(getSheetSnap);
   const [plusOpen, setPlusOpen] = useState(false);
-  const [composerCommand, setComposerCommand] = useState<ComposerCommand>();
+  const [composerCommand, setComposerCommand] = useState<{ target: string; value: ComposerCommand }>();
   const [composerState, setComposerState] = useState({ hasDraft: false, sending: false });
   const [lastSubmitted, setLastSubmitted] = useState<{ runId: string; text: string; image?: ImageAttachment | ImageAttachment[]; file?: FileAttachment | FileAttachment[] }>();
   const [activityWindowState, setActivityWindowState] = useState<ActivityWindowState>("closed");
@@ -129,7 +131,10 @@ export function CharacterSurface({
       ? `${companionName}에 연결 중…`
       : `${companionName} · 연결 필요`;
 
-  const targetKey = JSON.stringify([connection.mode, connection.baseUrl, connection.profileId, connection.sessionId, connectionEpoch]);
+  const targetKey = JSON.stringify([connection.mode, connection.localTargetId, connection.baseUrl, connection.profileId,
+    connection.serverProfile, connection.sessionId, connectionEpoch, connection.generation]);
+  const targetKeyRef = useRef(targetKey);
+  targetKeyRef.current = targetKey;
 
   useEffect(() => {
     setLastSubmitted(undefined);
@@ -142,7 +147,10 @@ export function CharacterSurface({
   }, [messages, lastSubmitted]);
 
   const sessions = connection.sessions ?? [];
-  const recentSession = sessions.find((session) => session.id !== connection.sessionId);
+  const recentSessions = sessions.filter((session) =>
+    sessionArea(session) !== "cron"
+    && !isCronRunSessionId(session.id) && !isSyntheticCronOutput(session.id, session.source));
+  const recentSession = recentSessions.find((session) => session.id !== connection.sessionId);
 
   const banner = error ?? localError;
   const hasConversation = messages.length > 0;
@@ -160,7 +168,7 @@ export function CharacterSurface({
   }, []);
 
   const emitComposerCommand = useCallback((command: ComposerCommandBody) => {
-    setComposerCommand({ ...command, n: ++composerCommandNonce.current });
+    setComposerCommand({ target: targetKeyRef.current, value: { ...command, n: ++composerCommandNonce.current } });
   }, []);
 
   // 펫 창에 파일을 놓으면 main이 이 창을 열고 첨부를 넘긴다 — 입력창 첨부 슬롯으로 연다.
@@ -168,7 +176,10 @@ export function CharacterSurface({
   const connectionRef = useRef(connection);
   connectionRef.current = connection;
   useEffect(() => window.agentClient.onPetAttach((payload) => {
-    if (payload.sessionId !== connectionRef.current.sessionId) return;
+    const current = connectionRef.current;
+    if (payload.sessionId !== current.sessionId || current.sessionReadOnly
+      || (payload.generation !== undefined && payload.generation !== current.generation)) return;
+    if (payload.error) setLocalError(payload.error);
     emitComposerCommand({ kind: "attach-attachments", image: payload.image, file: payload.file });
   }), [emitComposerCommand]);
 
@@ -197,7 +208,7 @@ export function CharacterSurface({
             .finally(() => setSessionCreating(false));
         }}
         onOpenSettings={() => setSettingsOpen(true)}
-        onCompress={connected ? () => setCompressionOpen(true) : undefined}
+        onCompress={connected && !connection.sessionReadOnly ? () => setCompressionOpen(true) : undefined}
       />
       <div className="surface-body">
         {/* 분리 모드에서는 무대가 펫 창으로 옮겨가므로 이 창은 대화 전용이 된다. */}
@@ -221,11 +232,11 @@ export function CharacterSurface({
           {connected ? (
             <div className="backstage-extra">
               <ContextUsageMeter usage={connection.usage} />
-              {sessions.length > 0 ? (
+              {recentSessions.length > 0 ? (
                 <>
                   <p className="backstage-heading">최근 세션</p>
                   <div className="backstage-sessions">
-                    {sessions.slice(0, 5).map((session) => (
+                    {recentSessions.slice(0, 5).map((session) => (
                       <button
                         key={session.id}
                         type="button"
@@ -280,7 +291,6 @@ export function CharacterSurface({
           {hasConversation ? (
             <ConversationLog
               messages={messages}
-              companionName={companionName}
               connection={connection}
               connectionEpoch={connectionEpoch}
               targetKey={targetKey}
@@ -290,8 +300,8 @@ export function CharacterSurface({
               activities={activities}
               activeRunId={activeRunId}
               historyPending={compressing || historyChange?.scope === historyScope || connection.state !== "connected"}
-              onUndo={() => changeHistory()}
-              onRegenerate={rowId => changeHistory(rowId)}
+              onUndo={connection.sessionReadOnly ? undefined : () => changeHistory()}
+              onRegenerate={connection.sessionReadOnly ? undefined : rowId => changeHistory(rowId)}
               onRestoreDraft={() => {
                 if (!lastSubmitted) return;
                 emitComposerCommand({
@@ -304,7 +314,7 @@ export function CharacterSurface({
               }}
             />
           ) : null}
-          {dockedActions.length ? (
+          {dockedActions.length && !connection.sessionReadOnly ? (
             <div className="docked-actions">
               {dockedActions.map((action) => (
                 <DockedAction
@@ -316,13 +326,15 @@ export function CharacterSurface({
               ))}
             </div>
           ) : null}
-          <ComposerCard
+          {connection.sessionReadOnly ? <p className="history-status" role="status">
+            읽기 전용 대화야. 기록은 볼 수 있지만 메시지 전송과 기록 변경은 할 수 없어.
+          </p> : <ComposerCard
             connection={connection}
             connectionEpoch={connectionEpoch}
             activeRunId={activeRunId}
             conversationUnavailable={conversationUnavailable || compressing}
             targetKey={targetKey}
-            command={composerCommand}
+            command={composerCommand?.target === targetKey ? composerCommand.value : undefined}
             plusOpen={plusOpen}
             onPlusOpenChange={setPlusOpen}
             onDraftState={onDraftState}
@@ -331,7 +343,7 @@ export function CharacterSurface({
             onSend={onSend}
             onSteer={onSteer}
             onStop={onStop}
-          />
+          />}
         </section>
       </div>
       {compressionOpen ? <SessionCompressionDialog key={historyScope} blocked={Boolean(activeRunId) || compressing || historyChange?.scope === historyScope || connection.state !== "connected"}

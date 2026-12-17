@@ -29,7 +29,7 @@ describe("together-mode conversation sheet", () => {
   });
 
   it("docks the conversation beside the stage at wide widths", () => {
-    const wide = css.match(/@media\s*\(min-width:\s*640px\)\s*\{(?<body>[\s\S]*)$/m)?.groups?.body;
+    const wide = css.match(/@media\s*\(min-width:\s*840px\)\s*\{(?<body>[\s\S]*)$/m)?.groups?.body;
     expect(wide).toBeTruthy();
     expect(wide).toMatch(/\.conv-sheet\s*\{[^}]*position:\s*static/);
     expect(wide).toMatch(/\.backstage-extra\s*\{[^}]*display:\s*block/);

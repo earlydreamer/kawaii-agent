@@ -67,6 +67,7 @@ function AgentApp({ role }: { role: WindowRole }) {
         characterState={state.characterState}
         reaction={state.reaction}
         error={state.error}
+        petFailure={state.petFailure}
         lastDoneAt={state.lastDoneAt}
         settings={state.settings}
       />

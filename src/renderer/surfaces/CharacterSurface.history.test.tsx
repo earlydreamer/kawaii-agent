@@ -35,6 +35,16 @@ function renderSurface(messages: ChatMessage[]) {
 }
 
 describe("CharacterSurface history end marker", () => {
+  it("shows read-only history without message or history mutation controls", () => {
+    render(<CharacterSurface messages={[{ id: "history", role: "assistant", text: "읽을 수 있는 이전 대화" }]}
+      activities={[]} connection={{ state: "connected", sessionReadOnly: true }} characterState="idle"
+      onSend={async () => undefined} onStop={() => undefined} onSteer={async () => "queued" as const} />);
+    expect(screen.getByText("읽을 수 있는 이전 대화")).toBeTruthy();
+    expect(screen.getByText(/읽기 전용 대화야/)).toBeTruthy();
+    expect(screen.queryByRole("textbox", { name: "메시지 입력" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "마지막 턴 되돌리기" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "마지막 답변 다시 생성" })).toBeNull();
+  });
   it("shows the end of the loaded history whenever messages are shown", () => {
     renderSurface([{ id: "hist-0", role: "user", text: "안녕" }]);
 

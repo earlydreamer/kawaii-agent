@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, expect, it, vi } from "vitest";
 import { CharacterSurface } from "./CharacterSurface";
 import type { ChatMessage } from "../types";
+import type { ConnectionSummary } from "../../shared/protocol";
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
@@ -201,6 +202,60 @@ it.each(["mode", "connection epoch"])("discards both attachment reads from the p
   expect(input.value).toBe("  draft to keep  ");
   await act(async () => fireEvent.submit(view.container.querySelector("form")!));
   expect(send).toHaveBeenCalledWith("  draft to keep  ", undefined, undefined);
+});
+
+it.each<{ name: string; before?: Partial<ConnectionSummary>; after?: Partial<ConnectionSummary>; keep: boolean }>([
+  { name: "same remote conversation", keep: true },
+  { name: "same local target on a new port", before: { mode: "local-attach", localTargetId: "local-a" },
+    after: { baseUrl: "http://127.0.0.1:9123" }, keep: true },
+  { name: "different local target on the same endpoint", before: { mode: "local-attach", localTargetId: "local-a" },
+    after: { localTargetId: "local-b" }, keep: false },
+  { name: "different actual profile with the same stored ID", after: { serverProfile: "other" }, keep: false },
+  { name: "different server with the same stored ID", after: { baseUrl: "https://other.example" }, keep: false },
+  { name: "different stored conversation", after: { sessionId: "two" }, keep: false },
+])("restores ready attachments only for $name after reconnect", async ({ before, after, keep }) => {
+  Object.defineProperty(window, "agentClient", { configurable: true, value: {
+    getActivityWindowState: async () => "closed", onActivityWindowStateChanged: () => () => {}, onPetAttach: () => () => {}, getFilePath: vi.fn(),
+  } });
+  const send = vi.fn(async () => undefined);
+  const connection: ConnectionSummary = { state: "connected", mode: "remote", baseUrl: "http://127.0.0.1:9122",
+    serverProfile: "default", sessionId: "one", generation: 1, ...before };
+  const props = { messages: [] as ChatMessage[], activities: [], characterState: "idle",
+    connection, connectionEpoch: 1, onSend: send, onStop: () => {}, onSteer: vi.fn() };
+  const view = render(<CharacterSurface {...props} />);
+  const input = screen.getByRole("textbox", { name: "메시지 입력" }) as HTMLTextAreaElement;
+  fireEvent.change(input, { target: { value: "keep this draft" } });
+  fireEvent.change(view.container.querySelector('input[type="file"]')!, {
+    target: { files: [new File(["ready"], "ready.png", { type: "image/png" }),
+      new File(["ready"], "ready.txt", { type: "text/plain" })] },
+  });
+  await screen.findByAltText("ready.png");
+  await waitFor(() => expect(screen.getByRole("button", { name: "보내기" })).toHaveProperty("disabled", false));
+
+  const waiting = { ...connection, sessionId: undefined, serverProfile: undefined, generation: 2 };
+  view.rerender(<CharacterSurface {...props} connectionEpoch={2} connection={{ ...waiting, state: "reconnecting" }} />);
+  expect(screen.queryByAltText("ready.png")).toBeNull();
+  expect(screen.queryByText("ready.txt")).toBeNull();
+  expect(screen.getByRole("button", { name: "보내기" })).toHaveProperty("disabled", true);
+  fireEvent.submit(view.container.querySelector("form")!);
+  view.rerender(<CharacterSurface {...props} connectionEpoch={3} connection={{ ...waiting, state: "connected",
+    capabilities: { features: { run_submission: false } } }} />);
+  expect(screen.queryByAltText("ready.png")).toBeNull();
+  view.rerender(<CharacterSurface {...props} connectionEpoch={3} connection={{ ...connection, generation: 2, ...after }} />);
+  expect(input.value).toBe("keep this draft");
+  expect(send).not.toHaveBeenCalled();
+  if (keep) {
+    expect(screen.getByAltText("ready.png").getAttribute("src")).toBe("data:image/png;base64,cmVhZHk=");
+    expect(screen.getByText("ready.txt")).toBeTruthy();
+    await act(async () => fireEvent.submit(view.container.querySelector("form")!));
+    expect(send).toHaveBeenCalledWith("keep this draft", expect.objectContaining({ name: "ready.png" }),
+      expect.objectContaining({ name: "ready.txt", dataUrl: "data:text/plain;base64,cmVhZHk=" }));
+  } else {
+    expect(screen.queryByAltText("ready.png")).toBeNull();
+    expect(screen.queryByText("ready.txt")).toBeNull();
+    view.rerender(<CharacterSurface {...props} connectionEpoch={3} connection={{ ...connection, generation: 2 }} />);
+    expect(screen.queryByAltText("ready.png")).toBeNull();
+  }
 });
 
 it.each(["파일 내용이 없어. 원격 첨부할 파일을 다시 선택해줘.", "업로드 거부"])(

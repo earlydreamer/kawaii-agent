@@ -13,7 +13,7 @@ import {
 import type { ActionReference, SurfaceEvent } from "./shared/surface-state";
 import { SurfaceEvents } from "./main/surface-events";
 import type { HarnessEvent } from "./shared/events";
-import type { ActivityWindowState } from "./shared/ipc";
+import type { ActivityWindowState, PetAttachment } from "./shared/ipc";
 import type { ApprovalChoice, ConnectionDraft, CronJobInput } from "./shared/protocol";
 import { AgentController } from "./main/controller";
 import { ActivityLogStore, buildActivityRecord } from "./main/activity-log";
@@ -51,6 +51,7 @@ void app.whenReady().then(async () => {
     // 관리 창이 닫히면(숨겨지면) 진행 중인 MCP OAuth 흐름을 서버 측에서 정리한다.
     // renderer는 숨긴 동안 타이머가 스로틀돼 폴링이 늦어지므로 main이 직접 취소한다.
     () => void controller?.mcp.cancelPendingMcpOauthFlows(),
+    showUndockableActions,
   );
   activityLog = new ActivityLogStore(join(app.getPath("userData"), "activity.jsonl"));
   controller = new AgentController(broadcastEvent, async (suggestedName) => {
@@ -295,7 +296,7 @@ function registerIpcHandlers(): void {
     await shell.openExternal(url);
   });
   ipcMain.handle("window:click-through", async (_event, enabled: boolean) => {
-    windows.setClickThrough(enabled);
+    applyClickThrough(enabled);
     await controller.setClickThrough(enabled);
   });
   ipcMain.handle("window:always-on-top", async (_event, enabled: boolean) => {
@@ -308,6 +309,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle("window:management-show", () => windows.showManagementWindow());
   ipcMain.handle("companion:set", (_event, detached: boolean) => applyCompanionDetached(detached === true));
   ipcMain.handle("window:character-toggle", () => windows.toggleCharacterWindow());
+  ipcMain.handle("window:character-show", () => windows.showCharacterWindow());
   ipcMain.handle("window:pet-drag", (_event, position) => windows.movePetWindowTo(position));
   ipcMain.handle("window:pet-hide", () => windows.hidePetWindow());
   ipcMain.handle("window:open-action", () => {
@@ -321,7 +323,12 @@ function registerIpcHandlers(): void {
     }
     windows.showActionWindow();
   });
-  ipcMain.handle("pet:attach", (_event, attachment: { image?: unknown; file?: unknown; sessionId?: string }) => {
+  ipcMain.handle("pet:attach", (_event, attachment: PetAttachment) => {
+    const current = controller.getConnectionSummary();
+    if (current.sessionReadOnly || current.sessionId !== attachment.sessionId
+      || current.generation !== attachment.generation) {
+      throw new Error("대화가 바뀌었거나 읽기 전용이야. 첨부를 다시 확인해줘.");
+    }
     const window = windows.getCharacterWindow();
     if (!window || window.isDestroyed()) return;
     windows.showCharacterWindow();
@@ -336,9 +343,24 @@ function registerIpcHandlers(): void {
 }
 
 async function applyCompanionDetached(detached: boolean): Promise<void> {
+  const wasUsable = windows.isCharacterWindowUsable();
   await controller.setCompanionDetached(detached);
   windows.setCompanionDetached(detached);
+  if (wasUsable && !windows.isCharacterWindowUsable()) showUndockableActions();
   tray?.setContextMenu(createTrayMenu());
+}
+
+function applyClickThrough(enabled: boolean): void {
+  const wasUsable = windows.isCharacterWindowUsable();
+  windows.setClickThrough(enabled);
+  if (wasUsable && !windows.isCharacterWindowUsable()) showUndockableActions();
+}
+
+function showUndockableActions(): void {
+  const pending = controller.getPendingActions();
+  if (pending.length && hasUndockableAction(windows.isCharacterWindowUsable(), pending, controller.getConnectionSummary().sessionId)) {
+    windows.showActionWindow();
+  }
 }
 
 function broadcastActivityWindowState(state: ActivityWindowState): void {
@@ -468,7 +490,7 @@ function createTrayMenu(): Electron.Menu {
       label: "클릭스루 전환",
       click: () => {
         const enabled = !windows.isClickThrough();
-        windows.setClickThrough(enabled);
+        applyClickThrough(enabled);
         void controller.setClickThrough(enabled);
       },
     },

@@ -162,11 +162,16 @@ export function ActivitySurface({
           닫기
         </button>
       </header>
-      <p className="connection-line">
-        {connectionStateLabel(connection.state)} ·{" "}
-        {(connection.profileId ?? "profile 확인 중") + serverProfileSuffix(connection.profileId, connection.serverProfile)}
-        {connection.executionHost ? ` · ${connection.executionHost}` : ""}
-      </p>
+      <div className="activity-context">
+        <p className="connection-line">
+          {connectionStateLabel(connection.state)} ·{" "}
+          {(connection.profileId ?? "profile 확인 중") + serverProfileSuffix(connection.profileId, connection.serverProfile)}
+          {connection.executionHost ? ` · ${connection.executionHost}` : ""}
+        </p>
+        <button type="button" className="activity-chip" onClick={() => void window.agentClient.showHistoryWindow()}>
+          대화 찾아보기
+        </button>
+      </div>
       <div className="activity-chips" role="group" aria-label="활동 필터">
         {FILTERS.map(({ mode, label }) => (
           <button
@@ -180,14 +185,6 @@ export function ActivitySurface({
             {label}
           </button>
         ))}
-        <span className="activity-chips-grow" aria-hidden="true" />
-        <button className="activity-chip" onClick={() => void window.agentClient.showHistoryWindow()}>
-          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <circle cx="8" cy="8" r="5.6" stroke="currentColor" strokeWidth="1.4" />
-            <path d="M8 5.2V8l2 1.6" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-          </svg>
-          대화 찾아보기
-        </button>
       </div>
       {activityLog?.failed ? <p className="history-note" role="alert">저장된 활동 기록을 읽지 못했어. 지금 받은 활동만 보여 줄게.</p> : null}
       {activityLogNotices(activityLog).map((notice) => <p className="history-note" key={notice}>{notice}</p>)}
@@ -202,9 +199,10 @@ export function ActivitySurface({
           const sessionTitle = firstItem?.sessionId ? sessionTitles.get(firstItem.sessionId) ?? firstItem.sessionId : undefined;
           const status = group.running ? "진행 중" : group.failed ? "실패 포함" : "완료";
           const total = runTotalSeconds(group.items, group.calls, group.running, now);
+          const single = group.key !== "__legacy__" && group.calls.length === 1;
           return (
-            <section className="activity-group" key={group.key} role="group" aria-label={group.key === "__legacy__" ? "이전 기록" : `실행 · ${[sessionTitle, time].filter(Boolean).join(" · ")}`}>
-              <h2 className="activity-group-head">
+            <section className={`activity-group${single ? " activity-single" : ""}`} key={group.key} role="group" aria-label={group.key === "__legacy__" ? "이전 기록" : `실행 · ${[sessionTitle, time].filter(Boolean).join(" · ")}`}>
+              {!single ? <h2 className="activity-group-head">
                 {group.running ? (
                   <span className="run-spinner" aria-hidden="true" />
                 ) : group.failed ? (
@@ -216,11 +214,12 @@ export function ActivitySurface({
                     <path d="M3 8.5l3.2 3L13 4.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
                   </svg>
                 )}
-                <span className="activity-group-title">
-                  {group.key === "__legacy__" ? "이전 기록" : [time, sessionTitle, `작업 ${group.calls.length}개`].filter(Boolean).join(" · ")}
+                <span className="activity-group-title" title={sessionTitle}>
+                  {group.key === "__legacy__" ? "이전 기록" : sessionTitle ?? "작업 묶음"}
                 </span>
-                <small>{status}{total !== undefined ? ` · ${formatRunSeconds(total)}` : ""}</small>
-              </h2>
+                <small>{group.key === "__legacy__" ? status : `작업 ${group.calls.length}개 · ${status}`}
+                  {total !== undefined ? ` · ${formatRunSeconds(total)}` : ""}{time ? ` · ${time}` : ""}</small>
+              </h2> : null}
               {group.calls.map((call) => {
                 const selectedRow = call.id === selectedId;
                 const storedItem = call.items.find((item) => item.stored);
@@ -248,11 +247,14 @@ export function ActivitySurface({
                     </span>
                     <span className="activity-name">
                       <strong>{toolLabel(call.tool)}</strong>
-                      <code>{callDetailText(call)}{recordedConnection ? ` · ${recordedConnection}` : ""}</code>
+                      <code title={callDetailText(call)}>{callDetailText(call)}{recordedConnection ? ` · ${recordedConnection}` : ""}</code>
+                      {single && effectiveFilter !== "current" && sessionTitle ? <small title={sessionTitle}>{sessionTitle}</small> : null}
                     </span>
-                    <time className="activity-time">
-                      {call.running ? "실행 중" : call.duration !== undefined ? formatRunSeconds(call.duration) : ""}
-                    </time>
+                    <span className="activity-row-meta">
+                      <b>{call.running ? "진행 중" : call.error ? "실패" : "완료"}</b>
+                      <small>{single && total !== undefined ? formatRunSeconds(total) : call.duration !== undefined ? formatRunSeconds(call.duration) : ""}
+                        {single && time ? ` · ${time}` : ""}</small>
+                    </span>
                   </button>
                 );
               })}

@@ -121,9 +121,9 @@ describe("droppedFilesToAttachments", () => {
 
     const result = await droppedFilesToAttachments([image, file], true);
 
-    expect(result.image?.name).toBe("shot.png");
-    expect(result.image?.dataUrl.startsWith("data:image/png;base64,")).toBe(true);
-    expect(result.file).toMatchObject({ name: "note.txt", path: "C:/dropped/note.txt" });
+    expect(result.image?.[0]?.name).toBe("shot.png");
+    expect(result.image?.[0]?.dataUrl.startsWith("data:image/png;base64,")).toBe(true);
+    expect(result.file).toMatchObject([{ name: "note.txt", path: "C:/dropped/note.txt" }]);
     expect(result.error).toBeUndefined();
   });
 
@@ -136,8 +136,8 @@ describe("droppedFilesToAttachments", () => {
 
     const result = await droppedFilesToAttachments([file], false);
 
-    expect(result.file?.dataUrl?.startsWith("data:")).toBe(true);
-    expect(result.file?.path).toBeUndefined();
+    expect(result.file?.[0]?.dataUrl?.startsWith("data:")).toBe(true);
+    expect(result.file?.[0]?.path).toBeUndefined();
   });
 
   it("rejects oversized images and unusable files with an error", async () => {

@@ -32,9 +32,15 @@ export class SessionHistoryManagement {
   }
 
   private requireProfile(): string {
-    const profile = this.ctx.summary.profileId;
+    const profile = this.ctx.summary.profileId ?? this.ctx.summary.serverProfile;
     if (!profile) throw new Error("연결된 서버와 프로필을 확인한 뒤 작업 이력을 다시 불러와줘.");
     return profile;
+  }
+
+  private capture(target: Pick<ConnectionSummary, "baseUrl" | "profileId">, profileId: string) {
+    const { gateway, current } = this.ctx.capture(target);
+    return { gateway, current: () => current()
+      && profileId === (this.ctx.summary.profileId ?? this.ctx.summary.serverProfile) };
   }
 
   /**
@@ -53,7 +59,7 @@ export class SessionHistoryManagement {
     if (afterRowId !== undefined && (!Number.isFinite(afterRowId) || afterRowId <= 0)) {
       throw new Error("목차 위치를 확인하지 못했어.");
     }
-    const { gateway, current } = this.ctx.capture(target);
+    const { gateway, current } = this.capture(target, profileId);
     if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 작업 이력을 다시 불러와줘.");
     let value: unknown;
     try {
@@ -93,7 +99,7 @@ export class SessionHistoryManagement {
     const next = nextRowId !== undefined && Number.isFinite(nextRowId) && nextRowId > rowId
       ? nextRowId
       : undefined;
-    const { gateway, current } = this.ctx.capture(target);
+    const { gateway, current } = this.capture(target, profileId);
     if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 요청 내용을 다시 불러와줘.");
     let value: unknown;
     try {
@@ -133,7 +139,7 @@ export class SessionHistoryManagement {
     const profileId = this.requireProfile();
     if (typeof sessionId !== "string" || !sessionId.trim()) throw new Error("대화를 확인해줘.");
     this.requireSessionRecord(sessionId);
-    const { gateway, current } = this.ctx.capture(target);
+    const { gateway, current } = this.capture(target, profileId);
     if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 대화 내용을 다시 불러와줘.");
     let value: unknown;
     try {

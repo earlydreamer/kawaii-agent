@@ -174,15 +174,16 @@ describe("ActivitySurface", () => {
     expect(detail.textContent).toContain("null");
   });
 
-  it("shows a running call as 실행 중", () => {
+  it("puts a single running call and its status in one row", () => {
     render(
       <ActivitySurface
         connection={CONNECTED}
         activities={[{ id: "r:1:start", kind: "started", tool: "terminal", runId: "r", detail: "npm test", startedAt: Date.now() }]}
       />,
     );
-    expect(screen.getByRole("button", { name: /터미널/ }).textContent).toContain("실행 중");
-    expect(screen.getByText(/진행 중/)).toBeTruthy();
+    const row = screen.getByRole("button", { name: /터미널/ });
+    expect(row.textContent).toContain("진행 중");
+    expect(row.closest(".activity-group")?.querySelector(".activity-group-head")).toBeNull();
   });
 
   it("expands selected call details outside the chat transcript", () => {

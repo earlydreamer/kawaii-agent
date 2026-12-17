@@ -63,6 +63,14 @@ export type ActivityWindowState = "hidden" | "visible" | "closed";
 /** `session.steer` 접수 결과. 공식 계약의 `SteerStatus`와 같다. */
 export type SteerResult = "queued" | "rejected";
 
+export interface PetAttachment {
+  image?: ImageAttachment | ImageAttachment[];
+  file?: FileAttachment | FileAttachment[];
+  sessionId?: string;
+  generation?: number;
+  error?: string;
+}
+
 export interface AgentClientApi {
   getSettings(): Promise<StoredSettings>;
   /** `<userData>/avatars` 아래의 아바타 팩 목록과 팩 루트 경로 */
@@ -212,14 +220,15 @@ export interface AgentClientApi {
   setCompanionDetached(detached: boolean): Promise<void>;
   /** 펫 클릭 — 대화 창을 열거나 숨긴다. */
   toggleCharacterWindow(): Promise<void>;
+  showCharacterWindow(): Promise<void>;
   /** 펫 드래그 중 호출 — 커서 화면 좌표와 눌렀을 때의 창 안 지점으로 창을 옮긴다. */
   petDragTo(position: { screenX: number; screenY: number; offsetX: number; offsetY: number }): Promise<void>;
   hidePetWindow(): Promise<void>;
   /** 대기 중인 요청을 여는 창 — 현재 대화 세션이면 대화 창(도킹 카드), 다른 세션이면 조치 창. */
   openPendingActionTarget(): Promise<void>;
   /** 펫 위에 끌어 놓은 파일을 대화 창 입력창의 첨부로 넘긴다. sessionId는 드롭 시점의 세션 — 전환됐으면 버린다. */
-  attachPetFiles(attachment: { image?: ImageAttachment; file?: FileAttachment; sessionId?: string }): Promise<void>;
-  onPetAttach(listener: (payload: { image?: ImageAttachment; file?: FileAttachment; sessionId?: string }) => void): () => void;
+  attachPetFiles(attachment: PetAttachment): Promise<void>;
+  onPetAttach(listener: (payload: PetAttachment) => void): () => void;
   onHarnessEvent(listener: (event: SurfaceEvent) => void): () => void;
 }
 

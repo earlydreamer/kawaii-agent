@@ -10,6 +10,14 @@ afterEach(() => {
 });
 
 describe("MarkdownMessage", () => {
+  it("renders a comparison table with column headings and preserves escaped pipes and following prose", () => {
+    render(<MarkdownMessage text={"요약\n| 상태 | 건수 |\n| --- | ---: |\n| 성공 \\| 확인 | **127** |\n| 실패 | 3 |\n후속 설명"} />);
+    expect(screen.getByRole("columnheader", { name: "건수" })).toBeTruthy();
+    expect(screen.getByRole("cell", { name: "성공 | 확인" })).toBeTruthy();
+    expect(screen.getByRole("cell", { name: "127" }).style.textAlign).toBe("right");
+    expect(screen.getByText("후속 설명")).toBeTruthy();
+  });
+
   it("renders headings, lists, inline code, and fenced code blocks", () => {
     render(
       <MarkdownMessage

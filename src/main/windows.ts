@@ -55,6 +55,7 @@ export class WindowManager {
       bounds: WindowBounds,
     ) => void = () => undefined,
     private readonly onManagementWindowHidden: () => void = () => undefined,
+    private readonly onCharacterWindowHidden: () => void = () => undefined,
   ) {}
 
   createCharacterWindow(settings: StoredSettings): BrowserWindow {
@@ -108,6 +109,9 @@ export class WindowManager {
     });
     this.characterWindow.on("closed", () => {
       this.characterWindow = undefined;
+    });
+    this.characterWindow.on("hide", () => {
+      if (!this.allowCharacterClose) this.onCharacterWindowHidden();
     });
     void loadRenderer(this.characterWindow, "character");
     return this.characterWindow;
@@ -212,6 +216,7 @@ export class WindowManager {
 
   /** 컴패니언 분리 모드 — 켜면 펫 창이 뜨고, 클릭 통과·항상 위는 펫 창 기준이 된다. */
   setCompanionDetached(detached: boolean): void {
+    if (this.companionDetached === detached) return;
     this.companionDetached = detached;
     if (detached) {
       if (this.characterWindow && !this.characterWindow.isDestroyed()) {
@@ -234,6 +239,7 @@ export class WindowManager {
     this.closingPet = true;
     this.petWindow?.close();
     this.closingPet = false;
+    this.showCharacterWindow();
   }
 
   isCompanionDetached(): boolean {
@@ -482,7 +488,7 @@ export class WindowManager {
       frame: false,
       transparent: true,
       backgroundColor: "#00000000",
-      alwaysOnTop: true,
+      alwaysOnTop: role !== "activity",
       resizable: true,
       webPreferences: {
         preload: join(__dirname, "preload.js"),

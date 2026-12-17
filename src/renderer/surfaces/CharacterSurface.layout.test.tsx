@@ -267,9 +267,12 @@ describe("CharacterSurface companion detached", () => {
     // 펫 창이 보낸 첨부를 시뮬레이션 — 구독된 리스너를 직접 부른다.
     const listener = vi.mocked(agentClient.onPetAttach).mock.calls[0]?.[0];
     const file = { name: "note.txt", mimeType: "text/plain", size: 12, path: "C:/dropped/note.txt" };
-    act(() => listener!({ file, sessionId: "current" }));
+    act(() => listener!({ file: [file, { ...file, name: "second.txt" }], sessionId: "current",
+      error: "large.png: 10MB 이하 이미지만 첨부할 수 있어." }));
 
     expect(document.querySelector(".attach-chips")?.textContent).toContain("note.txt");
+    expect(document.querySelector(".attach-chips")?.textContent).toContain("second.txt");
+    expect(screen.getByText(/large\.png: 10MB/)).toBeTruthy();
   });
 
   it("drops a pet attachment whose session no longer matches", async () => {

@@ -1,7 +1,7 @@
 .markdown-content {
   margin-top: 3px;
   color: var(--ink-1);
-  font-size: 13px;
+  font-size: var(--text-body);
   line-height: 1.55;
   overflow-wrap: anywhere;
 }
@@ -28,6 +28,11 @@
 .markdown-content ul,
 .markdown-content ol { margin: 0.55em 0; padding-left: 1.5em; }
 .markdown-content li + li { margin-top: 0.2em; }
+.markdown-table-scroll { max-width: 100%; overflow: auto; margin: 0.65em 0; border: 1px solid var(--hairline); border-radius: var(--radius-sm); }
+.markdown-table-scroll table { width: 100%; border-collapse: collapse; }
+.markdown-table-scroll :is(th, td) { min-width: 72px; padding: 5px 8px; border-bottom: 1px solid var(--hairline); overflow-wrap: anywhere; vertical-align: top; }
+.markdown-table-scroll th { background: var(--surface-2); font-weight: 650; }
+.markdown-table-scroll tbody tr:last-child td { border-bottom: 0; }
 .markdown-content :not(pre) > code {
   padding: 0.12em 0.35em;
   border: 1px solid var(--hairline);

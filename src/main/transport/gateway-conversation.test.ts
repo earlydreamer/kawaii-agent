@@ -19,6 +19,21 @@ function setup(beforeSubmit?: () => Promise<void>) {
 
 const image = { contentBase64: "c2Vuc2l0aXZl", filename: "attachment.png", name: "example.png", previewUrl: "data:image/jpeg;base64,dGlueQ==" };
 
+it("preserves notification presentation when restoring an in-flight background process turn", async () => {
+  const { conversation, request, events } = setup();
+  request.mockResolvedValueOnce({ session_id: "live-2", session_key: "stored-1", messages: [], running: true,
+    inflight: { user: "[IMPORTANT: Background process proc_example completed normally. Command: private command]",
+      display_kind: "process_complete", display_metadata: { display_text: "백그라운드 작업 완료" },
+      assistant: "결과를 확인할게.", streaming: true }, info: {} });
+  await conversation.open("stored-1");
+  expect(events).toContainEqual(expect.objectContaining({ type: "conversation.user", displayKind: "process_complete",
+    displayMetadata: { display_text: "백그라운드 작업 완료" } }));
+  expect(conversation.getDisplay()?.messages).toEqual([
+    expect.objectContaining({ role: "system", text: "백그라운드 작업 완료" }),
+    expect.objectContaining({ role: "assistant", text: "결과를 확인할게." }),
+  ]);
+});
+
 function rewriteSetup(beforeSubmit?: () => Promise<void>) {
   const fixture = setup(beforeSubmit), base = fixture.request.getMockImplementation()!;
   const state = { history: [

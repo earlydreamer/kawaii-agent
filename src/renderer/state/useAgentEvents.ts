@@ -24,6 +24,8 @@ export interface AgentSurfaceState {
   characterState: string;
   /** 마지막 run.completed 시각 — 펫의 '끝났어' 버블이 잠시 머무는 기준. */
   lastDoneAt?: number;
+  /** 다른 세션의 표정 이벤트와 독립적으로 유지하는 펫의 실행 실패 안내. */
+  petFailure?: string;
   /** 한 번만 재생되는 몸 움직임. seq가 바뀔 때마다 같은 이름도 다시 재생된다. */
   reaction?: { name: string; seq: number };
   settings?: StoredSettings;
@@ -47,6 +49,7 @@ export function useAgentEvents(role: WindowRole) {
     let sleepTimer: ReturnType<typeof setTimeout> | undefined;
     let reactionSeq = 0;
     let wasConnected = false;
+    const petFailures = new Map<string, string>();
     // 지속 표정 — 잠깐 보이는 반응(tool-error·ok·greeting·celebrating)이 끝나면 여기로 돌아간다.
     let baseFace = "idle";
 
@@ -176,6 +179,20 @@ export function useAgentEvents(role: WindowRole) {
       if (changedGeneration && reactionTimer) clearTimeout(reactionTimer);
       // 부수효과(타이머·반응 시퀀스)는 setState 밖에서 — updater는 순수하게 둔다.
       const sessionId = envelope.connection.sessionId;
+      if (role === "pet") {
+        if (changedGeneration) petFailures.clear();
+        const failedSession = event.sessionId ?? sessionId;
+        if (failedSession !== undefined) {
+          if (event.type === "run.failed") {
+            petFailures.delete(failedSession);
+            petFailures.set(failedSession, event.message);
+          } else if (event.type === "run.started") {
+            // 같은 대화에서 다시 실행할 때만 이전 실패를 해제한다.
+            petFailures.delete(failedSession);
+          }
+        }
+      }
+      const petFailure = Array.from(petFailures.values()).at(-1);
       // 펫 창은 모든 세션을 집계해 보여주므로 세션 구분 없이 포그라운드로 처리한다.
       const foreground = role === "pet" || event.sessionId === undefined || event.sessionId === sessionId;
       const justConnected = event.type === "connection.changed" && envelope.connection.state === "connected" && !wasConnected;
@@ -185,7 +202,7 @@ export function useAgentEvents(role: WindowRole) {
       const flash = foreground ? (justConnected ? { face: "greeting", ms: 1800 } : flashForEvent(event)) : undefined;
       if (flash) flashFace(flash.face, flash.ms);
       setState((current) => {
-        let next = applyRuntime(current, envelope, changedGeneration, role);
+        let next = { ...applyRuntime(current, envelope, changedGeneration, role), petFailure };
         if (foreground) {
           // 졸린 표정은 다음 포그라운드 이벤트에서 바로 깬다.
           if (current.characterState === "sleepy") next = { ...next, characterState: baseFace = "idle" };

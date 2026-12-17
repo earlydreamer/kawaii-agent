@@ -25,6 +25,9 @@ export type HarnessEvent =
       runId: string;
       sessionId?: string;
       text: string;
+      /** 실행 중 세션 복원 시 서버가 제공한 사용자 입력/내부 알림 구분을 보존한다. */
+      displayKind?: string;
+      displayMetadata?: unknown;
       images?: import("./protocol").MessageImage[];
       delivery?: DeliveryStatus;
     }

@@ -232,6 +232,7 @@ export class AgentController {
 
   getConnectionSummary(): ConnectionSummary {
     return { ...this.summary, sessions: this.summary.sessions ? this.withRuntimeFlags(this.summary.sessions) : undefined,
+      ...(this.isSessionReadOnly(this.summary.sessionId) ? { sessionReadOnly: true } : {}),
       pinnedSessions: this.pinnedForCurrentScope(),
       runningCount: this.activeRuns().length, generation: this.connectionGeneration,
       managementBlockReason: this.managementBlockReason() };
@@ -661,6 +662,7 @@ export class AgentController {
   }
 
   async renameSession(title: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<void> {
+    this.requireSessionEditable();
     this.requireModelChangeComplete();
     if (typeof title !== "string" || !title.trim() || title.trim().length > 120) throw new Error("제목은 1~120자로 입력해줘.");
     if (this.titleChanging) throw new Error("제목 저장이 끝난 뒤 다시 시도해줘.");
@@ -692,6 +694,7 @@ export class AgentController {
   }
 
   async setSessionHidden(hidden: boolean, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<void> {
+    this.requireSessionEditable();
     this.requireModelChangeComplete();
     if (typeof hidden !== "boolean") throw new Error("숨김 상태를 확인해줘.");
     await this.ensureConnectionCurrent();
@@ -738,6 +741,7 @@ export class AgentController {
   }
 
   async deleteSession(target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId">): Promise<void> {
+    this.requireSessionEditable();
     this.requireModelChangeComplete();
     await this.ensureConnectionCurrent();
     this.requireModelChangeComplete();
@@ -846,7 +850,7 @@ export class AgentController {
     resolved: ResolvedConnection, pendingImages: Map<string, string[] | undefined>): Promise<void> {
     const request = ++this.sessionOpenRequest;
     const selectedBefore = this.selected;
-    await this.requireCronWritable(sessionId, gateway, generation);
+    await this.requireCronWritable(sessionId, gateway, generation, true);
     this.requireModelChangeComplete();
     if (request !== this.sessionOpenRequest || selectedBefore !== this.selected
       || gateway !== this.gateway || generation !== this.connectionGeneration || this.summary.state !== "connected") {
@@ -1258,6 +1262,7 @@ export class AgentController {
   async stopActiveRun(sessionId?: string): Promise<void> {
     const conversation = sessionId !== undefined ? this.findByStoredId(sessionId) : this.selected;
     if (!conversation) throw new Error("현재 실행이 없어.");
+    this.requireSessionEditable(conversation);
     await conversation.interrupt();
   }
 
@@ -1287,6 +1292,7 @@ export class AgentController {
       || !conversation.getPendingActions().some((pending) => pending.actionId === action.actionId && pending.kind === kind)) {
       throw new Error("현재 세션의 대기 요청이 아니야. 현재 상태를 확인해줘.");
     }
+    this.requireSessionEditable(conversation);
     return conversation;
   }
 
@@ -1396,6 +1402,7 @@ export class AgentController {
   }
 
   async undoLastTurn(target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId" | "generation">): Promise<void> {
+    this.requireSessionEditable();
     this.requireModelChangeComplete();
     const capture = this.captureModelSession(target);
     this.historyChanging = true; this.publishManagementState();
@@ -1407,6 +1414,7 @@ export class AgentController {
   }
 
   async compressSession(focusTopic: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId" | "generation">): Promise<void> {
+    this.requireSessionEditable();
     this.requireModelChangeComplete();
     const { conversation, gateway } = this.captureModelSession(target);
     await conversation.compressSession(focusTopic);
@@ -1414,6 +1422,7 @@ export class AgentController {
   }
 
   async executeSessionCommand(text: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId" | "generation">): Promise<SessionCommandResult> {
+    this.requireSessionEditable();
     if (typeof text !== "string") throw new Error("명령을 텍스트로 입력해줘.");
     const command = parseSessionCommand(text);
     if (!command) throw new Error("이번에 채택한 세션 명령이 아니야. 입력은 그대로 남겨 뒀어.");
@@ -1459,6 +1468,7 @@ export class AgentController {
   }
 
   async regenerateLastReply(rowId: number, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId" | "generation">): Promise<{ runId: string } | void> {
+    this.requireSessionEditable();
     this.requireModelChangeComplete();
     const capture = this.captureModelSession(target);
     if (!Number.isSafeInteger(rowId) || rowId <= 0) throw new Error("서버 기록의 마지막 답변을 다시 선택해줘.");
@@ -1482,6 +1492,7 @@ export class AgentController {
 
   async setSessionModelOption(key: SessionOptionKey, value: string,
     target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId" | "generation">): Promise<void> {
+    this.requireSessionEditable();
     this.requireModelChangeComplete();
     const capture = this.captureModelSession(target), { gateway, conversation, identity, current } = capture;
     if (conversation.busy || conversation.uncertain) throw new Error("실행 상태를 확인한 뒤 세션 옵션을 바꿔줘.");
@@ -1625,6 +1636,7 @@ export class AgentController {
   }
 
   async selectModel(value: string, target: Pick<ConnectionSummary, "sessionId" | "baseUrl" | "profileId" | "generation">): Promise<void> {
+    this.requireSessionEditable();
     this.requireModelChangeComplete();
     this.modelChanging = true; this.publishManagementState();
     try {
@@ -1785,6 +1797,7 @@ export class AgentController {
     return {
       state,
       baseUrl: resolved?.baseUrl ?? this.settings.connection.baseUrl,
+      localTargetId: resolved?.localTargetId,
       mode: this.settings.connection.mode,
       routing: this.settings.connection.routing,
       profileId: resolved?.profileId ?? this.settings.connection.profileId,
@@ -1921,6 +1934,14 @@ export class AgentController {
       if (generation !== this.connectionGeneration || this.quitting) return;
       try {
         await conversation.open(storedId);
+        const restoredId = conversation.identity?.storedId;
+        if (restoredId && this.gateway && this.isKnownCron(restoredId)) {
+          // 재접속 시에도 읽기 권한과 쓰기 권한을 분리한다. 상태 조회 실패는 쓰기를 허용하지 않는다.
+          await this.requireCronWritable(restoredId, this.gateway, generation, true).catch(() => undefined);
+          if (generation === this.connectionGeneration && conversation === this.selected && conversation.identity) {
+            this.publishIdentity(conversation, conversation.identity);
+          }
+        }
         return;
       } catch (error) {
         const code = error instanceof GatewayRpcError ? error.code : undefined;
@@ -1947,15 +1968,25 @@ export class AgentController {
       || Boolean(this.pinnedForCurrentScope()?.some(pin => pin.id === sessionId && pin.source === "cron"));
   }
 
-  private async requireCronWritable(sessionId: string, gateway: GatewayConnection, generation: number): Promise<void> {
+  private isSessionReadOnly(sessionId: string | undefined): boolean {
+    return Boolean(sessionId && this.isKnownCron(sessionId) && this.cronReadOnly.get(sessionId) !== false);
+  }
+
+  private requireSessionEditable(conversation = this.selected): void {
+    if (this.isSessionReadOnly(conversation?.identity?.storedId)) {
+      throw new Error("읽기 전용 대화야. 메시지 전송과 기록 변경은 할 수 없어.");
+    }
+  }
+
+  private async requireCronWritable(sessionId: string, gateway: GatewayConnection, generation: number, allowReadOnly = false): Promise<void> {
     this.requireSessionRecord(sessionId);
     if (!this.isKnownCron(sessionId)) return;
-    const profileId = this.summary.profileId;
+    const profileId = this.summary.profileId ?? this.summary.serverProfile;
     const request = ++this.cronAuthorityRequest;
     this.cronAuthorityRevision.set(sessionId, request);
     const latest = () => this.cronAuthorityRevision.get(sessionId) === request;
     const current = () => gateway === this.gateway && generation === this.connectionGeneration
-      && this.summary.state === "connected" && profileId === this.summary.profileId;
+      && this.summary.state === "connected" && profileId === (this.summary.profileId ?? this.summary.serverProfile);
     let readOnly = this.cronReadOnly.get(sessionId) ?? true;
     let invalidResponse = false;
     try {
@@ -1986,7 +2017,7 @@ export class AgentController {
       }
       // 공식 consumer처럼 읽기 실패 시 같은 세대의 기존 판정만 유지한다.
     }
-    if (readOnly) throw new Error("이 예약 실행은 읽기 전용이야. 스케줄러 소유나 정상 종료를 확인하지 못했어. 작업 이력에서 내용을 확인해줘.");
+    if (readOnly && !allowReadOnly) throw new Error("이 예약 실행은 읽기 전용이야. 스케줄러 소유나 정상 종료를 확인하지 못했어. 대화 기록은 확인할 수 있어.");
   }
 
   /** 서버의 live 세션 목록과 이 프로세스의 레지스트리를 대조해 외부 활성 세션을 표시한다. */

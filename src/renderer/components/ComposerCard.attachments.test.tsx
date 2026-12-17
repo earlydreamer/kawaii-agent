@@ -7,7 +7,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 function setup(mode: "remote" | "local-attach" = "remote") {
   Object.defineProperty(window, "agentClient", { configurable: true, value: { getFilePath: vi.fn() } });
   const send = vi.fn(async () => ({ runId: "multi" }));
-  const props = { connection: { state: "connected" as const, mode }, connectionEpoch: 0,
+  const props = { connection: { state: "connected" as const, mode, sessionId: "one" }, connectionEpoch: 0,
     targetKey: "one", conversationUnavailable: false, plusOpen: false, onPlusOpenChange: vi.fn(),
     onLocalError: vi.fn(), onSend: send, onSteer: vi.fn(), onStop: vi.fn() };
   return { ...render(<ComposerCard {...props} />), send, props };

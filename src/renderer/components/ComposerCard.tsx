@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { SteerResult } from "../../shared/ipc";
 import type { ConnectionSummary, FileAttachment, HermesSkill, ImageAttachment, SupportedImageType } from "../../shared/protocol";
 import { MAX_ATTACHMENTS, MAX_ATTACHMENT_TOTAL_BYTES, MAX_FILE_BYTES, MAX_IMAGE_BYTES, isSupportedImageType } from "../../shared/protocol";
@@ -62,12 +62,24 @@ export function ComposerCard({
   onStop: () => void;
 }) {
   const [input, setInput] = useState("");
-  const [attachments, setAttachments] = useState<Array<{
+  const [storedAttachments, setAttachments] = useState<Array<{
     id: number; kind: "image" | "file"; name: string; size: number;
     value?: ImageAttachment | FileAttachment; error?: string;
   }>>([]);
   const attachmentSequence = useRef(0);
   const attachmentEpoch = useRef(0);
+  // 재연결 중에는 sessionId가 잠시 사라진다. 같은 저장 대화가 확인될 때만 첨부를 다시 노출한다.
+  const attachmentTarget = connection.state === "connected" && connection.sessionId
+    ? JSON.stringify([connection.mode, connection.localTargetId ?? connection.baseUrl,
+      connection.profileId, connection.serverProfile, connection.sessionId])
+    : undefined;
+  const previousAttachmentTarget = useRef(attachmentTarget);
+  const attachments = attachmentTarget !== undefined && attachmentTarget === previousAttachmentTarget.current
+    ? storedAttachments : [];
+  const attachmentDraftPending = !attachmentTarget && storedAttachments.length > 0;
+  const [attachmentPreviewId, setAttachmentPreviewId] = useState<number>();
+  const attachmentPreview = attachments.find((item) => item.id === attachmentPreviewId);
+  const attachmentDialog = useRef<HTMLDialogElement>(null);
   const readingAttachments = attachments.some((item) => !item.value && !item.error);
   const invalidAttachments = attachments.some((item) => item.error);
   const hasAttachments = attachments.length > 0;
@@ -130,7 +142,7 @@ export function ComposerCard({
     : undefined;
   const menuSkills = filterSkills(skillsForCurrentTarget, skillQuery);
 
-  composerTarget.current = JSON.stringify([targetKey, connection.generation]);
+  composerTarget.current = JSON.stringify([targetKey, connection.generation, attachmentTarget]);
   // 재연결(connectionEpoch)로 대기열을 잃지 않도록 세션 기준으로만 묶는다.
   const queueKey = JSON.stringify([connection.mode, connection.baseUrl, connection.profileId, connection.sessionId]);
   const queuedHere = nextTurn[queueKey] ?? [];
@@ -169,15 +181,22 @@ export function ComposerCard({
   }
 
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     ++attachmentEpoch.current;
-    setAttachments([]);
+    const switched = attachmentTarget !== undefined && attachmentTarget !== previousAttachmentTarget.current;
+    if (attachmentTarget !== undefined) previousAttachmentTarget.current = attachmentTarget;
+    // 전송 중이었거나 읽기를 끝내지 못한 첨부는 이전 세대의 응답과 함께 폐기한다.
+    const keepReady = !switched && !sendingRef.current;
+    setAttachments((items) => {
+      if (keepReady) return items.every((item) => item.value) ? items : items.filter((item) => item.value);
+      return items.length ? [] : items;
+    });
     return () => { ++attachmentEpoch.current; };
-  }, [targetKey]);
+  }, [targetKey, connection.generation, attachmentTarget]);
 
   useEffect(() => {
     ++submissionEpoch.current; sendingRef.current = false; setSending(false); setCommandOutput(undefined);
-  }, [targetKey, connection.generation]);
+  }, [targetKey, connection.generation, attachmentTarget]);
 
   // 비운 대기열의 멈춤은 다음 지시에 이어지지 않는다.
   useEffect(() => {
@@ -205,8 +224,15 @@ export function ComposerCard({
   }, []);
 
   useEffect(() => {
-    onDraftState?.({ hasDraft: Boolean(input || hasAttachments), sending });
-  }, [input, hasAttachments, sending, onDraftState]);
+    onDraftState?.({ hasDraft: Boolean(input || storedAttachments.length), sending });
+  }, [input, storedAttachments.length, sending, onDraftState]);
+
+  useEffect(() => {
+    const dialog = attachmentDialog.current;
+    if (!dialog) return;
+    if (attachmentPreview && !dialog.open) dialog.showModal();
+    if (!attachmentPreview && dialog.open) dialog.close();
+  }, [attachmentPreview]);
 
   function readyItems(image?: ImageAttachment | ImageAttachment[], file?: FileAttachment | FileAttachment[]) {
     return [
@@ -221,6 +247,7 @@ export function ComposerCard({
 
   useEffect(() => {
     if (!command) return;
+    if (!attachmentTarget) return;
     if (command.kind === "attach") { fileInputRef.current?.click(); return; }
     if (command.kind === "attach-attachments") {
       if (sendingRef.current) onLocalError("전송 중이라 첨부를 추가하지 못했어. 전송이 끝나면 다시 놓아줘.");
@@ -252,7 +279,7 @@ export function ComposerCard({
 
   async function submitMessage(event: React.FormEvent) {
     event.preventDefault();
-    if (isComposingRef.current || conversationUnavailable || readingAttachments || invalidAttachments) return;
+    if (isComposingRef.current || conversationUnavailable || attachmentDraftPending || readingAttachments || invalidAttachments) return;
     if (sendingRef.current || (!input.trim() && !hasAttachments)) return;
     if (activeRunId && hasAttachments) { onLocalError("첨부는 실행이 끝나면 새 메시지로 보내줘."); return; }
     if (skillsSelectionPendingRef.current) skillsSelectionValidationKeyRef.current = undefined;
@@ -315,7 +342,7 @@ export function ComposerCard({
   }
 
   function selectAttachments(picked: readonly File[]) {
-    if (sendingRef.current || activeRunId || conversationUnavailable) return;
+    if (sendingRef.current || activeRunId || conversationUnavailable || !attachmentTarget) return;
     const epoch = attachmentEpoch.current;
     const target = composerTarget.current;
     // 오류 칩은 제출 대상이 아니므로 개수·합계에서 뺀다. path-only 로컬 첨부는 파일을 읽지 않으므로 합계에서도 뺀다.
@@ -547,7 +574,7 @@ export function ComposerCard({
     items[next]?.focus();
   }
 
-  const attachDisabled = Boolean(activeRunId) || sending;
+  const attachDisabled = Boolean(activeRunId) || sending || !attachmentTarget;
 
   return (
     <form className="composer-card" onSubmit={submitMessage} aria-label="메시지 작성"
@@ -565,18 +592,32 @@ export function ComposerCard({
         selectAttachments(picked);
       }}
     >
-      {hasAttachments ? <div className="attach-chips" aria-label="첨부 미리보기">
+      {attachmentDraftPending ? <p className="history-status" role="status">같은 대화를 다시 열면 작성 중인 첨부를 복원할게.</p> : null}
+      {hasAttachments ? <div className="attach-chips" role="region" aria-label="첨부 미리보기" tabIndex={0}>
         {attachments.map((item) => <span className={`attach-chip${item.error ? " attach-chip-error" : ""}`} key={item.id}>
-          {item.kind === "image" && item.value ? <span className="attach-chip-thumb">
-            <img src={(item.value as ImageAttachment).dataUrl} alt={item.name} />
-          </span> : null}
-          <span className="attach-chip-name"><b>{item.name}</b><small role={item.error ? "alert" : undefined}>{item.error || (!item.value ? "읽는 중…" : formatAttachmentSize(item.size))}</small></span>
+          <button type="button" className="attach-chip-open" title={item.name} aria-label={`${item.name} 첨부 상세`}
+            onClick={() => setAttachmentPreviewId(item.id)}>
+            {item.kind === "image" && item.value ? <span className="attach-chip-thumb">
+              <img src={(item.value as ImageAttachment).dataUrl} alt={item.name} />
+            </span> : null}
+            <span className="attach-chip-name"><b>{item.name}</b><small role={item.error ? "alert" : undefined}>{item.error || (!item.value ? "읽는 중…" : formatAttachmentSize(item.size))}</small></span>
+          </button>
           <button type="button" className="icon-button attach-chip-remove" disabled={sending}
             aria-label={`첨부 제거 ${item.name}`} onClick={() => setAttachments((items) => items.filter((next) => next.id !== item.id))}>
             <svg width="12" height="12" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>
           </button>
         </span>)}
       </div> : null}
+      <dialog className="file-preview attachment-preview" ref={attachmentDialog} aria-label="첨부 상세"
+        onClose={() => setAttachmentPreviewId(undefined)}>
+        <header>
+          <strong>{attachmentPreview?.name}</strong>
+          <button type="button" className="quiet-button" onClick={() => attachmentDialog.current?.close()}>닫기</button>
+        </header>
+        {attachmentPreview ? <p className="file-preview-size">{attachmentPreview.error || formatAttachmentSize(attachmentPreview.size)}</p> : null}
+        {attachmentPreview?.kind === "image" && attachmentPreview.value?.dataUrl
+          ? <img src={attachmentPreview.value.dataUrl} alt={`${attachmentPreview.name} 미리보기`} /> : null}
+      </dialog>
       {queuedHere.length ? <div className="next-turn-queue" aria-label="다음 턴 대기열">
         <p className="popover-note" role="status">{parkedHere
           ? "실행을 멈춰서 다음 턴 메시지를 보류했어."
@@ -801,7 +842,7 @@ export function ComposerCard({
             </button>
           </>
         ) : (
-          <button className="send-button" type="submit" disabled={sending || readingAttachments || invalidAttachments || (!input.trim() && !hasAttachments) || conversationUnavailable}
+          <button className="send-button" type="submit" disabled={sending || attachmentDraftPending || readingAttachments || invalidAttachments || (!input.trim() && !hasAttachments) || conversationUnavailable}
             aria-label={sending ? "보내는 중" : "보내기"}>
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
               <path d="M8 13V3.5M4.2 7.3L8 3.5l3.8 3.8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />

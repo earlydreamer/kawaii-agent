@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { sessionFileLinks, type SessionFileLink } from "../../shared/session-file-links";
 
 const SCRIPT_LANGUAGES = new Set(["js", "jsx", "javascript", "ts", "tsx", "typescript"]);
 const SCRIPT_KEYWORDS = new Set([
@@ -128,7 +129,27 @@ function CodeBlock({ code, language }: { code: string; language?: string }) {
   );
 }
 
-function renderBlocks(text: string): ReactNode[] {
+function tableCells(line: string): string[] {
+  return line.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "")
+    .split(/(?<!\\)\|/).map(cell => cell.trim().replace(/\\\|/g, "|"));
+}
+
+function tableHeader(line: string, separator?: string) {
+  if (!line.includes("|") || !separator?.includes("|")) return undefined;
+  const cells = tableCells(line), markers = tableCells(separator);
+  if (cells.length !== markers.length || !markers.every(marker => /^:?-{3,}:?$/.test(marker))) return undefined;
+  const align = markers.map((marker): "left" | "center" | "right" =>
+    marker.endsWith(":") ? marker.startsWith(":") ? "center" : "right" : "left");
+  return { cells, align };
+}
+
+function isStandaloneFileLink(line: string, fileCards: readonly SessionFileLink[]): boolean {
+  if (!fileCards.length || !/^\s*\[[^\]\n]+\]\((<[^>\n]+>|[^)\n]+)\)\s*$/.test(line)) return false;
+  const [link] = sessionFileLinks(line);
+  return Boolean(link && fileCards.some(card => card.path === link.path && card.name === link.name));
+}
+
+function renderBlocks(text: string, fileCards: readonly SessionFileLink[]): ReactNode[] {
   const lines = text.replace(/\r\n/g, "\n").split("\n");
   const blocks: ReactNode[] = [];
   let index = 0;
@@ -136,7 +157,7 @@ function renderBlocks(text: string): ReactNode[] {
 
   while (index < lines.length) {
     const line = lines[index];
-    if (!line.trim()) {
+    if (!line.trim() || isStandaloneFileLink(line, fileCards)) {
       index += 1;
       continue;
     }
@@ -152,6 +173,32 @@ function renderBlocks(text: string): ReactNode[] {
       if (index < lines.length) index += 1;
       blocks.push(
         <CodeBlock key={`code-${blockIndex++}`} code={codeLines.join("\n")} language={fence[1] || undefined} />,
+      );
+      continue;
+    }
+
+    const table = tableHeader(line, lines[index + 1]);
+    if (table) {
+      const key = `table-${blockIndex++}`;
+      const rows: string[][] = [];
+      index += 2;
+      while (index < lines.length && lines[index].includes("|")) {
+        const cells = tableCells(lines[index]);
+        if (cells.length !== table.cells.length) break;
+        rows.push(cells);
+        index += 1;
+      }
+      blocks.push(
+        <div className="markdown-table-scroll" key={key} tabIndex={0} role="region" aria-label="답변 표">
+          <table>
+            <thead><tr>{table.cells.map((cell, col) => (
+              <th key={col} scope="col" style={{ textAlign: table.align[col] }}>{renderInline(cell)}</th>
+            ))}</tr></thead>
+            <tbody>{rows.map((row, rowIndex) => <tr key={rowIndex}>{row.map((cell, col) => (
+              <td key={col} style={{ textAlign: table.align[col] }}>{renderInline(cell)}</td>
+            ))}</tr>)}</tbody>
+          </table>
+        </div>,
       );
       continue;
     }
@@ -194,7 +241,9 @@ function renderBlocks(text: string): ReactNode[] {
       lines[index].trim() &&
       !/^```/.test(lines[index]) &&
       !/^(#{1,6})\s+/.test(lines[index]) &&
-      !/^[-*+]\s+/.test(lines[index])
+      !/^[-*+]\s+/.test(lines[index]) &&
+      !tableHeader(lines[index], lines[index + 1]) &&
+      !isStandaloneFileLink(lines[index], fileCards)
     ) {
       paragraphLines.push(lines[index]);
       index += 1;
@@ -209,6 +258,6 @@ function renderBlocks(text: string): ReactNode[] {
   return blocks;
 }
 
-export function MarkdownMessage({ text }: { text: string }) {
-  return <div className="markdown-content">{renderBlocks(text)}</div>;
+export function MarkdownMessage({ text, fileCards = [] }: { text: string; fileCards?: readonly SessionFileLink[] }) {
+  return <div className="markdown-content">{renderBlocks(text, fileCards)}</div>;
 }

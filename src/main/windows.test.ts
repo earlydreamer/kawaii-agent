@@ -322,6 +322,7 @@ describe("WindowManager activity lifecycle", () => {
     expect(electronMock.MockBrowserWindow.instances).toHaveLength(1);
     expect(activityWindow.showCalls).toBe(1);
     expect(activityWindow.focusCalls).toBe(1);
+    expect(activityWindow.options.alwaysOnTop).toBe(false);
     expect(manager.getActivityWindowState()).toBe("visible");
     expect(states).toEqual(["visible"]);
   });
@@ -509,10 +510,12 @@ describe("WindowManager pet lifecycle (companion detached)", () => {
     // 분리하면 대화 창은 380×540으로 줄고, 합치면 원래 크기로 돌아온다.
     expect(character.setBoundsCalls[0]).toMatchObject({ width: 380, height: 540 });
 
+    manager.hideCharacterWindow();
     manager.setCompanionDetached(false);
     expect(pet.destroyed).toBe(true);
     expect(manager.isCompanionDetached()).toBe(false);
     expect(character.setBoundsCalls[1]).toMatchObject({ width: 460, height: 640 });
+    expect(character.isVisible()).toBe(true);
   });
 
   it("hides the pet window instead of destroying it on close and closeCurrentWindow", () => {

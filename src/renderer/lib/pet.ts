@@ -1,4 +1,6 @@
 import {
+  MAX_ATTACHMENTS,
+  MAX_ATTACHMENT_TOTAL_BYTES,
   MAX_FILE_BYTES,
   MAX_IMAGE_BYTES,
   isSupportedImageType,
@@ -17,6 +19,7 @@ export interface PetStatusInput {
   activeRuns: Array<{ runId: string; sessionId: string }>;
   characterState: string;
   error?: string;
+  petFailure?: string;
   lastDoneAt?: number;
   now?: number;
 }
@@ -66,10 +69,11 @@ export function derivePetStatus(input: PetStatusInput): PetStatusResult {
       face: "connection-error",
     };
   }
-  if (input.characterState === "error") {
+  if (input.petFailure !== undefined || input.characterState === "error") {
+    const message = input.petFailure ?? input.error;
     return {
       status: "error",
-      bubble: { kind: "error", text: input.error ? sanitizePreview(input.error) : "실행이 실패했어" },
+      bubble: { kind: "error", text: message ? sanitizePreview(message) : "실행이 실패했어" },
       face: "error",
     };
   }
@@ -88,59 +92,50 @@ export function derivePetStatus(input: PetStatusInput): PetStatusResult {
 }
 
 export interface DroppedAttachments {
-  image?: ImageAttachment;
-  file?: FileAttachment;
+  image?: ImageAttachment[];
+  file?: FileAttachment[];
   error?: string;
 }
 
 /**
  * 펫 위에 끌어 놓은 File을 대화 입력창의 첨부로 변환한다.
- * ComposerCard와 같은 제한(이미지 10MB·파일 64MB)을 적용하고 이미지 1개+파일 1개 슬롯에 맞춘다.
+ * 컴포저와 같은 용량·개수 제한을 적용하고 제외한 파일을 알린다.
  */
 export async function droppedFilesToAttachments(
   files: readonly File[],
   localAttach: boolean,
 ): Promise<DroppedAttachments> {
-  const result: DroppedAttachments = {};
-  const image = files.find((file) => isSupportedImageType(file.type));
-  const other = files.find((file) => !isSupportedImageType(file.type));
-  if (image) {
-    if (image.size > MAX_IMAGE_BYTES) {
-      result.error = "PNG, JPEG, WebP, GIF 이미지만 10MB까지 첨부할 수 있어.";
-    } else {
-      try {
-        result.image = {
-          name: image.name,
-          mimeType: image.type as ImageAttachment["mimeType"],
-          dataUrl: await readAsDataUrl(image),
-          size: image.size,
-        };
-      } catch {
-        result.error = "이미지를 읽지 못했어.";
+  if (!files.length) return { error: "첨부할 수 있는 파일이 없어." };
+  const image: ImageAttachment[] = [], file: FileAttachment[] = [];
+  const errors: string[] = [];
+  let total = 0;
+  for (const dropped of files) {
+    const { name, size, type } = dropped;
+    const isImage = isSupportedImageType(type);
+    if (!size || size > (isImage ? MAX_IMAGE_BYTES : MAX_FILE_BYTES)) {
+      errors.push(`${name}: 비어 있지 않은 ${isImage ? "10MB 이하 이미지만" : "64MB 이하 파일만"} 첨부할 수 있어.`);
+      continue;
+    }
+    try {
+      const path = !isImage && localAttach ? window.agentClient.getFilePath(dropped) : undefined;
+      if (image.length + file.length >= MAX_ATTACHMENTS || (!path && total + size > MAX_ATTACHMENT_TOTAL_BYTES)) {
+        errors.push(`${name}: 첨부 한도(10개, 합계 74MB)를 넘었어.`);
+        continue;
       }
+      const base = { name, size, mimeType: type || "application/octet-stream" };
+      if (path) file.push({ ...base, path });
+      else {
+        const dataUrl = await readAsDataUrl(dropped);
+        if (isImage) image.push({ ...base, mimeType: type, dataUrl });
+        else file.push({ ...base, dataUrl });
+        total += size;
+      }
+    } catch {
+      errors.push(`${name}: 파일을 읽지 못했어.`);
     }
   }
-  if (other) {
-    if (!other.size || other.size > MAX_FILE_BYTES) {
-      result.error ??= "비어 있지 않은 파일만 64MB까지 첨부할 수 있어.";
-    } else {
-      const base = { name: other.name, mimeType: other.type || "application/octet-stream", size: other.size };
-      const path = localAttach ? window.agentClient.getFilePath(other) : "";
-      if (path) {
-        result.file = { ...base, path };
-      } else {
-        try {
-          result.file = { ...base, dataUrl: await readAsDataUrl(other) };
-        } catch {
-          result.error ??= "파일을 읽지 못했어.";
-        }
-      }
-    }
-  }
-  if (!image && !other) {
-    result.error = "첨부할 수 있는 파일이 없어.";
-  }
-  return result;
+  const error = errors.length ? errors.slice(0, 3).join(" ") + (errors.length > 3 ? ` 외 ${errors.length - 3}개도 첨부하지 못했어.` : "") : undefined;
+  return { image: image.length ? image : undefined, file: file.length ? file : undefined, error };
 }
 
 function readAsDataUrl(file: File): Promise<string> {

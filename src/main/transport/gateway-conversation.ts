@@ -611,7 +611,9 @@ export class GatewayConversation {
           const user = string(inflight.user);
           const rows = messages(result.messages);
           const lastUser = [...rows].reverse().find((row) => row.role === "user");
-          if (user && lastUser?.content !== user) this.emit({ type: "conversation.user", runId: this.runId, text: user });
+          if (user && lastUser?.content !== user) this.emit({ type: "conversation.user", runId: this.runId, text: user,
+            ...(typeof inflight.display_kind === "string" ? { displayKind: inflight.display_kind } : {}),
+            ...(inflight.display_metadata !== undefined ? { displayMetadata: inflight.display_metadata } : {}) });
           if (string(inflight.assistant)) this.emit({ type: "conversation.delta", runId: this.runId, text: string(inflight.assistant) });
           for (const key of staged) this.emitAction(key);
         } else this.finish("error", { error: inflight.error });

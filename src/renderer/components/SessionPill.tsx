@@ -157,22 +157,22 @@ export function SessionPill({ connection, busy = false }: { connection: Connecti
           <label htmlFor="session-title">세션 이름</label>
           <input ref={titleRef} id="session-title" value={title} maxLength={120} disabled={switching}
             onChange={(event) => setTitle(event.target.value)} />
-          <button type="submit" disabled={switching || !title.trim()}>{switching ? "저장 중…" : "저장"}</button>
+          <button type="submit" disabled={switching || connection.sessionReadOnly || !title.trim()}>{switching ? "저장 중…" : "저장"}</button>
           <button type="button" disabled={switching} onClick={() => setEditing(false)}>취소</button>
-        </form> : <button type="button" disabled={switching || !current} onClick={() => {
+        </form> : <button type="button" disabled={switching || connection.sessionReadOnly || !current} onClick={() => {
           setTitle(current?.title ?? ""); setError(undefined); setEditing(true);
         }}>세션 이름 변경</button>}
-        <button type="button" disabled={switching || !current}
+        <button type="button" disabled={switching || connection.sessionReadOnly || !current}
           onClick={() => void act(() => window.agentClient.setSessionHidden(true, connection), true, true)}>현재 세션 숨기기</button>
-        {connection.sessionListIncludesHidden ? <button type="button" disabled={switching || !current}
+        {connection.sessionListIncludesHidden ? <button type="button" disabled={switching || connection.sessionReadOnly || !current}
           onClick={() => void act(() => window.agentClient.setSessionHidden(false, connection))}>목록에 복원</button> : null}
         {confirmingDelete ? <div role="alertdialog" aria-label="세션 영구 삭제 확인">
           <p>“{current?.title?.trim() || current?.preview?.trim() || current?.id}” 세션을 영구 삭제할까? 대화 기록과 관련 파일은 Hermes가 삭제하며 되돌릴 수 없어.</p>
-          <button type="button" disabled={switching || busy || !current} onClick={() => void act(async () => {
+          <button type="button" disabled={switching || busy || connection.sessionReadOnly || !current} onClick={() => void act(async () => {
             await window.agentClient.deleteSession(connection); setConfirmingDelete(false);
           }, true, true)}>영구 삭제 확인</button>
           <button type="button" disabled={switching} onClick={() => setConfirmingDelete(false)}>삭제 취소</button>
-        </div> : <button type="button" disabled={switching || busy || !current} onClick={() => {
+        </div> : <button type="button" disabled={switching || busy || connection.sessionReadOnly || !current} onClick={() => {
           setEditing(false); setError(undefined); setConfirmingDelete(true);
         }}>현재 세션 영구 삭제</button>}
         {busy ? <p>실행이 끝난 뒤 세션을 삭제할 수 있어.</p> : null}

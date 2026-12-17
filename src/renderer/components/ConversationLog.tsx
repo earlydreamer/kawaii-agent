@@ -1,6 +1,7 @@
-import { Fragment, useEffect, useMemo, useRef } from "react";
+import { Fragment, useLayoutEffect, useMemo, useRef } from "react";
 import type { ConnectionSummary, FileAttachment, ImageAttachment } from "../../shared/protocol";
 import { sessionFileLinks } from "../../shared/session-file-links";
+import { profileDisplayName } from "../lib/format";
 import type { ActivityItem, ChatMessage } from "../types";
 import { MarkdownMessage } from "./MarkdownMessage";
 import { MessageFile } from "./MessageFile";
@@ -9,7 +10,6 @@ import { RunSummary } from "./RunSummary";
 
 export function ConversationLog({
   messages,
-  companionName,
   connection,
   connectionEpoch,
   targetKey,
@@ -24,7 +24,6 @@ export function ConversationLog({
   historyPending = false,
 }: {
   messages: ChatMessage[];
-  companionName: string;
   connection: ConnectionSummary;
   connectionEpoch: number;
   targetKey: string;
@@ -39,6 +38,12 @@ export function ConversationLog({
   historyPending?: boolean;
 }) {
   const conversationRef = useRef<HTMLElement>(null);
+  const followLatest = useRef(true);
+  const assistantName = profileDisplayName(connection.profileId);
+
+  useLayoutEffect(() => {
+    followLatest.current = true;
+  }, [targetKey]);
 
   // 저장 기록이나 runId가 없는 항목은 실행 요약에 묶지 않는다.
   const runActivities = useMemo(() => {
@@ -52,13 +57,10 @@ export function ConversationLog({
     return groups;
   }, [activities]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const panel = conversationRef.current;
-    if (!panel) {
-      return;
-    }
-    panel.scrollTop = panel.scrollHeight;
-  }, [messages]);
+    if (panel && followLatest.current) panel.scrollTop = panel.scrollHeight;
+  }, [messages, targetKey]);
 
   const summarizedRuns = new Set<string>();
   const lastUser = [...messages].reverse().find(message => message.role === "user");
@@ -66,10 +68,15 @@ export function ConversationLog({
   const canRegenerate = lastUser?.rowId !== undefined && lastAssistant !== undefined
     && messages.indexOf(lastAssistant) > messages.indexOf(lastUser)
     && (!lastUser.displayKind || lastUser.displayKind === "skill_invocation");
+  const historyMessage = lastAssistant && (!lastUser || messages.indexOf(lastAssistant) > messages.indexOf(lastUser))
+    ? lastAssistant : lastUser;
   return (
     <section
       className="conversation-panel"
       ref={conversationRef}
+      onScroll={({ currentTarget: panel }) => {
+        followLatest.current = panel.scrollHeight - panel.clientHeight - panel.scrollTop <= 32;
+      }}
       role="log"
       aria-live="polite"
       aria-label="대화"
@@ -81,20 +88,45 @@ export function ConversationLog({
           ? runActivities.get(message.runId)
           : undefined;
         if (runItems?.length) summarizedRuns.add(message.runId!);
+        const files = message.role === "assistant" ? sessionFileLinks(message.text) : [];
         return (
           <Fragment key={message.id}>
-            <article className={`message message-${message.role}`}>
-              <span className="message-role">
-                {message.role === "user" ? "나" : message.role === "assistant" ? companionName : "상태"}
-              </span>
+            <article className={`message message-${message.role}`} data-display-kind={message.displayKind}>
+              <header className="message-heading">
+                <span className="message-role">
+                  {message.role === "user" ? "나" : message.role === "assistant" ? assistantName : "상태"}
+                </span>
+                {message === historyMessage && (onUndo || onRegenerate) ? (
+                  <details className="history-actions" onKeyDown={event => {
+                    if (event.key !== "Escape" || !event.currentTarget.open) return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    event.currentTarget.open = false;
+                    event.currentTarget.querySelector("summary")?.focus();
+                  }}>
+                    <summary aria-label="대화 기록 변경" title="대화 기록 변경">
+                      <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                        <circle cx="3" cy="8" r="1.25" /><circle cx="8" cy="8" r="1.25" /><circle cx="13" cy="8" r="1.25" />
+                      </svg>
+                    </summary>
+                    <div className="history-action-list">
+                      <p>대화 기록만 바뀌며 실행된 외부 작업은 되돌리지 않아.</p>
+                      {onUndo ? <button type="button" className="quiet-button" disabled={busy || historyPending || lastUser?.rowId === undefined}
+                        onClick={() => void onUndo()}>마지막 턴 되돌리기</button> : null}
+                      {onRegenerate ? <button type="button" className="quiet-button" disabled={busy || historyPending || !canRegenerate}
+                        onClick={() => { if (lastUser?.rowId !== undefined) void onRegenerate(lastUser.rowId); }}>마지막 답변 다시 생성</button> : null}
+                    </div>
+                  </details>
+                ) : null}
+              </header>
               {message.role === "assistant" && message.reasoning ? <details className="message-reasoning"><summary>추론 보기</summary><MarkdownMessage text={message.reasoning} /></details> : null}
-              {message.role === "assistant" ? <MarkdownMessage text={message.text} /> : <p>{message.text}</p>}
-              {message.role === "assistant" ? sessionFileLinks(message.text).map((file) => (
+              {message.role === "assistant" ? <MarkdownMessage text={message.text} fileCards={files} /> : <p>{message.text}</p>}
+              {files.map((file) => (
                 <MessageFile key={`${targetKey}:${connectionEpoch}:${file.path}`} file={file} target={connection} busy={busy} />
-              )) : null}
-              {message.images?.map((attachment, index) => (
-                <MessageImage key={`${targetKey}:${connectionEpoch}:${attachment.path}:${index}`} image={attachment} target={connection} />
               ))}
+              {message.images?.length ? <div className="message-images">{message.images.map((attachment, index) => (
+                <MessageImage key={`${targetKey}:${connectionEpoch}:${attachment.path}:${index}`} image={attachment} target={connection} />
+              ))}</div> : null}
             </article>
             {message.delivery ? <div className="message-delivery" role="status" data-delivery={message.delivery}>
               <span>{({ sending: "보내는 중…", queued: "대기 중", accepted: "전달됨", failed: "전달 실패", uncertain: "전달 여부 확인 필요" })[message.delivery]}</span>
@@ -106,13 +138,6 @@ export function ConversationLog({
           </Fragment>
         );
       })}
-      {onUndo || onRegenerate ? <footer className="history-actions" aria-label="대화 기록 변경">
-        {onUndo ? <button type="button" className="quiet-button" disabled={busy || historyPending || lastUser?.rowId === undefined}
-          onClick={() => void onUndo()}>마지막 턴 되돌리기</button> : null}
-        {onRegenerate ? <button type="button" className="quiet-button" disabled={busy || historyPending || !canRegenerate}
-          onClick={() => { if (lastUser?.rowId !== undefined) void onRegenerate(lastUser.rowId); }}>마지막 답변 다시 생성</button> : null}
-        <p>대화 기록만 바뀌며 실행된 외부 작업은 되돌리지 않아.</p>
-      </footer> : null}
     </section>
   );
 }

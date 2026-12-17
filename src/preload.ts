@@ -1,7 +1,8 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { SurfaceEvent } from "./shared/surface-state";
 import type { ActivityWindowState, AgentClientApi } from "./shared/ipc";
-import type { ConnectionDraft, FileAttachment, ImageAttachment, StoredSettings } from "./shared/protocol";
+import type { ConnectionDraft, StoredSettings } from "./shared/protocol";
+import type { PetAttachment } from "./shared/ipc";
 
 const api: AgentClientApi = {
   listAvatarPacks: () => ipcRenderer.invoke("avatar:list"),
@@ -129,6 +130,7 @@ const api: AgentClientApi = {
   setAlwaysOnTop: (enabled) => ipcRenderer.invoke("window:always-on-top", enabled),
   setCompanionDetached: (detached) => ipcRenderer.invoke("companion:set", detached),
   toggleCharacterWindow: () => ipcRenderer.invoke("window:character-toggle"),
+  showCharacterWindow: () => ipcRenderer.invoke("window:character-show"),
   petDragTo: (position) => ipcRenderer.invoke("window:pet-drag", position),
   hidePetWindow: () => ipcRenderer.invoke("window:pet-hide"),
   openPendingActionTarget: () => ipcRenderer.invoke("window:open-action"),
@@ -136,7 +138,7 @@ const api: AgentClientApi = {
   onPetAttach: (listener) => {
     const handler = (
       _event: Electron.IpcRendererEvent,
-      payload: { image?: ImageAttachment; file?: FileAttachment; sessionId?: string },
+      payload: PetAttachment,
     ) => listener(payload);
     ipcRenderer.on("pet:attach", handler);
     return () => ipcRenderer.removeListener("pet:attach", handler);
