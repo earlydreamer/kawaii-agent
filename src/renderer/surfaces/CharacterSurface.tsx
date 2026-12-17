@@ -129,7 +129,8 @@ export function CharacterSurface({
     ? `${companionName}${serverProfileSuffix(connection.profileId, connection.serverProfile)}`
     : connecting
       ? `${companionName}에 연결 중…`
-      : `${companionName} · 연결 필요`;
+      // 연결 상태는 상태 필과 빈 무대 안내가 이미 말한다. 메타에는 이름만 둬서 같은 말을 세 번 하지 않는다.
+      : companionName;
 
   const targetKey = JSON.stringify([connection.mode, connection.localTargetId, connection.baseUrl, connection.profileId,
     connection.serverProfile, connection.sessionId, connectionEpoch, connection.generation]);

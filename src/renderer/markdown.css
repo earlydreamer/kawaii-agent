@@ -1,7 +1,7 @@
 .markdown-content {
   margin-top: 3px;
   color: var(--ink-1);
-  font-size: var(--text-body);
+  font-size: var(--text-lg);
   line-height: 1.55;
   overflow-wrap: anywhere;
 }
@@ -19,12 +19,13 @@
   color: var(--ink-1);
   line-height: 1.3;
 }
-.markdown-content h1 { font-size: 1.28em; }
-.markdown-content h2 { font-size: 1.18em; }
-.markdown-content h3 { font-size: 1.1em; }
+/* 제목은 타입 스케일 단계로 고정한다: h1·h2는 16, h3 이하는 본문 크기에서 굵기·색으로 구분한다. */
+.markdown-content h1 { font-size: var(--text-xl); font-weight: 700; }
+.markdown-content h2 { font-size: var(--text-xl); }
+.markdown-content h3 { font-size: var(--text-lg); }
 .markdown-content h4,
 .markdown-content h5,
-.markdown-content h6 { font-size: 1em; }
+.markdown-content h6 { font-size: var(--text-lg); color: var(--ink-2); }
 .markdown-content ul,
 .markdown-content ol { margin: 0.55em 0; padding-left: 1.5em; }
 .markdown-content li + li { margin-top: 0.2em; }
@@ -39,7 +40,7 @@
   border-radius: 5px;
   background: rgba(26, 26, 40, 0.06);
   font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
-  font-size: 0.92em;
+  font-size: var(--text-sm);
 }
 :root[data-theme="dark"] .markdown-content :not(pre) > code {
   background: rgba(255, 255, 255, 0.07);
@@ -56,18 +57,28 @@
 :root[data-theme="dark"] .markdown-code-block {
   background: rgba(0, 0, 0, 0.18);
 }
+/* 코드 블록 머리: 언어 이름과 복사 버튼. 예전 빈 30px 상단 여백을 정보가 있는 줄로 바꾼다. */
+.markdown-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: 30px;
+  padding: 4px 6px 0 11px;
+  color: var(--ink-3);
+  font-size: var(--text-xs);
+  user-select: none;
+  -webkit-user-select: none;
+}
 .markdown-copy-button {
-  position: absolute;
-  z-index: 4;
-  top: 6px;
-  right: 6px;
-  padding: 3px 7px;
+  flex: 0 0 auto;
+  padding: 3px 8px;
   border: 1px solid var(--hairline);
   border-radius: var(--radius-sm);
   color: var(--ink-2);
   background: var(--surface-1);
   font: inherit;
-  font-size: 10px;
+  font-size: var(--text-xs);
   cursor: pointer;
 }
 .markdown-copy-button:hover {
@@ -85,9 +96,9 @@
   box-sizing: border-box;
   min-width: max-content;
   margin: 0;
-  padding: 30px 11px 10px;
+  padding: 4px 11px 10px;
   font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
-  font-size: 11.5px;
+  font-size: var(--text-sm);
   line-height: 1.55;
   tab-size: 2;
   white-space: pre;

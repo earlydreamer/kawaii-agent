@@ -114,9 +114,12 @@ function CodeBlock({ code, language }: { code: string; language?: string }) {
 
   return (
     <div className="markdown-code-block">
-      <button type="button" className="markdown-copy-button" aria-label={copied ? "복사됨" : "코드 복사"} onClick={() => void copyCode()}>
-        {copied ? "복사됨" : "복사"}
-      </button>
+      <div className="markdown-code-head">
+        <span>{safeLanguage ?? "코드"}</span>
+        <button type="button" className="markdown-copy-button" aria-label={copied ? "복사됨" : "코드 복사"} onClick={() => void copyCode()}>
+          {copied ? "복사됨" : "복사"}
+        </button>
+      </div>
       <div className="markdown-code-layers">
         <pre className="markdown-code-source">
           <code className={safeLanguage ? `language-${safeLanguage}` : undefined}>{code}</code>

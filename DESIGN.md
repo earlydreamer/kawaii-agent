@@ -84,7 +84,19 @@ Hermes 에이전트를 위한 캐릭터형 데스크톱 표면의 디자인 정�
 ## 3. 폰트
 
 - **Pretendard Variable 자체 번들** (`pretendard` npm → woff2, CSP `default-src 'self'` 허용, 오프라인 동작). 시스템 폴백 스택 유지.
-- 계층: eyebrow 10/600/0.16em · 제목 16/650/-0.01em · 본문 13/400 · 보조 12 · 캡션 11 · 코드 12(mono).
+- 타입 스케일은 `src/renderer.css` `:root`의 `--text-*` 토큰 여섯 단계가 정본이다. 이 밖의 font-size(9·11.5·12.5px, em 배율 등)를 새로 쓰지 않는다.
+
+| 토큰 | 크기 | 쓰는 곳 |
+|---|---|---|
+| `--text-xl` | 16 | 창 제목, 무대 인사(`.stage-greet`), 마크다운 h1·h2. 650 / -0.01em |
+| `--text-lg` | 14 | 대화 본문(말풍선·마크다운·컴포저 입력), 카드·패널 제목, 도킹 카드 제목 |
+| `--text-md` | 13 | UI 본문: 목록 행 제목, 메뉴 항목, 설정 입력 |
+| `--text-sm` | 12 | 보조: 버튼·칩 라벨, 보조 문장, 관리 창 행·입력, 코드(mono), 헤더 세션 필 |
+| `--text-xs` | 11 | 캡션: 시각·용량·메타, 폼 라벨, 메시지 역할 라벨(600) |
+| `--text-2xs` | 10 | 숫자 뱃지만. 글자 라벨에는 쓰지 않는다 |
+
+- 입력·선택 상자와 반복 행의 버튼은 12px 아래로 내리지 않는다. 대화는 읽는 글자와 쓰는 글자를 같은 14px로 맞춘다.
+- 영문 대문자 eyebrow를 두지 않는다. 섹션 제목은 한국어 12/650 `--ink-2`이며 `text-transform`을 쓰지 않는다.
 - 숫자(카운트·시간) `font-variant-numeric: tabular-nums`, 헤딩 `text-wrap: balance`, 본문 `text-wrap: pretty`.
 
 ## 4. 캐릭터 히어로
@@ -190,7 +202,7 @@ html, body: height:100%; overflow:hidden   ← 페이지 스크롤 절대 금지
 시각:
 
 - 닫힌 트리거: `.state-pill`과 같은 언어. 높이 `--pill-height`, 최대 너비 `--pill-max-width`, `radius-full`, 배경은 라이트 `rgba(26,26,40,0.04)` / 다크 `rgba(255,255,255,0.05)`, 테두리 `--hairline`.
-- 라벨 11/500 `--ink-2`, 현재 세션 제목은 ellipsis. 쉐브론 10px `--ink-3`.
+- 라벨 12/600 `--ink-1`(헤더의 유일한 제목), 현재 세션 제목은 ellipsis. 쉐브론 10px `--ink-3`. 좁은 창에서는 헤더 액션이 아니라 필이 줄어든다.
 - 헤더 높이 44px를 넘기지 않는다. 시각 높이는 28px, 히트 영역은 최소 36×36.
 - 열린 메뉴: `--surface-3`, `--shadow-panel`, `radius-md`, 최대 높이 240px, 목록만 내부 스크롤(`overscroll-behavior: contain`).
 - 항목 높이 ≥36px, 현재 세션 `aria-current="true"` + `--accent-tint` 배경 + `--accent-text` 체크. 호버는 라이트 `rgba(26,26,40,0.06)` / 다크 `rgba(255,255,255,0.08)`.
@@ -255,7 +267,7 @@ html, body: height:100%; overflow:hidden   ← 페이지 스크롤 절대 금지
 첨부 칩:
 
 - 칩: `--surface-2`, `--hairline`, `radius-sm`, 36px 높이. 이미지는 `previewDataUrl`/원본 썸네일, 일반 파일은 문서 아이콘을 앞에 둔다.
-- 칩 본문: 파일명 11/600 `--ink-1` ellipsis + 용량 11 `--ink-3` tabular-nums.
+- 칩 본문: 파일명 12/500 `--ink-1` ellipsis + 용량 11 `--ink-3` tabular-nums.
 - 제거 버튼: 칩 안 `icon-button`, 36px 히트, `aria-label="첨부 제거 <파일명>"` — 이름 없는 공통 라벨을 두지 않는다. 전송 중에는 disabled.
 - 실패 칩: `--error` 텍스트의 한 줄 알림. 실패 칸이 첨부 칸을 밀어내지 않는다.
 

@@ -110,7 +110,7 @@ export function HistorySurface({ connection }: {
   return (
     <main className="auxiliary-surface history-surface">
       <header className="auxiliary-header drag-region">
-        <div><p className="eyebrow">SESSION BROWSER</p><h1>대화 찾아보기</h1></div>
+        <h1>대화 찾아보기</h1>
         <button className="quiet-button no-drag" onClick={() => void window.agentClient.closeCurrentWindow()}>닫기</button>
       </header>
       {!connected ? (
