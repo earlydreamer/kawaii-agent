@@ -2698,6 +2698,9 @@ describe('Telegram 외부 저장 이력 동기화', () => {
       ended: () => undefined, focused: () => 'telegram-1', authenticated: () => true, visible: () => true,
       viewVersion: () => 1, transcriptProfile: () => 'p',
       requests: { mark: () => 0, reconcile: () => undefined, has: () => false },
+      pendingImages: () => new Map(),
+      imageScope: () => ({ baseUrl: 'https://hermes.local', profile: 'p' }),
+      imageJournal: { load: async () => [], mark: async () => undefined, clear: async () => true },
     };
     const state = new SessionState('telegram-1', host, { listedSource: 'telegram' });
     const opening = state.open({ listedSource: 'telegram' });
