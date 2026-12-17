@@ -30,3 +30,38 @@ All built-in character illustrations and emote image files located under
 to those character artworks are reserved by the copyright holder; they may not
 be redistributed, modified, or used for commercial or derivative works outside
 unmodified builds of Kawaii Hermes without explicit prior permission.
+
+---
+
+MIT 라이선스 (한국어 본문)
+
+Copyright (c) 2026 Jaehyun Park (earlydreamer)
+
+본 소프트웨어와 관련 문서 파일("소프트웨어")의 사본을 취득한 모든 사람에게
+소프트웨어를 제한 없이 취급할 권리를 무상으로 허가합니다. 이 권리에는 사용,
+복제, 수정, 병합, 게시, 배포, 재라이선스 및 소프트웨어 사본의 판매 권리와
+소프트웨어를 제공받은 자가 동일한 행위를 하도록 허용할 권리가 포함되며, 다음
+조건을 따릅니다.
+
+위 저작권 고지와 본 허가 고지는 소프트웨어의 모든 사본 또는 중요한 부분에
+포함되어야 합니다.
+
+소프트웨어는 상품성, 특정 목적에의 적합성 및 비침해성에 대한 보증을 포함하여
+명시적이거나 묵시적인 어떠한 종류의 보증 없이 "있는 그대로" 제공됩니다.
+저작자 또는 저작권자는 소프트웨어 또는 소프트웨어의 사용이나 기타 취급과
+관련하여 발생하는 계약, 불법행위 또는 기타 사유에 의한 어떠한 청구, 손해 또는
+기타 책임에 대해서도 책임을 지지 않습니다.
+
+---
+
+캐릭터 아트워크 및 브랜드 에셋 권리 안내
+
+위의 MIT 라이선스는 이 프로젝트의 소스 코드에만 엄격히 적용됩니다.
+`src/renderer/assets/char/` 아래에 있는 모든 내장 캐릭터 일러스트와 이모트
+이미지 파일에는 MIT 라이선스가 적용되지 않습니다. 해당 캐릭터 아트워크에 대한
+모든 권리는 저작권자에게 유보되며, 명시적인 사전 허가 없이 수정되지 않은
+Kawaii Hermes 빌드 외부에서 재배포, 수정, 상업적 이용 또는 2차적 저작물
+작성에 사용할 수 없습니다.
+
+본 한국어 본문은 이해를 돕기 위해 함께 제공하며, 해석상 차이가 있을 경우
+영문 원문을 기준으로 합니다.
