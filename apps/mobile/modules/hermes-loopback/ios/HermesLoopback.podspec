@@ -4,9 +4,9 @@ Pod::Spec.new do |s|
   s.summary = 'Ephemeral loopback callback for the Hermes native PKCE probe'
   s.description = s.summary
   s.license = { :type => 'MIT' }
-  s.author = 'Kawaii Hermes contributors'
-  s.homepage = 'https://github.com/earlydreamer/kawaii-hermes'
-  s.source = { :git => 'https://github.com/earlydreamer/kawaii-hermes.git' }
+  s.author = 'Kawaii Agent contributors'
+  s.homepage = 'https://github.com/earlydreamer/kawaii-agent'
+  s.source = { :git => 'https://github.com/earlydreamer/kawaii-agent.git' }
   s.platform = :ios, '16.4'
   s.swift_version = '5.9'
   s.static_framework = true

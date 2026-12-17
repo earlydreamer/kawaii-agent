@@ -1,10 +1,10 @@
 <p align="center">
-  <img src="src/renderer/assets/char/greeting.png" width="168" alt="Kawaii Hermes의 캐릭터가 손을 흔드는 모습" />
+  <img src="src/renderer/assets/char/greeting.png" width="168" alt="Kawaii Agent의 캐릭터가 손을 흔드는 모습" />
 </p>
 
-<h1 align="center">Kawaii Hermes</h1>
+<h1 align="center">Kawaii Agent</h1>
 
-<p align="center">Hermes를 바탕화면의 캐릭터로.</p>
+<p align="center">에이전트를 바탕화면의 캐릭터로.</p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/platform-Windows-0078D4?style=flat-square" alt="Windows" />
@@ -16,12 +16,12 @@
   <a href="#두-가지-사용-모드">사용 모드</a> ·
   <a href="#주요-기능">주요 기능</a> ·
   <a href="#시작하기">시작하기</a> ·
-  <a href="https://github.com/earlydreamer/kawaii-hermes/issues">피드백</a>
+  <a href="https://github.com/earlydreamer/kawaii-agent/issues">피드백</a>
 </p>
 
 ## 소개
 
-Kawaii Hermes는 [Hermes](https://hermes-agent.nousresearch.com/docs/)를 캐릭터와 대화하듯 사용할 수 있는 데스크톱 앱입니다.
+Kawaii Agent는 [Hermes](https://hermes-agent.nousresearch.com/docs/)를 캐릭터와 대화하듯 사용할 수 있는 데스크톱 앱입니다.
 
 터미널을 계속 들여다보지 않고도 에이전트에게 말을 걸고, 무슨 일을 하는지 살펴보고, 필요한 작업을 승인할 수 있도록 만들었습니다. 화면의 중심에는 캐릭터를 두고 대화, 작업 내역, 설정을 용도에 맞게 나눴습니다. 옆에 동료를 두고 함께 일하는 느낌을 담고자 합니다.
 
@@ -82,7 +82,7 @@ Kawaii Hermes는 [Hermes](https://hermes-agent.nousresearch.com/docs/)를 캐릭
 
 ## 시작하기
 
-Kawaii Hermes는 현재 개발 중이며 Windows에서 소스로 실행할 수 있습니다. 사용하려면 이 PC에 설치했거나 원격에서 실행 중인 Hermes가 필요합니다. Hermes 준비는 [공식 안내](https://hermes-agent.nousresearch.com/docs/)를 참고하세요.
+Kawaii Agent는 현재 개발 중이며 Windows에서 소스로 실행할 수 있습니다. 사용하려면 이 PC에 설치했거나 원격에서 실행 중인 Hermes가 필요합니다. Hermes 준비는 [공식 안내](https://hermes-agent.nousresearch.com/docs/)를 참고하세요.
 
 <details>
 <summary>소스에서 실행하기</summary>
@@ -90,8 +90,8 @@ Kawaii Hermes는 현재 개발 중이며 Windows에서 소스로 실행할 수 �
 Git, Node.js 22 계열의 최신 버전과 npm을 준비한 뒤 PowerShell에서 실행합니다.
 
 ```powershell
-git clone https://github.com/earlydreamer/kawaii-hermes.git
-cd kawaii-hermes
+git clone https://github.com/earlydreamer/kawaii-agent.git
+cd kawaii-agent
 npm ci
 npm start
 ```
@@ -106,17 +106,17 @@ npm start
 
 ## 피드백과 기여
 
-사용 중 생긴 문제나 제안은 [GitHub Issues](https://github.com/earlydreamer/kawaii-hermes/issues)에 남겨 주세요. 문제를 재현한 순서와 기대한 동작을 알려주면 확인하는 데 도움이 됩니다.
+사용 중 생긴 문제나 제안은 [GitHub Issues](https://github.com/earlydreamer/kawaii-agent/issues)에 남겨 주세요. 문제를 재현한 순서와 기대한 동작을 알려주면 확인하는 데 도움이 됩니다.
 
 코드와 문서 수정은 Pull Request로 제안할 수 있습니다. 큰 변경은 먼저 이슈에서 방향을 이야기해 주세요.
 
 ## 관련 프로젝트
 
-[Hermes Agent](https://github.com/NousResearch/hermes-agent)는 이 앱이 연결하는 에이전트입니다. Kawaii Hermes는 Hermes를 위한 별도의 캐릭터 데스크톱 앱으로 개발하고 있습니다.
+[Hermes Agent](https://github.com/NousResearch/hermes-agent)는 이 앱이 연결하는 에이전트입니다. Kawaii Agent는 Hermes를 위한 별도의 캐릭터 데스크톱 앱으로 개발하고 있습니다.
 
 ## 라이선스
 
-Kawaii Hermes는 소프트웨어와 시각 에셋에 서로 다른 라이선스를 적용합니다.
+Kawaii Agent는 소프트웨어와 시각 에셋에 서로 다른 라이선스를 적용합니다.
 
 - **소프트웨어**: 소스 코드, 문서, 빌드 스크립트 및 설정 파일에는 [MIT License](LICENSE)([한국어 참고 번역](docs/LICENSE.ko.md))가 적용됩니다.
 - **캐릭터 아트워크 및 브랜드 에셋**: `src/renderer/assets/char/` 경로의 캐릭터 일러스트와 표정 이미지에는 별도의 [에셋 라이선스](ASSET_LICENSE.md)가 적용되며 MIT 라이선스의 적용 대상이 아닙니다. 로컬 수정 빌드, 기여 테스트 및 비상업적 팬아트·2차 창작은 허용하지만, 제3자의 상업적 무단 이용과 원본 에셋 파일의 타 프로젝트 전용은 금지되며 에셋이 포함된 비공식 빌드의 외부 배포에는 별도 허가가 필요합니다.

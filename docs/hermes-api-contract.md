@@ -1,4 +1,4 @@
-# Kawaii Hermes의 Hermes Gateway 계약
+# Kawaii Agent의 Hermes Gateway 계약
 
 ## v0.22.2 기준 확인 (H22-00)
 

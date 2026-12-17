@@ -1,6 +1,6 @@
 {
-  "name": "kawaii-hermes",
-  "productName": "Kawaii Hermes",
+  "name": "kawaii-agent",
+  "productName": "Kawaii Agent",
   "version": "0.1.0",
   "description": "A lightweight character desktop surface for Hermes agent runs.",
   "main": ".vite/build/main.js",
