@@ -160,3 +160,7 @@ xcodebuild build-for-testing -workspace ios/KawaiiHermes.xcworkspace \
 주의: `scripts/ios/ProbeUITests.swift`는 제거된 검증 화면의 식별자(`probe-metrics`, `probe-composer`)에 의존한다. 현재 A0 빌드에서는 이 UI 테스트를 실행할 수 없으며, 식별자와 시나리오를 A0 화면에 맞추는 작업은 #367에서 한다. 아래 절차는 #367 갱신 전의 기록이다.
 
 `scripts/ios/ProbeUITests.swift`의 검증은 순차 실행한다. `test01OpenOfficialLogin`이 시스템 로그인 화면을 연 뒤 사용자가 iPhone에서 직접 로그인한다. 그 다음 `test02ConversationAndRestore`로 전용 대화 두 번과 Home·복귀를, `test03ColdRestore`로 프로세스 종료·저장 로그인 복원을 확인한다. `xcodebuild test-without-building`에서 메서드를 각각 `-only-testing`으로 선택하며, 비밀번호 입력 중에는 테스트를 실행하지 않는다. 테스트는 서버 주소·자격·UI 전체를 로그에 출력하지 않는다. XCTest 진단 산출물에는 화면이 포함될 수 있으므로 로컬에 유지하고 공유 기록에 넣지 않는다.
+
+## 라이선스
+
+모바일 앱 소프트웨어는 루트의 [`LICENSE`](../../LICENSE)(MIT)를 따릅니다. 데스크톱 앱과 공유하는 `src/renderer/assets/char/` 캐릭터 에셋은 [`ASSET_LICENSE.md`](../../ASSET_LICENSE.md), 공식 공유 클라이언트 모듈(`vendor/hermes-shared/`)은 [`vendor/hermes-shared/LICENSE`](../../vendor/hermes-shared/LICENSE)를 따릅니다.

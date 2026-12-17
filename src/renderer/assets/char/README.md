@@ -34,3 +34,7 @@ python scripts/split-emotes.py \
 
 `--out-dir`에는 20종 전체와 `comparison.png`(전종 비교 이미지)가 나오고,
 `--app-dir`에는 위 표의 11종만 복사된다.
+
+## 라이선스
+
+이 디렉터리의 캐릭터 일러스트와 표정 이미지는 MIT 라이선스 적용 대상이 아니며, 루트의 [`ASSET_LICENSE.md`](../../../../ASSET_LICENSE.md)를 따릅니다.
