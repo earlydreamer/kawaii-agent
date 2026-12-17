@@ -37,12 +37,16 @@ export interface CronState {
   jobs: CronJobRow[] | null;
   error: string;
   runs: Record<string, RunsState>;
+  revision: number;
 }
 
 export interface Scope { baseUrl: string; profile: string }
 
 export interface HermesApi {
   snap: RegistrySnapshot;
+  /** 같은 로그인에서도 다시 열린 소켓을 구분한다. */
+  connectionCycle: number;
+  getConnectionCycle(): number;
   // 무대 표정과 한 줄 상태다. 완료 4초가 지나면 스스로 대기로 돌아오도록 Provider가 다시 그린다.
   stage: ReturnType<typeof deriveStage>;
   // 완료 표시가 만료될 때마다 바뀌는 값이다. 세션별 무대를 따로 계산하는 화면이 의존성에 넣는다.
@@ -52,6 +56,7 @@ export interface HermesApi {
   // 마지막 작업의 오류 문구다. 다음 작업을 시작하면 지운다.
   error: string;
   signIn(server: string, profile: string, mode: SignInMode): Promise<void>;
+  switchProfile(profile: string): Promise<void>;
   cancelLogin(): void;
   logout(): Promise<void>;
   reconnect(): Promise<void>;
@@ -66,6 +71,8 @@ export interface HermesApi {
   // 목록 REST와 자동 실행이 쓰는 프로필이다. 적은 프로필이거나, 비웠으면 서버의 현재 프로필(읽지 못하면 빈 문자열)이다. 저장 스코프는 바꾸지 않는다.
   profile: string;
   open(storedId: string, hints?: SessionHints): Promise<void>;
+  retrySession(storedId: string): Promise<void>;
+  retryTelegramTail(storedId: string): void;
   create(): Promise<string>;
   send(storedId: string, text: string, attachments?: Attachment[]): Promise<SendResult>;
   readHistoryImage(storedId: string, path: string): Promise<unknown>;
@@ -78,6 +85,7 @@ export interface HermesApi {
   respondClarify(wireId: string, answers: Record<string, string>): Promise<void>;
   list: ListState;
   refreshList(): Promise<void>;
+  refreshData(): Promise<void>;
   loadMoreList(): Promise<void>;
   cron: CronState;
   refreshCron(): Promise<void>;
@@ -91,7 +99,7 @@ export interface HermesApi {
 const HermesContext = createContext<HermesApi | null>(null);
 
 const emptyList: ListState = { sessions: [], loading: false, error: '', loaded: false, canLoadMore: false, serverCapped: false };
-const emptyCron: CronState = { jobs: null, error: '', runs: {} };
+const emptyCron: CronState = { jobs: null, error: '', runs: {}, revision: 0 };
 const doneWindowMs = 4000;
 const enc = encodeURIComponent;
 const inflightDrafts = new InflightDrafts();
@@ -100,7 +108,19 @@ const inflightDrafts = new InflightDrafts();
 // 목록·자동 실행·고정은 연결이 열릴 때마다 서버에서 다시 읽는다.
 export function HermesProvider({ children }: { children: ReactNode }) {
   const [snap, setSnap] = useState<RegistrySnapshot>(appRuntime.getSnapshot);
-  useEffect(() => appRuntime.subscribe(setSnap), []);
+  const connectionCycle = useRef(0);
+  const [renderedConnectionCycle, setRenderedConnectionCycle] = useState(0);
+  const wasOpen = useRef(false);
+  const getConnectionCycle = useCallback(() => connectionCycle.current, []);
+  useEffect(() => appRuntime.subscribe(next => {
+    const open = next.auth.authenticated && next.connection === 'open';
+    if (open && !wasOpen.current) {
+      connectionCycle.current++;
+      setRenderedConnectionCycle(connectionCycle.current);
+    }
+    wasOpen.current = open;
+    setSnap(next);
+  }), []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [serverInput, setServerInput] = useState(appRuntime.loginScope?.baseUrl ?? process.env.EXPO_PUBLIC_GATEWAY_URL ?? '');
@@ -118,6 +138,11 @@ export function HermesProvider({ children }: { children: ReactNode }) {
   // 오래된 응답이 새 스코프나 새 연결의 상태를 덮지 않게 하는 세대 번호다.
   const listEpoch = useRef(0);
   const cronEpoch = useRef(0);
+  const cronFetchSeq = useRef(0);
+  const cronRunsSeq = useRef<Record<string, number>>({});
+  const profileEpoch = useRef(0);
+  const profileGeneration = useRef<number | null>(null);
+  const profileConnectionCycle = useRef<number | null>(null);
   const listLimit = useRef(SESSION_LIST_STEP);
   const listVia = useRef<'rest' | 'ws'>('ws');
   // 한 번 REST 라우트가 없다고 확인된 연결은 계속 WS로 읽는다.
@@ -152,6 +177,9 @@ export function HermesProvider({ children }: { children: ReactNode }) {
   const resetData = useCallback(() => {
     listEpoch.current++;
     cronEpoch.current++;
+    profileEpoch.current++;
+    profileGeneration.current = null;
+    profileConnectionCycle.current = null;
     listLimit.current = SESSION_LIST_STEP;
     listVia.current = 'ws';
     restUnavailable.current = false;
@@ -160,19 +188,48 @@ export function HermesProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signIn = useCallback((server: string, profile: string, mode: SignInMode) => run(async () => {
-    inflightDrafts.activate(null);
-    await appRuntime.changeNotificationScope(null);
     const next: Scope = { baseUrl: gatewayBase(server), profile: profile.trim() };
-    inflightDrafts.activate(next);
-    appRuntime.loginScope = next;
-    appRuntime.effectiveProfile = next.profile;
-    scopeRef.current = next;
-    profileRef.current = next.profile;
-    setActiveProfile(next.profile);
-    setScope(next);
-    resetData();
-    try { await current.signIn(server, profile, mode); }
-    finally { if (current.credentialOwner) await appRuntime.pruneNotificationOwners(current.credentialOwner); }
+    // 소유자를 다시 확인하는 동안에는 이전 계정의 초안을 표시하지 않는다.
+    inflightDrafts.activate(null);
+    try {
+      await appRuntime.changeNotificationScope(null);
+      appRuntime.loginScope = next;
+      appRuntime.effectiveProfile = next.profile;
+      scopeRef.current = next;
+      profileRef.current = next.profile;
+      setActiveProfile(next.profile);
+      setScope(next);
+      resetData();
+      await current.signIn(server, profile, mode);
+    } finally {
+      const owner = current.credentialOwner;
+      const actualScope = scopeRef.current;
+      if (owner && actualScope && appRuntime.getSnapshot().auth.authenticated) {
+        inflightDrafts.activate(JSON.stringify([actualScope.baseUrl, owner, actualScope.profile]));
+      }
+      if (owner) await appRuntime.pruneNotificationOwners(owner);
+    }
+  }), [run, current, resetData, inflightDrafts]);
+
+  const switchProfile = useCallback((profile: string) => run(async () => {
+    const previous = scopeRef.current;
+    const owner = current.credentialOwner;
+    if (!previous || !owner) throw new Error('서버 연결을 확인한 뒤 다시 시도해줘.');
+    const next: Scope = { baseUrl: previous.baseUrl, profile: profile.trim() };
+    await current.switchProfile(next.profile, () => {
+      if (scopeRef.current !== previous || current.credentialOwner !== owner) throw new Error('연결이 바뀌었어. 다시 시도해줘.');
+      // watch는 새 범위가 공개되기 전에 중지한다. 기존 서버 세션에는 중단을 보내지 않는다.
+      void appRuntime.changeNotificationScope(null).catch(() => undefined);
+      appRuntime.loginScope = next;
+      appRuntime.effectiveProfile = next.profile;
+      scopeRef.current = next;
+      profileRef.current = next.profile;
+      inflightDrafts.activate(JSON.stringify([next.baseUrl, owner, next.profile]));
+      setActiveProfile(next.profile);
+      setProfileInput(next.profile);
+      setScope(next);
+      resetData();
+    });
   }), [run, current, resetData, inflightDrafts]);
 
   // 앱을 열 때 마지막 서버·프로필을 입력칸에 채우고 저장된 로그인으로 한 번 연결해 본다. 실패해도 설정 화면에서 다시 할 수 있다.
@@ -251,15 +308,20 @@ export function HermesProvider({ children }: { children: ReactNode }) {
 
   const refreshCron = useCallback(async () => {
     const sc = scopeRef.current;
-    const mine = ++cronEpoch.current;
+    const mine = cronEpoch.current;
+    const request = ++cronFetchSeq.current;
     const profile = profileRef.current;
     // 프로필이 없으면 자동 실행 REST를 쓰지 않는다. 화면이 안내 문구로 대신한다.
     if (!sc || !profile) { setCron(emptyCron); return; }
     try {
       const jobs = parseCronJobs(await current.rest(`/api/cron/jobs?profile=${enc(profile)}`));
-      if (mine === cronEpoch.current) setCron({ jobs, error: '', runs: {} });
+      if (mine === cronEpoch.current && request === cronFetchSeq.current) {
+        const jobIds = new Set(jobs.map(job => job.id));
+        setCron(previous => ({ jobs, error: '', revision: previous.revision + 1,
+          runs: Object.fromEntries(Object.entries(previous.runs).filter(([id]) => jobIds.has(id))) }));
+      }
     } catch (failure) {
-      if (mine === cronEpoch.current) setCron(previous => ({ ...previous, error: toUserMessage(failure) }));
+      if (mine === cronEpoch.current && request === cronFetchSeq.current) setCron(previous => ({ ...previous, error: toUserMessage(failure) }));
     }
   }, [current]);
 
@@ -267,13 +329,15 @@ export function HermesProvider({ children }: { children: ReactNode }) {
     const profile = profileRef.current;
     if (!scopeRef.current || !profile) return;
     const mine = cronEpoch.current;
+    const request = (cronRunsSeq.current[jobId] ?? 0) + 1;
+    cronRunsSeq.current[jobId] = request;
     setCron(previous => ({ ...previous, runs: { ...previous.runs, [jobId]: { loading: true, error: '', list: previous.runs[jobId]?.list } } }));
     try {
       const payload = await current.rest(`/api/cron/jobs/${enc(jobId)}/runs?profile=${enc(profile)}&limit=50`);
       const rows = parseCronRuns(payload, profile);
-      if (mine === cronEpoch.current) setCron(previous => ({ ...previous, runs: { ...previous.runs, [jobId]: { loading: false, error: '', list: rows } } }));
+      if (mine === cronEpoch.current && cronRunsSeq.current[jobId] === request) setCron(previous => ({ ...previous, runs: { ...previous.runs, [jobId]: { loading: false, error: '', list: rows } } }));
     } catch (failure) {
-      if (mine === cronEpoch.current) {
+      if (mine === cronEpoch.current && cronRunsSeq.current[jobId] === request) {
         setCron(previous => ({ ...previous, runs: { ...previous.runs, [jobId]: { loading: false, error: toUserMessage(failure), list: previous.runs[jobId]?.list } } }));
       }
     }
@@ -283,33 +347,95 @@ export function HermesProvider({ children }: { children: ReactNode }) {
   const ready = snap.auth.authenticated && snap.connection === 'open';
   const readyRef = useRef(false);
   readyRef.current = ready;
-  // 프로필을 비웠으면 먼저 서버의 현재 프로필(/api/profiles/active current)을 읽는다. 못 읽으면 지난번 값(없으면 비움)으로 기존 WS 경로를 쓴다.
+  // 재시도 때도 현재 프로필부터 다시 확인한다. 이전 연결의 확인 값을 새 연결에서 재사용하지 않는다.
+  const refreshData = useCallback(async () => {
+    const sc = scopeRef.current;
+    const initial = appRuntime.getSnapshot();
+    if (!sc || !initial.auth.authenticated || initial.connection !== 'open') return;
+    const mine = ++profileEpoch.current;
+    const cycle = connectionCycle.current;
+    const confirmedHere = profileGeneration.current === initial.generation && profileConnectionCycle.current === cycle;
+    if (!sc.profile && !confirmedHere) {
+      listEpoch.current++;
+      cronEpoch.current++;
+      profileRef.current = '';
+      setActiveProfile('');
+      appRuntime.effectiveProfile = '';
+      current.beginTranscriptProfileRecheck();
+      setList(emptyList);
+      setCron(emptyCron);
+    }
+    let resolved: string | null = null;
+    let failure: unknown;
+    let failed = false;
+    try { resolved = await resolveProfile(sc.profile, path => current.rest(path)); }
+    catch (error) { failed = true; failure = error; }
+    const now = appRuntime.getSnapshot();
+    if (mine !== profileEpoch.current || scopeRef.current !== sc || now.generation !== initial.generation || connectionCycle.current !== cycle
+      || !now.auth.authenticated || now.connection !== 'open') return;
+    // 같은 연결에서 잠시 확인에 실패해도 이전에 확인한 범위와 알림·워치 서비스를 유지한다.
+    if (failed && confirmedHere && profileRef.current) {
+      setCron(previous => ({ ...previous, error: `현재 프로필 다시 확인 실패: ${toUserMessage(failure)}` }));
+      await refreshList();
+      return;
+    }
+    const profile = resolved ?? '';
+    if (profileRef.current !== profile) {
+      listEpoch.current++;
+      cronEpoch.current++;
+      setList(emptyList);
+      setCron(emptyCron);
+    }
+    profileRef.current = profile;
+    profileGeneration.current = profile ? initial.generation : null;
+    profileConnectionCycle.current = profile ? cycle : null;
+    setActiveProfile(profile);
+    appRuntime.effectiveProfile = profile;
+    current.setTranscriptProfile(profile);
+    if (profile) {
+      const owner = current.notificationOwner;
+      if (owner) void appRuntime.changeNotificationScope({ baseUrl: sc.baseUrl, profile, owner }).catch(() => undefined);
+      await Promise.all([refreshList(), refreshCron()]);
+    } else {
+      cronEpoch.current++;
+      setCron({ ...emptyCron, error: failed
+        ? `현재 프로필 확인 실패: ${toUserMessage(failure)}`
+        : '서버가 현재 프로필 이름을 알려주지 않았어.' });
+      await refreshList();
+    }
+  }, [current, refreshList, refreshCron]);
+
   useEffect(() => {
-    if (!ready || !scope) return undefined;
-    let live = true;
-    void resolveProfile(scope.profile, path => current.rest(path)).then(resolved => {
-      if (!live || scopeRef.current !== scope) return;
-      current.setFileProfile(resolved ?? '');
-      if (resolved !== null) {
-        profileRef.current = resolved;
-        setActiveProfile(resolved);
-        appRuntime.effectiveProfile = resolved;
-        const owner = current.notificationOwner;
-        if (owner) void appRuntime.changeNotificationScope({ baseUrl: scope.baseUrl, profile: resolved, owner }).catch(() => undefined);
-      }
-      void refreshList();
-      void refreshCron();
-    });
-    return () => { live = false; };
-  }, [ready, snap.generation, scope, current, refreshList, refreshCron]);
+    if (ready && scope) void refreshData();
+    return () => { profileEpoch.current++; };
+  }, [ready, snap.generation, renderedConnectionCycle, scope, refreshData]);
 
   // 로그아웃·재로그인 필요로 인증이 풀리면 이전 계정의 목록을 남기지 않는다.
   useEffect(() => {
-    if (!snap.auth.authenticated) resetData();
-  }, [snap.auth.authenticated, resetData]);
+    if (!snap.auth.authenticated) { resetData(); inflightDrafts.activate(null); }
+  }, [snap.auth.authenticated, resetData, inflightDrafts]);
 
   // 세션이 끝나면 목록의 시각·미리보기가 바뀌므로 다시 읽는다.
-  useEffect(() => current.onSessionsChanged(() => { if (readyRef.current) void refreshList(); }), [current, refreshList]);
+  useEffect(() => {
+    let active = true;
+    let running = false;
+    let pending = false;
+    let lastRun = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = () => {
+      if (!active || !readyRef.current || !appRuntime.isForeground) { pending = false; return; }
+      pending = true;
+      if (running || timer) return;
+      const delay = Math.max(0, 10_000 - (Date.now() - lastRun));
+      if (delay) { timer = setTimeout(() => { timer = undefined; schedule(); }, delay); return; }
+      pending = false;
+      running = true;
+      lastRun = Date.now();
+      void Promise.all([refreshList(), refreshCron()]).finally(() => { running = false; if (pending) schedule(); });
+    };
+    const unsubscribe = current.onSessionsChanged(schedule);
+    return () => { active = false; if (timer) clearTimeout(timer); unsubscribe(); };
+  }, [current, refreshList, refreshCron]);
 
   const togglePin = useCallback(async (item: PinItem, pinned: boolean) => {
     const sc = scopeRef.current;
@@ -328,11 +454,12 @@ export function HermesProvider({ children }: { children: ReactNode }) {
   const actions = useMemo(() => makeHermesActions(current), [current]);
 
   const api = useMemo<HermesApi>(() => ({
-    snap, stage, stageTick: tick, busy, error,
-    signIn,
+    snap, connectionCycle: renderedConnectionCycle, getConnectionCycle, stage, stageTick: tick, busy, error,
+    signIn, switchProfile,
     ...actions,
     inflightDrafts,
     logout: () => run(async () => {
+      inflightDrafts.clear();
       inflightDrafts.activate(null);
       await appRuntime.changeNotificationScope(null);
       let cleanupError: unknown;
@@ -350,10 +477,10 @@ export function HermesProvider({ children }: { children: ReactNode }) {
     debugAuth: action => run(() => current.debugAuth(action)),
     serverInput, profileInput, setServerInput, setProfileInput,
     scope, profile: activeProfile,
-    list, refreshList: () => refreshList(), loadMoreList,
+    list, refreshList: () => refreshList(), refreshData, loadMoreList,
     cron, refreshCron, loadRuns,
     pins, togglePin, actionError,
-  }), [snap, stage, tick, busy, error, signIn, run, current, actions, inflightDrafts, serverInput, profileInput, scope, activeProfile, list, refreshList, loadMoreList, cron, refreshCron, loadRuns, pins, togglePin, actionError]);
+  }), [snap, renderedConnectionCycle, getConnectionCycle, stage, tick, busy, error, signIn, switchProfile, run, current, actions, inflightDrafts, serverInput, profileInput, scope, activeProfile, list, refreshList, refreshData, loadMoreList, cron, refreshCron, loadRuns, pins, togglePin, actionError]);
 
   return <HermesContext.Provider value={api}>{children}</HermesContext.Provider>;
 }

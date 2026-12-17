@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { Alert, BackHandler, Pressable, ScrollView, StyleSheet, Text, View, useColorScheme } from 'react-native';
+import { Alert, BackHandler, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { SessionFileLink, SessionFilePreview } from '../../../../../src/shared/session-file-links';
 import { parseFilePreview, type FileAccess } from '../../core/attachments/file-preview';
 import { saveSessionFile } from '../attachments/save-file';
 import { FileSaveTask } from '../attachments/file-save-task';
-import { palettes, themeFor, typography } from '../theme';
+import { typography } from '../theme';
+import { useAppTheme } from '../theme-context';
 
 export function FilePreviewSheet({ link, access, onClose }: { link: SessionFileLink; access: FileAccess; onClose(): void }) {
-  const palette = palettes[themeFor(useColorScheme())];
+  const { palette } = useAppTheme();
   const insets = useSafeAreaInsets();
   const [preview, setPreview] = useState<SessionFilePreview>();
   const [loading, setLoading] = useState(true);

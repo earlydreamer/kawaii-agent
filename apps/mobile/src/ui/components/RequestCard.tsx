@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useColorScheme } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { approvalLabel, type ApprovalChoice } from '../../core/requests/server-request';
 import { approvalCopy, approvalTargetRows } from '../../core/requests/approval-target';
 import type { RequestView } from '../../core/sessions/session-registry';
 import { toUserMessage } from '../error-message';
-import { palettes, themeFor, typography } from '../theme';
+import { accentForeground, typography } from '../theme';
+import { useAppTheme } from '../theme-context';
+import { ThemedInput } from './ThemedInput';
 
 const NO_COMMAND = '세부 명령은 Hermes가 제공하지 않았어.';
 const STALE_TEXT = '다시 확인 중이야.';
@@ -41,7 +43,7 @@ interface Props {
 
 // 허용·질문 요청 한 건. 선택한 답·전송 중·오류는 이 카드의 로컬 상태이며 wireId가 바뀌면 지운다.
 export function RequestCard({ request, sessionName, respondApproval, respondClarify, maxBodyHeight, lock }: Props) {
-  const palette = palettes[themeFor(useColorScheme())];
+  const { palette, theme } = useAppTheme();
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -90,7 +92,7 @@ export function RequestCard({ request, sessionName, respondApproval, respondClar
       style={[styles.button,
         kind === 'primary' ? { backgroundColor: palette.accentFill, borderColor: palette.accentFill } : { backgroundColor: palette.surface1, borderColor: palette.surface2 },
         locked && styles.disabled]}>
-      <Text style={[typography.secondary, { color: kind === 'primary' ? palette.surface3 : kind === 'quiet' ? palette.ink2 : palette.accentText }]}>{label}</Text>
+      <Text style={[typography.secondary, { color: kind === 'primary' ? accentForeground(theme) : kind === 'quiet' ? palette.ink2 : palette.accentText }]}>{label}</Text>
     </Pressable>;
 
   const choose = (choice: ApprovalChoice) => void run(() => respondApproval(request.wireId, choice));
@@ -146,10 +148,10 @@ export function RequestCard({ request, sessionName, respondApproval, respondClar
                 </Pressable>;
               })}
             </View>}
-            <TextInput accessibilityLabel={`${question.question} 답변 입력`} value={answer} editable={!locked}
+            <ThemedInput accessibilityLabel={`${question.question} 답변 입력`} value={answer} editable={!locked}
               multiline={question.multiSelect}
               onChangeText={value => setAnswers(previous => ({ ...previous, [question.qid]: value }))}
-              placeholder="직접 입력" placeholderTextColor={palette.ink3}
+              placeholder="직접 입력"
               style={[styles.input, { color: palette.ink1, backgroundColor: palette.canvas, borderColor: palette.surface2 }]} />
           </>}
       </View>;

@@ -3,8 +3,9 @@
  * REST 라우트가 없는 구버전 서버(404)만 WS `session.list`로 폴백하고, 인증·일시 오류는 감추지 않는다.
  */
 import { HttpError } from '../auth/auth-owner';
-import { parseGatewaySessionList, parseProfilesSessionList, SESSION_LIST_CRON_SOURCE, SESSION_LIST_INTERNAL_SOURCES, SESSION_LIST_MAX, SESSION_LIST_REST_MAX, SESSION_LIST_STEP, type SessionListItem } from '../../../../../src/shared/session-list';
+import { parseGatewaySessionList, SESSION_LIST_CRON_SOURCE, SESSION_LIST_INTERNAL_SOURCES, SESSION_LIST_MAX, SESSION_LIST_REST_MAX, SESSION_LIST_STEP, type SessionListItem } from '../../../../../src/shared/session-list';
 import { sortByActivity } from '../../../../../src/shared/session-groups';
+import { parseMobileProfilesSessionList } from './mobile-session-list';
 
 export interface SessionListResult {
   sessions: SessionListItem[];
@@ -50,8 +51,8 @@ async function fetchRestSessionSlices(deps: SessionListDeps, profile: string, li
     deps.rest(restPath(profile, sliceLimit, { excludeSources: CONVERSATION_EXCLUDE_SOURCES })),
     deps.rest(restPath(profile, sliceLimit, { source: SESSION_LIST_CRON_SOURCE })),
   ]);
-  const conv = parseProfilesSessionList(conversations);
-  const cron = parseProfilesSessionList(runs);
+  const conv = parseMobileProfilesSessionList(conversations);
+  const cron = parseMobileProfilesSessionList(runs);
   if (conv.errors.length || cron.errors.length) throw new Error('세션 목록의 일부를 읽지 못했어.');
   const merged = new Map<string, SessionListItem>();
   for (const session of [...conv.sessions, ...cron.sessions]) merged.set(session.id, session);

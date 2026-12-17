@@ -7,7 +7,6 @@ import type { GatewayEvent, SessionCreateResult, SessionHistoryResult, SessionRe
 import { JsonRpcGatewayError } from '../../../../../vendor/hermes-shared/src/json-rpc-channel';
 import type { JsonRpcGatewayClient } from '../../../../../vendor/hermes-shared/src/json-rpc-gateway';
 import { isSyntheticCronOutput } from '../../../../../src/shared/cron-run';
-import { parseSessionMessagesPage } from '../../../../../src/shared/session-history';
 import { admitSegmentDelta, admitSegmentSeal, segmentStamp, suffixPrefixOverlap, type SegmentCursor } from '../../../../../src/shared/stream-segments';
 import { readStableHistory } from '../../protocol';
 import type { ActivityEntry } from '../activity/activity-log';
@@ -16,6 +15,7 @@ import { detachStagedImages, uploadAttachments, type UploadOutcome } from '../at
 import { imageMarkerToken, type ImageJournal, type ImageJournalScope } from '../attachments/image-journal';
 import { type CronAuthority, ReadOnlyCronError } from './cron-authority';
 import { SendFailure, type SendResult } from './send-result';
+import { mergeTelegramTail, replaceStoredTelegramTail, restTranscript, telegramTranscript, TELEGRAM_TAIL_LIMIT } from './telegram-transcript';
 
 export { SendFailure, type SendResult } from './send-result';
 
@@ -36,10 +36,13 @@ export interface SessionSnapshot {
   readOnly: boolean;
   failed: boolean;
   notice: string;
+  historyState?: 'loading' | 'ready' | 'failed';
+  telegramTailStale?: boolean;
+  sendReady?: boolean;
   lastDoneAt?: number;
 }
 
-export interface SessionHints { listedSource?: string; storedSource?: string; title?: string }
+export interface SessionHints { listedSource?: string; storedSource?: string; title?: string; telegram?: boolean }
 
 /** endpoint·profile별로 보관하는 미소비 이미지 큐. null은 이미지 ACK가 없어 경로를 모르는 경우다. */
 export interface PendingImages { storedId: string; paths: string[] | null; submitUncertain: boolean; token: string }
@@ -48,6 +51,9 @@ export interface PendingImages { storedId: string; paths: string[] | null; submi
 export const promptSubmitTimeoutMs = 1_800_000;
 export const CRON_OUTPUT_NOTICE = '이 항목은 대화 세션이 아닌 예약 실행 출력이야. 실행 이력의 미리보기에서 확인해줘.';
 const RESTORE_FAILED_NOTICE = '복원하지 못했어. 다시 연결해줘. 메시지는 자동 재전송하지 않아.';
+const HISTORY_FAILED_NOTICE = '대화 이력을 확인하지 못했어. 다시 불러와줘.';
+const COMPLETED_HISTORY_FAILED_NOTICE = '완료 이벤트 이후 이력을 확인하지 못했어. 다시 불러와줘.';
+const SENT_HISTORY_FAILED_NOTICE = '전송은 됐지만 이력을 다시 읽지 못했어. 다시 불러와줘.';
 const SUBMIT_REJECTED_NOTICE = '서버가 메시지를 받지 않았어. 입력을 확인하고 다시 시도해줘.';
 const OWNER_UNCONFIRMED_NOTICE = '소유자가 메시지 접수를 확인하지 못했어. 이미 큐에 들어갔을 수 있으니 대화 기록을 먼저 확인해. 자동으로 재전송하지 않았어.';
 const CAP_NOTICE = '동시에 실행할 수 있는 세션 수를 채웠어. 다른 세션의 실행이 끝난 뒤 다시 시도해.';
@@ -74,6 +80,10 @@ export interface SessionHost {
   ended(state: SessionState): void;
   /** 지금 화면이 보고 있는 세션. */
   focused(): string | undefined;
+  authenticated(): boolean;
+  visible(): boolean;
+  viewVersion(): number;
+  transcriptProfile(): string;
   retained?(storedId: string): boolean;
   /** 허용·질문 대기 요청. resume 대조와 추적 해제 판단에 쓴다. */
   requests: {
@@ -90,14 +100,6 @@ export interface SessionHost {
 const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' ? value as Record<string, unknown> : {};
 
-/** REST 이력 행의 at은 ms, 게이트웨이 행의 timestamp는 epoch 초다. 같은 단위(초)로 맞춘다. */
-function restToTranscript(page: ReturnType<typeof parseSessionMessagesPage>): TranscriptMessage[] {
-  return [...page.messages].sort((a, b) => a.id - b.id).map(item => ({
-    role: item.role, text: item.text, row_id: item.id, display_kind: item.displayKind, name: item.toolName,
-    ...(item.at !== undefined ? { timestamp: item.at / 1000 } : {}),
-  }));
-}
-
 export class SessionState {
   private snap: SessionSnapshot;
   private hints: SessionHints;
@@ -111,6 +113,9 @@ export class SessionState {
   private buffered: GatewayEvent[] = [];
   private ready = false;
   private restorePending?: { generation: number; promise: Promise<void> };
+  private tailPending?: Promise<void>;
+  private tailDirty = false;
+  private telegramRows: TranscriptMessage[] = [];
   /** resume 중에는 다른 세션 것 포함 모든 이벤트를 버퍼에 둔다. */
   opening = false;
   /** 재연결 복원 대상인가(읽기 전용·거절·열기 실패는 아니다). */
@@ -121,18 +126,80 @@ export class SessionState {
   constructor(storedId: string, private readonly host: SessionHost, hints: SessionHints = {}) {
     this.hints = hints;
     this.snap = { storedId, source: hints.listedSource ?? hints.storedSource, messages: [], streaming: '', running: false,
-      uploading: false, uncertain: false, readOnly: false, failed: false, notice: '' };
+      uploading: false, uncertain: false, readOnly: false, failed: false, notice: '', historyState: 'loading' };
   }
 
   get storedId() { return this.snap.storedId; }
   get runtimeId() { return this.snap.runtimeId; }
-  get snapshot(): SessionSnapshot { return this.snap; }
+  get snapshot(): SessionSnapshot { return { ...this.snap, sendReady: this.available && !!this.host.client() }; }
   get sending() { return this.sendPending; }
   get available() { return this.ready && !this.opening && this.wantsResume && !this.detached; }
+  get isTelegram() { return this.hints.telegram ?? (this.snap.source?.trim().toLowerCase() === 'telegram'); }
 
   private set(patch: Partial<SessionSnapshot>) {
     this.snap = { ...this.snap, ...patch };
     if (!this.detached) this.host.changed();
+    if (this.tailDirty) this.pumpTelegramTail();
+  }
+
+  /** Telegram은 다른 프로세스가 이력을 쓸 수 있어, 열린 화면에서 저장된 tail을 다시 읽는다. */
+  requestTelegramTail() {
+    this.tailDirty = true;
+    this.pumpTelegramTail();
+  }
+
+  private canReadTelegramTail() {
+    return !this.detached && this.wantsResume && !this.refused && !this.snap.readOnly
+      && this.isTelegram && this.host.focused() === this.storedId
+      && this.host.visible() && this.host.authenticated() && !!this.host.client() && !!this.host.transcriptProfile()
+      && !this.snap.running && !this.snap.streaming && !this.snap.uploading && !this.sendPending;
+  }
+
+  private pumpTelegramTail() {
+    if (!this.tailDirty || this.tailPending || !this.canReadTelegramTail()) return;
+    this.tailDirty = false;
+    const pending = this.readTelegramTail();
+    this.tailPending = pending;
+    void pending.finally(() => {
+      if (this.tailPending === pending) this.tailPending = undefined;
+      if (this.tailDirty) this.pumpTelegramTail();
+    });
+  }
+
+  private async readTelegramTail() {
+    const client = this.host.client();
+    const generation = this.host.generation();
+    const view = this.host.viewVersion();
+    const profile = this.host.transcriptProfile();
+    const storedId = this.storedId;
+    const runtimeId = this.runtimeId;
+    const revision = this.revision;
+    const messages = this.snap.messages;
+    const current = () => this.canReadTelegramTail() && client === this.host.client()
+      && generation === this.host.generation() && view === this.host.viewVersion()
+      && profile === this.host.transcriptProfile() && storedId === this.storedId && runtimeId === this.runtimeId
+      && revision === this.revision && messages === this.snap.messages;
+    try {
+      if (runtimeId && (await client?.sessionReplayBarrier(runtimeId)) === false) throw new Error('replay pending');
+      if (!current()) return;
+      const path = `/api/sessions/${encodeURIComponent(storedId)}/messages?profile=${encodeURIComponent(profile)}&limit=${TELEGRAM_TAIL_LIMIT}&order=latest&include_compacted=true`;
+      const value = await this.host.rest(path);
+      if (runtimeId && (await client?.sessionReplayBarrier(runtimeId)) === false) throw new Error('replay pending');
+      if (!current()) { this.tailDirty = true; return; }
+      const rows = telegramTranscript(value, storedId, profile);
+      if (this.snap.telegramTailStale) this.set({ telegramTailStale: false });
+      if (!rows.length) return; // 빈 페이지는 현재 화면을 지우지 않는다.
+      const oldIds = new Set(this.telegramRows.map(row => row.row_id));
+      const existing = this.snap.messages.filter(row => row.row_id == null || !oldIds.has(row.row_id));
+      this.telegramRows = replaceStoredTelegramTail(this.telegramRows, rows);
+      const merged = mergeTelegramTail(existing, this.telegramRows);
+      if (JSON.stringify(merged) !== JSON.stringify(this.snap.messages)) {
+        this.set({ messages: merged });
+      }
+    } catch {
+      // 이전 행은 보존하되 최신 이력을 확인하지 못한 상태를 알린다.
+      if (current() && !this.snap.telegramTailStale) this.set({ telegramTailStale: true });
+    }
   }
 
   /** 새로 만든 세션: resume 없이 곧바로 준비 상태다. */
@@ -141,12 +208,13 @@ export class SessionState {
     this.ready = true;
     this.cursor = undefined;
     this.streamTurnId = '';
-    this.set({ runtimeId: result.session_id, messages: result.messages ?? [], streaming: '', running: false, notice: '' });
+    this.set({ runtimeId: result.session_id, messages: result.messages ?? [], streaming: '', running: false, notice: '', historyState: 'ready' });
   }
 
   async open(hints: SessionHints): Promise<void> {
     const authorityRun = ++this.authorityRun;
-    this.hints = { listedSource: hints.listedSource ?? this.hints.listedSource, storedSource: hints.storedSource ?? this.hints.storedSource };
+    this.hints = { listedSource: hints.listedSource ?? this.hints.listedSource, storedSource: hints.storedSource ?? this.hints.storedSource,
+      telegram: hints.telegram ?? this.hints.telegram };
     const id = this.storedId;
     const source = this.hints.listedSource ?? this.hints.storedSource;
     const title = hints.title?.trim();
@@ -155,13 +223,15 @@ export class SessionState {
     }
     if (isSyntheticCronOutput(id, source)) {
       this.blockRuntime();
-      this.set({ readOnly: true, notice: CRON_OUTPUT_NOTICE });
+      this.set({ readOnly: true, notice: CRON_OUTPUT_NOTICE, historyState: 'failed' });
       return;
     }
     const generation = this.host.generation();
-    const current = () => !this.detached && generation === this.host.generation() && authorityRun === this.authorityRun;
+    const cronProfile = this.host.transcriptProfile();
+    const current = () => !this.detached && generation === this.host.generation() && authorityRun === this.authorityRun
+      && cronProfile === this.host.transcriptProfile();
     try {
-      await this.host.cron.requireWritable(id, this.host.scope().profile, generation, this.hints);
+      await this.host.cron.requireWritable(id, cronProfile || undefined, generation, this.hints);
     } catch (error) {
       if (!current()) return;
       this.blockRuntime();
@@ -170,7 +240,7 @@ export class SessionState {
         await this.openReadOnly(generation, current);
       } else {
         // 판정 불가(권한·형식·연결 세대 변경)는 열지 않고 안내만 보인다.
-        this.set({ notice: error instanceof Error ? error.message : '예약 실행 상태를 확인하지 못했어.' });
+        this.set({ notice: error instanceof Error ? error.message : '예약 실행 상태를 확인하지 못했어.', historyState: 'failed' });
       }
       return;
     }
@@ -191,18 +261,24 @@ export class SessionState {
 
   private async openReadOnly(generation: number, current: () => boolean) {
     this.ready = false;
-    const profile = this.host.scope().profile;
+    this.set({ historyState: 'loading' });
+    const profile = this.host.transcriptProfile();
     if (!profile) {
-      this.set({ readOnly: true, runtimeId: undefined, running: false, streaming: '', notice: '프로필을 지정하면 이 예약 실행의 이력을 볼 수 있어.' });
+      this.set({ readOnly: true, runtimeId: undefined, running: false, streaming: '', notice: '현재 프로필을 확인하지 못했어. 대화함에서 다시 확인하거나 설정에서 직접 입력해줘.', historyState: 'failed' });
       return;
     }
     try {
       const value = await this.host.rest(`/api/sessions/${encodeURIComponent(this.storedId)}/messages?profile=${encodeURIComponent(profile)}&limit=60&order=latest`);
-      if (!current() || generation !== this.host.generation()) return;
-      const page = parseSessionMessagesPage(value, this.storedId);
-      this.set({ readOnly: true, runtimeId: undefined, running: false, streaming: '', messages: restToTranscript(page), notice: '' });
+      if (!current() || generation !== this.host.generation() || profile !== this.host.transcriptProfile()) return;
+      const body = record(value);
+      const pagination = record(body.pagination);
+      if ((body.session_id != null && body.session_id !== this.storedId) || (body.profile != null && body.profile !== profile)
+        || (pagination.order != null && pagination.order !== 'latest')) throw new Error('메시지 응답의 대상이 달라.');
+      this.set({ readOnly: true, runtimeId: undefined, running: false, streaming: '', messages: restTranscript(value), notice: '', historyState: 'ready' });
     } catch {
-      if (current()) this.set({ readOnly: true, notice: '예약 실행 이력을 읽지 못했어.' });
+      if (current() && generation === this.host.generation() && profile === this.host.transcriptProfile()) {
+        this.set({ readOnly: true, notice: '예약 실행 이력을 읽지 못했어.', historyState: 'failed' });
+      }
     }
   }
 
@@ -268,11 +344,12 @@ export class SessionState {
     const generation = this.host.generation();
     const current = () => !this.detached && run === this.resumeRun && generation === this.host.generation() && client === this.host.client();
     this.ready = false;
+    this.set({ historyState: 'loading' });
     try {
       const journalReady = await this.loadImageMarkers(current);
       if (journalReady && !this.sendPending) await this.recoverImages(client, current);
       if (!current()) return;
-      if (this.snap.runtimeId && (await client.sessionReplayBarrier(this.snap.runtimeId)) === false) return;
+      if (this.snap.runtimeId && (await client.sessionReplayBarrier(this.snap.runtimeId)) === false) throw new Error('replay pending');
       if (!current()) return;
       this.opening = true;
       this.buffered = [];
@@ -288,14 +365,16 @@ export class SessionState {
         ? open.flatMap(entry => (typeof (entry as { id?: unknown } | null)?.id === 'string' ? [(entry as { id: string }).id] : []))
         : undefined, mark);
       this.ready = true;
-      await this.refreshHistory(client, generation);
+      const historyReady = await this.refreshHistory(client, generation);
+      if (current()) this.set(historyReady ? { historyState: 'ready' }
+        : { historyState: 'failed', notice: HISTORY_FAILED_NOTICE });
       // 복원한 세션이 이미 끝났고 화면도 보고 있지 않으면 추적에서 내린다(snapshot은 남는다).
       if (current() && !this.snap.running && !this.sendPending && this.host.focused() !== this.storedId && !this.host.retained?.(this.storedId) && !this.hasRequests()) {
         this.release();
         this.host.changed();
       }
     } catch {
-      if (current()) this.set({ notice: RESTORE_FAILED_NOTICE });
+      if (current()) this.set({ notice: RESTORE_FAILED_NOTICE, historyState: 'failed' });
     } finally {
       if (run === this.resumeRun) { this.opening = false; this.buffered = []; }
     }
@@ -326,7 +405,8 @@ export class SessionState {
     this.streamTurnId = '';
     this.set({
       runtimeId: live,
-      messages: Array.isArray(result.messages) ? result.messages : this.snap.messages,
+      messages: Array.isArray(result.messages)
+        ? (this.isTelegram && this.telegramRows.length ? mergeTelegramTail(result.messages, this.telegramRows) : result.messages) : this.snap.messages,
       running,
       turnMarker: undefined,
       watchPhase: running ? (snapshotText ? 'speaking' : 'working') : undefined,
@@ -357,14 +437,25 @@ export class SessionState {
 
   private async refreshHistory(client: JsonRpcGatewayClient, generation: number) {
     const runtimeId = this.snap.runtimeId;
-    if (!runtimeId) return;
+    if (!runtimeId) return false;
     const result = await readStableHistory({
       current: () => !this.detached && generation === this.host.generation() && client === this.host.client() && runtimeId === this.snap.runtimeId,
       revision: () => this.revision,
       barrier: () => client.sessionReplayBarrier(runtimeId),
       read: () => client.request<SessionHistoryResult>('session.history', { session_id: runtimeId, ...this.host.scope() }),
     });
-    if (result) this.set({ messages: result.messages, ...(!this.snap.running ? { streaming: '' } : {}) });
+    if (result) {
+      const historyNotice = [HISTORY_FAILED_NOTICE, COMPLETED_HISTORY_FAILED_NOTICE, SENT_HISTORY_FAILED_NOTICE].includes(this.snap.notice);
+      if (this.isTelegram && !result.messages.length && this.snap.messages.length) {
+        this.set({ historyState: 'ready', ...(historyNotice ? { notice: '' } : {}), ...(!this.snap.running && this.snap.streaming ? { streaming: '' } : {}) });
+        return true;
+      }
+      this.set({ messages: this.telegramRows.length && this.isTelegram
+        ? mergeTelegramTail(result.messages, this.telegramRows) : result.messages, historyState: 'ready',
+      ...(historyNotice ? { notice: '' } : {}), ...(!this.snap.running ? { streaming: '' } : {}) });
+      return true;
+    }
+    return false;
   }
 
   /** 레지스트리가 모든 이벤트를 넘긴다. resume 중이면 버퍼에, 아니면 이 세션 것만 반영한다. */
@@ -419,8 +510,13 @@ export class SessionState {
       const client = this.host.client();
       const finish = () => { if (!this.detached) this.host.ended(this); };
       if (client) {
-        void this.refreshHistory(client, this.host.generation())
-          .catch(() => this.set({ notice: '완료 이벤트 이후 이력 재조회가 필요해.' }))
+        const generation = this.host.generation();
+        const runtimeId = this.snap.runtimeId;
+        const failed = () => { if (!this.detached && generation === this.host.generation() && client === this.host.client() && runtimeId === this.snap.runtimeId)
+          this.set({ notice: COMPLETED_HISTORY_FAILED_NOTICE, historyState: 'failed' }); };
+        void this.refreshHistory(client, generation)
+          .then(ready => { if (!ready) failed(); })
+          .catch(failed)
           .finally(finish);
       } else finish();
     } else if (event.type === 'error') {
@@ -462,10 +558,12 @@ export class SessionState {
     // 첫 await 전에 점유한다. 복원·완료 이벤트가 running을 내려도 이 호출이 끝나기 전에는 다시 보내지 않는다.
     if (this.sendPending || this.snap.running || this.snap.uploading || (!text.trim() && attachments.length === 0)) return 'not-sent';
     this.sendPending = true;
+    this.revision++;
     try {
       return await this.sendLocked(text, attachments, admitted);
     } finally {
       this.sendPending = false;
+      if (this.tailDirty) this.pumpTelegramTail();
       if (!this.detached && !this.snap.running && this.host.focused() !== this.storedId && !this.host.retained?.(this.storedId) && !this.hasRequests()) {
         this.release();
         this.host.changed();
@@ -489,12 +587,13 @@ export class SessionState {
     const generation = this.host.generation();
     const scope = this.host.scope();
     const authorityRun = ++this.authorityRun;
+    const cronProfile = this.host.transcriptProfile();
     const stillCurrent = () => !this.detached && generation === this.host.generation() && client === this.host.client()
-      && runtimeId === this.snap.runtimeId && authorityRun === this.authorityRun;
+      && runtimeId === this.snap.runtimeId && authorityRun === this.authorityRun && cronProfile === this.host.transcriptProfile();
     const pendingImages = this.host.pendingImages();
     const journalScope = this.host.imageScope();
     try {
-      await this.host.cron.requireWritable(this.storedId, scope.profile, generation, this.hints);
+      await this.host.cron.requireWritable(this.storedId, cronProfile || undefined, generation, this.hints);
     } catch (error) {
       if (!stillCurrent()) return 'not-sent';
       this.blockRuntime();
@@ -599,8 +698,10 @@ export class SessionState {
       throw new SendFailure('uncertain', '전송 결과 미확인');
     }
     if (!await clearImages()) this.set({ notice: IMAGE_STORE_NOTICE });
+    const historyFailed = () => { if (stillCurrent()) this.set({ notice: SENT_HISTORY_FAILED_NOTICE, historyState: 'failed' }); };
     await this.refreshHistory(client, generation)
-      .catch(() => this.set({ notice: '전송은 됐지만 이력을 다시 읽지 못했어. 다시 연결·복원으로 확인해줘.' }));
+      .then(ready => { if (!ready) historyFailed(); })
+      .catch(historyFailed);
     return 'sent';
   }
 

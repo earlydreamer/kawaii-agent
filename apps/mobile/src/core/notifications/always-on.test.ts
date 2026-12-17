@@ -55,7 +55,7 @@ describe('상시 모드 생명주기', () => {
     vi.mocked(ctx.deps.permission).mockResolvedValue(false);
     await expect(ctx.owner.start(scope, config)).rejects.toThrow('알림 권한');
     expect(ctx.deps.service.start).not.toHaveBeenCalled();
-    expect(ctx.owner.status.mode).toBe('error');
+    expect(ctx.owner.status).toMatchObject({ mode: 'error', permissionDenied: true });
   });
   it('서비스만 있고 headless가 없으면 성공으로 보이지 않는다', async () => {
     const ctx = setup(); await ctx.owner.setScope(scope);
@@ -157,6 +157,7 @@ describe('상시 모드 생명주기', () => {
     await ctx.owner.permissionRevoked();
     expect(ctx.owner.status.mode).toBe('error');
     expect(ctx.owner.status.message).toContain('알림 권한');
+    expect(ctx.owner.status.permissionDenied).toBe(true);
     expect(ctx.deps.stopNtfy).toHaveBeenCalled();
     expect(ctx.deps.suspend).not.toHaveBeenCalled();
   });

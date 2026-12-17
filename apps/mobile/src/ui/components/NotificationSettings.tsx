@@ -1,15 +1,17 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { Platform, Pressable, StyleSheet, Text, TextInput, View, useColorScheme } from 'react-native';
+import { Linking, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { appRuntime } from '../../core/app-runtime';
 import { disableMessaging, readMessaging, testMessaging, writeMessaging, type MessagingPlatform } from '../../core/notifications/messaging';
 import { service } from '../../core/notifications/native-service';
 import { selectNtfyConfig } from '../../core/notifications/ntfy';
 import { loadNtfyConfig, saveNtfyConfig, type NotificationScope } from '../../core/notifications/secure-config';
 import { useHermes } from '../hermes-provider';
-import { palettes, themeFor, typography } from '../theme';
+import { typography } from '../theme';
+import { useAppTheme } from '../theme-context';
+import { ThemedInput } from './ThemedInput';
 
 export function NotificationSettings() {
-  const palette = palettes[themeFor(useColorScheme())];
+  const { palette } = useAppTheme();
   const { snap, scope, profile } = useHermes();
   const mode = useSyncExternalStore(appRuntime.subscribeMode, appRuntime.getMode);
   const [server, setServer] = useState('');
@@ -20,6 +22,9 @@ export function NotificationSettings() {
   const [savedServer, setSavedServer] = useState('');
   const [clearToken, setClearToken] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [loadedKey, setLoadedKey] = useState('');
+  const [loadRetry, setLoadRetry] = useState(0);
   const [message, setMessage] = useState('');
   const [platform, setPlatform] = useState<MessagingPlatform>();
   const version = useRef(0);
@@ -30,17 +35,22 @@ export function NotificationSettings() {
 
   useEffect(() => {
     const mine = ++version.current;
+    setLoadedKey('');
     setServer(''); setTopic(''); setInboundTopic(''); setToken(''); setSavedToken(''); setSavedServer(''); setClearToken(false); setPlatform(undefined); setMessage(''); setBusy(false);
-    if (!scope || !profile || !snap.auth.authenticated || !owner) return undefined;
+    if (!scope || !profile || !snap.auth.authenticated || !owner) { setLoading(false); return undefined; }
+    setLoading(true);
     const current: NotificationScope = { baseUrl: scope.baseUrl, profile, owner };
     void loadNtfyConfig(current).then(saved => {
-      if (mine !== version.current || !saved) return;
-      setServer(saved.server); setTopic(saved.topic); setSavedToken(saved.token); setSavedServer(saved.server);
-    }).catch(() => { if (mine === version.current) setMessage('폰에 저장된 ntfy 설정을 읽지 못했어.'); });
+      if (mine !== version.current) return;
+      if (saved) { setServer(saved.server); setTopic(saved.topic); setSavedToken(saved.token); setSavedServer(saved.server); }
+      setLoadedKey(key);
+    }).catch(() => { if (mine === version.current) setMessage('폰에 저장된 ntfy 설정을 읽지 못했어. 다시 불러와줘.'); })
+      .finally(() => { if (mine === version.current) setLoading(false); });
     return () => { version.current++; };
-  }, [scope, profile, snap.auth.authenticated, owner]);
+  }, [scope, profile, snap.auth.authenticated, owner, key, loadRetry]);
 
   if (Platform.OS !== 'android') return null;
+  const configReady = !!key && loadedKey === key;
   const target = (): NotificationScope => {
     const selected = appRuntime.getScope();
     if (!scope || !profile || !snap.auth.authenticated || !selected || selected.baseUrl !== scope.baseUrl || selected.profile !== profile || selected.owner !== owner) {
@@ -60,14 +70,14 @@ export function NotificationSettings() {
   };
   const request = async (path: string, init?: RequestInit) => appRuntime.registry.messagingRequest(path, init);
   const button = (label: string, onPress: () => void, disabled = false) => <Pressable accessibilityRole="button" accessibilityLabel={label}
-    accessibilityState={{ disabled: disabled || busy }} disabled={disabled || busy} onPress={onPress}
-    style={[styles.button, { borderColor: palette.surface2, backgroundColor: palette.surface3 }, (disabled || busy) && styles.disabled]}>
+    accessibilityState={{ disabled: disabled || busy || loading }} disabled={disabled || busy || loading} onPress={onPress}
+    style={[styles.button, { borderColor: palette.surface2, backgroundColor: palette.surface3 }, (disabled || busy || loading) && styles.disabled]}>
     <Text style={[typography.secondary, { color: palette.accentText }]}>{label}</Text>
   </Pressable>;
   const field = (label: string, value: string, onChange: (value: string) => void, placeholder: string, secret = false) => <View style={styles.field}>
     <Text style={[typography.eyebrow, { color: palette.ink3 }]}>{label}</Text>
-    <TextInput accessibilityLabel={label} value={value} onChangeText={onChange} editable={!!key && !busy}
-      secureTextEntry={secret} autoCapitalize="none" autoCorrect={false} placeholder={placeholder} placeholderTextColor={palette.ink3}
+    <ThemedInput accessibilityLabel={label} value={value} onChangeText={onChange} editable={configReady && !busy && !loading}
+      secureTextEntry={secret} autoCapitalize="none" autoCorrect={false} placeholder={placeholder}
       style={[styles.input, { color: palette.ink1, borderColor: palette.surface2, backgroundColor: palette.surface3 }]} />
   </View>;
   const label = mode.mode === 'on' ? (mode.notifications ? `상시 연결 켜짐 · ntfy ${mode.ntfy === 'connected' ? '연결됨' : mode.ntfy === 'reconnecting' ? '다시 연결 중' : '연결 중'}` : '워치를 위해 상시 연결 중')
@@ -77,8 +87,13 @@ export function NotificationSettings() {
     <Text accessibilityRole="header" style={[typography.body, { color: palette.ink1 }]}>알림</Text>
     <Text style={[typography.secondary, { color: palette.ink2 }]}>{label}</Text>
     {!!mode.message && <Text accessibilityRole="alert" style={[typography.secondary, { color: palette.error }]}>{mode.message}</Text>}
+    {mode.permissionDenied && button('알림 권한 설정 열기', () => {
+      void Linking.openSettings().catch(() => setMessage('설정을 열지 못했어. 기기 설정에서 알림 권한을 확인해줘.'));
+    })}
     {!service.available && <Text style={[typography.secondary, { color: palette.ink3 }]}>이 빌드에서는 상시 알림을 지원하지 않아.</Text>}
     {!key && <Text style={[typography.secondary, { color: palette.ink3 }]}>서버에 로그인하고 프로필을 확인하면 설정할 수 있어.</Text>}
+    {!!key && loading && <Text style={[typography.caption, { color: palette.ink3 }]}>폰 설정을 불러오는 중이야.</Text>}
+    {!!key && !loading && !configReady && button('폰 설정 다시 불러오기', () => setLoadRetry(value => value + 1))}
     {field('ntfy 서버 주소', server, setServer, 'https://ntfy 서버')}
     {field('받을 ntfy 토픽', topic, setTopic, '추측하기 어려운 토픽')}
     {field('폰 ntfy 토큰', token, value => { setToken(value); if (value) setClearToken(false); }, savedToken && !clearToken ? '폰에 저장된 토큰 유지' : '토큰이 필요하면 입력해', true)}
@@ -90,13 +105,13 @@ export function NotificationSettings() {
       {button('폰 설정 저장', () => void run(async (sc, current) => {
         const value = config(); await saveNtfyConfig(sc, value); if (!current()) return;
         setSavedToken(value.token); setSavedServer(value.server); setToken(''); setClearToken(false); setMessage('폰에 ntfy 설정을 저장했어.');
-      }), !key)}
+      }), !configReady)}
       {mode.notifications
         ? button('상시 알림 끄기', () => void run(async (_sc, current) => { await appRuntime.stopNotifications(); if (current()) setMessage('상시 알림을 껐어.'); }))
         : button('상시 알림 켜기', () => void run(async (_sc, current) => {
           const value = config(); await appRuntime.startNotifications(value); if (!current()) return;
           setSavedToken(value.token); setSavedServer(value.server); setToken(''); setClearToken(false);
-        }), !key || !service.available || mode.mode === 'starting' || mode.mode === 'stopping')}
+        }), !configReady || !service.available || mode.mode === 'starting' || mode.mode === 'stopping')}
     </View>
     <Text style={[typography.caption, { color: palette.ink3 }]}>배터리 최적화나 기기 절전으로 연결이 끊길 수 있어. 필요하면 기기 설정에서 이 앱의 배터리 제한을 확인해줘.</Text>
     {button('배터리 설정 열기', () => { void service.openBatterySettings().catch(() => setMessage('배터리 설정을 열지 못했어. 기기 설정에서 확인해줘.')); }, !service.available)}

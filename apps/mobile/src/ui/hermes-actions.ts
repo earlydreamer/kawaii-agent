@@ -9,6 +9,8 @@ export function makeHermesActions(registry: SessionRegistry) {
   return {
     cancelLogin: () => registry.cancelLogin(),
     open: (storedId: string, hints?: SessionHints) => registry.open(storedId, hints),
+    retrySession: (storedId: string) => registry.retrySession(storedId),
+    retryTelegramTail: (storedId: string) => registry.retryTelegramTail(storedId),
     create: () => registry.create(),
     send: (storedId: string, text: string, attachments?: Attachment[]) => registry.send(storedId, text, attachments),
     readHistoryImage: (storedId: string, path: string) => registry.readHistoryImage(storedId, path),

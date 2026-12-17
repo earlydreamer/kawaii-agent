@@ -69,13 +69,41 @@ Windows에서 native 빌드를 하려면 아래 두 가지를 먼저 갖춘다. 
 
 이유: `react-native-safe-area-context`의 codegen 객체 경로가 260자를 넘고, ninja 1.12 이상만 긴 경로를 처리한다. 3.22.1에 번들된 ninja 1.10.2는 실패한다. 앱 모듈의 CMake 버전은 `plugins/with-android-cmake-version.js`가 `app.json` 설정을 따라 3.31.6으로 고정한다.
 
-`npx expo run:android`는 로컬 개발 빌드를 만든다. 원격 기기에 APK만 전달해 실행할 때는 생성한 Android 프로젝트에서 JS가 포함된 APK를 만든다. 아래는 디버그 서명을 사용하는 내부 검증용 빌드이며 스토어 배포가 아니다.
+`npx expo run:android`는 로컬 개발 빌드를 만듭니다. 원격 기기에 전달할 내부 검증용 APK는 생성한 Android 프로젝트에서 다음과 같이 빌드합니다. `kawaiiQaSigning=true`를 지정할 때만 디버그 키로 서명하며, 이 APK는 제품 배포용이 아닙니다.
 
 ```powershell
-.\android\gradlew.bat -p android :app:assembleRelease -PreactNativeArchitectures=arm64-v8a --max-workers=2 --console=plain
+.\android\gradlew.bat -p android :app:assembleRelease -PkawaiiQaSigning=true -PreactNativeArchitectures=arm64-v8a --max-workers=2 --console=plain
 ```
 
-해당 명령 전에 `JAVA_HOME`, `ANDROID_HOME`과 SDK 경로를 준비해야 한다. 생성한 `android/local.properties`로 SDK 경로를 지정할 수도 있다. APK는 `android/app/build/outputs/apk/release/app-release.apk`에 생긴다. 원격 전송 전후 SHA-256, 설치·실행·화면·서버 동작을 각각 확인한다. 현재 빌드에는 source SHA를 표시하는 `EXPO_PUBLIC_PROBE_SOURCE` 입력이 없다(코드에서 읽지 않는다). 빌드한 source SHA는 검증 기록에 따로 적는다.
+해당 명령 전에 `JAVA_HOME`, `ANDROID_HOME`과 SDK 경로를 준비해야 합니다. 생성한 `android/local.properties`로 SDK 경로를 지정할 수도 있습니다. QA APK는 `android/app/build/outputs/apk/release/app-release.apk`에 생깁니다. 속성을 생략하면 release는 기본적으로 미서명이며 `app-release-unsigned.apk`가 생성됩니다. 원격 전송 전후 SHA-256, 설치·실행·화면·서버 동작을 각각 확인합니다. 현재 빌드는 `EXPO_PUBLIC_PROBE_SOURCE`를 읽지 않으므로 빌드한 source SHA는 검증 기록에 따로 적습니다.
+
+### 폰과 워치 제품 APK 서명
+
+폰과 워치 각각의 소스 커밋 SHA를 기록하고, 새 빌드 사본에서 기본 미서명 release를 빌드합니다. 제품 빌드에 검증용 `EXPO_PUBLIC_*` 값과 시험 CA를 넣지 않습니다. 같은 사용자 소유 키로 서명해야 두 앱이 같은 서명을 사용합니다. 예상 지문은 사전에 신뢰한 사용자 소유 인증서에서 얻어 입력합니다. 서명 도구는 서로 다른 폰·워치 APK의 패키지 이름, 역할, 양의 versionCode, 디버그 가능 여부와 기존 서명 여부를 확인합니다. 서명한 두 APK의 역할·버전·정렬과 서명자 한 명의 공개 인증서 SHA-256도 다시 확인합니다. 앱 ID와 버전은 바꾸지 않습니다.
+
+Windows PowerShell 7에서 `apps/mobile` 폴더를 기준으로 다음 명령을 실행합니다. Android SDK build-tools 폴더에는 `zipalign`, `aapt`, `lib/apksigner.jar`가 있어야 하며 `zipalign -P 16`을 지원해야 합니다. Java 실행 파일, 저장소 밖의 키 저장소, 예상 공개 인증서 SHA-256은 직접 지정합니다. 출력 폴더의 상위 폴더는 미리 만들고 출력 폴더 자체는 만들지 않습니다. 키와 비밀번호는 저장소나 명령 기록에 적지 않습니다.
+
+```powershell
+try {
+    $env:KAWAII_ANDROID_KEYSTORE = Read-Host '키 저장소 절대 경로'
+    $env:KAWAII_ANDROID_KEY_ALIAS = Read-Host '키 별칭'
+    $env:KAWAII_ANDROID_CERT_SHA256 = Read-Host '예상 인증서 SHA-256'
+    $env:KAWAII_ANDROID_STORE_PASSWORD = Read-Host '키 저장소 비밀번호' -MaskInput
+    $env:KAWAII_ANDROID_KEY_PASSWORD = Read-Host '키 비밀번호' -MaskInput
+    $phoneApk = Read-Host '미서명 폰 APK 절대 경로'
+    $watchApk = Read-Host '미서명 워치 APK 절대 경로'
+    $buildTools = Read-Host 'Android SDK build-tools 절대 경로'
+    $javaExe = Read-Host 'Java 실행 파일 절대 경로'
+    $outputDir = Read-Host '새 결과 폴더 절대 경로'
+    node .\scripts\sign-android-apks.mjs --phone $phoneApk --watch $watchApk --build-tools $buildTools --java $javaExe --output $outputDir
+} finally {
+    Remove-Item Env:KAWAII_ANDROID_KEYSTORE, Env:KAWAII_ANDROID_KEY_ALIAS, Env:KAWAII_ANDROID_CERT_SHA256, Env:KAWAII_ANDROID_STORE_PASSWORD, Env:KAWAII_ANDROID_KEY_PASSWORD -ErrorAction SilentlyContinue
+}
+```
+
+인증서 지문은 64자리 16진수 또는 콜론으로 구분한 32바이트 형식입니다. 성공하면 새 폴더에 `kawaii-hermes-phone.apk`, `kawaii-hermes-watch.apk`, `SHA256SUMS.txt` 세 파일이 생기고, 콘솔에 확인한 인증서 지문이 표시됩니다. SHA 목록은 두 APK 파일의 해시입니다. 출력 폴더가 이미 존재하거나 QA용 디버그 서명 APK를 입력하면 실패합니다.
+
+같은 출력 폴더에 대한 동시 실행은 잠금으로 막습니다. 작업이 중단되면 결과 폴더 옆에 `.kawaii-apk-stage-*` 임시 폴더나 `.kawaii-apk-lock-*` 잠금이 남을 수 있습니다. 같은 출력으로 다시 실행하면 남은 잠금의 경로가 오류 메시지에 표시됩니다. 실행 중인 작업이 없는지 확인한 후 해당 임시 폴더와 잠금 폴더를 직접 정리합니다. 16KiB 옵션은 APK 안의 공유 라이브러리 ZIP 정렬을 확인하며 라이브러리 자체의 16KiB 페이지 호환성 전체를 검증하지는 않습니다.
 
 Windows의 긴 worktree 경로에서는 Ninja의 디렉터리 생성과 CMake manifest 재생성이 실패했다. 임시 드라이브 별칭만으로는 의존성의 실제 경로가 줄어들지 않았다. 검증 빌드는 선택한 커밋의 `apps/mobile`·`vendor/hermes-shared`·`src/shared`·`src/renderer/assets/char`·`src/renderer.css`를 `git archive`로 추출해 짧은 실제 경로에서 `npm ci`·prebuild·위 명령을 실행한다. 앱이 `src/shared`와 캐릭터 PNG를 앱 바깥 경로에서 참조하므로 이 경로들을 함께 추출한다. 원래 worktree에서 소스를 수정하고, 빌드 사본은 해당 커밋의 재현용으로 사용한다. 2026-10-20 probe 빌드는 `<short-build-dir>`에서 했다. A0 빌드는 `<short-build-dir>`에서 시도했으나 APK 생성에 실패했다(native CMake 단계의 Windows 경로 길이 제한). 경로와 실제 결과는 [Android 검증 기록](../../docs/validation/2026-10-20-rn-android-client.md)과 [A0 검증 기록](../../docs/validation/2026-11-13-android-a0-foundation.md)에 남긴다.
 

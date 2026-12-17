@@ -5,7 +5,7 @@
 import { isSyntheticCronOutput } from '../../../../src/shared/cron-run';
 import { extractImageRefs } from '../../../../src/shared/image-references';
 import { sessionFileLinks, type SessionFileLink } from '../../../../src/shared/session-file-links';
-import { groupTelegramSessions, sessionSourceLabel, sortByActivity, splitSessionsByArea } from '../../../../src/shared/session-groups';
+import { groupTelegramSessions, sessionArea, sessionSourceLabel, sortByActivity, splitSessionsByArea } from '../../../../src/shared/session-groups';
 import type { SessionListItem } from '../../../../src/shared/session-list';
 import type { CronJobRow } from '../core/sessions/cron';
 import type { SessionPin } from '../core/sessions/pins';
@@ -13,16 +13,26 @@ import type { RequestView } from '../core/sessions/session-registry';
 import { approvalCopy } from '../core/requests/approval-target';
 import type { SessionSnapshot } from '../core/sessions/session-state';
 
-export type InboxFilter = 'all' | 'conversation' | 'telegram' | 'cron';
+export type InboxFilter = 'all' | 'conversation' | 'telegram' | 'messaging' | 'api' | 'cron' | 'other';
+export type InboxSort = 'recent' | 'oldest' | 'title';
 
 export const inboxFilters: { value: InboxFilter; label: string }[] = [
   { value: 'all', label: '전체' },
   { value: 'conversation', label: '내 대화' },
   { value: 'telegram', label: 'Telegram' },
   { value: 'cron', label: '자동' },
+  { value: 'messaging', label: '그 외 메신저' },
+  { value: 'api', label: 'API' },
+  { value: 'other', label: '기타' },
 ];
 
-export const CRON_PROFILE_NOTICE = '프로필을 지정하면 자동 실행을 볼 수 있어.';
+export const inboxSorts: { value: InboxSort; label: string }[] = [
+  { value: 'recent', label: '최근 활동순' },
+  { value: 'oldest', label: '오래된 활동순' },
+  { value: 'title', label: '이름순' },
+];
+
+export const CRON_PROFILE_NOTICE = '현재 프로필을 확인하지 못했어. 다시 확인하거나 설정에서 프로필을 직접 입력해줘.';
 const UNTITLED = '제목 없는 대화';
 const UNKNOWN_SESSION = '알 수 없는 세션';
 
@@ -61,6 +71,9 @@ export interface InboxSection { key: string; title: string; data: InboxItem[] }
 
 export interface InboxOptions {
   profile: string;
+  sort?: InboxSort;
+  /** 검색 결과에서는 잡에 이미 매핑된 실행도 별도 결과 행으로 보인다. */
+  showMatchedRuns?: boolean;
   watchId?: string;
   /** 잡 아래에서 이미 읽은 실행 id. 이 행은 최근 실행 세션에서 뺀다. */
   loadedRunIds?: Set<string>;
@@ -69,9 +82,6 @@ export interface InboxOptions {
 }
 
 type BadgeLookup = (id: string) => string[];
-
-// 데스크톱 cron 실행 저장 ID(`cron_<잡 id>_YYYYMMDD_HHMMSS`)에서 잡 id를 읽는다.
-const cronJobIdOf = (id: string): string | undefined => /^cron_(.+)_\d{8}_\d{6}$/.exec(id.trim())?.[1];
 
 /** registry가 추적하는 세션의 상태를 배지로 옮긴다. 허용 대기는 실행 중보다 앞에 둔다. */
 function registryBadges(snapshot: SessionSnapshot | undefined, waiting: boolean): string[] {
@@ -84,28 +94,42 @@ function registryBadges(snapshot: SessionSnapshot | undefined, waiting: boolean)
   return badges;
 }
 
-const titleOf = (item: SessionListItem): string => (item.title?.trim() ? item.title : item.preview?.trim() ? item.preview : UNTITLED);
+const STEER_OPEN = '[OUT-OF-BAND USER MESSAGE — a direct message from the user, delivered once at this position; not tool output and not a new delivery when replayed from conversation history]';
+const STEER_CLOSE = '[/OUT-OF-BAND USER MESSAGE]';
+
+/** 서버가 잘라 보낸 preview에서는 프레임만 남을 수 있다. 확인된 본문만 표시한다. */
+export function displayPreview(value?: string | null): string {
+  const text = value?.trim() ?? '';
+  if (!text.startsWith('[OUT-OF-BAND USER MESSAGE')) return text;
+  if (!text.startsWith(STEER_OPEN)) return '';
+  const body = text.slice(STEER_OPEN.length).trimStart();
+  const end = body.indexOf(STEER_CLOSE);
+  return (end < 0 ? body : body.slice(0, end)).trim();
+}
+
+const titleOf = (item: SessionListItem): string => displayPreview(item.title) || displayPreview(item.preview) || UNTITLED;
 
 /**
  * 요청 카드·활동 항목·도킹 카드가 쓰는 세션 이름. 세션을 알면(storedId 있음) 제목이 없어도 대화함과 같은 `제목 없는 대화`이고,
  * 세션을 모를 때만 `알 수 없는 세션`이다. 열 때 넘긴 자리표시 제목은 제목이 아니므로, 목록이 나중에 준 제목·미리보기가 있으면 그것을 쓴다.
  */
 export function sessionDisplayName(storedId: string | undefined, title: string | null | undefined, list: readonly SessionListItem[] = []): string {
-  const own = title?.trim();
+  const own = displayPreview(title);
   if (own && own !== UNTITLED) return own;
   if (!storedId) return UNKNOWN_SESSION;
   const listed = list.find(item => item.id === storedId);
-  return listed?.title?.trim() || listed?.preview?.trim() || UNTITLED;
+  return displayPreview(listed?.title) || displayPreview(listed?.preview) || UNTITLED;
 }
 
 function listedRow(item: SessionListItem, pinned: boolean, badgesFor: BadgeLookup, depth: number): SessionItem {
   const output = isSyntheticCronOutput(item.id, item.source);
-  const title = item.title?.trim() ? item.title : undefined;
+  const title = displayPreview(item.title);
+  const preview = displayPreview(item.preview);
   return {
     kind: 'session', key: `session:${item.id}`, depth,
     id: item.id,
     title: titleOf(item),
-    ...(title && item.preview ? { preview: item.preview } : {}),
+    ...(title && preview ? { preview } : {}),
     ...(item.source ? { source: item.source } : {}),
     ...(sessionSourceLabel(item.source) ? { sourceLabel: sessionSourceLabel(item.source) } : {}),
     ...((item.lastActive ?? item.startedAt) !== undefined ? { lastActive: item.lastActive ?? item.startedAt } : {}),
@@ -122,37 +146,78 @@ function unlistedPinRow(pin: SessionPin, badgesFor: BadgeLookup): SessionItem {
   return {
     kind: 'session', key: `pin:${pin.id}`, depth: 0,
     id: pin.id,
-    title: pin.title || pin.preview || UNTITLED,
-    ...(pin.title && pin.preview ? { preview: pin.preview } : {}),
+    title: displayPreview(pin.title) || displayPreview(pin.preview) || UNTITLED,
+    ...(displayPreview(pin.title) && displayPreview(pin.preview) ? { preview: displayPreview(pin.preview) } : {}),
     ...(pin.source ? { source: pin.source, sourceLabel: sessionSourceLabel(pin.source) } : {}),
     badges, pinned: true, missing: !!pin.missing, cron: pin.source === 'cron',
     pressable: !pin.missing && !output, pinnable: !output,
   };
 }
 
-/** 고정 행을 앞에 두고 나머지는 최근 활동순으로 둔다. */
-function rowsWithPinsFirst(list: SessionListItem[], pinnedIds: Set<string>, badgesFor: BadgeLookup): SessionItem[] {
-  const sorted = [...list].sort(sortByActivity);
+function compareText(a: string, b: string): number { return a.localeCompare(b, 'ko'); }
+
+function compareTime(a: number | undefined, b: number | undefined, sort: InboxSort): number {
+  if (a === undefined) return b === undefined ? 0 : 1;
+  if (b === undefined) return -1;
+  return sort === 'oldest' ? a - b : b - a;
+}
+
+function compareSessions(sort: InboxSort) {
+  return (a: SessionListItem, b: SessionListItem) => sort === 'title'
+    ? compareText(titleOf(a), titleOf(b)) || compareText(a.id, b.id)
+    : compareTime(a.lastActive ?? a.startedAt, b.lastActive ?? b.startedAt, sort) || compareText(a.id, b.id);
+}
+
+/** 고정 행은 선택한 정렬에서도 앞에 둔다. */
+function rowsWithPinsFirst(list: SessionListItem[], pinnedIds: Set<string>, badgesFor: BadgeLookup, sort: InboxSort): SessionItem[] {
+  const sorted = [...list].sort(compareSessions(sort));
   const pinned = sorted.filter(item => pinnedIds.has(item.id));
   const rest = sorted.filter(item => !pinnedIds.has(item.id));
   return [...pinned, ...rest].map(item => listedRow(item, pinnedIds.has(item.id), badgesFor, 0));
 }
 
-function telegramItems(list: SessionListItem[], pinnedIds: Set<string>, badgesFor: BadgeLookup): InboxItem[] {
-  const pinned = [...list].filter(item => pinnedIds.has(item.id)).sort(sortByActivity).map(item => listedRow(item, true, badgesFor, 0));
+function telegramItems(list: SessionListItem[], pinnedIds: Set<string>, badgesFor: BadgeLookup, sort: InboxSort): InboxItem[] {
+  const pinned = [...list].filter(item => pinnedIds.has(item.id)).sort(compareSessions(sort)).map(item => {
+    const row = listedRow(item, true, badgesFor, 0);
+    const origin = item.origin;
+    row.sourceLabel = [row.sourceLabel, origin?.transportProfile, origin?.chatName ?? origin?.chatId,
+      origin?.chatTopic, origin?.threadId ? `토픽 ${origin.threadId}` : undefined].filter(Boolean).join(' · ');
+    return row;
+  });
   const items: InboxItem[] = [...pinned];
-  for (const bot of groupTelegramSessions(list.filter(item => !pinnedIds.has(item.id)))) {
+  const groups = groupTelegramSessions(list.filter(item => !pinnedIds.has(item.id)));
+  const compareGroup = (a: { label: string; at?: number }, b: { label: string; at?: number }) => sort === 'title'
+    ? compareText(a.label, b.label) : compareTime(a.at, b.at, sort) || compareText(a.label, b.label);
+  groups.sort((a, b) => compareGroup({ label: a.transportProfile ?? '', at: a.lastActive }, { label: b.transportProfile ?? '', at: b.lastActive }));
+  for (const bot of groups) {
     const botKey = bot.transportProfile ?? '';
-    items.push({ kind: 'header', key: `tg-bot:${botKey}`, depth: 0, title: bot.transportProfile || '봇 미확인' });
+    const roomName = (room: typeof bot.rooms[number]) => room.threads.flatMap(thread => thread.sessions)
+      .find(item => item.origin?.chatName?.trim())?.origin?.chatName?.trim() || room.label || '방 미확인';
+    const names = new Map<string, Set<string>>();
+    for (const room of bot.rooms) {
+      const name = roomName(room);
+      const ids = names.get(name) ?? new Set<string>();
+      ids.add(room.chatId ?? '');
+      names.set(name, ids);
+    }
+    bot.rooms.sort((a, b) => compareGroup({ label: a.label, at: a.lastActive }, { label: b.label, at: b.lastActive }));
     for (const room of bot.rooms) {
       const roomKey = `${botKey}/${room.chatId ?? ''}`;
-      items.push({ kind: 'header', key: `tg-room:${roomKey}`, depth: 1, title: room.label || '방 미확인' });
+      const name = roomName(room);
+      const roomLabel = (names.get(name)?.size ?? 0) > 1 ? `${name} (${room.chatId ? `방 ${room.chatId}` : '방 정보 없음'})` : name;
+      room.threads.sort((a, b) => compareGroup(
+        { label: a.label ?? a.key, at: a.sessions.reduce<number | undefined>((latest, item) => Math.max(latest ?? 0, item.lastActive ?? item.startedAt ?? 0) || undefined, undefined) },
+        { label: b.label ?? b.key, at: b.sessions.reduce<number | undefined>((latest, item) => Math.max(latest ?? 0, item.lastActive ?? item.startedAt ?? 0) || undefined, undefined) },
+      ));
       for (const thread of room.threads) {
+        const topic = thread.label?.trim() || thread.sessions.find(item => item.origin?.chatTopic?.trim())?.origin?.chatTopic?.trim();
+        const topicId = thread.threadId ? `토픽 ${thread.threadId}`
+          : thread.sessions.some(item => item.origin?.chatId) ? '토픽 없음' : '토픽 정보 없음';
         items.push({
-          kind: 'header', key: `tg-thread:${roomKey}/${thread.key}`, depth: 2,
-          title: thread.threadId ? (thread.label ? `토픽: ${thread.label}` : '토픽') : '토픽 없음',
+          kind: 'header', key: `tg-thread:${roomKey}/${thread.key}`, depth: 0,
+          title: [bot.transportProfile, roomLabel, topicId, topic].filter(Boolean).join(' · '),
         });
-        for (const item of thread.sessions) items.push(listedRow(item, false, badgesFor, 3));
+        for (const item of thread.sessions.sort(compareSessions(sort))) items.push(listedRow(item, false, badgesFor, 0));
       }
     }
   }
@@ -172,6 +237,7 @@ export function buildInbox(
   options: InboxOptions,
 ): InboxSection[] {
   const pinnedIds = new Set(pins.map(pin => pin.id));
+  const sort = options.sort ?? 'recent';
   // storedId가 없는 요청은 행과 맞출 수 없으므로 무대에만 쓰고 배지에서는 뺀다.
   const waitingIds = new Set((options.requests ?? []).flatMap(request => !request.stale && request.storedId ? [request.storedId] : []));
   const badgesFor: BadgeLookup = id => [...(id === options.watchId ? ['워치'] : []), ...registryBadges(registry[id], waitingIds.has(id))];
@@ -192,24 +258,25 @@ export function buildInbox(
   // 목록 밖 고정: 서버 목록에 없어 분류할 source가 없으므로 따로 둔다. cron 고정만 자동 칩에, 나머지는 내 대화 칩에 보인다.
   const orphanPins = pins
     .filter(pin => !listedIds.has(pin.id))
-    .filter(pin => filter === 'all' || (pin.source === 'cron' ? filter === 'cron' : filter === 'conversation'));
+    .filter(pin => filter === 'all' || (pin.source ? sessionArea({ source: pin.source }) : 'conversation') === filter);
   if (orphanPins.length) {
     out.push({ key: 'pins', title: '고정 (목록 밖)', data: orphanPins.map(pin => unlistedPinRow(pin, badgesFor)) });
   }
 
   if (show('conversation') && areas.conversations.length) {
-    out.push({ key: 'conversation', title: '내 대화', data: rowsWithPinsFirst(areas.conversations, pinnedIds, badgesFor) });
+    out.push({ key: 'conversation', title: '내 대화', data: rowsWithPinsFirst(areas.conversations, pinnedIds, badgesFor, sort) });
   }
   if (show('telegram') && areas.telegram.length) {
-    out.push({ key: 'telegram', title: 'Telegram', data: telegramItems(areas.telegram, pinnedIds, badgesFor) });
+    out.push({ key: 'telegram', title: 'Telegram', data: telegramItems(areas.telegram, pinnedIds, badgesFor, sort) });
   }
-  if (filter === 'all') {
-    if (areas.messaging.length) out.push({ key: 'messaging', title: '그 외 메신저', data: rowsWithPinsFirst(areas.messaging, pinnedIds, badgesFor) });
-    if (areas.api.length) out.push({ key: 'api', title: 'API 요청', data: rowsWithPinsFirst(areas.api, pinnedIds, badgesFor) });
-  }
+  if (show('messaging') && areas.messaging.length) out.push({ key: 'messaging', title: '그 외 메신저', data: rowsWithPinsFirst(areas.messaging, pinnedIds, badgesFor, sort) });
+  if (show('api') && areas.api.length) out.push({ key: 'api', title: 'API 요청', data: rowsWithPinsFirst(areas.api, pinnedIds, badgesFor, sort) });
   if (show('cron')) {
     const jobItems: InboxItem[] = cronJobs
-      ? cronJobs.map(entry => ({
+      ? [...cronJobs].sort((a, b) => sort === 'title' ? compareText(a.name, b.name) : compareTime(
+        a.lastRunAt && !Number.isNaN(Date.parse(a.lastRunAt)) ? Date.parse(a.lastRunAt) : undefined,
+        b.lastRunAt && !Number.isNaN(Date.parse(b.lastRunAt)) ? Date.parse(b.lastRunAt) : undefined, sort,
+      ) || compareText(a.name, b.name)).map(entry => ({
         kind: 'cronJob', key: `job:${entry.id}`, depth: 0, jobId: entry.id, title: entry.name,
         ...(entry.scheduleDisplay ? { schedule: entry.scheduleDisplay } : {}),
         ...(entry.lastRunAt ? { lastRunAt: entry.lastRunAt } : {}),
@@ -220,18 +287,16 @@ export function buildInbox(
       : !options.profile ? [{ kind: 'notice', key: 'cron-profile', depth: 0, text: CRON_PROFILE_NOTICE }] : [];
     if (jobItems.length) out.push({ key: 'cron-jobs', title: '자동 실행', data: jobItems });
 
-    const jobIds = new Set((cronJobs ?? []).map(entry => entry.id));
     const loaded = options.loadedRunIds ?? new Set<string>();
     // 고정한 실행은 잡에 묶여 있어도 눈에 띄게 이 섹션 맨 위에 둔다.
     const unmapped = areas.cron.filter(item => {
-      if (pinnedIds.has(item.id)) return true;
-      const jobId = cronJobIdOf(item.id);
-      return !loaded.has(item.id) && !(jobId !== undefined && jobIds.has(jobId));
+      if (pinnedIds.has(item.id) || options.showMatchedRuns) return true;
+      return !loaded.has(item.id);
     });
-    if (unmapped.length) out.push({ key: 'cron-runs', title: '최근 실행 세션', data: rowsWithPinsFirst(unmapped, pinnedIds, badgesFor) });
+    if (unmapped.length) out.push({ key: 'cron-runs', title: '최근 실행 세션', data: rowsWithPinsFirst(unmapped, pinnedIds, badgesFor, sort) });
   }
-  if (filter === 'all' && areas.other.length) {
-    out.push({ key: 'other', title: '기타', data: rowsWithPinsFirst(areas.other, pinnedIds, badgesFor) });
+  if (show('other') && areas.other.length) {
+    out.push({ key: 'other', title: '기타', data: rowsWithPinsFirst(areas.other, pinnedIds, badgesFor, sort) });
   }
   return out;
 }
@@ -262,11 +327,12 @@ function requestCard(request: RequestView, list: readonly SessionListItem[]): Ho
 
 function toCard(kind: HomeCard['kind'], heading: string, item: SessionListItem | undefined): HomeCard[] {
   if (!item || isSyntheticCronOutput(item.id, item.source)) return [];
-  const title = item.title?.trim() ? item.title : undefined;
+  const title = displayPreview(item.title);
+  const preview = displayPreview(item.preview);
   return [{
     kind, heading, id: item.id,
     title: titleOf(item),
-    ...(title && item.preview ? { preview: item.preview } : {}),
+    ...(title && preview ? { preview } : {}),
     ...(item.source ? { source: item.source } : {}),
     ...((item.lastActive ?? item.startedAt) !== undefined ? { lastActive: item.lastActive ?? item.startedAt } : {}),
   }];

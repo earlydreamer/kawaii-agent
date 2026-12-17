@@ -67,6 +67,11 @@ export function themeFor(scheme: 'light' | 'dark' | null | undefined): ThemeName
   return scheme === 'dark' ? 'dark' : 'light';
 }
 
+/** accentFill 위의 텍스트는 각 모드에서 대비가 충분한 기존 토큰을 쓴다. */
+export function accentForeground(theme: ThemeName): string {
+  return theme === 'dark' ? palettes.dark.canvas : palettes.light.surface3;
+}
+
 const REGULAR = 'Pretendard-Regular';
 const SEMIBOLD = 'Pretendard-SemiBold';
 const BOLD = 'Pretendard-Bold';

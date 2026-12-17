@@ -1,7 +1,32 @@
 import { describe, expect, it } from 'vitest';
 import { MAX_ATTACHMENT_TOTAL_BYTES } from '../../../src/shared/protocol';
 import type { Attachment, FileAttachment, ImageAttachment } from '../src/core/attachments/attachment';
-import { applyPick, canAttach, canSend, formatSize, remainingSlots } from '../src/ui/composer-model';
+import { applyPick, canAttach, canSend, composerAccessoryMaxHeight, composerInputMaxHeight, currentHomeScope, formatSize, remainingSlots } from '../src/ui/composer-model';
+
+it('접힌 화면과 키보드에서 입력에 더 많은 공간을 주되 나머지 화면도 남긴다', () => {
+  // 200% 글꼴에서 두 줄을 볼 여유를 두고, 아주 짧은 화면도 전부 차지하지 않는다.
+  expect(composerInputMaxHeight(350)).toBeGreaterThanOrEqual(110);
+  expect(composerInputMaxHeight(350)).toBeLessThanOrEqual(175);
+  expect(composerInputMaxHeight(800)).toBeLessThanOrEqual(160);
+  expect(composerInputMaxHeight(150)).toBeLessThan(150);
+  expect(composerInputMaxHeight(0)).toBe(44);
+});
+
+it('권한 안내와 첨부가 입력줄과 함께 남은 화면을 모두 차지하지 않는다', () => {
+  for (const height of [250, 350, 800]) {
+    expect(composerAccessoryMaxHeight(height) + composerInputMaxHeight(height)).toBeLessThan(height);
+  }
+  expect(composerAccessoryMaxHeight(0)).toBe(44);
+});
+
+it('새 대화 생성이 끝나기 전에 연결이 바뀌면 이전 초안을 새 범위에서 전송하지 않는다', () => {
+  const first = { profile: 'a' };
+  const second = { profile: 'b' };
+  expect(currentHomeScope(first, first, true)).toBe(true);
+  expect(currentHomeScope(first, second, true)).toBe(false);
+  expect(currentHomeScope(first, first, false)).toBe(false);
+  expect(currentHomeScope(null, null, true)).toBe(false);
+});
 
 const file = (id: string, size = 10): FileAttachment => ({ kind: 'file', id, name: `${id}.txt`, size, dataUrl: 'data:text/plain;base64,QQ==' });
 const image = (id: string): ImageAttachment => ({

@@ -16,6 +16,7 @@ import type { Attachment } from '../attachments/attachment';
 import { imageJournal } from '../attachments/image-journal';
 import { extractImageRefs } from '../../../../../src/shared/image-references';
 import { sessionFileLinks } from '../../../../../src/shared/session-file-links';
+import { parseGatewaySessionList } from '../../../../../src/shared/session-list';
 import type { FileAccess } from '../attachments/file-preview';
 import { type PendingRequest, RequestBook } from '../requests/request-book';
 import { type ApprovalChoice, approvalResult, clarifyResult, type ParsedRequest, parseServerRequest } from '../requests/server-request';
@@ -110,11 +111,20 @@ export class SessionRegistry {
   get notificationOwner(): string | null { return this.authState.authenticated ? this.credentialOwner : null; }
   private link?: ConnectionOwner;
   private profile = '';
-  private fileProfile = '';
-  private fileProfileRevision = 0;
   private generation = 0;
   private signInRun = 0;
   private inForeground = true;
+  private visible = true;
+  private viewVersion = 0;
+  private transcriptProfile = '';
+  // 자동 재확인 중에도 같은 인증·대화의 기존 파일 접근 범위를 유지한다.
+  private fileProfileRechecking = false;
+  private fileProfileBeforeRecheck = '';
+  private fileProfileRevision = 0;
+  private changeEvents = false;
+  private pollKey = '';
+  private listPoll?: ReturnType<typeof setInterval>;
+  private tailPoll?: ReturnType<typeof setInterval>;
   private authState = { ...initialAuth };
   private connection: LinkState = 'idle';
   private warning = false;
@@ -136,6 +146,9 @@ export class SessionRegistry {
   private scopeKey?: { baseUrl: string; profile: string };
   private scopeReady = false;
   private savedScope = '';
+  private readonly rememberedProfiles = new Map<string, Array<{ id: string; source?: string }>>();
+  private suppressPublish = false;
+  private switchingCandidate?: ConnectionOwner;
 
   constructor(private readonly changed: (snap: RegistrySnapshot) => void, private readonly deps: RegistryDeps = defaultDeps) {
     this.store = deps.scope ?? defaultScope;
@@ -157,6 +170,10 @@ export class SessionRegistry {
       activity: entry => this.activityLog.add(entry),
       ended: state => this.onEnded(state),
       focused: () => this.focused,
+      authenticated: () => this.authState.authenticated,
+      visible: () => this.visible,
+      viewVersion: () => this.viewVersion,
+      transcriptProfile: () => this.transcriptProfile,
       retained: id => this.watchId === id,
       requests: {
         mark: () => this.requests.mark(),
@@ -231,8 +248,83 @@ export class SessionRegistry {
   }
 
   private publish() {
+    if (this.suppressPublish) return;
     this.changed(this.snapshot());
     this.persistScope();
+    this.syncPolling();
+  }
+
+  /** 상시 연결은 그대로 유지하면서 화면에서만 필요한 동기화를 멈춘다. */
+  setVisible(visible: boolean) {
+    if (this.visible === visible) return;
+    this.visible = visible;
+    this.viewVersion++;
+    if (!visible) this.switchingCandidate?.stop();
+    this.syncPolling();
+    if (visible && this.authState.authenticated && this.connection === 'open') {
+      for (const listener of this.listeners) listener();
+    }
+  }
+
+  /** 명시 프로필 또는 공식 active profile 확인 결과를 이력·파일 REST에 쓴다. */
+  setTranscriptProfile(profile: string) {
+    const next = profile.trim();
+    if (this.profile && next !== this.profile) return;
+    const previous = this.fileProfileRechecking ? this.fileProfileBeforeRecheck : this.transcriptProfile;
+    let revisionChanged = false;
+    if (this.fileProfileRechecking) {
+      // 실패·빈 응답도 확인 종료다. 이름이 바뀌면 이전 접근을 되살리지 않는다.
+      if (next !== previous) { this.fileProfileRevision++; revisionChanged = true; }
+      this.fileProfileRechecking = false;
+      this.fileProfileBeforeRecheck = '';
+    } else if (next !== previous) { this.fileProfileRevision++; revisionChanged = true; }
+    const profileChanged = this.transcriptProfile !== next;
+    if (!profileChanged) {
+      if (revisionChanged) this.publish();
+      return;
+    }
+    // REST 판정의 캐시는 이 프로필에만 유효하다. 진행 중인 조회도 reset의 revision 검사에서 폐기된다.
+    this.cron.reset();
+    this.transcriptProfile = next;
+    this.viewVersion++;
+    if (revisionChanged) this.publish();
+    else this.syncPolling();
+  }
+
+  /** 빈 프로필 연결의 현재 프로필을 다시 읽는 동안 새 이력 조회는 보류한다. */
+  beginTranscriptProfileRecheck() {
+    if (this.profile) return;
+    if (!this.fileProfileRechecking) {
+      this.fileProfileRechecking = true;
+      this.fileProfileBeforeRecheck = this.transcriptProfile;
+    }
+    if (!this.transcriptProfile) return;
+    this.cron.reset();
+    this.transcriptProfile = '';
+    this.viewVersion++;
+    this.syncPolling();
+  }
+
+  private syncPolling() {
+    const state = this.focused ? this.states.get(this.focused) : undefined;
+    const active = this.visible && this.authState.authenticated && this.connection === 'open';
+    const telegram = active && !!state?.wantsResume && state.isTelegram
+      && !!this.transcriptProfile;
+    const key = JSON.stringify([active, this.generation, this.changeEvents, telegram ? this.focused : null,
+      telegram ? state?.runtimeId ?? null : null, this.transcriptProfile]);
+    if (key === this.pollKey) return;
+    this.pollKey = key;
+    if (this.listPoll) clearInterval(this.listPoll);
+    if (this.tailPoll) clearInterval(this.tailPoll);
+    this.listPoll = undefined;
+    this.tailPoll = undefined;
+    if (active && !this.changeEvents) this.listPoll = setInterval(() => {
+      if (this.visible && this.connection === 'open') for (const listener of this.listeners) listener();
+    }, 10_000);
+    if (telegram && state) {
+      state.requestTelegramTail();
+      this.tailPoll = setInterval(() => state.requestTelegramTail(), this.changeEvents ? 30_000 : 5_000);
+    }
   }
 
   /** 추적 집합이나 focused가 바뀌었을 때만 쓴다. 복원 전·로그아웃 뒤에는 쓰지 않는다. */
@@ -281,19 +373,25 @@ export class SessionRegistry {
     if (reset) this.cron.reset();
   }
 
-  private teardown() {
+  private teardown(preserveProfiles = false) {
+    this.switchingCandidate?.stop();
+    this.switchingCandidate = undefined;
     this.newGeneration(true);
     this.observedCredentialOwner = null;
     this.signInRun++;
-    this.fileProfile = '';
-    this.fileProfileRevision++;
-    this.link?.stop();
     for (const off of this.detach) off();
     this.detach = [];
+    this.link?.stop();
     this.link = undefined;
     for (const state of this.states.values()) state.detached = true;
     this.states.clear();
     this.focused = undefined;
+    this.viewVersion++;
+    this.transcriptProfile = '';
+    this.fileProfileRechecking = false;
+    this.fileProfileBeforeRecheck = '';
+    this.fileProfileRevision++;
+    this.changeEvents = false;
     this.watchId = undefined;
     this.watchCreate = undefined;
     this.scopeKey = undefined;
@@ -301,19 +399,15 @@ export class SessionRegistry {
     this.savedScope = '';
     this.requests.clear();
     this.activityLog.clear();
+    if (this.listPoll) clearInterval(this.listPoll);
+    if (this.tailPoll) clearInterval(this.tailPoll);
+    this.listPoll = undefined;
+    this.tailPoll = undefined;
+    this.pollKey = '';
+    if (!preserveProfiles) this.rememberedProfiles.clear();
   }
 
-  async signIn(baseUrl: string, profile: string, mode: SignInMode): Promise<void> {
-    this.teardown();
-    const run = this.signInRun;
-    const checkCurrent = () => { if (run !== this.signInRun) throw new Error('이전 로그인 진행은 폐기했어.'); };
-    this.profile = profile.trim();
-    this.fileProfile = this.profile;
-    const auth = this.deps.auth(baseUrl);
-    this.auth = auth;
-    this.connection = 'idle';
-    this.warning = false;
-    // The cancel button follows the auth state, not the phase: a background trip during the browser login must not hide it.
+  private observeAuth(auth: AuthOwner) {
     this.detach.push(auth.onState(state => {
       if (state === 'reauth-required') {
         this.newGeneration(false);
@@ -324,6 +418,85 @@ export class SessionRegistry {
         this.publish();
       } else this.setAuth({ signingIn: state === 'signing-in' });
     }));
+  }
+
+  /** 기존 인증 소유자를 재사용해 새 연결을 시험하고, 성공한 뒤에만 현재 범위를 바꾼다. */
+  async switchProfile(profile: string, commit: () => void): Promise<void> {
+    const next = profile.trim();
+    const auth = this.auth;
+    const oldLink = this.link;
+    const owner = this.credentialOwner;
+    const generation = this.generation;
+    const run = this.signInRun;
+    const viewVersion = this.viewVersion;
+    if (!auth || !oldLink || !owner || !this.authState.authenticated || oldLink.state !== 'open' || !this.visible || !this.inForeground) throw new Error('앱을 열고 서버 연결을 확인한 뒤 다시 시도해줘.');
+    if (next === this.profile) return;
+    if (this.switchingCandidate) throw new Error('프로필 연결을 이미 확인하고 있어.');
+    const candidate = this.deps.link(auth);
+    this.switchingCandidate = candidate;
+    // 시험 연결은 아직 어느 세션도 소유하지 않는다. 후보 연결의 대기 요청에 기본 거절을 보내지 않는다.
+    candidate.setRequestHandler(request => request.method === 'approval' || request.method === 'clarify');
+    const valid = () => this.auth === auth && this.link === oldLink && this.signInRun === run
+      && this.generation === generation && this.credentialOwner === owner && this.authState.authenticated && oldLink.state === 'open'
+      && this.visible && this.inForeground && this.viewVersion === viewVersion;
+    let adopted = false;
+    try {
+      await candidate.start();
+      if (!valid() || candidate.state !== 'open') throw new Error('연결이 바뀌었어. 다시 시도해줘.');
+      parseGatewaySessionList(await candidate.client.request('session.list', { ...(next ? { profile: next } : {}), limit: 1, include_hidden: false }));
+      if (!valid() || candidate.state !== 'open') throw new Error('연결이 바뀌었어. 다시 시도해줘.');
+      const oldRefs = this.tracked.map(id => {
+        const source = this.states.get(id)?.snapshot.source;
+        return source ? { id, source } : { id };
+      });
+      const refs = this.rememberedProfiles.get(next) ?? [];
+      this.suppressPublish = true;
+      try {
+        // 변경은 한 JS 턴에서 이뤄져 늦은 create 결과가 새 프로필의 초안에 들어갈 수 없다.
+        commit();
+        this.rememberedProfiles.set(this.profile, oldRefs);
+        this.switchingCandidate = undefined;
+        this.teardown(true);
+        this.auth = auth;
+        this.observedCredentialOwner = owner;
+        this.profile = next;
+        this.transcriptProfile = next;
+        this.link = candidate;
+        this.connection = 'open';
+        this.warning = false;
+        this.scopeKey = { baseUrl: auth.baseUrl, profile: next };
+        this.scopeReady = true;
+        this.savedScope = '';
+        this.observeAuth(auth);
+        candidate.setRequestHandler(request => this.onRequest(candidate, request));
+        this.detach.push(
+          candidate.onState((state, warning) => this.onLink(state, warning)),
+          candidate.client.onEvent(event => {
+            if (this.authState.authenticated && this.link === candidate && candidate.state === 'open') this.onEvent(event);
+          }),
+        );
+        adopted = true;
+      } finally { this.suppressPublish = false; }
+      this.setAuth({ phase: '준비', authenticated: true, notice: '' });
+      void Promise.all(refs.map(ref => this.openState(ref.id, { storedSource: ref.source }).catch(() => undefined)));
+    } finally {
+      if (this.switchingCandidate === candidate) this.switchingCandidate = undefined;
+      if (!adopted) candidate.stop();
+    }
+  }
+
+  async signIn(baseUrl: string, profile: string, mode: SignInMode): Promise<void> {
+    this.teardown();
+    const run = this.signInRun;
+    const checkCurrent = () => { if (run !== this.signInRun) throw new Error('이전 로그인 진행은 폐기했어.'); };
+    this.profile = profile.trim();
+    this.transcriptProfile = this.profile;
+    const auth = this.deps.auth(baseUrl);
+    this.auth = auth;
+    this.connection = 'idle';
+    this.warning = false;
+    // The cancel button follows the auth state, not the phase: a background trip during the browser login must not hide it.
+    this.observeAuth(auth);
     this.setAuth({ phase: '저장 로그인 확인', authenticated: false, notice: '' });
     // 브라우저로 넘어가는 경우는 둘뿐이다: 이 서버에 저장된 로그인이 없거나, 서버가 저장된 토큰을 확정 거절(reauth)했다.
     // 네트워크 오류·timeout·5xx·서버 주소 오류는 그대로 던져 설정 화면이 이유를 보이게 한다.
@@ -387,12 +560,14 @@ export class SessionRegistry {
   private onLink(state: LinkState, warning: boolean) {
     this.connection = state;
     if (state === 'open') {
+      this.changeEvents = false;
       this.warning = false;
       this.newGeneration(true);
       this.requests.newGeneration(this.generation);
       this.setAuth({ phase: '연결·복원 중', notice: '' });
       void this.restoreAll();
     } else if (state === 'reconnecting') {
+      this.changeEvents = false;
       this.newGeneration(false);
       this.warning = warning;
       this.setAuth({ phase: '다시 연결 중' });
@@ -434,6 +609,20 @@ export class SessionRegistry {
   }
 
   private onEvent(event: GatewayEvent) {
+    if (event.type === 'gateway.ready') {
+      const payload = event.payload && typeof event.payload === 'object' ? event.payload as Record<string, unknown> : {};
+      this.changeEvents = payload.change_events === true;
+      this.syncPolling();
+      return;
+    }
+    if (event.type === 'sessions.changed') {
+      const profile = typeof event.profile === 'string' ? event.profile.trim() : '';
+      if (!this.visible || !this.authState.authenticated || this.connection !== 'open'
+        || (profile && profile !== this.transcriptProfile)) return;
+      for (const listener of this.listeners) listener();
+      if (this.focused) this.states.get(this.focused)?.requestTelegramTail();
+      return;
+    }
     if (event.type === 'session.replay_gap') {
       const owner = [...this.states.values()].find(state => state.runtimeId === event.session_id);
       if (owner) void owner.restore();
@@ -493,8 +682,18 @@ export class SessionRegistry {
 
   async open(storedId: string, hints: SessionHints = {}): Promise<void> {
     this.focused = storedId;
+    this.viewVersion++;
     await this.openState(storedId, hints);
   }
+
+  async retrySession(storedId: string): Promise<void> {
+    const state = this.states.get(storedId);
+    if (!state) return;
+    if (state.snapshot.readOnly || !state.wantsResume) await state.open({});
+    else await state.restore();
+  }
+
+  retryTelegramTail(storedId: string) { this.states.get(storedId)?.requestTelegramTail(); }
 
   private async openState(storedId: string, hints: SessionHints): Promise<void> {
     let state = this.states.get(storedId);
@@ -551,18 +750,13 @@ export class SessionRegistry {
 
   watchReady(storedId: string) { return this.watchId === storedId && this.states.get(storedId)?.available === true; }
 
-  async send(storedId: string, text: string, attachments: Attachment[] = [], admitted?: () => boolean): Promise<import('./session-state').SendResult> {
+  async send(storedId: string, text: string, attachments: Attachment[] = [], admitted?: () => boolean): Promise<SendResult> {
     return await this.states.get(storedId)?.send(text, attachments, admitted) ?? 'not-sent';
   }
 
   /** 자동 확인 실패도 빈 결과로 확정해 이전 파일 접근을 되살리지 않는다. */
   setFileProfile(profile: string) {
-    const next = profile.trim();
-    if (this.profile && next !== this.profile) return;
-    if (this.fileProfile === next) return;
-    this.fileProfile = next;
-    this.fileProfileRevision++;
-    this.publish();
+    this.setTranscriptProfile(profile);
   }
 
   /** 현재 선택된 세션의 사용자 이력에 있는 이미지 경로만 인증 조회한다. */
@@ -570,10 +764,10 @@ export class SessionRegistry {
     const state = this.states.get(storedId);
     const auth = this.auth;
     const generation = this.generation;
-    const profile = this.fileProfile;
+    const profile = this.transcriptProfile;
     const revision = this.fileProfileRevision;
     const current = () => path.length > 0 && path.length <= 4096 && !/[\x00-\x1f]/.test(path)
-      && !!state && !!auth && this.auth === auth && this.generation === generation && this.fileProfileRevision === revision
+      && !!state && !!auth && this.auth === auth && this.generation === generation && this.fileProfileRevision === revision && this.transcriptProfile === profile
       && this.focused === storedId && this.states.get(storedId) === state && this.authState.authenticated
       && state.snapshot.messages.some(message => {
         if (message.role !== 'user') return false;
@@ -593,10 +787,11 @@ export class SessionRegistry {
     const state = this.states.get(storedId);
     const auth = this.auth;
     const run = this.signInRun;
-    const profile = this.fileProfile;
-    const revision = this.fileProfileRevision;
+    const profile = this.transcriptProfile;
+    const profileRevision = this.fileProfileRevision;
     const current = () => !!state && !!auth && this.auth === auth && this.signInRun === run
-      && this.fileProfileRevision === revision
+      && this.fileProfileRevision === profileRevision
+      && (this.fileProfileRechecking ? this.fileProfileBeforeRecheck === profile : this.transcriptProfile === profile)
       && this.focused === storedId && this.states.get(storedId) === state && this.authState.authenticated
       && state.snapshot.messages.some(message => {
         if (message.role !== 'assistant') return false;
@@ -621,7 +816,8 @@ export class SessionRegistry {
         try { result = await auth!.requestFile(`/api/fs/download?${query}`, signal); }
         catch (error) {
           requireCurrent();
-          // 404는 파일 부재일 수도 있으므로, 구형 라우트만 있음을 OpenAPI로 확인한 뒤에만 폴백한다.
+          // 404는 파일·소유권 부재일 수도 있다. 이전 서버의 경로 부재가 OpenAPI로 확인되고
+          // 같은 시작 프로필의 일반 절대 경로일 때만 옛 관리 파일 경로를 쓴다.
           if (!(error instanceof HttpError) || error.statusCode !== 404 || signal.aborted || /^\/workspace(?:\/|$)/.test(path)) throw error;
           const schema = await auth!.request('/openapi.json');
           requireCurrent();
@@ -650,7 +846,7 @@ export class SessionRegistry {
 
   /** 화면을 떠남: focused를 풀고, 실행 중이 아닌 세션은 추적을 해제한다. */
   leave(storedId: string) {
-    if (this.focused === storedId) this.focused = undefined;
+    if (this.focused === storedId) { this.focused = undefined; this.viewVersion++; }
     const state = this.states.get(storedId);
     if (state && this.watchId !== storedId && !state.snapshot.running && !state.sending && !state.hasRequests()) state.release();
     this.publish();

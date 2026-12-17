@@ -44,7 +44,7 @@ export class WatchBridge {
   hasScope(scope: NotificationScope) { return same(scope, this.scope) && !!this.scopeHash; }
 
   async setScope(scope: NotificationScope | null) {
-    if ((!scope && !this.scope) || same(scope, this.scope)) return;
+    if ((!scope && !this.scope) || (same(scope, this.scope) && !!this.scopeHash)) return;
     const run = ++this.scopeRun;
     this.stop(true);
     this.scope = scope;

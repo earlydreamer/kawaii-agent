@@ -2,17 +2,23 @@ package dev.earlydreamer.hermeswearservice
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
+import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.common.LifecycleState
+import com.google.android.gms.wearable.Wearable
+import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.lang.ref.WeakReference
 
 class HermesWearServiceModule : Module() {
   private var recovery: Pair<String, String>? = null
+  private var systemBars: Pair<Boolean, Int>? = null
   private val notifyState: () -> Unit = { sendEvent("onStateChanged", state()) }
   private fun state(): Map<String, Any> = mapOf("running" to WearServiceState.running,
     "headless" to WearServiceState.headless, "alive" to WearServiceState.alive, "error" to WearServiceState.error)
@@ -29,7 +35,7 @@ class HermesWearServiceModule : Module() {
       captureRecovery(appContext.currentActivity?.intent)
     }
     OnNewIntent { intent -> captureRecovery(intent) }
-    OnActivityEntersForeground { captureRecovery(appContext.currentActivity?.intent) }
+    OnActivityEntersForeground { captureRecovery(appContext.currentActivity?.intent); applySystemBars() }
     OnDestroy {
       if (WearServiceState.listener === notifyState) WearServiceState.listener = null
       WatchTransport.listener = null
@@ -74,6 +80,11 @@ class HermesWearServiceModule : Module() {
       WatchTransport.consumeRecovery(activity, scope, pending.first, pending.second)
     }
     Function("status") { state() }
+    Function("setSystemBars") { dark: Boolean, color: String ->
+      require(color.matches(Regex("#[0-9A-Fa-f]{6}")))
+      systemBars = dark to Color.parseColor(color)
+      applySystemBars()
+    }
     Function("headlessReady") {
       if (WearServiceState.running) { WearServiceState.headless = true; WearServiceState.publish() }
     }
@@ -84,6 +95,32 @@ class HermesWearServiceModule : Module() {
     AsyncFunction("openBatterySettings") {
       val context = appContext.reactContext ?: throw IllegalStateException("React context unavailable")
       context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+    AsyncFunction("connectedWearNodes") { promise: Promise ->
+      val context = appContext.reactContext
+      if (context == null) {
+        promise.reject("WEAR_CONTEXT", "React context unavailable", null)
+      } else {
+        Wearable.getNodeClient(context).connectedNodes
+          .addOnSuccessListener { nodes -> promise.resolve(nodes.size) }
+          .addOnFailureListener { error -> promise.reject("WEAR_NODES", "Wear OS connection unavailable", error) }
+      }
+    }
+  }
+
+  @Suppress("DEPRECATION")
+  private fun applySystemBars() {
+    val activity = appContext.currentActivity ?: return
+    val selected = systemBars ?: return
+    activity.runOnUiThread {
+      val window = activity.window
+      window.statusBarColor = selected.second
+      // Android 8 이전에는 밝은 내비게이션 바 아이콘을 어둡게 바꿀 수 없다.
+      window.navigationBarColor = if (Build.VERSION.SDK_INT < 26) Color.rgb(26, 27, 38) else selected.second
+      if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+      val controller = WindowCompat.getInsetsController(window, window.decorView)
+      controller.isAppearanceLightStatusBars = !selected.first
+      if (Build.VERSION.SDK_INT >= 26) controller.isAppearanceLightNavigationBars = !selected.first
     }
   }
 

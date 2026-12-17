@@ -31,6 +31,15 @@ function makeDeps(overrides: { rest?: SessionListDeps['rest']; ws?: SessionListD
 }
 
 describe('fetchSessionList REST 경로', () => {
+  it('origin에 빠진 Telegram 방·토픽은 공식 세션 열에서 보충한다', async () => {
+    const { deps } = makeDeps({ rest: vi.fn(async (path: string) => path === CONV_PATH
+      ? restPage([row('t', 100, { source: 'telegram', chat_id: 'room', thread_id: '7',
+        origin_json: JSON.stringify({ platform: 'telegram', chat_name: '방 이름' }) })])
+      : restPage([])) });
+    const result = await fetchSessionList(deps, { profile: 'p1', limit: 200, restUnavailable: false });
+    expect(result.sessions[0].origin).toMatchObject({ platform: 'telegram', chatId: 'room', chatName: '방 이름', threadId: '7' });
+  });
+
   it('두 슬라이스를 id로 중복 제거하고 활동순으로 합친다', async () => {
     const { deps, rest } = makeDeps({
       rest: vi.fn(async (path: string) => path === CONV_PATH

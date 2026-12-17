@@ -15,6 +15,25 @@
 const asRecord = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' ? value as Record<string, unknown> : {};
 
+/** 공식 목록에서 이름만 소비한다. 형식 오류를 빈 목록으로 표시하지 않는다. */
+export function parseProfileNames(payload: unknown): string[] {
+  const profiles = asRecord(payload).profiles;
+  if (!Array.isArray(profiles) || profiles.some(item => typeof asRecord(item).name !== 'string' || !(asRecord(item).name as string).trim())) {
+    throw new Error('프로필 목록 응답 형식을 확인하지 못했어.');
+  }
+  return [...new Set(profiles.map(item => asRecord(item).name as string))];
+}
+
+/** 공식 Desktop과 같이 명시된 제공 집합에 서버 시작 프로필을 더한다. 정보가 없으면 미확인이다. */
+export function parseServedProfiles(status: unknown, active: unknown): string[] | null {
+  const body = asRecord(status);
+  if (body.auth_required === true && !('active_sessions' in body) && !('install_id' in body)) return null;
+  const shared = body.gateway_shared_with;
+  const launch = parseCurrentProfile(active);
+  if (!Array.isArray(shared) || !launch || shared.some(name => typeof name !== 'string' || !name.trim())) return null;
+  return [...new Set([...shared.map(name => name.trim()), launch])];
+}
+
 /** 서버가 묶여 있는 프로필 name. 형식이 어긋나거나 비었거나 `custom`이면 null이다. */
 export function parseCurrentProfile(payload: unknown): string | null {
   const current = asRecord(payload).current;
@@ -25,14 +44,10 @@ export function parseCurrentProfile(payload: unknown): string | null {
 
 /**
  * 목록·자동 실행 REST가 쓸 프로필 id. 사용자가 적은 프로필은 건드리지 않는다.
- * 비어 있으면 서버의 현재 프로필을 읽고, 엔드포인트가 없거나 실패하거나 쓸 값이 없으면 null이다(기존 WS 경로 유지).
+ * 비어 있으면 서버의 현재 프로필을 읽는다. 쓸 값이 없으면 null이고, 요청 실패는 호출자가 표시·재시도할 수 있게 전달한다.
  */
 export async function resolveProfile(typed: string, rest: (path: string) => Promise<unknown>): Promise<string | null> {
   const profile = typed.trim();
   if (profile) return profile;
-  try {
-    return parseCurrentProfile(await rest('/api/profiles/active'));
-  } catch {
-    return null;
-  }
+  return parseCurrentProfile(await rest('/api/profiles/active'));
 }

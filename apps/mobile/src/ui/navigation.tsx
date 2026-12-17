@@ -1,23 +1,24 @@
-import { createNavigationContainerRef, DarkTheme, DefaultTheme, NavigationContainer, type NavigatorScreenParams, type Theme } from '@react-navigation/native';
+import { createNavigationContainerRef, DarkTheme, DefaultTheme, NavigationContainer, StackActions, type NavigatorScreenParams, type Theme } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { useFonts } from 'expo-font';
 import * as Notifications from 'expo-notifications';
 import { useEffect, useState } from 'react';
-import { Platform, StyleSheet, View, useColorScheme } from 'react-native';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { Platform, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fontAssets } from './fonts';
 import type { AlertTarget } from '../core/app-runtime';
 import { appRuntime } from '../core/app-runtime';
 import { scopeKey } from '../core/notifications/secure-config';
 import { useHermes } from './hermes-provider';
-import { alertTarget, matchesNoticeRequest } from './notification-routing';
+import { alertTarget } from './notification-routing';
 import { ActivityScreen } from './screens/ActivityScreen';
 import { ConversationScreen } from './screens/ConversationScreen';
 import { HomeScreen } from './screens/HomeScreen';
 import { InboxScreen } from './screens/InboxScreen';
 import { SettingsScreen } from './screens/SettingsScreen';
-import { palettes, themeFor, typography, type Palette } from './theme';
+import { typography, type Palette } from './theme';
+import { useAppTheme } from './theme-context';
 
 export type RootStackParamList = { Tabs: NavigatorScreenParams<TabParamList> | undefined; Settings: undefined; Conversation: { storedId: string } };
 export type TabParamList = { Charlotte: undefined; Inbox: { initialFilter?: 'cron'; noticeId?: string } | undefined; Activity: { wireId?: string; storedId?: string } | undefined };
@@ -45,17 +46,26 @@ function navigationTheme(palette: Palette, dark: boolean): Theme {
 // 탭 바 배경은 데스크톱 기준으로 라이트는 surface3, 다크는 surface1을 쓴다.
 function TabNavigator({ palette, dark }: { palette: Palette; dark: boolean }) {
   const { stage } = useHermes();
+  const insets = useSafeAreaInsets();
+  const { fontScale } = useWindowDimensions();
   return <Tab.Navigator
     screenOptions={{
       headerShown: false,
       tabBarActiveTintColor: palette.accentText,
       tabBarInactiveTintColor: palette.ink3,
-      tabBarStyle: { backgroundColor: dark ? palette.surface1 : palette.surface3, borderTopColor: palette.surface2 },
-      tabBarLabelStyle: typography.caption,
+      tabBarStyle: { height: Math.max(56, 20 * fontScale + 20) + insets.bottom, backgroundColor: dark ? palette.surface1 : palette.surface3, borderTopColor: palette.surface2 },
+      tabBarHideOnKeyboard: true,
+      tabBarIcon: () => null,
+      tabBarIconStyle: { display: 'none' },
+      tabBarItemStyle: { minHeight: 44, justifyContent: 'center', overflow: 'hidden' },
+      tabBarLabelStyle: { ...typography.secondary, marginTop: 'auto', marginBottom: 'auto' },
     }}>
-    <Tab.Screen name="Charlotte" component={HomeScreen} options={{ tabBarLabel: '샬럿', tabBarIcon: () => null }} />
-    <Tab.Screen name="Inbox" component={InboxScreen} options={{ tabBarLabel: '대화함', tabBarIcon: () => null }} />
-    <Tab.Screen name="Activity" component={ActivityScreen} options={{ tabBarLabel: '활동', tabBarIcon: () => null, tabBarBadge: stage.waitingCount > 0 ? stage.waitingCount : undefined }} />
+    <Tab.Screen name="Charlotte" component={HomeScreen} options={{ tabBarLabel: '샬럿' }} />
+    <Tab.Screen name="Inbox" component={InboxScreen} options={{ tabBarLabel: '대화함' }} />
+    <Tab.Screen name="Activity" component={ActivityScreen} options={{
+      tabBarLabel: stage.waitingCount > 0 ? `활동 · ${stage.waitingCount}` : '활동',
+      tabBarAccessibilityLabel: stage.waitingCount > 0 ? `활동, 대기 중인 요청 ${stage.waitingCount}건` : '활동',
+    }} />
   </Tab.Navigator>;
 }
 
@@ -64,8 +74,7 @@ export function AppNavigator() {
   const { snap, scope, profile, open } = useHermes();
   const [navReady, setNavReady] = useState(false);
   const [pending, setPending] = useState<{ target: AlertTarget; id: string }>();
-  const theme = themeFor(useColorScheme());
-  const palette = palettes[theme];
+  const { theme, palette, reduceMotion } = useAppTheme();
   const dark = theme === 'dark';
   const [fontsLoaded, fontError] = useFonts(fontAssets);
   useEffect(() => {
@@ -89,11 +98,10 @@ export function AppNavigator() {
       Notifications.clearLastNotificationResponse();
       if (key !== pending.target.scope) return;
       if (pending.target.kind === 'ntfy') {
-        navigationRef.navigate('Tabs', { screen: 'Inbox', params: { initialFilter: 'cron', noticeId: pending.id } });
+        navigationRef.dispatch(StackActions.popTo('Tabs', { screen: 'Inbox', params: { initialFilter: 'cron', noticeId: pending.id } }));
       } else if (pending.target.kind === 'request') {
         const target = pending.target;
-        const request = snap.requests.find(item => matchesNoticeRequest(item, target, snap));
-        navigationRef.navigate('Tabs', { screen: 'Activity', params: request ? { wireId: request.wireId, storedId: request.storedId } : undefined });
+        navigationRef.dispatch(StackActions.popTo('Tabs', { screen: 'Activity', params: { wireId: target.wireId, storedId: target.storedId } }));
       } else if (pending.target.storedId) {
         void open(pending.target.storedId).catch(() => undefined);
         navigationRef.navigate('Conversation', { storedId: pending.target.storedId });
@@ -106,6 +114,7 @@ export function AppNavigator() {
   return <SafeAreaProvider>
     <NavigationContainer ref={navigationRef} onReady={() => setNavReady(true)} theme={navigationTheme(palette, dark)}>
       <Stack.Navigator screenOptions={{
+        animation: reduceMotion ? 'none' : 'default',
         headerStyle: { backgroundColor: palette.surface3 },
         headerTintColor: palette.ink1,
         headerTitleStyle: { fontFamily: typography.title.fontFamily, fontSize: 17 },
@@ -115,7 +124,7 @@ export function AppNavigator() {
           {() => <TabNavigator palette={palette} dark={dark} />}
         </Stack.Screen>
         <Stack.Screen name="Settings" component={SettingsScreen} options={{ title: '설정' }} />
-        <Stack.Screen name="Conversation" component={ConversationScreen} options={{ title: '대화' }} />
+        <Stack.Screen name="Conversation" component={ConversationScreen} getId={({ params }) => params.storedId} options={{ title: '대화' }} />
       </Stack.Navigator>
     </NavigationContainer>
   </SafeAreaProvider>;

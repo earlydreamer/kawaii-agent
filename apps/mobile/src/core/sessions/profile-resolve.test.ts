@@ -1,5 +1,20 @@
 import { describe, expect, it, vi } from 'vitest';
-import { parseCurrentProfile, resolveProfile } from './profile-resolve';
+import { parseCurrentProfile, parseProfileNames, parseServedProfiles, resolveProfile } from './profile-resolve';
+
+it('공식 프로필 목록에서 이름만 읽고 형식 오류는 거절한다', () => {
+  expect(parseProfileNames({ profiles: [{ name: 'default', path: '/private' }, { name: 'work' }, { name: 'work' }] })).toEqual(['default', 'work']);
+  expect(parseProfileNames({ profiles: [] })).toEqual([]);
+  expect(() => parseProfileNames({ profiles: [{ name: '' }] })).toThrow('형식');
+  expect(() => parseProfileNames({})).toThrow('형식');
+});
+
+it('제공 목록을 시작 프로필과 합치고 불완전한 상태는 미확인으로 둔다', () => {
+  expect(parseServedProfiles({ gateway_shared_with: ['a', 'b'] }, { current: 'default' })).toEqual(['a', 'b', 'default']);
+  expect(parseServedProfiles({ gateway_shared_with: [] }, { current: 'work' })).toEqual(['work']);
+  expect(parseServedProfiles({ gateway_shared_with: null }, { current: 'work' })).toBeNull();
+  expect(parseServedProfiles({ gateway_shared_with: ['a'] }, { current: 'custom' })).toBeNull();
+  expect(parseServedProfiles({ auth_required: true, gateway_shared_with: [] }, { current: 'work' })).toBeNull();
+});
 
 describe('parseCurrentProfile', () => {
   it('current의 name을 돌려준다', () => {
@@ -44,8 +59,8 @@ describe('resolveProfile', () => {
     expect(await resolveProfile('', rest)).toBeNull();
   });
 
-  it('엔드포인트가 실패하면 null로 기존 경로를 유지한다', async () => {
-    expect(await resolveProfile('', vi.fn().mockRejectedValue(new Error('404')))).toBeNull();
+  it('엔드포인트 요청 실패는 화면에서 원인을 보이고 재시도하도록 전달한다', async () => {
+    await expect(resolveProfile('', vi.fn().mockRejectedValue(new Error('404')))).rejects.toThrow('404');
   });
 
   it('쓸 수 있는 값이 없으면 null이다', async () => {

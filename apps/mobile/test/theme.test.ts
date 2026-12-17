@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { palettes, themeFor, type Palette } from '../src/ui/theme';
+import { accentForeground, palettes, themeFor, type Palette } from '../src/ui/theme';
 
 // 이 파일은 apps/mobile/test에 있으므로 저장소 루트는 세 단계 위다.
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -60,5 +60,17 @@ describe('디자인 토큰', () => {
     expect(themeFor(undefined)).toBe('light');
     expect(themeFor('light')).toBe('light');
     expect(themeFor('dark')).toBe('dark');
+  });
+
+  it('주요 버튼 텍스트는 두 모드에서 배경과 4.5:1 이상 대비한다', () => {
+    const luminance = (color: string) => {
+      const values = [1, 3, 5].map(index => parseInt(color.slice(index, index + 2), 16) / 255)
+        .map(value => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+      return 0.2126 * values[0] + 0.7152 * values[1] + 0.0722 * values[2];
+    };
+    for (const theme of ['light', 'dark'] as const) {
+      const values = [luminance(accentForeground(theme)), luminance(palettes[theme].accentFill)].sort((a, b) => b - a);
+      expect((values[0] + 0.05) / (values[1] + 0.05)).toBeGreaterThanOrEqual(4.5);
+    }
   });
 });

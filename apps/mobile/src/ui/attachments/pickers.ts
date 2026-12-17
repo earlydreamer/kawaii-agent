@@ -69,7 +69,7 @@ export async function takePhoto(remaining: number): Promise<PickResult> {
   if (remaining <= 0) return { status: 'error', message: COUNT_CAP_MESSAGE };
   try {
     const permission = await ImagePicker.requestCameraPermissionsAsync();
-    if (!permission.granted) return { status: 'error', message: CAMERA_DENIED_MESSAGE };
+    if (!permission.granted) return { status: 'error', message: CAMERA_DENIED_MESSAGE, cameraPermissionDenied: true };
     const result = await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 1, base64: false });
     if (result.canceled) return { status: 'cancelled' };
     return collectConverted(await convertSequentially(result.assets, (asset) => convertImageAsset(asset, deps)));

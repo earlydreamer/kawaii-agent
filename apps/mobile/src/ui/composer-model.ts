@@ -21,6 +21,23 @@ export function canSend(state: ComposerState & { text: string; attachmentCount: 
 
 export type SendOutcome = 'sent' | 'not-sent' | 'rejected' | 'uncertain';
 
+/** 키보드가 열린 뒤 남은 화면의 일부를 입력칸에 배정한다. 긴 초안은 입력칸 안에서 스크롤한다. */
+export function composerInputMaxHeight(visibleHeight: number): number {
+  if (!Number.isFinite(visibleHeight) || visibleHeight <= 0) return 44;
+  return Math.max(44, Math.min(160, Math.floor(visibleHeight * 0.4)));
+}
+
+/** 안내와 첨부가 입력·전송 줄을 밀어내지 않게 보조 영역 높이를 제한한다. */
+export function composerAccessoryMaxHeight(visibleHeight: number): number {
+  if (!Number.isFinite(visibleHeight) || visibleHeight <= 0) return 44;
+  return Math.max(44, Math.min(120, Math.floor(visibleHeight * 0.22)));
+}
+
+/** 새 대화 생성이 끝났을 때 시작한 연결이 여전히 현재 연결인지 확인한다. */
+export function currentHomeScope(start: object | null, current: object | null, authenticated: boolean): boolean {
+  return start !== null && start === current && authenticated;
+}
+
 /** 즉시 비운 글이 실패하면 이후 쓴 글도 보존한다. */
 export function restoreDraft(draft: string, current: string): string {
   return current ? `${draft}\n\n${current}` : draft;

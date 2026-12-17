@@ -59,7 +59,7 @@ export interface PickOutcomeOk {
 
 export type PickResult =
   | ({ status: 'ok' } & PickOutcomeOk)
-  | { status: 'error'; message: string }
+  | { status: 'error'; message: string; cameraPermissionDenied?: boolean }
   | { status: 'cancelled' };
 
 const EXTENSION_MIME: Record<string, SupportedImageType> = {

@@ -2,7 +2,7 @@ import type { NtfyConfig, NtfyState } from './ntfy';
 import type { NotificationScope } from './secure-config';
 
 export interface ServiceStatus { running: boolean; headless: boolean; error: string; alive?: boolean }
-export interface AlwaysOnStatus { mode: 'off' | 'starting' | 'on' | 'stopping' | 'error'; ntfy: NtfyState; notifications: boolean; watch: boolean; message: string }
+export interface AlwaysOnStatus { mode: 'off' | 'starting' | 'on' | 'stopping' | 'error'; ntfy: NtfyState; notifications: boolean; watch: boolean; message: string; permissionDenied: boolean }
 export interface AlwaysOnDeps {
   service: { start(): Promise<void>; stop(): Promise<void>; status(): ServiceStatus; headlessReady(): void };
   permission(): Promise<boolean>;
@@ -28,7 +28,7 @@ export class AlwaysOn {
   private taskDone?: () => void;
   private nativeQueue: Promise<void> = Promise.resolve();
   private stopping?: Promise<void>;
-  private value: AlwaysOnStatus = { mode: 'off', ntfy: 'idle', notifications: false, watch: false, message: '' };
+  private value: AlwaysOnStatus = { mode: 'off', ntfy: 'idle', notifications: false, watch: false, message: '', permissionDenied: false };
   constructor(private readonly deps: AlwaysOnDeps) {}
   get status() { return this.value; }
   private set(patch: Partial<AlwaysOnStatus>) { this.value = { ...this.value, ...patch }; this.deps.changed(this.value); }
@@ -62,9 +62,10 @@ export class AlwaysOn {
     this.requested = true;
     this.seenRunning = false;
     const run = ++this.epoch;
-    this.set({ mode: 'starting', ntfy: 'idle', message: '' });
+    this.set({ mode: 'starting', ntfy: 'idle', message: '', permissionDenied: false });
+    let permissionDenied = false;
     try {
-      if (!await this.deps.permission()) throw new Error('알림 권한이 없어. 일반 모드로 사용할게.');
+      if (!await this.deps.permission()) { permissionDenied = true; throw new Error('알림 권한이 없어. 일반 모드로 사용할게.'); }
       if (run !== this.epoch || !sameScope(scope, this.scope) || !this.deps.foreground()) throw new Error('연결 범위가 바뀌었어.');
       if (config) await this.deps.save(scope, config);
       if (run !== this.epoch || !sameScope(scope, this.scope) || !this.deps.foreground()) throw new Error('연결 범위가 바뀌었어.');
@@ -90,7 +91,7 @@ export class AlwaysOn {
     } catch (error) {
       if (run === this.epoch) {
         await this.stop();
-        this.set({ mode: 'error', message: error instanceof Error ? error.message : '상시 연결을 시작하지 못했어.' });
+        this.set({ mode: 'error', message: error instanceof Error ? error.message : '상시 연결을 시작하지 못했어.', permissionDenied });
       }
       throw error;
     }
@@ -118,7 +119,7 @@ export class AlwaysOn {
     if (suspended) this.deps.suspend();
     this.taskDone?.();
     this.taskDone = undefined;
-    this.set({ mode: 'stopping', ntfy: 'idle', notifications: false, watch: false, message: '' });
+    this.set({ mode: 'stopping', ntfy: 'idle', notifications: false, watch: false, message: '', permissionDenied: false });
     const pending = (async () => {
       try {
         await this.native(() => this.deps.service.stop());
@@ -155,7 +156,7 @@ export class AlwaysOn {
     if (!this.requested) return;
     const stopping = this.epoch + 1;
     await this.stop();
-    if (this.epoch === stopping) this.set({ mode: 'error', message: '알림 권한이 없어. 일반 모드로 사용할게.' });
+    if (this.epoch === stopping) this.set({ mode: 'error', message: '알림 권한이 없어. 일반 모드로 사용할게.', permissionDenied: true });
   }
 
   /** RN의 활성 headless task를 서비스와 같은 수명으로 유지한다. */

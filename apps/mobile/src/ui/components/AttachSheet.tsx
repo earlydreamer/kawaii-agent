@@ -1,7 +1,8 @@
 import { useEffect } from 'react';
-import { BackHandler, Pressable, StyleSheet, Text, View, useColorScheme } from 'react-native';
+import { BackHandler, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { palettes, themeFor, typography } from '../theme';
+import { typography } from '../theme';
+import { useAppTheme } from '../theme-context';
 
 export type AttachKind = 'images' | 'camera' | 'file';
 
@@ -19,7 +20,7 @@ interface Props {
 
 /** 첨부 방법을 고르는 하단 시트. 고르면 시트를 닫고 선택기를 연다. */
 export function AttachSheet({ visible, onClose, onSelect }: Props) {
-  const palette = palettes[themeFor(useColorScheme())];
+  const { palette } = useAppTheme();
   const insets = useSafeAreaInsets();
   useEffect(() => {
     if (!visible) return undefined;

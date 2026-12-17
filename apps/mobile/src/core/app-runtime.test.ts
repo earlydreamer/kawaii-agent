@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RegistryNotice, RegistrySnapshot } from './sessions/session-registry';
 
 const fixture = vi.hoisted(() => ({
-  registry: null as null | { emit(snapshot: RegistrySnapshot): void; notice(value: RegistryNotice): void; foreground: () => Promise<void>; suspend: () => void },
+  registry: null as null | { emit(snapshot: RegistrySnapshot): void; notice(value: RegistryNotice): void; foreground: () => Promise<void>; suspend: () => void; setVisible: (value: boolean) => void },
   appState: null as null | ((state: string) => void),
   recovery: null as null | (() => void),
   consumeRecovery: vi.fn((_scope: string) => false),
@@ -31,6 +31,7 @@ vi.mock('./sessions/session-registry', () => ({
     private onNotification: ((value: RegistryNotice) => void) | undefined;
     foreground = vi.fn(async () => undefined);
     suspend = vi.fn();
+    setVisible = vi.fn();
     constructor(private readonly changed: (snapshot: RegistrySnapshot) => void) { fixture.registry = this; }
     emit(snapshot: RegistrySnapshot) { this.changed(snapshot); }
     onNotice(listener: (value: RegistryNotice) => void) { this.onNotification = listener; return () => undefined; }
@@ -144,6 +145,8 @@ describe('앱 수명 동안의 registry 구독', () => {
     await appRuntime.changeNotificationScope(scope);
     await appRuntime.startNotifications({ server: 'https://ntfy.test', topic: 'topic', token: '' });
     fixture.appState!('background');
+    expect(registry.setVisible).toHaveBeenLastCalledWith(false);
+    expect(registry.suspend).not.toHaveBeenCalled();
     for (let i = 0; i < 1000; i++) registry.emit(snapshot(`chunk-${i}`));
     registry.notice({ kind: 'complete', storedId: 's1' });
     registry.notice({ kind: 'request', storedId: 's1', wireId: 'request-1' });
@@ -157,6 +160,7 @@ describe('앱 수명 동안의 registry 구독', () => {
     expect(fixture.schedule.mock.calls[2][0]).toMatchObject({ content: { body: '추적 중인 대화가 오류로 끝났어.',
       data: { kind: 'error', storedId: 's1' } } });
     fixture.appState!('active');
+    expect(registry.setVisible).toHaveBeenLastCalledWith(true);
     expect(registry.foreground).toHaveBeenCalled();
   });
 });

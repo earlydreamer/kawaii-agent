@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Image, StyleSheet, Text, View, useColorScheme } from 'react-native';
+import { Image, StyleSheet, Text, View } from 'react-native';
 import type { HistoryImageLoader, HistoryImageResult } from '../../core/attachments/history-images';
-import { palettes, themeFor, typography } from '../theme';
+import { typography } from '../theme';
+import { useAppTheme } from '../theme-context';
 
 export function HistoryImage({ path, loader }: { path: string; loader: HistoryImageLoader }) {
-  const palette = palettes[themeFor(useColorScheme())];
+  const { palette } = useAppTheme();
   const [loaded, setLoaded] = useState<{ path: string; loader: HistoryImageLoader; result: HistoryImageResult }>();
   useEffect(() => {
     let live = true;

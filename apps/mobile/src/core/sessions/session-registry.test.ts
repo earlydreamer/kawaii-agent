@@ -4,8 +4,10 @@ import { GatewayReauthRequiredError } from '../../../../../vendor/hermes-shared/
 import { HttpError, type AuthOwner } from '../auth/auth-owner';
 import type { Attachment } from '../attachments/attachment';
 import { imageJournal } from '../attachments/image-journal';
+import { saveOriginal, type SaveDestination } from '../attachments/file-preview';
 import { ConnectionOwner } from '../connection/connection-owner';
 import { SessionRegistry, type RegistryDeps, type RegistrySnapshot, type ScopeStorage } from './session-registry';
+import { SessionState, type SessionHost } from './session-state';
 import type { SessionScope } from './persisted';
 import { finishDraftSend, InflightDrafts } from '../../ui/inflight-drafts';
 
@@ -50,6 +52,9 @@ class FakeSocket extends EventTarget {
   /** 클라이언트가 서버 요청에 답해 보낸 frame(method 없음). */
   static replies: Record<string, unknown>[] = [];
   static handlers: Record<string, Handler> = {};
+  static holdCreate = false;
+  static holdList = false;
+  static heldList?: { socket: FakeSocket; id: string; params: Record<string, unknown> };
   readyState = 0;
 
   constructor(readonly url: string, readonly protocols: string[]) {
@@ -65,7 +70,17 @@ class FakeSocket extends EventTarget {
     const frame = JSON.parse(raw) as { id: string; method: string; params: Record<string, unknown> };
     if (frame.method === undefined) { FakeSocket.replies.push(frame); return; }
     FakeSocket.calls.push({ method: frame.method, params: frame.params });
+    if (FakeSocket.holdCreate && frame.method === 'session.create') return;
+    if (FakeSocket.holdList && frame.method === 'session.list') {
+      FakeSocket.heldList = { socket: this, id: frame.id, params: frame.params }; return;
+    }
     queueMicrotask(() => this.reply(frame.id, frame.method, frame.params));
+  }
+
+  static releaseList() {
+    const held = this.heldList;
+    this.heldList = undefined;
+    if (held) queueMicrotask(() => held.socket.reply(held.id, 'session.list', held.params));
   }
 
   private reply(id: string, method: string, params: Record<string, unknown>) {
@@ -172,6 +187,9 @@ beforeEach(() => {
   FakeSocket.calls = [];
   FakeSocket.replies = [];
   FakeSocket.handlers = {};
+  FakeSocket.holdCreate = false;
+  FakeSocket.holdList = false;
+  FakeSocket.heldList = undefined;
   vi.stubGlobal('WebSocket', FakeSocket);
   vi.spyOn(JsonRpcGatewayClient.prototype, 'request');
 });
@@ -184,6 +202,103 @@ afterEach(async () => {
 });
 
 describe('SessionRegistry 이벤트 라우팅과 스트리밍', () => {
+  it('프로필을 시험한 뒤 같은 인증으로 전환하고 이전 실행에 중단을 보내지 않는다', async () => {
+    FakeSocket.handlers['session.list'] = () => ({ sessions: [] });
+    const { registry, auth, snap } = await setup('old');
+    await registry.open('s1');
+    const oldSocket = socket();
+    oldSocket.emit('message.start', 'live-s1');
+    oldSocket.serverFrame({ id: 'srq-switch', method: 'approval', params: {
+      session_id: 'live-s1', request_id: 'request-switch', command: 'ls', choices: ['once', 'deny'],
+    } });
+    await vi.waitFor(() => expect(snap().requests).toHaveLength(1));
+    const commit = vi.fn();
+    FakeSocket.holdList = true;
+    const switching = registry.switchProfile('new', commit);
+    await vi.waitFor(() => expect(FakeSocket.heldList).toBeDefined());
+    socket().serverFrame({ id: 'srq-candidate', method: 'approval', params: {
+      session_id: 'live-s1', request_id: 'candidate-request', command: 'ls', choices: ['once', 'deny'],
+    } });
+    await frames();
+    expect(FakeSocket.replies.find(reply => reply.id === 'srq-candidate')).toBeUndefined();
+    FakeSocket.holdList = false;
+    FakeSocket.releaseList();
+    await switching;
+    expect(commit).toHaveBeenCalledOnce();
+    expect(auth.loadSaved).toHaveBeenCalledOnce();
+    expect(auth.mintTicket).toHaveBeenCalledTimes(2);
+    expect(oldSocket.readyState).toBe(3);
+    expect(snap().auth.authenticated).toBe(true);
+    expect(snap().sessions.s1).toBeUndefined();
+    expect(callsOf('session.interrupt')).toHaveLength(0);
+    expect(FakeSocket.replies.find(reply => reply.id === 'srq-switch')).toBeUndefined();
+    expect(callsOf('session.list').at(-1)?.params.profile).toBe('new');
+    await registry.switchProfile('old', vi.fn());
+    await vi.waitFor(() => expect(snap().sessions.s1).toBeDefined());
+    expect(callsOf('session.resume').at(-1)?.params.profile).toBe('old');
+  });
+  it('프로필 확인이 실패하면 기존 연결과 세션을 그대로 둔다', async () => {
+    FakeSocket.handlers['session.list'] = () => { throw new Error('not served'); };
+    const { registry, auth, snap } = await setup('old');
+    await registry.open('s1');
+    const oldSocket = socket();
+    const commit = vi.fn();
+    await expect(registry.switchProfile('new', commit)).rejects.toThrow();
+    expect(commit).not.toHaveBeenCalled();
+    expect(oldSocket.readyState).toBe(1);
+    expect(snap().sessions.s1).toBeDefined();
+    expect(snap().auth.authenticated).toBe(true);
+    expect(auth.loadSaved).toHaveBeenCalledOnce();
+  });
+  it('후보 연결 확인 중 앱이 백그라운드로 가면 후보를 닫고 승격하지 않는다', async () => {
+    FakeSocket.handlers['session.list'] = () => ({ sessions: [] });
+    const { registry, snap } = await setup('old');
+    await registry.open('s1');
+    const oldSocket = socket();
+    FakeSocket.holdList = true;
+    const commit = vi.fn();
+    const switching = registry.switchProfile('new', commit);
+    const rejected = expect(switching).rejects.toThrow();
+    await vi.waitFor(() => expect(FakeSocket.heldList).toBeDefined());
+    const candidate = socket();
+    registry.setVisible(false);
+    await rejected;
+    expect(candidate.readyState).toBe(3);
+    expect(oldSocket.readyState).toBe(1);
+    expect(commit).not.toHaveBeenCalled();
+    expect(snap().sessions.s1).toBeDefined();
+    await expect(registry.switchProfile('new', commit)).rejects.toThrow('앱을 열고');
+  });
+  it('이전 연결에서 새 대화 생성이 대기 중일 때 전환되면 그 결과를 새 범위에 채택하지 않는다', async () => {
+    FakeSocket.handlers['session.list'] = () => ({ sessions: [] });
+    const { registry, snap } = await setup('old');
+    FakeSocket.holdCreate = true;
+    const creating = registry.create();
+    const rejected = expect(creating).rejects.toThrow();
+    await registry.switchProfile('new', vi.fn());
+    await rejected;
+    expect(snap().sessions['stored-new']).toBeUndefined();
+    expect(callsOf('prompt.submit')).toHaveLength(0);
+  });
+  it('이력 갱신 실패는 재시도할 수 있고 화면 전송 가능 상태는 실제 세션 준비와 함께 바뀐다', async () => {
+    const { registry, session } = await setup();
+    await registry.open('s1');
+    expect(session('s1')).toMatchObject({ historyState: 'ready', sendReady: true });
+    FakeSocket.handlers['session.history'] = () => { throw new Error('history failed'); };
+    socket().emit('message.complete', 'live-s1', { status: 'complete' });
+    await vi.waitFor(() => expect(session('s1').historyState).toBe('failed'));
+    delete FakeSocket.handlers['session.history'];
+    socket().emit('message.complete', 'live-s1', { status: 'complete' });
+    await vi.waitFor(() => expect(session('s1')).toMatchObject({ historyState: 'ready', notice: '' }));
+    FakeSocket.handlers['session.history'] = () => { throw new Error('history failed'); };
+    socket().emit('message.complete', 'live-s1', { status: 'complete' });
+    await vi.waitFor(() => expect(session('s1').historyState).toBe('failed'));
+    delete FakeSocket.handlers['session.history'];
+    await registry.retrySession('s1');
+    expect(session('s1')).toMatchObject({ historyState: 'ready', sendReady: true, notice: '' });
+    registry.leave('s1');
+    expect(session('s1').sendReady).toBe(false);
+  });
   it('대량 delta 뒤에도 내용과 완료 상태를 보존하고 알림은 한 번만 낸다', async () => {
     const { registry, session } = await setup();
     const notice = vi.fn(); registry.onNotice(notice);
@@ -1210,6 +1325,147 @@ describe('SessionRegistry 파일 접근 경계', () => {
     expect(access.current()).toBe(false);
     await expect(access.read()).rejects.toThrow('현재 대화');
   });
+  it('파일 조회에 연결 프로필과 저장 세션을 전달한다', async () => {
+    FakeSocket.handlers['session.history'] = () => ({ messages: [{ role: 'assistant', text: '[a](/workspace/a.txt)' }] });
+    const { registry, auth } = await setup('work');
+    await registry.open('s1');
+    const access = registry.sessionFileAccess('s1', '/workspace/a.txt');
+    const signal = new AbortController().signal;
+    await access.read(); await access.download(signal);
+    expect(auth.request).toHaveBeenCalledWith('/api/fs/read-text?path=%2Fworkspace%2Fa.txt&session_id=s1&profile=work');
+    expect(auth.requestFile).toHaveBeenCalledWith('/api/fs/download?path=%2Fworkspace%2Fa.txt&session_id=s1&profile=work', signal);
+  });
+  it('시스템 선택 중 같은 프로필을 재확인하면 기존 파일 저장을 유지한다', async () => {
+    FakeSocket.handlers['session.history'] = () => ({ messages: [{ role: 'assistant', text: '[a](/server/a.txt)' }] });
+    const { registry, auth } = await setup();
+    registry.setTranscriptProfile('work');
+    await registry.open('s1');
+    const access = registry.sessionFileAccess('s1', '/server/a.txt');
+    let choose!: (create: () => Promise<SaveDestination>) => void;
+    const chosen = new Promise<() => Promise<SaveDestination>>(resolve => { choose = resolve; });
+    const destination: SaveDestination = { write: vi.fn(async () => undefined), close: vi.fn(async () => undefined), discard: vi.fn(async () => undefined) };
+    const signal = new AbortController().signal;
+    const saving = saveOriginal({ access, choose: () => chosen, signal });
+    registry.suspend();
+    registry.beginTranscriptProfileRecheck();
+    expect(access.current()).toBe(true);
+    // 재확인 중에는 새 조회의 빈 프로필을 사용하지 않는다.
+    expect(() => registry.sessionFileAccess('s1', '/server/a.txt')).toThrow();
+    choose(async () => destination);
+    await expect(saving).resolves.toBe('saved');
+    expect(auth.requestFile).toHaveBeenCalledWith('/api/fs/download?path=%2Fserver%2Fa.txt&session_id=s1&profile=work', signal);
+    expect(destination.close).toHaveBeenCalledOnce();
+    registry.setTranscriptProfile('work');
+    expect(access.current()).toBe(true);
+  });
+  it('다른 프로필이 확정되면 원래 이름으로 돌아와도 이전 파일 접근은 되살아나지 않는다', async () => {
+    FakeSocket.handlers['session.history'] = () => ({ messages: [{ role: 'assistant', text: '[a](/server/a.txt)' }] });
+    const { registry } = await setup();
+    registry.setTranscriptProfile('work');
+    await registry.open('s1');
+    const access = registry.sessionFileAccess('s1', '/server/a.txt');
+    registry.beginTranscriptProfileRecheck();
+    expect(access.current()).toBe(true);
+    registry.setTranscriptProfile('other');
+    expect(access.current()).toBe(false);
+    registry.setTranscriptProfile('work');
+    expect(access.current()).toBe(false);
+    await expect(access.read()).rejects.toThrow('현재 대화');
+  });
+  it('재확인 중인 느린 저장을 취소하면 부분 파일을 정리한다', async () => {
+    FakeSocket.handlers['session.history'] = () => ({ messages: [{ role: 'assistant', text: '[a](/server/a.txt)' }] });
+    const { registry, auth } = await setup();
+    registry.setTranscriptProfile('work');
+    await registry.open('s1');
+    const access = registry.sessionFileAccess('s1', '/server/a.txt');
+    let stream!: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({ start(controller) { stream = controller; controller.enqueue(new Uint8Array([1, 2])); } });
+    auth.requestFile.mockImplementation(async (_path, signal) => {
+      signal?.addEventListener('abort', () => stream.error(new Error('cancelled')));
+      return new Response(body);
+    });
+    const destination: SaveDestination = { write: vi.fn(async () => undefined), close: vi.fn(async () => undefined), discard: vi.fn(async () => undefined) };
+    const abort = new AbortController();
+    const saving = saveOriginal({ access, choose: async () => async () => destination, signal: abort.signal });
+    const rejected = expect(saving).rejects.toThrow();
+    await vi.waitFor(() => expect(destination.write).toHaveBeenCalledOnce());
+    registry.beginTranscriptProfileRecheck();
+    expect(access.current()).toBe(true);
+    abort.abort();
+    await rejected;
+    expect(destination.discard).toHaveBeenCalledOnce();
+    expect(destination.close).not.toHaveBeenCalled();
+  });
+  it('현재 이력에서 참조가 사라지거나 로그인이 만료되면 파일 접근을 막는다', async () => {
+    FakeSocket.handlers['session.history'] = () => ({ messages: [{ role: 'assistant', text: '[a](/server/a.txt)' }] });
+    const { registry, auth } = await setup();
+    registry.setTranscriptProfile('work');
+    await registry.open('s1');
+    const access = registry.sessionFileAccess('s1', '/server/a.txt');
+    FakeSocket.handlers['session.history'] = () => ({ messages: [] });
+    await registry.retrySession('s1');
+    expect(access.current()).toBe(false);
+    FakeSocket.handlers['session.history'] = () => ({ messages: [{ role: 'assistant', text: '[a](/server/a.txt)' }] });
+    await registry.retrySession('s1');
+    const again = registry.sessionFileAccess('s1', '/server/a.txt');
+    auth.setState('reauth-required');
+    expect(again.current()).toBe(false);
+  });
+  it('처음부터 이름을 확인할 수 없는 서버는 같은 세션의 빈 프로필 파일 접근을 유지한다', async () => {
+    FakeSocket.handlers['session.history'] = () => ({ messages: [{ role: 'assistant', text: '[a](/server/a.txt)' }] });
+    const { registry, auth } = await setup();
+    await registry.open('s1');
+    const access = registry.sessionFileAccess('s1', '/server/a.txt');
+    registry.beginTranscriptProfileRecheck();
+    expect(access.current()).toBe(true);
+    const signal = new AbortController().signal;
+    const response = await access.download(signal);
+    expect(auth.requestFile).toHaveBeenLastCalledWith('/api/fs/download?path=%2Fserver%2Fa.txt&session_id=s1', signal);
+    await response.body?.cancel();
+    registry.setTranscriptProfile('');
+    expect(access.current()).toBe(true);
+    registry.beginTranscriptProfileRecheck();
+    expect(access.current()).toBe(true);
+    registry.setTranscriptProfile('work');
+    expect(access.current()).toBe(false);
+  });
+  it('프로필 조회 실패·빈 결과는 이전 접근을 폐기하고 새 빈 프로필 조회를 허용한다', async () => {
+    FakeSocket.handlers['session.history'] = () => ({ messages: [{ role: 'assistant', text: '[a](/server/a.txt)' }] });
+    const { registry, auth } = await setup();
+    registry.setTranscriptProfile('work');
+    await registry.open('s1');
+    const previous = registry.sessionFileAccess('s1', '/server/a.txt');
+    registry.beginTranscriptProfileRecheck();
+    expect(previous.current()).toBe(true);
+    registry.setTranscriptProfile('');
+    expect(previous.current()).toBe(false);
+    const fallback = registry.sessionFileAccess('s1', '/server/a.txt');
+    expect(fallback.current()).toBe(true);
+    await fallback.read();
+    expect(auth.request).toHaveBeenLastCalledWith('/api/fs/read-text?path=%2Fserver%2Fa.txt&session_id=s1');
+    registry.beginTranscriptProfileRecheck();
+    expect(fallback.current()).toBe(true);
+    registry.setTranscriptProfile('');
+    expect(fallback.current()).toBe(true);
+    expect(registry.sessionFileAccess('s1', '/server/a.txt').current()).toBe(true);
+  });
+  it('옛 경로로의 대체는 공식 경로 부재와 같은 시작 프로필이 확인된 일반 파일에만 허용한다', async () => {
+    FakeSocket.handlers['session.history'] = () => ({ messages: [{ role: 'assistant', text: '[a](/server/a.txt) [b](/workspace/b.txt)' }] });
+    const { registry, auth } = await setup('work');
+    await registry.open('s1');
+    auth.request.mockImplementation(async path => path === '/openapi.json'
+      ? { openapi: '3.1.0', paths: { '/api/files/download': { get: {} } } }
+      : path === '/api/profiles/active' ? { current: 'work' } : {});
+    auth.requestFile.mockRejectedValueOnce(new HttpError(404)).mockResolvedValueOnce(new Response('legacy'));
+    const signal = new AbortController().signal;
+    await registry.sessionFileAccess('s1', '/server/a.txt').download(signal);
+    expect(auth.requestFile).toHaveBeenLastCalledWith('/api/files/download?path=%2Fserver%2Fa.txt', signal);
+    auth.requestFile.mockRejectedValueOnce(new HttpError(404));
+    await expect(registry.sessionFileAccess('s1', '/workspace/b.txt').download(signal)).rejects.toThrow('404');
+    auth.request.mockResolvedValueOnce({ openapi: '3.1.0', paths: { '/api/fs/download': { get: {} }, '/api/files/download': { get: {} } } });
+    auth.requestFile.mockRejectedValueOnce(new HttpError(404));
+    await expect(registry.sessionFileAccess('s1', '/server/a.txt').download(signal)).rejects.toThrow('404');
+  });
   it('조회 중 세션이 바뀌면 늦은 파일 미리보기를 버린다', async () => {
     FakeSocket.handlers['session.history'] = () => ({ messages: [{ role: 'assistant', text: '[a](/a.txt)' }] });
     const { registry, auth } = await setup();
@@ -1400,6 +1656,100 @@ describe('SessionRegistry cron', () => {
     await old;
     expect(session(cronId).runtimeId).toBe(`live-${cronId}`);
     expect(registry.tracked).toContain(cronId);
+  });
+
+  it('프로필 입력이 비어 있어도 확인된 현재 프로필로 cron을 판정하고 도구 이력을 보존한다', async () => {
+    const auth = fakeAuth();
+    auth.request.mockImplementation(async (path: string) => {
+      if (path === `/api/sessions/${cronId}?profile=server-profile`) return { profile: 'server-profile', source: 'cron' };
+      if (path.startsWith(`/api/sessions/${cronId}/messages?`)) return {
+        session_id: cronId, profile: 'server-profile', pagination: { order: 'latest' }, messages: [
+          { id: 1, role: 'user', content: '질문' },
+          { id: 2, role: 'assistant', tool_calls: [{ id: 'call', function: { name: 'terminal', arguments: 'secret' } }] },
+          { id: 3, role: 'tool', tool_call_id: 'call', tool_name: 'terminal', content: '{"is_error":true,"error":"secret"}' },
+        ],
+      };
+      return {};
+    });
+    const { registry, session } = await setup('', auth);
+    registry.setTranscriptProfile('server-profile');
+    await registry.open(cronId);
+    expect(auth.request).toHaveBeenCalledWith(`/api/sessions/${cronId}?profile=server-profile`);
+    expect(auth.request).toHaveBeenCalledWith(`/api/sessions/${cronId}/messages?profile=server-profile&limit=60&order=latest`);
+    expect(session(cronId)).toMatchObject({ readOnly: true, notice: '' });
+    expect(session(cronId).messages[1]).toMatchObject({ tool_calls: [{ id: 'call', function: { name: 'terminal' } }] });
+    expect(session(cronId).messages[2]).toMatchObject({ tool_call_id: 'call', is_error: true });
+    expect(JSON.stringify(session(cronId).messages)).not.toContain('secret');
+    expect(callsOf('session.resume')).toHaveLength(0);
+  });
+
+  it('확인된 프로필로 쓰기 가능 판정 뒤에도 WS 요청은 입력한 프로필 범위를 유지한다', async () => {
+    const auth = fakeAuth();
+    auth.request.mockImplementation(async (path: string) => path === `/api/sessions/${cronId}?profile=server-profile`
+      ? { profile: 'server-profile', source: 'cron', ended_at: 1 } : {});
+    const { registry } = await setup('', auth);
+    registry.setTranscriptProfile('server-profile');
+    await registry.open(cronId);
+    await registry.send(cronId, 'hello');
+    expect(auth.request).toHaveBeenCalledWith(`/api/sessions/${cronId}?profile=server-profile`);
+    expect(callsOf('session.resume')[0].params).not.toHaveProperty('profile');
+    expect(callsOf('prompt.submit')[0].params).not.toHaveProperty('profile');
+  });
+
+  it('자동 확인 프로필이 바뀌면 이전 프로필의 쓰기 허용 판정을 재사용하지 않는다', async () => {
+    const auth = fakeAuth();
+    auth.request.mockImplementation(async (path: string) => {
+      if (path === `/api/sessions/${cronId}?profile=first`) return { profile: 'first', source: 'cron', ended_at: 1 };
+      if (path === `/api/sessions/${cronId}?profile=second`) throw new Error('offline');
+      return {};
+    });
+    const { registry } = await setup('', auth);
+    registry.setTranscriptProfile('first');
+    await registry.open(cronId);
+    registry.setTranscriptProfile('second');
+    await expect(registry.send(cronId, 'hello')).rejects.toThrow();
+    expect(callsOf('prompt.submit')).toHaveLength(0);
+  });
+
+  it('읽기 전용 이력 조회 중 프로필이 바뀐 뒤 이전 오류가 새 화면에 반영되지 않는다', async () => {
+    const auth = fakeAuth();
+    let rejectHistory!: (error: Error) => void;
+    auth.request.mockImplementation(async (path: string) => {
+      if (path === `/api/sessions/${cronId}?profile=first`) return { profile: 'first', source: 'cron' };
+      if (path.startsWith(`/api/sessions/${cronId}/messages?`)) return new Promise((_, reject) => { rejectHistory = reject; });
+      return {};
+    });
+    const { registry, session } = await setup('', auth);
+    registry.setTranscriptProfile('first');
+    const opening = registry.open(cronId);
+    await vi.waitFor(() => expect(rejectHistory).toBeDefined());
+    registry.setTranscriptProfile('second');
+    rejectHistory(new Error('이전 조회 오류'));
+    await opening;
+    expect(session(cronId).notice).not.toBe('예약 실행 이력을 읽지 못했어.');
+  });
+
+  it('전송 전 판정 중 프로필이 바뀌면 이전 오류를 표시하거나 전송하지 않는다', async () => {
+    const auth = fakeAuth();
+    let readCount = 0;
+    let rejectDetail!: (error: Error) => void;
+    auth.request.mockImplementation(async (path: string) => {
+      if (path === `/api/sessions/${cronId}?profile=first`) {
+        if (++readCount === 1) return { profile: 'first', source: 'cron', ended_at: 1 };
+        return new Promise((_, reject) => { rejectDetail = reject; });
+      }
+      return {};
+    });
+    const { registry, session } = await setup('', auth);
+    registry.setTranscriptProfile('first');
+    await registry.open(cronId);
+    const sending = registry.send(cronId, 'hello');
+    await vi.waitFor(() => expect(rejectDetail).toBeDefined());
+    registry.setTranscriptProfile('second');
+    rejectDetail(new Error('이전 판정 오류'));
+    await expect(sending).resolves.toBe('not-sent');
+    expect(session(cronId).notice).toBe('');
+    expect(callsOf('prompt.submit')).toHaveLength(0);
   });
 
   it('읽기 전용 cron은 resume 없이 REST 이력을 읽어 readOnly로 보이고 send를 거절한다', async () => {
@@ -2174,5 +2524,192 @@ describe('SessionRegistry 최근 활동', () => {
     await vi.waitFor(() => expect(snap().activity).toHaveLength(1));
     await registry.logout();
     expect(snap().activity).toEqual([]);
+  });
+});
+
+describe('Telegram 외부 저장 이력 동기화', () => {
+  const page = (messages: unknown[], sessionId = 'telegram-1', profile = 'p') => ({
+    session_id: sessionId, profile, messages,
+    pagination: { order: 'latest', limit: 120, offset: 0, returned: messages.length },
+  });
+
+  it('이력 갱신 실패를 표시하고 이전 행을 보존하며 다시 확인이 성공하면 경고를 지운다', async () => {
+    let fail = false;
+    const auth = fakeAuth();
+    auth.request.mockImplementation(async path => {
+      if (!path.includes('/messages?')) return {};
+      if (fail) throw new Error('offline');
+      return page([{ id: 1, role: 'user', content: '기존 질문' }]);
+    });
+    const { registry, session } = await setup('p', auth);
+    await registry.open('telegram-1', { listedSource: 'telegram' });
+    await vi.waitFor(() => expect(session('telegram-1').messages.some(row => row.text === '기존 질문')).toBe(true));
+    fail = true;
+    registry.retryTelegramTail('telegram-1');
+    await vi.waitFor(() => expect(session('telegram-1').telegramTailStale).toBe(true));
+    expect(session('telegram-1').messages.some(row => row.text === '기존 질문')).toBe(true);
+    fail = false;
+    registry.retryTelegramTail('telegram-1');
+    await vi.waitFor(() => expect(session('telegram-1').telegramTailStale).toBe(false));
+  });
+
+  it('글로벌 변경 이벤트가 목록과 선택된 Telegram 이력을 갱신하며 활동 이벤트를 만들지 않는다', async () => {
+    let rows: unknown[] = [{ id: 1, role: 'user', content: '외부 질문' }];
+    const auth = fakeAuth();
+    auth.request.mockImplementation(async path => path.includes('/messages?') ? page(rows) : {});
+    const { registry, session, snap } = await setup('p', auth);
+    await registry.open('telegram-1', { listedSource: 'telegram' });
+    await vi.waitFor(() => expect(session('telegram-1').messages.some(row => row.text === '외부 질문')).toBe(true));
+    socket().emit('gateway.ready', '', { change_events: true });
+    await frames();
+    const list = vi.fn(); registry.onSessionsChanged(list);
+    rows = [
+      { id: 1, role: 'user', content: '외부 질문' },
+      { id: 2, role: 'assistant', content: '살펴볼게', tool_calls: [{ id: 't', function: { name: 'terminal', arguments: 'private-arg' } }] },
+      { id: 3, role: 'tool', tool_call_id: 't', tool_name: 'terminal', content: 'private-result' },
+      { id: 4, role: 'assistant', content: '외부 응답' },
+    ];
+    socket().emit('sessions.changed', '', {});
+    await vi.waitFor(() => expect(session('telegram-1').messages.some(row => row.text === '외부 응답')).toBe(true));
+    expect(list).toHaveBeenCalledOnce();
+    expect(snap().activity).toEqual([]);
+    expect(JSON.stringify(session('telegram-1').messages)).not.toContain('private-');
+    expect(auth.request).toHaveBeenCalledWith('/api/sessions/telegram-1/messages?profile=p&limit=120&order=latest&include_compacted=true');
+    const count = auth.request.mock.calls.length;
+    socket().serverFrame({ method: 'event', params: { type: 'sessions.changed', profile: 'other', payload: {} } });
+    await frames();
+    expect(auth.request.mock.calls.length).toBe(count);
+    expect(list).toHaveBeenCalledOnce();
+    rows = [{ id: 1, role: 'user', content: '되감긴 질문' }];
+    socket().emit('sessions.changed', '', {});
+    await vi.waitFor(() => expect(session('telegram-1').messages.some(row => row.text === '외부 응답')).toBe(false));
+    expect(session('telegram-1').messages.some(row => row.text === '되감긴 질문')).toBe(true);
+  });
+
+  it('중복 변경을 합치고 읽는 동안 새 로컬 스트림이 오면 늦은 REST로 덮지 않는다', async () => {
+    const auth = fakeAuth();
+    const first = [{ id: 1, role: 'user', content: '이전 질문' }];
+    auth.request.mockImplementation(async path => path.includes('/messages?') ? page(first) : {});
+    const { registry, session } = await setup('p', auth);
+    await registry.open('telegram-1', { listedSource: 'telegram' });
+    await vi.waitFor(() => expect(session('telegram-1').messages.some(row => row.text === '이전 질문')).toBe(true));
+    await frames();
+    let release!: (value: unknown) => void;
+    let reads = 0;
+    auth.request.mockImplementation(async path => {
+      if (!path.includes('/messages?')) return {};
+      reads++;
+      if (reads === 1) return new Promise(resolve => { release = resolve; });
+      return page([...first, { id: 3, role: 'assistant', content: '최신 외부 결과' }]);
+    });
+    socket().emit('sessions.changed', '', {});
+    await vi.waitFor(() => expect(reads).toBe(1));
+    for (let i = 0; i < 4; i++) socket().emit('sessions.changed', '', {});
+    await frames();
+    expect(reads).toBe(1);
+    socket().emit('message.start', 'live-telegram-1', { turn_id: 'new-turn' });
+    socket().emit('message.delta', 'live-telegram-1', { text: '실시간 답' });
+    release(page([...first, { id: 2, role: 'assistant', content: '늦은 오래된 결과' }]));
+    await frames();
+    expect(session('telegram-1').streaming).toBe('실시간 답');
+    expect(session('telegram-1').messages.some(row => row.text === '늦은 오래된 결과')).toBe(false);
+    socket().emit('message.interim', 'live-telegram-1', { text: '실시간 답' });
+    socket().emit('message.complete', 'live-telegram-1', { status: 'complete' });
+    await vi.waitFor(() => expect(session('telegram-1').messages.some(row => row.text === '최신 외부 결과')).toBe(true));
+    expect(session('telegram-1').messages.some(row => row.text === '실시간 답')).toBe(true);
+    expect(reads).toBe(2);
+  });
+
+  it('선택을 떠나거나 숨긴 동안의 늦은 응답을 버리고 화면 복귀에서 다시 읽는다', async () => {
+    const auth = fakeAuth();
+    const initial = [{ id: 1, role: 'user', content: '원래 이력' }];
+    auth.request.mockImplementation(async path => path.includes('/messages?') ? page(initial) : {});
+    const { registry, session } = await setup('p', auth);
+    await registry.open('telegram-1', { listedSource: 'telegram' });
+    await vi.waitFor(() => expect(session('telegram-1').messages.length).toBeGreaterThan(0));
+    await frames();
+    let release!: (value: unknown) => void;
+    let reads = 0;
+    auth.request.mockImplementation(async path => {
+      if (!path.includes('/messages?')) return {};
+      reads++;
+      if (reads === 1) return new Promise(resolve => { release = resolve; });
+      return page([...initial, { id: 3, role: 'assistant', content: '복귀 후 결과' }]);
+    });
+    socket().emit('sessions.changed', '', {});
+    await vi.waitFor(() => expect(reads).toBe(1));
+    registry.setVisible(false);
+    release(page([...initial, { id: 2, role: 'assistant', content: '숨긴 동안의 이전 응답' }]));
+    await frames();
+    expect(session('telegram-1').messages.some(row => row.text === '숨긴 동안의 이전 응답')).toBe(false);
+    registry.setVisible(true);
+    await vi.waitFor(() => expect(session('telegram-1').messages.some(row => row.text === '복귀 후 결과')).toBe(true));
+    expect(reads).toBe(2);
+  });
+
+  it('다른 대화로 이동한 뒤 도착한 이전 Telegram 응답은 반영하지 않는다', async () => {
+    const auth = fakeAuth();
+    const initial = [{ id: 1, role: 'user', content: '기존' }];
+    auth.request.mockImplementation(async path => path.includes('/messages?') ? page(initial) : {});
+    const { registry, session } = await setup('p', auth);
+    await registry.open('telegram-1', { listedSource: 'telegram' });
+    await vi.waitFor(() => expect(session('telegram-1').messages.length).toBeGreaterThan(0));
+    await frames();
+    let release!: (value: unknown) => void;
+    auth.request.mockImplementation(async path => path.includes('/messages?') ? new Promise(resolve => { release = resolve; }) : {});
+    socket().emit('sessions.changed', '', {});
+    await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+    await registry.open('other', { listedSource: 'gui' });
+    release(page([...initial, { id: 2, role: 'assistant', content: '이전 선택의 응답' }]));
+    await frames();
+    expect(session('telegram-1').messages.some(row => row.text === '이전 선택의 응답')).toBe(false);
+    expect(session('other').messages).toEqual([]);
+  });
+
+  it('변경 이벤트 미지원 서버는 목록 10초·대화 5초, 지원 서버는 대화 30초를 사용한다', async () => {
+    const auth = fakeAuth();
+    auth.request.mockImplementation(async path => path.includes('/messages?') ? page([{ id: 1, role: 'user', content: '기록' }]) : {});
+    const interval = vi.spyOn(globalThis, 'setInterval');
+    const { registry } = await setup('p', auth);
+    await registry.open('telegram-1', { listedSource: 'telegram' });
+    expect(interval.mock.calls.some(([, delay]) => delay === 10_000)).toBe(true);
+    expect(interval.mock.calls.some(([, delay]) => delay === 5_000)).toBe(true);
+    socket().emit('gateway.ready', '', { change_events: true });
+    expect(interval.mock.calls.some(([, delay]) => delay === 30_000)).toBe(true);
+    await frames();
+    registry.setVisible(false);
+    const before = auth.request.mock.calls.length;
+    const callback = interval.mock.calls.find(([, delay]) => delay === 30_000)?.[0];
+    if (typeof callback === 'function') callback();
+    await frames();
+    expect(auth.request.mock.calls.length).toBe(before);
+  });
+
+  it('resume이 대기 중이라 runtime id가 없어도 읽고, 전송 허용은 넓히지 않는다', async () => {
+    let finish!: (value: unknown) => void;
+    const resume = new Promise<unknown>(resolve => { finish = resolve; });
+    const request = vi.fn((method: string) => method === 'session.resume' ? resume : Promise.resolve({ messages: [] }));
+    const client = { request, sessionReplayBarrier: vi.fn(async () => true) } as unknown as JsonRpcGatewayClient;
+    const host: SessionHost = {
+      client: () => client, scope: () => ({ profile: 'p' }), generation: () => 1,
+      rest: async () => page([{ id: 1, role: 'user', content: 'Telegram에서 보낸 말' }]),
+      cron: { requireWritable: async () => undefined } as unknown as SessionHost['cron'],
+      now: Date.now, sleep: async () => undefined, changed: () => undefined, activity: () => undefined,
+      ended: () => undefined, focused: () => 'telegram-1', authenticated: () => true, visible: () => true,
+      viewVersion: () => 1, transcriptProfile: () => 'p',
+      requests: { mark: () => 0, reconcile: () => undefined, has: () => false },
+    };
+    const state = new SessionState('telegram-1', host, { listedSource: 'telegram' });
+    const opening = state.open({ listedSource: 'telegram' });
+    await vi.waitFor(() => expect(state.opening).toBe(true));
+    state.requestTelegramTail();
+    await vi.waitFor(() => expect(state.snapshot.messages[0]?.text).toBe('Telegram에서 보낸 말'));
+    expect(state.runtimeId).toBeUndefined();
+    expect(state.available).toBe(false);
+    await expect(state.send('보내기')).rejects.toThrow('세션 준비 전');
+    expect(request.mock.calls.some(([method]) => method === 'prompt.submit')).toBe(false);
+    finish({ session_id: 'live-telegram-1', messages: [], info: {}, running: false });
+    await opening;
+    expect(state.snapshot.messages[0]?.text).toBe('Telegram에서 보낸 말');
   });
 });

@@ -42,7 +42,8 @@
           "microphonePermission": false
         }
       ],
-      "./plugins/with-android-cmake-version"
+      "./plugins/with-android-cmake-version",
+      "./plugins/with-android-release-signing"
     ],
     "scheme": "kawaiihermes"
   }

@@ -9,6 +9,8 @@ interface NativeService {
   headlessReady(): void;
   batteryExempt(): boolean;
   openBatterySettings(): Promise<void>;
+  connectedWearNodes?(): Promise<number>;
+  setSystemBars(dark: boolean, color: string): void;
   addListener(name: 'onStateChanged', listener: (state: ServiceStatus) => void): { remove(): void };
   addListener(name: 'onWatchCommand', listener: (event: { origin: string; json: string }) => void): { remove(): void };
   addListener(name: 'onWatchRecovery', listener: () => void): { remove(): void };
@@ -29,6 +31,8 @@ export const service = {
   headlessReady: () => native?.headlessReady(),
   batteryExempt: () => native?.batteryExempt() ?? false,
   openBatterySettings: () => native?.openBatterySettings() ?? Promise.resolve(),
+  connectedWearNodes: () => native?.connectedWearNodes?.() ?? Promise.reject(new Error('Wear OS 연결 상태를 확인할 수 없어.')),
+  setSystemBars: (dark: boolean, color: string) => native?.setSystemBars(dark, color),
   listen: (listener: (state: ServiceStatus) => void) => native?.addListener('onStateChanged', listener),
   listenWatch: (listener: (event: { origin: string; json: string }) => void) => native?.addListener('onWatchCommand', listener),
   listenWatchRecovery: (listener: () => void) => native?.addListener('onWatchRecovery', listener),

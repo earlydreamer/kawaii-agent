@@ -1,4 +1,5 @@
 import type { StoredActivity } from "./activity-log";
+import { sessionDisplayText } from "./session-display";
 
 /**
  * `GET /api/sessions/{id}/timeline` 한 행 — 서버에 남은 사용자 요청의 목차 항목.
@@ -236,6 +237,34 @@ function parseMessageRows(value: unknown): SessionHistoryMessage[] {
     const parsed = normalizeMessage(row);
     return parsed ? [parsed] : [];
   });
+}
+
+/** 전체 대화 이력용이다. 관리 화면의 300자 미리보기와 달리 표시 본문을 자르지 않는다. */
+export function parseSessionTranscriptRows(value: unknown): SessionHistoryMessage[] {
+  if (!value || typeof value !== "object" || !Array.isArray((value as Record<string, unknown>).messages)) {
+    throw new Error("메시지 응답 형식을 확인하지 못했어.");
+  }
+  const rows = (value as { messages: unknown[] }).messages;
+  const seen = new Set<number>();
+  const result: SessionHistoryMessage[] = [];
+  for (const raw of rows) {
+    const message = normalizeMessage(raw);
+    if (!message || !Number.isSafeInteger(message.id) || message.id <= 0 || seen.has(message.id)) {
+      throw new Error("메시지 행의 식별자를 확인하지 못했어.");
+    }
+    seen.add(message.id);
+    const row = raw as Record<string, unknown>;
+    if (row.display_content !== undefined) message.text = messageText(row.display_content);
+    const display = sessionDisplayText(message.role, message.text, message.displayKind, row.display_metadata);
+    if (display === null) {
+      // 같은 row_id의 예전 표시도 지울 수 있게 본문 없는 표지만 남긴다.
+      result.push({ id: message.id, role: message.role, text: "", displayKind: "hidden" });
+      continue;
+    }
+    message.text = display;
+    result.push(message);
+  }
+  return result;
 }
 
 /** `GET /api/sessions/{id}/timeline` 응답을 정규화한다. 형식이 다르면 throw. */

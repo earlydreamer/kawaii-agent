@@ -70,12 +70,14 @@ class AppRuntime {
 
   constructor() {
     this.registry.onNotice(notice => { void this.onRegistryNotice(notice); });
+    this.registry.setVisible(this.foregroundValue);
     service.listen(state => this.alwaysOn.serviceChanged(state));
     service.listenWatch(event => { void this.watch.command(event.json).catch(() => undefined); });
     service.listenWatchRecovery(() => { void this.recoverWatch().catch(() => undefined); });
     service.listenWatchPublication(event => this.watch.publication(event));
     AppState.addEventListener('change', state => {
       this.foregroundValue = state === 'active';
+      this.registry.setVisible(this.foregroundValue);
       if (state === 'active') {
         void this.registry.foreground().catch(() => undefined);
         void this.recoverWatch().catch(() => undefined);
@@ -96,6 +98,7 @@ class AppRuntime {
     return () => { this.listeners.delete(listener); };
   };
   getSnapshot = () => this.snapshotValue;
+  get isForeground() { return this.foregroundValue; }
   subscribeMode = (listener: () => void) => { this.modeListeners.add(listener); return () => this.modeListeners.delete(listener); };
   getMode = (): AlwaysOnStatus => this.alwaysOn.status;
   getWatchSettings = () => this.watch.settings;
@@ -126,6 +129,13 @@ class AppRuntime {
     await this.alwaysOn.start(scope);
     try { await this.watch.start(scope); }
     catch (error) { this.watch.stop(true); await this.alwaysOn.stopWatch(); throw error; }
+  }
+  async retryWatchSettings() {
+    const scope = this.noticeScope;
+    if (!scope || !this.snapshotValue.auth.authenticated || scope.owner !== this.registry.notificationOwner) throw new Error('먼저 서버와 프로필을 확인해줘.');
+    await this.watch.setScope(scope);
+    if (!same(scope, this.noticeScope) || !this.watch.hasScope(scope)) throw new Error('연결 범위가 바뀌었어.');
+    await this.recoverWatch();
   }
   async stopWatch() { this.watch.stop(true); await this.alwaysOn.stopWatch(); }
   private async recoverWatch() {

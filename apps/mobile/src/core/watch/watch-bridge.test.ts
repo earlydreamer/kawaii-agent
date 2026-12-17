@@ -157,6 +157,10 @@ describe('워치 계약과 범위', () => {
     await expect(bridge.setScope(scope)).rejects.toThrow('워치 설정');
     await expect(bridge.start(scope)).rejects.toThrow('연결');
     expect(registry.createWatch).not.toHaveBeenCalled();
+    mocks.values.set(`watch-${'a'.repeat(64)}`, JSON.stringify({ hints: '복구', dictionary: [] }));
+    await bridge.setScope(scope);
+    expect(bridge.hasScope(scope)).toBe(true);
+    expect(bridge.settings.hints).toBe('복구');
   });
   it('전송 허가 검사 대기 중 워치를 끄면 늦게 prompt를 보내지 않는다', async () => {
     const snap = snapshot();
