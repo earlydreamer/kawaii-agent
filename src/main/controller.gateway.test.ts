@@ -31,6 +31,8 @@ const mocks = vi.hoisted(() => ({
   profile: vi.fn(() => ({ name: "charlotte", source: "active-profile" as const })),
   event: (_event: { type: string; session_id?: string; payload?: unknown }) => {},
   close: () => {},
+  wireMode: "legacy" as "legacy" | "canonical",
+  ensureExplicitAttachments: vi.fn(async () => undefined),
 }));
 vi.mock("electron", () => ({ app: { getPath: () => "C:/temp/controller-gateway" }, nativeImage: { createFromBuffer: () => ({ isEmpty: () => false, getSize: () => ({ width: 1, height: 1 }), resize: () => ({ toJPEG: () => Buffer.from("thumbnail") }) }) } }));
 vi.mock("./settings", async (original) => ({ ...await original<object>(), SettingsStore: class {
@@ -52,6 +54,8 @@ vi.mock("./transport/gateway-connection", () => ({ GatewayConnection: class {
     mocks.event = onEvent;
     mocks.close = onClose;
   }
+  get wireMode() { return mocks.wireMode; }
+  ensureExplicitAttachments = mocks.ensureExplicitAttachments;
   connect = mocks.connect; disconnect = mocks.disconnect;
   closeSocket = mocks.closeSocket;
   request = mocks.request;
@@ -1256,7 +1260,7 @@ it("requires explicit Gateway address confirmation for an older remote setting w
   expect(controller.getSettings().connection).toEqual({ baseUrl: "https://old-api.example", mode: "remote", routing: "pinned", profileId: "remote", transport: "gateway" });
   mocks.connect.mockResolvedValueOnce({ baseUrl: "https://old-api.example", profileId: "remote", source: "remote" });
   await controller.connect(true);
-  expect(mocks.connect).toHaveBeenCalledWith(expect.objectContaining({ transport: "gateway", baseUrl: "https://old-api.example", profileId: "remote" }), true, undefined);
+  expect(mocks.connect).toHaveBeenCalledWith(expect.objectContaining({ transport: "gateway", baseUrl: "https://old-api.example", profileId: "remote" }), true, undefined, { initialRetry: true });
 });
 
 it("keeps the selected connection and complete settings after a failed save, and blocks concurrent mutations", async () => {
@@ -1299,6 +1303,7 @@ it("returns the local receipt and user bubble while persistence is pending, with
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.wireMode = "legacy";
   mocks.load.mockResolvedValue(structuredClone(defaultSettings));
   mocks.disconnect.mockResolvedValue(undefined);
   mocks.connect.mockImplementation(async (_connection, _interactive, target) => ({ baseUrl: "http://127.0.0.1:32123",
@@ -2428,7 +2433,7 @@ it("auto-connects without API keys, uses the ready endpoint, and preserves store
   expect(controller.shouldAutoConnect()).toBe(true);
   await Promise.all([controller.connect(), controller.connect()]);
   expect(mocks.connect).toHaveBeenCalledOnce();
-  expect(mocks.connect).toHaveBeenCalledWith(stored.connection, false, fixtureLocalTarget());
+  expect(mocks.connect).toHaveBeenCalledWith(stored.connection, false, fixtureLocalTarget(), { initialRetry: true });
   expect(controller.getConnectionSummary()).toMatchObject({ state: "connected", baseUrl: "http://127.0.0.1:32123", capabilities: { features: { run_submission: true } } });
   expect(controller.getConnectionSummary().sessionId).toBe("stored-new");
   expect(controller.getSettings().connection).toEqual(stored.connection);
@@ -2444,15 +2449,15 @@ it("opens the login window on automatic remote connect and suppresses repopup af
   // 자동 연결도 인증이 필요하면 로그인 창을 연다.
   mocks.connect.mockRejectedValueOnce(new GatewayLoginError("Gateway 로그인을 취소했어."));
   await expect(controller.connect()).rejects.toThrow("취소");
-  expect(mocks.connect).toHaveBeenLastCalledWith(expect.objectContaining({ mode: "remote" }), true, undefined);
+  expect(mocks.connect).toHaveBeenLastCalledWith(expect.objectContaining({ mode: "remote" }), true, undefined, { initialRetry: true });
   // 창이 결과 없이 닫힌 뒤의 자동 재시도는 창을 다시 띄우지 않고 배너로 남는다.
   mocks.connect.mockRejectedValueOnce(new GatewayAuthError(401));
   await expect(controller.connect()).rejects.toThrow("로그인이 필요");
-  expect(mocks.connect).toHaveBeenLastCalledWith(expect.objectContaining({ mode: "remote" }), false, undefined);
+  expect(mocks.connect).toHaveBeenLastCalledWith(expect.objectContaining({ mode: "remote" }), false, undefined, { initialRetry: true });
   // 사용자가 다시 연결을 누르면 억제가 풀리고, 성공한 연결은 억제를 초기화한다.
   mocks.connect.mockResolvedValueOnce({ baseUrl: "https://remote.example", source: "remote" });
   await controller.connect(true);
-  expect(mocks.connect).toHaveBeenLastCalledWith(expect.objectContaining({ mode: "remote" }), true, undefined);
+  expect(mocks.connect).toHaveBeenLastCalledWith(expect.objectContaining({ mode: "remote" }), true, undefined, { initialRetry: true });
   await controller.disconnect();
 });
 
@@ -2474,7 +2479,7 @@ it("does not let a stale generation's login failure suppress auto-login", async 
   // 구 세대의 취소는 억제에 반영되지 않아 다음 자동 연결도 로그인 창을 연다.
   mocks.connect.mockResolvedValueOnce({ baseUrl: "https://a.example", source: "remote" });
   await controller.connect();
-  expect(mocks.connect).toHaveBeenLastCalledWith(expect.objectContaining({ baseUrl: "https://a.example" }), true, undefined);
+  expect(mocks.connect).toHaveBeenLastCalledWith(expect.objectContaining({ baseUrl: "https://a.example" }), true, undefined, { initialRetry: true });
   await controller.disconnect();
 });
 
@@ -2915,6 +2920,183 @@ async function visibilityController() {
   await controller.refreshSessions();
   return controller;
 }
+
+it("uses canonical metadata fences for rename and sidebar", async () => {
+  const controller = await visibilityController();
+  mocks.wireMode = "canonical";
+  controller["canonicalFences"].adopt("charlotte", "stored-new", { revision: 4, executionGeneration: 2 });
+  const base = mocks.request.getMockImplementation()!;
+  mocks.request.mockImplementation(async (method, params) => method === "session.mutate"
+    ? { session_id: "stored-new", revision: 5, hidden: params?.payload?.hidden } : base(method, params));
+  await controller.renameSession("이름", controller.getConnectionSummary());
+  await controller.setSessionHidden(false, controller.getConnectionSummary());
+  const calls = mocks.request.mock.calls.filter(([method]) => method === "session.mutate");
+  expect(calls[0][1]).toMatchObject({ operation: "rename", payload: { title: "이름" }, expected_revision: 4 });
+  expect(calls[0][1]).not.toHaveProperty("expected_generation");
+  expect(calls[1][1]).toMatchObject({ operation: "sidebar", payload: { hidden: false }, expected_revision: 5 });
+  await controller.disconnect();
+});
+
+it.each([true, false])("verifies canonical delete receipt and preserves fences on failure (%s)", async (included) => {
+  const controller = await visibilityController();
+  mocks.wireMode = "canonical";
+  controller["canonicalFences"].adopt("charlotte", "stored-new", { revision: 4, executionGeneration: 2 });
+  const base = mocks.request.getMockImplementation()!;
+  mocks.request.mockImplementation(async (method, params) => {
+    if (method === "session.detach") return { detached: true };
+    if (method === "session.mutate") return { session_id: "stored-new", revision: 5, deleted_ids: included ? ["stored-new"] : [] };
+    if (method === "session.create" || method === "session.resume") return { session_id: included ? "replacement" : "stored-new", messages: [], info: {}, revision: 6, execution_generation: 2 };
+    return base(method, params);
+  });
+  const deletion = controller.deleteSession(controller.getConnectionSummary());
+  if (included) await deletion; else await expect(deletion).rejects.toThrow("삭제 여부");
+  const calls = mocks.request.mock.calls.filter(([method]) => method === "session.mutate");
+  expect(calls).toHaveLength(1);
+  expect(calls[0][1]).toMatchObject({ operation: "delete", payload: {}, expected_revision: 4 });
+  expect(calls[0][1]).toMatchObject({ expected_generation: 2 });
+  expect(controller["canonicalFences"].get("charlotte", "stored-new")?.revision).toBe(included ? undefined : 6);
+  await controller.disconnect();
+});
+
+it("deletes with the fence current at send time and keeps refusal reasons distinct", async () => {
+  const controller = await visibilityController();
+  mocks.wireMode = "canonical";
+  controller["canonicalFences"].adopt("charlotte", "stored-new", { revision: 4, executionGeneration: 2 });
+  // A turn settling between the pre-check and the send advances the revision.
+  mocks.save.mockImplementationOnce(async () => { controller["canonicalFences"].adopt("charlotte", "stored-new", { revision: 7 }); });
+  const base = mocks.request.getMockImplementation()!;
+  mocks.request.mockImplementation(async (method, params) => {
+    if (method === "session.mutate") throw new GatewayRpcError(4001, undefined, undefined, { reason: "revision_conflict", revision: 8, execution_generation: 2 });
+    if (method === "session.resume") return { session_id: "stored-new", messages: [], info: {}, revision: 8, execution_generation: 2 };
+    return base(method, params);
+  });
+  await expect(controller.deleteSession(controller.getConnectionSummary())).rejects.toThrow("세션 상태가 바뀌어서");
+  const calls = mocks.request.mock.calls.filter(([method]) => method === "session.mutate");
+  expect(calls).toHaveLength(1);
+  expect(calls[0][1]).toMatchObject({ operation: "delete", expected_revision: 7, expected_generation: 2 });
+  expect(controller["canonicalFences"].get("charlotte", "stored-new")?.revision).toBe(8);
+  await controller.disconnect();
+});
+
+it("never sends a stored model confirmation without a confirmation prompt", async () => {
+  h22ModelGateway();
+  const controller = new AgentController(vi.fn());
+  await controller.initialize(); await controller.connect();
+  mocks.wireMode = "canonical";
+  controller["canonicalFences"].adopt("charlotte", "stored-1", { revision: 4, executionGeneration: 2 });
+  const base = mocks.request.getMockImplementation()!;
+  mocks.request.mockImplementation(async (method, params) => method === "session.mutate"
+    ? { session_id: "stored-1", status: "confirmation_required", confirm: "token" }
+    : base(method, params));
+  await expect(controller.selectModel("p::b", controller.getConnectionSummary())).rejects.toThrow("추가 확인");
+  await expect(controller.selectModel("p::b", controller.getConnectionSummary())).rejects.toThrow("추가 확인");
+  const calls = mocks.request.mock.calls.filter(([method]) => method === "session.mutate");
+  expect(calls).toHaveLength(2);
+  expect(calls.every(([, params]) => !("confirm" in (params?.payload ?? {})))).toBe(true);
+  await controller.disconnect();
+});
+
+it("starts an empty fence store when the connection target changes", async () => {
+  const controller = new AgentController(vi.fn());
+  await controller.initialize(); await controller.connect();
+  const base = mocks.request.getMockImplementation()!;
+  mocks.request.mockImplementation(async (method, params) => method === "session.resume"
+    ? { session_id: params?.session_id, session_key: params?.session_id, messages: [], info: {} } : base(method, params));
+  controller["canonicalFences"].adopt("charlotte", "s", { revision: 4, executionGeneration: 2 });
+  await controller.disconnect(); await controller.connect();
+  expect(controller["canonicalFences"].get("charlotte", "s")?.revision).toBe(4);
+  controller["canonicalFenceScope"] = JSON.stringify(["https://other.example", null, "charlotte"]);
+  await controller.disconnect(); await controller.connect();
+  expect(controller["canonicalFences"].get("charlotte", "s")).toBeUndefined();
+  await controller.disconnect();
+});
+
+it("sends a canonical model confirmation once and clears it when disconnected", async () => {
+  h22ModelGateway();
+  const controller = new AgentController(vi.fn(), undefined, vi.fn(async () => true));
+  await controller.initialize(); await controller.connect();
+  mocks.wireMode = "canonical";
+  controller["canonicalFences"].adopt("charlotte", "stored-1", { revision: 4, executionGeneration: 2 });
+  const base = mocks.request.getMockImplementation()!;
+  mocks.request.mockImplementation(async (method, params) => method === "session.mutate"
+    ? params?.payload?.confirm ? { session_id: "stored-1", revision: 5, model: "b" } : { session_id: "stored-1", status: "confirmation_required", confirm: "token" }
+    : base(method, params));
+  await controller.selectModel("p::b", controller.getConnectionSummary());
+  const calls = mocks.request.mock.calls.filter(([method]) => method === "session.mutate");
+  expect(calls).toHaveLength(2);
+  expect(calls[0][1]).toMatchObject({ operation: "model", expected_revision: 4, expected_generation: 2, payload: { model: "b", provider: "p" } });
+  expect(calls[1][1].payload).toEqual({ model: "b", provider: "p", confirm: "token" });
+  controller["modelConfirmations"].set("charlotte", "stored-1", "other");
+  await controller.disconnect();
+  expect(controller["modelConfirmations"].consume("charlotte", "stored-1")).toBeUndefined();
+});
+
+it("retries canonical reasoning once after a revision refusal", async () => {
+  h22ModelGateway();
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  mocks.wireMode = "canonical";
+  controller["canonicalFences"].adopt("charlotte", "stored-1", { revision: 4, executionGeneration: 2 });
+  const base = mocks.request.getMockImplementation()!;
+  let attempts = 0;
+  mocks.request.mockImplementation(async (method, params) => {
+    if (method !== "session.mutate") return base(method, params);
+    if (++attempts === 1) throw new GatewayRpcError(4001, undefined, undefined, { reason: "revision_conflict", revision: 7, execution_generation: 3 });
+    return { session_id: "stored-1", revision: 8, execution_generation: 4, effort: "high" };
+  });
+  await controller.setSessionModelOption("reasoning", "high", controller.getConnectionSummary());
+  const calls = mocks.request.mock.calls.filter(([method]) => method === "session.mutate");
+  expect(calls).toHaveLength(2);
+  expect(calls[0][1]).toMatchObject({ operation: "reasoning", payload: { effort: "high" }, expected_revision: 4, expected_generation: 2 });
+  expect(calls[1][1]).toMatchObject({ expected_revision: 7, expected_generation: 3 });
+  await controller.disconnect();
+});
+
+it("retries a canonical model conflict and retains deferred state", async () => {
+  h22ModelGateway();
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  mocks.wireMode = "canonical";
+  controller["canonicalFences"].adopt("charlotte", "stored-1", { revision: 4, executionGeneration: 2 });
+  const base = mocks.request.getMockImplementation()!;
+  let attempts = 0;
+  mocks.request.mockImplementation(async (method, params) => {
+    if (method !== "session.mutate") return base(method, params);
+    if (++attempts === 1) throw new GatewayRpcError(4001, undefined, undefined, { reason: "revision_conflict", revision: 7, execution_generation: 3 });
+    return { session_id: "stored-1", revision: 8, execution_generation: 3, status: "deferred" };
+  });
+  await controller.selectModel("p::b", controller.getConnectionSummary());
+  expect(controller.getConnectionSummary().modelSettings?.modelPending).toEqual({ id: "b", provider: "p" });
+  const calls = mocks.request.mock.calls.filter(([method]) => method === "session.mutate");
+  expect(calls).toHaveLength(2);
+  expect(calls[1][1]).toMatchObject({ operation: "model", expected_revision: 7, expected_generation: 3 });
+  await controller.disconnect();
+});
+
+it("passes gateway image reads into the canonical conversation context", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  mocks.readImage.mockResolvedValueOnce({ data: "image" });
+  await expect(controller["canonicalContext"](controller["gateway"]!).readImage!("image.png")).resolves.toEqual({ data: "image" });
+  expect(mocks.readImage).toHaveBeenCalledWith("image.png");
+  await controller.disconnect();
+});
+
+it("shares a manual connection with the reconnect loop", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  mocks.close();
+  const base = mocks.request.getMockImplementation()!;
+  mocks.request.mockImplementation(async (method, params) => method === "session.resume"
+    ? { session_id: "live-new", stored_session_id: params?.session_id, messages: [], info: {} } : base(method, params));
+  let finish!: (value: unknown) => void;
+  mocks.connect.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const manual = controller.connect(true);
+  await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+  const retry = controller["attemptReconnect"]();
+  finish({ baseUrl: "http://127.0.0.1:32123", profileId: "charlotte", source: "active-profile", localTargetId: fixtureLocalTarget().targetId });
+  await Promise.all([manual, retry]);
+  expect(mocks.connect).toHaveBeenCalledTimes(2);
+  expect(mocks.connect.mock.calls[1][3]).toEqual({ initialRetry: false });
+  expect(controller["reconnectDeadline"]).toBe(0);
+  await controller.disconnect();
+});
 
 it("hides a stored session, opens a new draft, includes hidden sessions and restores the selected one", async () => {
   const controller = await visibilityController();
@@ -5039,4 +5221,23 @@ it("H22-01 only accepts the latest overlapping detail and preserves its read-onl
   await expect(controller.sendMessage("newer")).rejects.toThrow("읽기 전용");
   resolve({ id, source: "cron", scheduler_owned: true }); await rejected;
   expect(mocks.request).not.toHaveBeenCalled();
+});
+
+
+it("injects canonical context and clears connection subscriptions on close", async () => {
+  mocks.wireMode = "canonical";
+  try {
+    const base = mocks.request.getMockImplementation()!;
+    mocks.request.mockImplementation(async (method, params) => method === "session.create"
+      ? { session_id: "canonical-live", messages: [], info: {}, revision: 2, execution_generation: 3, subscription_id: "sub" }
+      : base(method, params));
+    const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+    await controller.createSession();
+    expect(mocks.request).toHaveBeenCalledWith("session.create", expect.objectContaining({ source: "gui", request_id: expect.any(String) }));
+    const fences = (controller as unknown as { canonicalFences: { get(profile: string | undefined, id: string): unknown } }).canonicalFences;
+    expect(fences.get("charlotte", "canonical-live")).toMatchObject({ subscriptionId: "sub", revision: 2, executionGeneration: 3 });
+    mocks.close();
+    expect(fences.get("charlotte", "canonical-live")).toEqual({ revision: 2, executionGeneration: 3 });
+    await controller.disconnect();
+  } finally { mocks.wireMode = "legacy"; }
 });

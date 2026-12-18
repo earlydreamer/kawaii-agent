@@ -105,3 +105,4 @@ docs/workflow.md
 
 # Project-local git worktrees
 .worktrees/
+.workflow/

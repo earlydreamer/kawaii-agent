@@ -1,3 +1,5 @@
+import { buildCanonicalCreateParams, buildCanonicalResumeParams, buildCanonicalSubmitParams, classifyCanonicalAdmission, parseCanonicalRefusal, normalizeCanonicalPrompt, synthesizeSnapshotPrompts } from "../../shared/canonical-protocol";
+import { adoptCanonicalFence, canonicalMutate, withProfileEnvelope, type DesktopCanonicalContext } from "./gateway-canonical";
 import type { ConversationDisplay, PendingAction } from "../../shared/surface-state";
 import { applyDisplayEvent } from "../../shared/display-messages";
 import { randomUUID } from "node:crypto";
@@ -47,16 +49,29 @@ export class GatewayConversation {
   private revision = 0;
   private turnRevision = 0;
   private buffered: GatewayEvent[] = [];
+  private promptCursor?: { generation: number; epoch: string; sequence: number };
   private readonly actions = new Map<string, {
     kind: "approval" | "clarify"; payload: Row; order: number; fromEvent: boolean;
     submission?: "sending" | "uncertain"; answered: Set<string>;
     serverRequestId?: string;
+    source?: "canonical-prompt" | "server-request";
+    promptId?: string;
+    executionGeneration?: number;
   }>();
   private readonly resolvedActions = new Set<string>();
   private readonly cancelledServerRequests = new Set<string>();
   private display?: ConversationDisplay;
   private progress: SessionProgress = emptySessionProgress();
-  private rewriting = false;
+  private rewritingNow = false;
+  private replayGapPending = false;
+  private resyncing = false;
+  private sending = 0;
+  private compressRequesting = false;
+  private get rewriting(): boolean { return this.rewritingNow; }
+  private set rewriting(value: boolean) {
+    this.rewritingNow = value;
+    if (!value) this.scheduleReplayGapResync();
+  }
   private rewriteRunId?: string;
   private rewriteTurnObserved = false;
   private compressionTerminal = false;
@@ -80,7 +95,7 @@ export class GatewayConversation {
   private segmentCursor?: SegmentCursor;
   private streamTurnId?: string;
 
-  constructor(private readonly request: GatewayRequest,
+  constructor(private readonly rpc: GatewayRequest,
     private readonly publish: (event: HarnessEvent) => void,
     private readonly onIdentity: (identity: ConversationIdentity, predecessor?: string) => Promise<void>,
     private readonly profile?: string,
@@ -88,7 +103,42 @@ export class GatewayConversation {
     private readonly isLiveIdClaimed?: (liveId: string) => boolean,
     private readonly nextActionOrder: () => number = () => this.revision,
     private readonly answerServerRequest?: (id: string, sessionId: string, result: Row) => Promise<void>,
-    private readonly beforeSubmit?: (identity: ConversationIdentity) => Promise<void>) {}
+    private readonly beforeSubmit?: (identity: ConversationIdentity) => Promise<void>,
+    private readonly canonical?: DesktopCanonicalContext) {}
+
+  private get isCanonical(): boolean { return this.canonical?.wireMode() === "canonical"; }
+
+  private async request<T = unknown>(method: string, params?: Row, timeoutMs?: number): Promise<T> {
+    if (this.isCanonical) params = withProfileEnvelope(method, params, this.profile);
+    try {
+      const result = timeoutMs === undefined ? await this.rpc<T>(method, params) : await this.rpc<T>(method, params, timeoutMs);
+      if (this.isCanonical) {
+        const data = record(result), id = string(data.session_id) || string(params?.session_id);
+        if (id) adoptCanonicalFence(this.canonical!, this.profile, id, data);
+      }
+      return result;
+    } catch (error) {
+      if (this.isCanonical && error instanceof GatewayRpcError) {
+        const refusal = parseCanonicalRefusal(error.code, error.data), id = string(params?.session_id);
+        if (refusal && id) this.canonical!.fences.adopt(this.profile, id, { revision: refusal.revision, executionGeneration: refusal.executionGeneration });
+      }
+      throw error;
+    }
+  }
+
+  private async closeSession(liveId: string): Promise<boolean> {
+    if (!this.isCanonical) return (await this.request<Row>("session.close", { session_id: liveId })).closed === true;
+    const subscriptionId = this.canonical!.fences.get(this.profile, liveId)?.subscriptionId;
+    if (!subscriptionId) return true;
+    return (await this.request<Row>("session.detach", { session_id: liveId, subscription_id: subscriptionId })).detached === true;
+  }
+
+  private executionFence(liveId: string): Row {
+    if (!this.isCanonical) return {};
+    const generation = this.canonical!.fences.get(this.profile, liveId)?.executionGeneration;
+    if (generation === undefined) throw new Error("실행 상태를 확인할 수 없어. 세션을 다시 연결해줘.");
+    return { execution_generation: generation };
+  }
 
   getDisplay(): ConversationDisplay | undefined { return this.display; }
   getProgress(): SessionProgress { return this.progress; }
@@ -162,6 +212,12 @@ export class GatewayConversation {
   }
 
   async compressSession(focusTopic: string): Promise<void> {
+    this.compressRequesting = true;
+    try { await this.compressSessionNow(focusTopic); }
+    finally { this.compressRequesting = false; this.scheduleReplayGapResync(); }
+  }
+
+  private async compressSessionNow(focusTopic: string): Promise<void> {
     if (typeof focusTopic !== "string") throw new Error("압축 주제를 텍스트로 입력해줘.");
     if (this.busy || this.uncertain || this.disposed || !this.identity) throw new Error("현재 실행과 연결 상태를 먼저 확인해줘.");
     const epoch = this.epoch, liveId = this.identity.liveId, version = this.infoVersion, turnRevision = this.turnRevision, revision = ++this.revision;
@@ -174,8 +230,17 @@ export class GatewayConversation {
       if (!current() || this.runId || revision !== this.revision) throw new Error("압축 전에 세션 상태가 바뀌었어.");
       issued = true;
       this.compressionIssued = true;
-      const result = await this.request<Row>("session.compress", { session_id: liveId, ...(focusTopic.trim() ? { focus_topic: focusTopic.trim() } : {}) }, SESSION_COMPRESS_TIMEOUT_MS);
-      rpcAnswered = true;
+      let result: Row;
+      if (this.isCanonical) {
+        result = await canonicalMutate(this.canonical!, this.rpc, { profile: this.profile, sessionId: liveId, operation: "compress",
+          payload: focusTopic.trim() ? { focus: focusTopic.trim() } : {}, withGeneration: true, timeoutMs: SESSION_COMPRESS_TIMEOUT_MS });
+        rpcAnswered = true;
+        const resumed = await this.request<Row>("session.resume", buildCanonicalResumeParams({ session_id: liveId, profile: this.profile }), SESSION_COMPRESS_TIMEOUT_MS);
+        result = { ...result, messages: resumed.messages, info: resumed.info, status: result.status === "noop" ? "aborted" : "compressed" };
+      } else {
+        result = await this.request<Row>("session.compress", { session_id: liveId, ...(focusTopic.trim() ? { focus_topic: focusTopic.trim() } : {}) }, SESSION_COMPRESS_TIMEOUT_MS);
+        rpcAnswered = true;
+      }
       if (!current()) throw new Error("압축 중 연결이 바뀌었어. 다시 연결해 기록을 확인해줘.");
       if (result.status === "pending") {
         this.compression("pending", "서버가 백그라운드에서 계속 압축 중이야. 완료 신호와 최신 기록을 기다리고 있어.");
@@ -300,10 +365,21 @@ export class GatewayConversation {
     try {
       await this.beforeSubmit?.(this.identity);
       if (!current() || this.runId || this.revision !== startRevision) throw new Error("되돌리기 전에 세션 상태가 바뀌었어.");
-      issued = true;
-      const result = await this.request<Row>("session.undo", { session_id: liveId, intent: "undo" });
+      let result: Row;
+      if (this.isCanonical) {
+        const before = await this.request<Row>("session.history", { session_id: liveId });
+        if (!current() || this.runId || this.revision !== startRevision || !Array.isArray(before.messages)) throw new Error("되돌릴 서버 기록을 확인하지 못했어.");
+        const user = [...messages(before.messages)].reverse().find(row => row.role === "user" && row.display_kind !== "hidden");
+        const rowId = user && durableRowId(user);
+        if (rowId === undefined) throw new Error("되돌릴 마지막 질문의 서버 기록 ID를 확인하지 못했어.");
+        issued = true;
+        result = await canonicalMutate(this.canonical!, this.rpc, { profile: this.profile, sessionId: liveId, operation: "rewind", payload: { target_message_id: rowId }, withGeneration: true });
+      } else {
+        issued = true;
+        result = await this.request<Row>("session.undo", { session_id: liveId, intent: "undo" });
+      }
       if (!current()) throw new Error("되돌리기 중 연결이나 세션이 바뀌었어. 다시 연결해서 기록을 확인해줘.");
-      if (typeof result.removed !== "number" || !Number.isSafeInteger(result.removed) || result.removed < 0) throw new Error("서버의 되돌리기 결과를 확인하지 못했어.");
+      if (!this.isCanonical && (typeof result.removed !== "number" || !Number.isSafeInteger(result.removed) || result.removed < 0)) throw new Error("서버의 되돌리기 결과를 확인하지 못했어.");
       acknowledged = true;
       const revision = this.revision;
       const history = await this.request<Row>("session.history", { session_id: liveId });
@@ -323,6 +399,7 @@ export class GatewayConversation {
   /** Desktop slash.exec → 공식 pending-input dispatcher. 버튼의 session.undo와는 의미가 다르다. */
   async executeHistoryCommand(name: "undo" | "retry", arg: string): Promise<
     { type: "prefill" | "send"; message: string; notice?: string } | { type: "exec"; output: string }> {
+    if (this.isCanonical) return this.executeCanonicalHistoryCommand(name, arg);
     if (this.busy || this.uncertain || this.disposed || !this.identity) throw new Error("현재 실행과 연결 상태를 먼저 확인해줘.");
     const epoch = this.epoch, startRevision = ++this.revision, { liveId, storedId } = this.identity;
     const current = () => !this.disposed && epoch === this.epoch && this.identity?.liveId === liveId && this.identity.storedId === storedId;
@@ -352,7 +429,39 @@ export class GatewayConversation {
     } finally { this.rewriting = false; }
   }
 
+  private async executeCanonicalHistoryCommand(name: "undo" | "retry", arg: string): Promise<{ type: "prefill" | "send"; message: string; notice?: string }> {
+    if (this.busy || this.uncertain || this.disposed || !this.identity) throw new Error("현재 실행과 연결 상태를 먼저 확인해줘.");
+    const count = arg.trim() ? Number(arg.trim()) : 1;
+    if (!Number.isSafeInteger(count) || count < 1) throw new Error("되돌릴 턴 수를 확인해줘.");
+    const epoch = this.epoch, revision = ++this.revision, liveId = this.identity.liveId;
+    let issued = false;
+    this.rewriting = true;
+    try {
+      await this.beforeSubmit?.(this.identity);
+      const history = await this.request<Row>("session.history", { session_id: liveId });
+      this.assertCurrent(epoch);
+      if (this.revision !== revision || this.runId || this.identity?.liveId !== liveId || !Array.isArray(history.messages)) throw new Error("명령 전에 서버 기록을 확인하지 못했어.");
+      const users = messages(history.messages).filter(row => row.role === "user" && row.display_kind !== "hidden");
+      const target = users[users.length - count], id = target && durableRowId(target);
+      if (id === undefined || typeof target.text !== "string" || (name === "retry" && (!target.text.trim() || /@image:|\[Image attached/i.test(target.text)))) throw new Error("되돌릴 질문의 서버 기록을 확인하지 못했어.");
+      issued = true;
+      await canonicalMutate(this.canonical!, this.rpc, { profile: this.profile, sessionId: liveId, operation: "rewind", payload: { target_message_id: id }, withGeneration: true });
+      const after = await this.request<Row>("session.history", { session_id: liveId });
+      this.assertCurrent(epoch);
+      if (!Array.isArray(after.messages) || this.runId || this.revision !== revision) throw new Error("명령 뒤 기록을 확인하지 못했어.");
+      this.emitHistory(after.messages);
+      return { type: name === "undo" ? "prefill" : "send", message: target.text };
+    } catch (error) {
+      if (issued && !isRewriteRefusal(error)) {
+        this.uncertain = true;
+        throw new Error("명령 결과를 확인하지 못했어. 다시 연결해 기록을 확인해줘. 자동으로 재전송하지 않았어.");
+      }
+      throw error;
+    } finally { this.rewriting = false; }
+  }
+
   async regenerateLastReply(prepared: PreparedLastReply): Promise<{ runId: string }> {
+    if (this.isCanonical) return this.regenerateCanonical(prepared);
     const fresh = await this.prepareLastReply(prepared.target.rowId);
     if (fresh.epoch !== prepared.epoch || fresh.revision !== prepared.revision || fresh.liveId !== prepared.liveId || fresh.storedId !== prepared.storedId || fresh.signature !== prepared.signature) {
       throw new Error("확인하는 동안 마지막 답변이 바뀌었어. 원본 기록을 유지했어.");
@@ -426,6 +535,58 @@ export class GatewayConversation {
     } finally { this.rewriting = false; this.rewriteRunId = undefined; this.rewriteTurnObserved = false; }
   }
 
+  private async regenerateCanonical(prepared: PreparedLastReply): Promise<{ runId: string }> {
+    const fresh = await this.prepareLastReply(prepared.target.rowId);
+    if (fresh.epoch !== prepared.epoch || fresh.revision !== prepared.revision || fresh.liveId !== prepared.liveId || fresh.storedId !== prepared.storedId || fresh.signature !== prepared.signature) {
+      throw new Error("확인하는 동안 마지막 답변이 바뀌었어. 원본 기록을 유지했어.");
+    }
+    const { epoch, liveId, storedId, target } = fresh;
+    const attachments: Array<{ path: string; mime: string }> = [];
+    let rewound = false, issued = false, refused = false, runId: string | undefined;
+    this.rewriting = true;
+    try {
+      await this.beforeSubmit?.(this.identity!);
+      if (target.imagePaths.length) {
+        if (!this.canonical!.readImage) throw new Error("이미지 읽기를 사용할 수 없어. 원본 기록을 유지했어.");
+        await this.canonical!.ensureExplicitAttachments();
+        for (const path of target.imagePaths) {
+          const data = record(await this.canonical!.readImage(path));
+          const match = /^data:(image\/[a-zA-Z0-9.+-]+);base64,([a-zA-Z0-9+/=]+)$/.exec(string(data.dataUrl));
+          if (!match) throw new Error("이미지 데이터를 읽지 못했어. 원본 기록을 유지했어.");
+          const attached = await this.request<Row>("image.attach_bytes", { session_id: liveId, content_base64: match[2], filename: path.split(/[\\/]/).pop() || "image" });
+          if (attached.attached !== true || !string(attached.path)) throw new Error("이미지를 다시 준비하지 못했어. 원본 기록을 유지했어.");
+          attachments.push({ path: string(attached.path), mime: match[1] });
+        }
+      }
+      this.assertCurrent(epoch);
+      if (this.runId || this.revision !== fresh.revision || this.identity?.liveId !== liveId || this.identity.storedId !== storedId) throw new Error("재생성 전에 세션 상태가 바뀌었어.");
+      issued = true;
+      await canonicalMutate(this.canonical!, this.rpc, { profile: this.profile, sessionId: liveId, operation: "rewind", payload: { target_message_id: target.rowId }, withGeneration: true });
+      rewound = true;
+      this.assertCurrent(epoch);
+      this.beginTurn(); runId = this.runId!;
+      const result = await this.request<Row>("prompt.submit", buildCanonicalSubmitParams({ session_id: liveId, profile: this.profile, text: target.text, attachments }));
+      // A queued reply waits behind another viewer's turn: it is admitted, like a queued send.
+      const admission = classifyCanonicalAdmission(result.status);
+      if (admission === "terminal") { refused = true; throw new Error("Hermes가 재생성 제출을 종료했어."); }
+      if (admission === "unknown") throw new Error("재생성 접수를 확인하지 못했어.");
+      this.assertCurrent(epoch);
+      const history = await this.request<Row>("session.history", { session_id: liveId });
+      if (Array.isArray(history.messages) && this.runId === runId) this.emitHistory(history.messages);
+      return { runId };
+    } catch (error) {
+      if (rewound) {
+        if (runId && this.runId === runId) this.finish("error", { error: "되감기는 완료됐지만 재생성을 확인하지 못했어. 서버 기록을 다시 읽을게." });
+        if (!(error instanceof GatewayRpcError) && !refused) this.uncertain = true;
+        try { await this.refreshHistory(); } catch { this.uncertain = true; }
+        throw new Error("되감기는 완료됐지만 재생성을 확인하지 못했어. 자동으로 다시 되감거나 제출하지 않았어. 최신 기록을 확인해줘.");
+      }
+      if (issued && !isRewriteRefusal(error)) { this.uncertain = true; throw new Error("되감기 결과를 확인하지 못했어. 다시 연결해 기록을 확인해줘."); }
+      if (target.imagePaths.length && !issued) throw new Error("이미지를 다시 준비하지 못했어. 원본 기록을 유지했어.");
+      throw error;
+    } finally { this.rewriting = false; }
+  }
+
   async open(storedId?: string): Promise<void> {
     await this.select(storedId ? "session.resume" : "session.create", {
       ...(storedId ? { session_id: storedId } : { source: "desktop" }),
@@ -442,9 +603,9 @@ export class GatewayConversation {
     this.identity = undefined;
     this.actions.clear();
     try {
-      const result = await this.request<Row>("session.close", { session_id: liveId });
+      const closed = await this.closeSession(liveId);
       this.assertCurrent(epoch);
-      if (result.closed !== true) throw new Error("서버의 세션 닫기를 확인하지 못했어.");
+      if (!closed) throw new Error("서버의 세션 닫기를 확인하지 못했어.");
       this.pendingImages.delete(liveId);
     } finally { this.opening = false; this.buffered = []; }
   }
@@ -452,7 +613,31 @@ export class GatewayConversation {
   async fork(): Promise<void> {
     if (compressionIsBusy(this.progress)) throw new Error("압축과 공식 기록 확인이 끝난 뒤 포크해줘.");
     if (!this.identity || this.uncertain) throw new Error("현재 세션 상태를 확인한 뒤 포크해줘.");
-    await this.select("session.branch", { session_id: this.identity.liveId }, true);
+    if (this.isCanonical) {
+      if (this.busy || this.disposed) throw new Error("현재 실행과 연결 상태를 먼저 확인해줘.");
+      const parent = this.identity.liveId, epoch = this.epoch;
+      this.rewriting = true;
+      let id: string, issued = false;
+      try {
+        await this.beforeSubmit?.(this.identity);
+        this.assertCurrent(epoch);
+        if (this.identity?.liveId !== parent || this.runId) throw new Error("포크 전에 세션 상태가 바뀌었어.");
+        issued = true;
+        const result = await canonicalMutate(this.canonical!, this.rpc, { profile: this.profile, sessionId: parent, operation: "branch", payload: {}, withGeneration: true });
+        const branch = { ...result, session_id: result.branched_session_id, stored_session_id: result.branched_session_id,
+          parent_session_id: parent, message_count: result.copied_messages };
+        id = string(branch.session_id);
+        if (!id) throw new Error("서버가 포크의 대화 식별자를 보내지 않았어. 목록에서 생성 여부를 확인해줘.");
+        this.assertCurrent(epoch);
+      } catch (error) {
+        if (issued && !isRewriteRefusal(error)) {
+          this.uncertain = true;
+          throw new Error("포크 결과를 확인하지 못했어. 목록을 확인해줘. 자동으로 다시 요청하지 않았어.");
+        }
+        throw error;
+      } finally { this.rewriting = false; }
+      await this.select("session.resume", { session_id: id }, true);
+    } else await this.select("session.branch", { session_id: this.identity.liveId }, true);
   }
 
   private async select(method: string, params: Row, retain: boolean): Promise<void> {
@@ -485,19 +670,34 @@ export class GatewayConversation {
         if (liveId !== this.identity?.liveId && this.isLiveIdClaimed?.(liveId)) continue;
         if (path) { for (const item of path) await this.detachImage(liveId, item); }
         else {
-          const closed = await this.request<Row>("session.close", { session_id: liveId });
-          if (typeof closed.closed !== "boolean") throw new Error("이전 이미지 업로드 상태를 정리하지 못했어. 다시 연결해줘.");
+          const closed = this.isCanonical ? await this.closeSession(liveId)
+            : typeof (await this.request<Row>("session.close", { session_id: liveId })).closed === "boolean";
+          if (!closed) throw new Error("이전 이미지 업로드 상태를 정리하지 못했어. 다시 연결해줘.");
         }
         this.pendingImages.delete(liveId);
         this.assertCurrent(epoch);
       }
-      const result = await this.request<Row>(method, params);
+      const wireParams = this.isCanonical && method === "session.create" ? buildCanonicalCreateParams(params)
+        : this.isCanonical && (method === "session.resume" || method === "session.activate")
+          ? buildCanonicalResumeParams({ session_id: string(params.session_id), profile: this.profile }) : params;
+      const wireMethod = this.isCanonical && method === "session.activate" ? "session.resume" : method;
+      const result = await this.request<Row>(wireMethod, wireParams);
       this.assertCurrent(epoch);
+      this.replayGapPending = false;
+      if (this.isCanonical) {
+        // Only prompts of a superseded execution are dropped; other stale-stamped events replay.
+        this.buffered = this.buffered.filter(event => {
+          if (event.serverRequestId || (event.type !== "approval.request" && event.type !== "clarify.request")) return true;
+          const frame = event as unknown as Row;
+          const generation = frame.execution_generation ?? record(event.payload).execution_generation;
+          return !event.session_id || !this.canonical!.fences.isStaleGeneration(this.profile, event.session_id, generation);
+        });
+      }
       const snapshotBoundary = this.buffered.length;
       const info = record(result.info);
       const liveId = string(result.session_id);
       const canonicalId = string(info.stored_session_id) || string(result.stored_session_id)
-        || string(result.session_key) || string(result.resumed);
+        || string(result.session_key) || string(result.resumed) || (this.isCanonical ? liveId : "");
       if (!liveId || !canonicalId || result.hydrating === true || result.messages_omitted === true) {
         if (method === "session.branch") throw new Error("서버가 포크의 대화 정보를 보내지 않았어. 목록에서 생성 여부를 확인해줘.");
         throw new Error("Hermes 세션의 식별자와 기록을 확인하지 못했어. 다시 연결해.");
@@ -506,6 +706,8 @@ export class GatewayConversation {
       await this.onIdentity(identity, method === "session.resume" ? string(params.session_id) : undefined);
       this.assertCurrent(epoch);
       const sameLive = this.identity?.liveId === identity.liveId;
+      this.promptCursor = this.isCanonical && typeof result.execution_generation === "number" && typeof result.replay_epoch === "string" && typeof result.last_sequence === "number"
+        ? { generation: result.execution_generation, epoch: result.replay_epoch, sequence: result.last_sequence } : undefined;
       if (!sameLive) { this.resolvedActions.clear(); this.cancelledServerRequests.clear(); }
       this.identity = identity;
       this.currentImages = [];
@@ -526,6 +728,7 @@ export class GatewayConversation {
       // Events received during identity persistence belong after this boundary.
       for (const event of this.buffered.slice(0, snapshotBoundary)) {
         if (event.session_id !== liveId || (event.type !== "approval.request" && event.type !== "clarify.request")) continue;
+        if (this.isCanonical && !event.serverRequestId) continue;
         const kind = event.type === "approval.request" ? "approval" : "clarify";
         const payload = record(event.payload), id = string(payload.request_id), key = actionId(kind, id);
         // This frame may postdate the server's snapshot, even though it arrived
@@ -534,7 +737,7 @@ export class GatewayConversation {
         if (!id || this.actions.has(key) || this.resolvedActions.has(key) || namesNothing(kind, payload)
           || (event.serverRequestId && this.cancelledServerRequests.has(event.serverRequestId))) continue;
         ++this.revision;
-        this.actions.set(key, { kind, payload, serverRequestId: event.serverRequestId,
+        this.actions.set(key, { kind, payload, serverRequestId: event.serverRequestId, source: event.serverRequestId ? "server-request" : undefined,
           order: this.nextActionOrder(), fromEvent: true, answered: new Set() });
         staged.push(key);
       }
@@ -571,7 +774,7 @@ export class GatewayConversation {
         const currentKeys = new Set(openRequests.map((event) => actionId(
           event.type === "approval.request" ? "approval" : "clarify", string(record(event.payload).request_id))));
         for (const key of this.actions.keys()) {
-          if (!currentKeys.has(key) && !bufferedServerActions.has(key)) {
+          if ((!this.isCanonical || this.actions.get(key)?.source !== "canonical-prompt") && !currentKeys.has(key) && !bufferedServerActions.has(key)) {
             this.actions.delete(key);
             this.resolvedActions.add(key);
           }
@@ -581,8 +784,25 @@ export class GatewayConversation {
           const value = record(event.payload), id = string(value.request_id), key = actionId(kind, id);
           if (this.resolvedActions.has(key) || this.cancelledServerRequests.has(event.serverRequestId!)) continue;
           const existing = this.actions.get(key);
-          this.actions.set(key, { kind, payload: value, serverRequestId: event.serverRequestId,
+          this.actions.set(key, { kind, payload: value, serverRequestId: event.serverRequestId, source: "server-request",
             order: existing?.order ?? this.nextActionOrder(), fromEvent: existing?.fromEvent ?? false, answered: new Set() });
+          if (!staged.includes(key)) staged.push(key);
+        }
+      }
+      if (this.isCanonical && Array.isArray(result.prompts)) {
+        const prompts = synthesizeSnapshotPrompts(liveId, result);
+        const keys = new Set(prompts.map(prompt => actionId(prompt.kind, prompt.prompt_id)));
+        for (const [key, action] of this.actions) {
+          if (action.source === "canonical-prompt" && !keys.has(key)) this.actions.delete(key);
+        }
+        for (const prompt of prompts) {
+          const key = actionId(prompt.kind, prompt.prompt_id);
+          if (this.canonical!.fences.isStaleGeneration(this.profile, liveId, prompt.execution_generation)) continue;
+          const existing = this.actions.get(key);
+          this.resolvedActions.delete(key);
+          this.actions.set(key, { kind: prompt.kind, payload: { ...prompt.params, request_id: prompt.prompt_id },
+            source: "canonical-prompt", promptId: prompt.prompt_id, executionGeneration: prompt.execution_generation,
+            order: existing?.order ?? this.nextActionOrder(), fromEvent: false, answered: new Set() });
           if (!staged.includes(key)) staged.push(key);
         }
       }
@@ -644,6 +864,7 @@ export class GatewayConversation {
     } finally {
       this.opening = false;
       this.buffered = [];
+      this.scheduleReplayGapResync();
     }
   }
 
@@ -672,6 +893,12 @@ export class GatewayConversation {
   }
 
   private async send(runId: string, epoch: number, text: string, prepare?: (identity: ConversationIdentity) => Promise<string>, image?: GatewayImage | GatewayImage[], file?: GatewayFile | GatewayFile[]): Promise<void> {
+    this.sending++;
+    try { await this.sendNow(runId, epoch, text, prepare, image, file); }
+    finally { this.sending--; this.scheduleReplayGapResync(); }
+  }
+
+  private async sendNow(runId: string, epoch: number, text: string, prepare?: (identity: ConversationIdentity) => Promise<string>, image?: GatewayImage | GatewayImage[], file?: GatewayFile | GatewayFile[]): Promise<void> {
     try {
       this.identity!.retain = true;
       await this.onIdentity(this.identity!);
@@ -700,21 +927,40 @@ export class GatewayConversation {
     }
     const liveId = this.identity!.liveId;
     const attachedPaths: string[] = [];
+    const attachments: Array<{ path: string; mime: string }> = [];
     this.currentImages = [];
     const list = image ? Array.isArray(image) ? image : [image] : [];
     // 아직 업로드하지 않은 이미지도 말풍선에 남기려고 전체 미리보기를 먼저 만든다.
     const previews = list.map((item) => ({ path: "", name: item.name, previewUrl: item.previewUrl }));
+    if (list.length && this.isCanonical) {
+      try {
+        await this.canonical!.ensureExplicitAttachments();
+        this.assertCurrent(epoch);
+        if (this.runId !== runId) throw new Error("전송 준비를 중단했어.");
+      } catch {
+        if (!this.disposed && epoch === this.epoch && this.runId === runId) {
+          this.reportDelivery(runId, "failed");
+          this.finish("error", { error: "이미지 첨부 협상에 실패해서 메시지를 전송하지 않았어. 다시 연결해줘." });
+        }
+        throw new Error("이미지 첨부 협상에 실패해서 메시지를 전송하지 않았어. 다시 연결해줘.");
+      }
+    }
     for (const item of list) {
       const image = item;
       this.uploading = true;
-      this.pendingImages.set(liveId, undefined);
+      if (!this.isCanonical) this.pendingImages.set(liveId, undefined);
       try {
         const result = await this.request<Row>("image.attach_bytes", { session_id: liveId, content_base64: image.contentBase64, filename: image.filename });
         this.assertCurrent(epoch);
         if (result.attached !== true || !string(result.path)) throw new Error("첨부 접수 상태를 확인하지 못했어.");
         const attachedPath = string(result.path);
         attachedPaths.push(attachedPath);
-        this.pendingImages.set(liveId, [...attachedPaths]);
+        if (this.isCanonical) {
+          const ext = image.filename.split(".").pop()?.toLowerCase();
+          const mime = string(result.mime) || (ext === "jpg" || ext === "jpeg" ? "image/jpeg" : `image/${ext}`);
+          attachments.push({ path: attachedPath, mime });
+        }
+        if (!this.isCanonical) this.pendingImages.set(liveId, [...attachedPaths]);
         this.currentImages.push({ path: attachedPath, name: image.name, previewUrl: image.previewUrl });
         this.imagePaths.add(attachedPath);
         this.reportDelivery(runId, "sending", [...this.currentImages, ...previews.slice(this.currentImages.length)]);
@@ -772,9 +1018,17 @@ export class GatewayConversation {
     }
     this.preparingRunId = undefined;
     try {
-      const response = await this.request<Row>("prompt.submit", { session_id: liveId, text: prompt });
+      const response = await this.request<Row>("prompt.submit", this.isCanonical
+        ? buildCanonicalSubmitParams({ session_id: liveId, text: prompt, attachments }) : { session_id: liveId, text: prompt });
       this.assertCurrent(epoch);
-      if (!["streaming", "queued", "steered", "redirected"].includes(string(response.status))) {
+      const admission = this.isCanonical ? classifyCanonicalAdmission(response.status) : undefined;
+      if (admission === "terminal") {
+        this.pendingImages.delete(liveId);
+        this.reportDelivery(runId, "failed");
+        this.finish("error", { error: "Hermes가 메시지 제출을 종료했어. 대화 상태를 확인해줘." });
+        throw new Error("Hermes가 메시지 제출을 종료했어.");
+      }
+      if (admission === "unknown" || (!this.isCanonical && !["streaming", "queued", "steered", "redirected"].includes(string(response.status)))) {
         throw new Error("Hermes의 메시지 접수 상태를 확인하지 못했어.");
       }
       this.pendingImages.delete(liveId);
@@ -814,7 +1068,7 @@ export class GatewayConversation {
       this.finish("interrupted", {});
       return;
     }
-    await this.request("session.interrupt", { session_id: identity.liveId });
+    await this.request("session.interrupt", { session_id: identity.liveId, ...this.executionFence(identity.liveId) });
     if (this.runId === runId && !this.disposed) this.emit({ type: "run.connection-gap", runId, message: "중단 요청을 접수했어. 실제 종료를 기다리는 중이야." });
   }
 
@@ -836,6 +1090,7 @@ export class GatewayConversation {
   }
 
   private async detachImage(liveId: string, path: string): Promise<void> {
+    if (this.isCanonical) return;
     try {
       const result = await this.request<Row>("image.detach", { session_id: liveId, path });
       if (typeof result.detached !== "boolean") throw new Error("첨부 해제 확인 실패");
@@ -849,7 +1104,7 @@ export class GatewayConversation {
     const identity = this.requireRunning();
     const runId = this.runId!;
     if (!text.trim()) throw new Error("조향할 내용을 입력해줘.");
-    const result = await this.request<Row>("session.steer", { session_id: identity.liveId, text: text.trim() });
+    const result = await this.request<Row>("session.steer", { session_id: identity.liveId, text: text.trim(), ...this.executionFence(identity.liveId) });
     // rejected는 serve에 실행 중인 턴이 없다는 뜻이다(턴 종료 직후, 소유자 FIFO 대기). 공식 Desktop처럼 호출자가 입력을 다음 턴으로 보관한다.
     if (result.status === "rejected") return "rejected";
     if (result.status !== "queued") throw new Error("Hermes가 조향 요청을 받아들이지 않았어.");
@@ -864,6 +1119,11 @@ export class GatewayConversation {
       if (action.serverRequestId) {
         if (!this.answerServerRequest) throw new Error("서버 요청 응답 경로가 없어. 다시 연결해줘.");
         await this.answerServerRequest(action.serverRequestId, liveId, { choice, all: false });
+        return;
+      }
+      if (action.source === "canonical-prompt") {
+        await this.request("approval.respond", { session_id: liveId, execution_generation: action.executionGeneration,
+          prompt_id: action.promptId, choice });
         return;
       }
       const result = await this.request<Row>("approval.respond", {
@@ -888,6 +1148,13 @@ export class GatewayConversation {
         await this.answerServerRequest(action.serverRequestId, liveId, { answers: Object.fromEntries(questions.map((question) => [
           question.id, question.multiSelect ? JSON.stringify(answers[question.id].split("\n").filter(Boolean)) : answers[question.id],
         ])) });
+        return;
+      }
+      if (action.source === "canonical-prompt") {
+        if (questions.length !== 1) throw new GatewayRpcError(4001, "이 질문 형식은 응답할 수 없어. 다시 연결해 확인해줘.");
+        const question = questions[0];
+        await this.request("clarify.respond", { session_id: liveId, execution_generation: action.executionGeneration,
+          prompt_id: action.promptId, answer: question.multiSelect ? JSON.stringify(answers[question.id].split("\n").filter(Boolean)) : answers[question.id] });
         return;
       }
       for (const question of questions) {
@@ -926,24 +1193,87 @@ export class GatewayConversation {
       this.resolvedActions.add(key);
       this.emit({ type: "action.resolved", runId, actionId: requestId, kind });
     } catch (error) {
+      const refusal = action.source === "canonical-prompt" && error instanceof GatewayRpcError
+        ? parseCanonicalRefusal(error.code, error.data) : undefined;
+      if (refusal && ["approval_not_pending", "stale_generation", "unknown_execution", "not_found"].includes(refusal.reason)
+        && this.actions.get(key) === action) {
+        this.actions.delete(key);
+        this.resolvedActions.add(key);
+        this.emit({ type: "action.resolved", runId, actionId: requestId, kind });
+      }
       if (!this.disposed && epoch === this.epoch && this.identity?.liveId === liveId
         && this.runId === runId && this.actions.get(key) === action) {
         action.submission = error instanceof GatewayRpcError ? undefined : "uncertain";
         this.emitAction(key);
       }
+      if (refusal) throw new Error(`요청 응답을 처리하지 못했어 (${refusal.reason}). 현재 세션 상태를 확인해줘.`);
       throw error;
     }
   }
 
   event(event: GatewayEvent): void {
     if (this.disposed) return;
+    if (event.type === "session.replay_gap") {
+      // The owner's replay window no longer covers this viewer: re-snapshot authoritatively.
+      // A snapshot already being taken (opening) supersedes the gap.
+      if (this.isCanonical && !this.opening && this.identity && event.session_id === this.identity.liveId) {
+        this.replayGapPending = true;
+        this.scheduleReplayGapResync();
+      }
+      return;
+    }
     if (this.opening) { this.buffered.push(event); return; }
     this.handle(event);
+  }
+
+  /**
+   * A re-snapshot replaces the epoch, so it must never interrupt a local flow (send, rewrite,
+   * compression, fork) that is still awaiting its own replies. It runs on a later task once
+   * none is in progress; each flow re-schedules it when it ends, and any fresh snapshot
+   * (`select`) clears it. Deferring also lets a flow that continues straight into its own
+   * snapshot, like fork, start that snapshot first.
+   */
+  private scheduleReplayGapResync(): void {
+    if (this.replayGapPending) setTimeout(() => this.resyncAfterReplayGap(), 0);
+  }
+
+  private resyncAfterReplayGap(): void {
+    const storedId = this.identity?.storedId;
+    if (!this.replayGapPending || this.disposed || this.opening || this.resyncing || this.rewriting
+      || this.sending > 0 || this.compressRequesting || !storedId || !this.isCanonical) return;
+    this.replayGapPending = false;
+    this.resyncing = true;
+    void this.open(storedId).catch(() => {
+      if (this.disposed) return;
+      this.uncertain = true;
+      this.emit({ type: "conversation.progress" });
+    }).finally(() => { this.resyncing = false; this.scheduleReplayGapResync(); });
   }
 
   private handle(event: GatewayEvent): void {
     if (!this.identity || event.session_id !== this.identity.liveId) return;
     const payload = record(event.payload);
+    if (this.isCanonical) {
+      const frame = event as unknown as Row;
+      const generation = frame.execution_generation ?? payload.execution_generation;
+      // The server keeps stamping idle events with the last execution after a mutation has
+      // advanced the generation, so a stale stamp only skips the fence and prompt bookkeeping
+      // (as the official client does); the event itself still reaches the conversation.
+      const stale = this.canonical!.fences.isStaleGeneration(this.profile, event.session_id, generation);
+      if (stale && !event.serverRequestId && (event.type === "approval.request" || event.type === "clarify.request")) return;
+      if (!event.serverRequestId && ["approval.request", "clarify.request", "approval.settled", "clarify.settled"].includes(event.type)
+        && this.promptCursor && typeof generation === "number") {
+        const cursor = this.promptCursor;
+        if (generation < cursor.generation || (generation === cursor.generation && frame.replay_epoch === cursor.epoch
+          && typeof frame.seq === "number" && frame.seq <= cursor.sequence)) return;
+      }
+      if (!stale) {
+        adoptCanonicalFence(this.canonical!, this.profile, event.session_id, {
+          execution_generation: generation,
+          ...(["session.info", "session.updated"].includes(event.type) ? { revision: frame.revision ?? payload.revision } : {}),
+        });
+      }
+    }
     // 제목은 대화 내용이 아니다. 늦은 제목 이벤트가 최종 history 조회를 버리지 않게 한다.
     if (event.type === "session.title") return;
     const kind = string(payload.kind);
@@ -1025,6 +1355,19 @@ export class GatewayConversation {
       this.reportDelivery(this.runId!, "accepted"); return;
     }
     if (event.type === "approval.request" || event.type === "clarify.request") {
+      if (this.isCanonical && !event.serverRequestId) {
+        const kind = event.type === "approval.request" ? "approval" : "clarify";
+        const prompt = normalizeCanonicalPrompt(kind, event.session_id, payload);
+        if (!prompt) return;
+        const key = actionId(kind, prompt.prompt_id);
+        if (this.actions.has(key) || this.resolvedActions.has(key)) return;
+        if (!this.runId) this.beginTurn();
+        this.actions.set(key, { kind, payload: { ...prompt.params, request_id: prompt.prompt_id }, source: "canonical-prompt",
+          promptId: prompt.prompt_id, executionGeneration: prompt.execution_generation,
+          order: this.nextActionOrder(), fromEvent: true, answered: new Set() });
+        this.emitAction(key);
+        return;
+      }
       const id = string(payload.request_id);
       if (!id) return;
       const kind = event.type === "approval.request" ? "approval" : "clarify";
@@ -1034,9 +1377,19 @@ export class GatewayConversation {
       const existing = this.actions.get(key);
       if (existing && (!event.serverRequestId || existing.serverRequestId === event.serverRequestId)) return;
       if (!this.runId) this.beginTurn();
-      this.actions.set(key, { kind, payload, serverRequestId: event.serverRequestId,
+      this.actions.set(key, { kind, payload, serverRequestId: event.serverRequestId, source: event.serverRequestId ? "server-request" : undefined,
         order: existing?.order ?? this.nextActionOrder(), fromEvent: true, answered: new Set() });
       this.emitAction(key);
+      return;
+    }
+    if (this.isCanonical && (event.type === "approval.settled" || event.type === "clarify.settled")) {
+      const id = string(payload.prompt_id), kind = event.type === "approval.settled" ? "approval" : "clarify";
+      const key = actionId(kind, id), action = this.actions.get(key);
+      if (!id || (action && action.source !== "canonical-prompt")) return;
+      this.resolvedActions.add(key);
+      if (!action) return;
+      this.actions.delete(key);
+      if (this.runId) this.emit({ type: "action.resolved", runId: this.runId, actionId: id, kind });
       return;
     }
     if (event.type === "clarify.expire" || event.type === "approval.expire") {
@@ -1056,6 +1409,7 @@ export class GatewayConversation {
       this.emit({ type: "conversation.reasoning", runId, text: string(payload.text), replace: event.type === "reasoning.available" });
     } else if (event.type === "message.delta") {
       let text = string(payload.text);
+      if (!text) return;
       const stamp = segmentStamp(payload);
       if (stamp) {
         const admitted = admitSegmentDelta(this.segmentCursor, stamp, text);

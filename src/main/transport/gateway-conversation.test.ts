@@ -1,3 +1,4 @@
+import { CanonicalFenceStore } from "../../shared/canonical-protocol";
 import { describe, expect, it, vi } from "vitest";
 import type { HarnessEvent } from "../../shared/events";
 import { compressionIsBusy } from "../../shared/session-progress";
@@ -19,6 +20,15 @@ function setup(beforeSubmit?: () => Promise<void>) {
 }
 
 const image = { contentBase64: "c2Vuc2l0aXZl", filename: "attachment.png", name: "example.png", previewUrl: "data:image/jpeg;base64,dGlueQ==" };
+
+it("ignores empty message deltas with or without a segment stamp", async () => {
+  const { conversation, events } = setup();
+  await conversation.open();
+  await conversation.submit("hello");
+  conversation.event({ type: "message.delta", session_id: "live-1", payload: { text: null } });
+  conversation.event({ type: "message.delta", session_id: "live-1", payload: { text: "", turn_id: "turn-1", segment: 0, offset: 0 } });
+  expect(events.filter((event) => event.type === "conversation.delta")).toEqual([]);
+});
 
 it("preserves notification presentation when restoring an in-flight background process turn", async () => {
   const { conversation, request, events } = setup();
@@ -1369,4 +1379,272 @@ it("v1.0.6 preserves unsaved reply when regeneration completes before its submit
   expect(request.mock.calls.filter(([method]) => method === "session.history")).toHaveLength(historyCallsAtSubmit);
   expect(conversation.getProgress().notices).toContainEqual({ id: "turn-unsaved", text: "Disk full", level: "warn" });
   expect(conversation.getDisplay()?.messages.at(-1)).toMatchObject({ role: "assistant", text: "미저장 재생성 답변" });
+});
+
+
+describe("canonical conversation wire", () => {
+  function canonicalSetup(status = "started") {
+    const fences = new CanonicalFenceStore();
+    const ensure = vi.fn(async () => undefined);
+    const events: HarnessEvent[] = [];
+    const request = vi.fn(async (method: string, _params?: Record<string, unknown>): Promise<Record<string, unknown>> => {
+      if (method === "session.create" || method === "session.resume") return { session_id: "s1", messages: [], info: {}, revision: 2, execution_generation: 4, subscription_id: "sub1" };
+      if (method === "image.attach_bytes") return { attached: true, path: "/img.png" };
+      if (method === "session.detach") return { detached: true };
+      if (method === "session.steer") return { status: "queued" };
+      if (method === "prompt.submit") return { status };
+      return {};
+    });
+    const conversation = new GatewayConversation(request as GatewayRequest, event => events.push(event), async () => undefined,
+      "profile", undefined, undefined, undefined, undefined, undefined, { wireMode: () => "canonical", fences, ensureExplicitAttachments: ensure });
+    return { conversation, request, fences, ensure, events };
+  }
+
+  it("restores snapshot prompts, filters old events, and settles later prompts", async () => {
+    const f = canonicalSetup();
+    f.request.mockResolvedValueOnce({ session_id: "s1", messages: [], execution_generation: 4, replay_epoch: "e", last_sequence: 10,
+      prompts: [{ kind: "approval", prompt_id: "a", execution_generation: 4, command: "ls", choices: ["once", "deny"] },
+        { kind: "clarify", prompt_id: "q", execution_generation: 4, question: "왜?" }] });
+    await f.conversation.open();
+    expect(f.conversation.getPendingActions().map(a => a.actionId)).toEqual(["a", "q"]);
+    const send = (type: string, seq: number, payload: Record<string, unknown>) => f.conversation.event(
+      { type, session_id: "s1", replay_epoch: "e", seq, execution_generation: 4, payload } as never);
+    send("approval.request", 9, { prompt_id: "old", execution_generation: 4, command: "ls", choices: ["once"] });
+    send("approval.settled", 10, { prompt_id: "a", execution_generation: 4 });
+    expect(f.conversation.getPendingActions().map(a => a.actionId)).toEqual(["a", "q"]);
+    send("approval.request", 11, { prompt_id: "new", execution_generation: 4, command: "ls", choices: ["once"] });
+    send("approval.settled", 12, { prompt_id: "a", execution_generation: 4 });
+    send("approval.settled", 14, { prompt_id: "late", execution_generation: 4 });
+    send("approval.request", 13, { prompt_id: "late", execution_generation: 4, command: "ls", choices: ["once"] });
+    expect(f.conversation.getPendingActions().map(a => a.actionId)).toEqual(["q", "new"]);
+    expect(f.events).toContainEqual(expect.objectContaining({ type: "action.resolved", actionId: "a" }));
+  });
+
+  it("reconciles buffered settled and request frames against the snapshot cursor", async () => {
+    const f = canonicalSetup();
+    let resume!: (value: Record<string, unknown>) => void;
+    f.request.mockImplementationOnce(() => new Promise(done => { resume = done; }));
+    const opening = f.conversation.open("s1");
+    const send = (type: string, seq: number, payload: Record<string, unknown>) => f.conversation.event(
+      { type, session_id: "s1", replay_epoch: "e", seq, execution_generation: 4, payload } as never);
+    send("approval.request", 8, { prompt_id: "ended", execution_generation: 4, command: "ls", choices: ["once"] });
+    send("approval.settled", 9, { prompt_id: "ended", execution_generation: 4 });
+    send("approval.request", 11, { prompt_id: "new", execution_generation: 4, command: "ls", choices: ["once"] });
+    resume({ session_id: "s1", messages: [], execution_generation: 4, replay_epoch: "e", last_sequence: 10, prompts: [] });
+    await opening;
+    expect(f.conversation.getPendingActions().map(a => a.actionId)).toEqual(["new"]);
+  });
+
+  it("sends canonical responses and retains a card until the RPC succeeds", async () => {
+    const f = canonicalSetup();
+    f.request.mockResolvedValueOnce({ session_id: "s1", messages: [], execution_generation: 4, prompts: [
+      { kind: "approval", prompt_id: "a", execution_generation: 4, command: "ls", choices: ["once"] },
+      { kind: "clarify", prompt_id: "q", execution_generation: 4, question: "왜?" }] });
+    await f.conversation.open();
+    let resolve!: (value: Record<string, unknown>) => void;
+    f.request.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+    const sending = f.conversation.respondApproval("a", "once");
+    expect(f.conversation.getPendingActions().find(a => a.actionId === "a")?.submission).toBe("sending");
+    expect(f.request).toHaveBeenLastCalledWith("approval.respond", { session_id: "s1", execution_generation: 4, prompt_id: "a", choice: "once", profile: "profile" });
+    resolve({ status: "resolved" }); await sending;
+    await f.conversation.respondClarify("q", { q: "답" });
+    expect(f.request).toHaveBeenLastCalledWith("clarify.respond", { session_id: "s1", execution_generation: 4, prompt_id: "q", answer: "답", profile: "profile" });
+    expect(f.conversation.getPendingActions()).toEqual([]);
+  });
+
+  it("adopts a refusal fence and removes an expired canonical prompt", async () => {
+    const f = canonicalSetup();
+    f.request.mockResolvedValueOnce({ session_id: "s1", messages: [], execution_generation: 4, prompts: [
+      { kind: "approval", prompt_id: "a", execution_generation: 4, command: "ls", choices: ["once"] }] });
+    await f.conversation.open();
+    f.request.mockRejectedValueOnce(new GatewayRpcError(4001, "refused", undefined, { reason: "stale_generation", revision: 8, execution_generation: 5 }));
+    await expect(f.conversation.respondApproval("a", "once")).rejects.toThrow("stale_generation");
+    expect(f.conversation.getPendingActions()).toEqual([]);
+    expect(f.fences.get("profile", "s1")).toMatchObject({ revision: 8, executionGeneration: 5 });
+  });
+
+  it("does not resend an uncertain canonical response", async () => {
+    const f = canonicalSetup();
+    f.request.mockResolvedValueOnce({ session_id: "s1", messages: [], execution_generation: 4, prompts: [
+      { kind: "approval", prompt_id: "a", execution_generation: 4, command: "ls", choices: ["once"] }] });
+    await f.conversation.open();
+    f.request.mockRejectedValueOnce(new Error("timeout"));
+    await expect(f.conversation.respondApproval("a", "once")).rejects.toThrow("timeout");
+    await expect(f.conversation.respondApproval("a", "once")).rejects.toThrow("불확실");
+    expect(f.request.mock.calls.filter(([method]) => method === "approval.respond")).toHaveLength(1);
+  });
+
+  it("routes server requests and canonical prompts independently", async () => {
+    const f = canonicalSetup();
+    const answer = vi.fn(async () => undefined);
+    const conversation = new GatewayConversation(f.request as GatewayRequest, () => undefined, async () => undefined,
+      "profile", undefined, undefined, undefined, answer, undefined,
+      { wireMode: () => "canonical", fences: f.fences, ensureExplicitAttachments: f.ensure });
+    f.request.mockResolvedValueOnce({ session_id: "s1", messages: [], execution_generation: 4,
+      prompts: [{ kind: "approval", prompt_id: "canonical", execution_generation: 4, command: "ls", choices: ["once"] }],
+      open_requests: [{ id: "wire", method: "approval", params: { session_id: "s1", request_id: "server", command: "pwd", choices: ["once"] } }] });
+    await conversation.open();
+    expect(conversation.getPendingActions().map(a => a.actionId).sort()).toEqual(["canonical", "server"]);
+    await conversation.respondApproval("server", "once");
+    await conversation.respondApproval("canonical", "once");
+    expect(answer).toHaveBeenCalledWith("wire", "s1", { choice: "once", all: false });
+    expect(f.request).toHaveBeenCalledWith("approval.respond", { session_id: "s1", execution_generation: 4, prompt_id: "canonical", choice: "once", profile: "profile" });
+  });
+
+  it("uses canonical create, resume, submit and detach frames", async () => {
+    const f = canonicalSetup();
+    await f.conversation.open();
+    expect(f.request).toHaveBeenCalledWith("session.create", { request_id: expect.any(String), source: "gui", profile: "profile" });
+    await f.conversation.submit("hello");
+    expect(f.request).toHaveBeenCalledWith("prompt.submit", { session_id: "s1", text: "hello", submission_id: expect.any(String), profile: "profile" });
+    expect(f.fences.get("profile", "s1")).toEqual({ revision: 2, executionGeneration: 4, subscriptionId: "sub1" });
+    const g = canonicalSetup(); await g.conversation.open("s1");
+    expect(g.request).toHaveBeenCalledWith("session.resume", { session_id: "s1", source: "gui", profile: "profile" });
+    await g.conversation.closeForDeletion();
+    expect(g.request).toHaveBeenCalledWith("session.detach", { session_id: "s1", subscription_id: "sub1", profile: "profile" });
+    expect(g.request.mock.calls.some(([method]) => method === "session.activate" || method === "session.close")).toBe(false);
+  });
+
+  it("skips detach without a subscription and rejects a false detach", async () => {
+    const f = canonicalSetup(); await f.conversation.open(); f.fences.clearConnectionState(); await f.conversation.closeForDeletion();
+    expect(f.request.mock.calls.some(([method]) => method === "session.detach")).toBe(false);
+    const g = canonicalSetup(); await g.conversation.open();
+    g.request.mockResolvedValueOnce({ detached: false });
+    await expect(g.conversation.closeForDeletion()).rejects.toThrow();
+  });
+
+  it.each([["started", "accepted"], ["queued", "queued"], ["unknown", "uncertain"], ["terminal", "failed"]])
+  ("maps admission %s to %s", async (status, delivery) => {
+    const f = canonicalSetup(status); await f.conversation.open();
+    await f.conversation.submit("hello").catch(() => undefined);
+    expect(f.events).toContainEqual(expect.objectContaining({ type: "conversation.delivery", status: delivery }));
+  });
+
+  it("negotiates before images and submits explicit attachments", async () => {
+    const f = canonicalSetup(); await f.conversation.open(); await f.conversation.submit("hello", undefined, image);
+    expect(f.ensure).toHaveBeenCalledOnce();
+    expect(f.request).toHaveBeenCalledWith("prompt.submit", expect.objectContaining({ attachments: [{ path: "/img.png", mime: "image/png" }] }));
+    const g = canonicalSetup(); g.ensure.mockRejectedValueOnce(new Error("offline")); await g.conversation.open();
+    await expect(g.conversation.submit("hello", undefined, image)).rejects.toThrow();
+    expect(g.request.mock.calls.some(([method]) => ["image.attach_bytes", "prompt.submit"].includes(method))).toBe(false);
+  });
+
+  it("does not carry an image after cancelling preparation", async () => {
+    const fences = new CanonicalFenceStore();
+    let release!: () => void;
+    let prepareCalls = 0;
+    const request = vi.fn(async (method: string, _params?: Record<string, unknown>) => method === "session.create"
+      ? { session_id: "s1", messages: [], info: {}, execution_generation: 1 }
+      : method === "image.attach_bytes" ? { attached: true, path: "/img.png" } : { status: "started" });
+    const conversation = new GatewayConversation(request as GatewayRequest, () => undefined, async () => undefined,
+      undefined, undefined, undefined, undefined, undefined, async () => {
+        if (++prepareCalls === 1) await new Promise<void>(resolve => { release = resolve; });
+      }, { wireMode: () => "canonical", fences, ensureExplicitAttachments: async () => undefined });
+    await conversation.open();
+    const sending = conversation.submit("first", undefined, image);
+    await vi.waitFor(() => expect(prepareCalls).toBe(1));
+    await conversation.interrupt(); release(); await sending.catch(() => undefined);
+    await conversation.submit("second");
+    const submits = request.mock.calls.filter(([method]) => method === "prompt.submit");
+    expect(submits).toHaveLength(1);
+    expect(submits[0][1]).not.toHaveProperty("attachments");
+    expect(request.mock.calls.some(([method]) => method === "image.detach")).toBe(false);
+  });
+
+  it("does not carry failed image attachments into a later plain submit", async () => {
+    const f = canonicalSetup(); await f.conversation.open();
+    f.request.mockImplementationOnce(async () => ({ attached: true, path: "/img.png", mime: "image/png" }))
+      .mockRejectedValueOnce(new GatewayRpcError(4001, undefined, undefined, { reason: "invalid_params" }));
+    await expect(f.conversation.submit("first", undefined, image)).rejects.toThrow();
+    await f.conversation.submit("second");
+    const submits = f.request.mock.calls.filter(([method]) => method === "prompt.submit");
+    expect(submits).toHaveLength(2);
+    expect(submits[1][1]).not.toHaveProperty("attachments");
+    expect(f.request.mock.calls.some(([method]) => method === "image.detach")).toBe(false);
+  });
+
+  it("does not send execution controls without a generation", async () => {
+    const f = canonicalSetup();
+    f.request.mockResolvedValueOnce({ session_id: "s1", messages: [], info: {} });
+    await f.conversation.open(); await f.conversation.submit("hello");
+    await expect(f.conversation.interrupt()).rejects.toThrow();
+    await expect(f.conversation.steer("change")).rejects.toThrow();
+    expect(f.request.mock.calls.some(([method]) => ["session.interrupt", "session.steer"].includes(method))).toBe(false);
+  });
+
+  it("delivers stale-stamped idle events but drops stale prompts", async () => {
+    const f = canonicalSetup(); await f.conversation.open();
+    f.conversation.event({ type: "status.update", session_id: "s1", execution_generation: 3, payload: { kind: "status", text: "idle" } } as never);
+    expect(f.conversation.getProgress().status).toEqual({ kind: "status", text: "idle" });
+    f.conversation.event({ type: "approval.request", session_id: "s1", execution_generation: 3,
+      payload: { prompt_id: "old", execution_generation: 3, command: "ls", choices: ["once", "deny"] } } as never);
+    expect(f.conversation.getPendingActions()).toEqual([]);
+    expect(f.fences.get("profile", "s1")?.executionGeneration).toBe(4);
+  });
+
+  it("re-snapshots on a replay gap and ignores one while a snapshot is in flight", async () => {
+    const f = canonicalSetup(); await f.conversation.open();
+    const resumes = () => f.request.mock.calls.filter(([method]) => method === "session.resume").length;
+    f.conversation.event({ type: "session.replay_gap", session_id: "s1", payload: {} });
+    await vi.waitFor(() => expect(resumes()).toBe(1));
+    expect(f.request).toHaveBeenLastCalledWith("session.resume", { session_id: "s1", source: "gui", profile: "profile" });
+    await vi.waitFor(() => expect(f.conversation["resyncing"]).toBe(false));
+    let release!: () => void;
+    f.request.mockImplementationOnce(async () => { await new Promise<void>(resolve => { release = resolve; });
+      return { session_id: "s1", messages: [], info: {}, revision: 3, execution_generation: 4, subscription_id: "sub2" }; });
+    f.conversation.event({ type: "session.replay_gap", session_id: "s1", payload: {} });
+    await vi.waitFor(() => expect(resumes()).toBe(2));
+    f.conversation.event({ type: "session.replay_gap", session_id: "s1", payload: {} });
+    release(); await vi.waitFor(() => expect(f.fences.get("profile", "s1")?.subscriptionId).toBe("sub2"));
+    expect(resumes()).toBe(2);
+  });
+
+  it("adds the profile envelope only to methods whose contract takes it", async () => {
+    const f = canonicalSetup(); await f.conversation.open();
+    await f.conversation.refreshHistory();
+    expect(f.request).toHaveBeenLastCalledWith("session.history", { session_id: "s1", profile: "profile" });
+    await f.conversation.refreshProgress();
+    expect(f.request).toHaveBeenLastCalledWith("subagent.list", { session_id: "s1" });
+  });
+
+  it("replays stale-stamped buffered events after a snapshot but drops stale prompts", async () => {
+    const f = canonicalSetup();
+    f.request.mockImplementationOnce(async () => {
+      f.conversation.event({ type: "status.update", session_id: "s1", execution_generation: 3, payload: { kind: "status", text: "idle" } } as never);
+      f.conversation.event({ type: "approval.request", session_id: "s1", execution_generation: 3,
+        payload: { prompt_id: "old", execution_generation: 3, command: "ls", choices: ["once", "deny"] } } as never);
+      return { session_id: "s1", messages: [], info: {}, revision: 2, execution_generation: 4, subscription_id: "sub1" };
+    });
+    await f.conversation.open();
+    expect(f.conversation.getProgress().status).toEqual({ kind: "status", text: "idle" });
+    expect(f.conversation.getPendingActions()).toEqual([]);
+  });
+
+  it("defers a replay gap until a send in preparation has submitted", async () => {
+    const f = canonicalSetup(); await f.conversation.open();
+    const resumes = () => f.request.mock.calls.filter(([method]) => method === "session.resume").length;
+    await f.conversation.submit("hello", async () => {
+      f.conversation.event({ type: "session.replay_gap", session_id: "s1", payload: {} });
+      await new Promise(resolve => setTimeout(resolve, 5));
+      expect(resumes()).toBe(0);
+      return "hello";
+    });
+    expect(f.request).toHaveBeenCalledWith("prompt.submit", expect.objectContaining({ text: "hello" }));
+    await vi.waitFor(() => expect(resumes()).toBe(1));
+  });
+
+  it("fences execution controls, stale events and refusal data", async () => {
+    const f = canonicalSetup(); await f.conversation.open(); await f.conversation.submit("hello");
+    await f.conversation.interrupt(); await f.conversation.steer("change");
+    expect(f.request).toHaveBeenCalledWith("session.interrupt", { session_id: "s1", execution_generation: 4, profile: "profile" });
+    expect(f.request).toHaveBeenCalledWith("session.steer", { session_id: "s1", text: "change", execution_generation: 4, profile: "profile" });
+    f.conversation.event({ type: "session.updated", session_id: "s1", payload: { revision: 9, execution_generation: 3 } });
+    expect(f.fences.get("profile", "s1")?.revision).toBe(2);
+    f.conversation.event({ type: "session.updated", session_id: "s1", execution_generation: 5, payload: { revision: 8 } } as Parameters<typeof f.conversation.event>[0]);
+    f.conversation.event({ type: "session.updated", session_id: "s1", payload: { revision: 3, execution_generation: 5 } });
+    expect(f.fences.get("profile", "s1")).toMatchObject({ revision: 8, executionGeneration: 5 });
+    f.request.mockRejectedValueOnce(new GatewayRpcError(4001, undefined, undefined, { reason: "stale_generation", revision: 10, execution_generation: 6 }));
+    await expect(f.conversation.interrupt()).rejects.toThrow();
+    expect(f.fences.get("profile", "s1")).toMatchObject({ revision: 10, executionGeneration: 6 });
+  });
 });

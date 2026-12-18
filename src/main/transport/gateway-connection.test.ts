@@ -3,7 +3,7 @@ import type { LocalGateway } from "./gateway-process";
 import type { LocalGatewayTarget } from "../profile-resolver";
 const mocks = vi.hoisted(() => ({ start: vi.fn(), stop: vi.fn(), socketUrl: vi.fn(),
   close: vi.fn(), connect: vi.fn(), event: vi.fn(), request: vi.fn(), cancel: vi.fn(), login: vi.fn(), requestJson: vi.fn(),
-  advertise: vi.fn(), respond: vi.fn(), forget: vi.fn(),
+  mode: "legacy" as "legacy" | "canonical", advertise: vi.fn(), respond: vi.fn(), forget: vi.fn(),
   owners: [] as Array<{ current?: LocalGateway; exit: () => void }>,
   rpcCloses: [] as Array<() => void>, auths: [] as Array<[string, string | undefined, string | undefined]>,
 }));
@@ -17,6 +17,7 @@ vi.mock("./gateway-process", () => ({ GatewayProcess: class {
 vi.mock("./gateway-auth", () => ({
   gatewaySocketUrl: (base: string) => `${base}/api/ws?token=fixture`,
   GatewayAuthError: class extends Error { constructor(public status: number) { super("auth"); } },
+  GatewayLoginError: class extends Error {},
   GatewayAuth: class {
     constructor(readonly baseUrl: string, profileId?: string, token?: string) { mocks.auths.push([baseUrl, profileId, token]); }
     socketUrl=mocks.socketUrl; cancelLogin=mocks.cancel; login=mocks.login; requestJson=mocks.requestJson;
@@ -25,11 +26,12 @@ vi.mock("./gateway-auth", () => ({
 vi.mock("./gateway-rpc", () => ({ GatewayRpc: class {
   constructor(private options: { onClose: () => void }) { mocks.rpcCloses.push(options.onClose); }
   close = () => { mocks.close(); this.options.onClose(); };
+  get wireMode() { return mocks.mode; }
   connect=mocks.connect; onEvent=mocks.event; request=mocks.request;
   advertiseServerRequests=mocks.advertise; respondToServerRequest=mocks.respond; forgetServerRequest=mocks.forget;
 } }));
 import { GatewayConnection } from "./gateway-connection";
-import { GatewayAuthError } from "./gateway-auth";
+import { GatewayAuthError, GatewayLoginError } from "./gateway-auth";
 
 const localProfile = { mode: "local-attach" as const, routing: "pinned" as const, profileId: "charlotte", baseUrl: "http://old-api:8642" };
 const localTarget: LocalGatewayTarget = { runtimeRoot: "fixture", sourceRoot: "fixture/source", profileHome: "fixture/profiles/charlotte",
@@ -38,6 +40,8 @@ const localReady: LocalGateway = { baseUrl: "http://127.0.0.1:31234", profileId:
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.connect.mockReset(); mocks.socketUrl.mockReset(); mocks.request.mockReset();
+  mocks.mode = "legacy";
   mocks.stop.mockResolvedValue(undefined);
   mocks.connect.mockResolvedValue(undefined);
   mocks.start.mockResolvedValue(localReady);
@@ -387,4 +391,118 @@ it("remote disconnect closes only the socket, never starts or stops a NAS proces
   expect(mocks.close).toHaveBeenCalledTimes(1);
   expect(mocks.start).not.toHaveBeenCalled();
   expect(mocks.stop).not.toHaveBeenCalled();
+});
+
+
+it("retries initial sockets with a fresh ticket and isolates candidate close", async () => {
+  vi.useFakeTimers();
+  const closed = vi.fn();
+  const connection = new GatewayConnection(vi.fn(), closed);
+  mocks.socketUrl.mockResolvedValue("ws://example/ticket");
+  mocks.connect.mockRejectedValueOnce(new Error("4513")).mockResolvedValueOnce(undefined);
+  const pending = connection.connect({ mode: "remote", routing: "pinned", baseUrl: "http://example" }, false, undefined, { initialRetry: true });
+  await vi.advanceTimersByTimeAsync(2999);
+  expect(mocks.connect).toHaveBeenCalledTimes(1);
+  expect(closed).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  await pending;
+  expect(mocks.socketUrl).toHaveBeenCalledTimes(2);
+  expect(mocks.connect).toHaveBeenCalledTimes(2);
+  await connection.disconnect();
+  vi.useRealTimers();
+});
+
+it("cancels initial retry backoff on disconnect", async () => {
+  vi.useFakeTimers();
+  const connection = new GatewayConnection(vi.fn(), vi.fn());
+  mocks.connect.mockRejectedValueOnce(new Error("offline"));
+  const pending = connection.connect(localProfile, false, localTarget, { initialRetry: true });
+  const rejected = expect(pending).rejects.toThrow("취소");
+  await vi.advanceTimersByTimeAsync(0);
+  await connection.disconnect();
+  await rejected;
+  expect(vi.getTimerCount()).toBe(0);
+  vi.useRealTimers();
+});
+
+it("cancels a candidate socket without notifying the owner", async () => {
+  const closed = vi.fn();
+  mocks.connect.mockReturnValue(new Promise(() => {}));
+  const connection = new GatewayConnection(vi.fn(), closed);
+  const pending = connection.connect(localProfile, false, localTarget, { initialRetry: true });
+  const rejected = expect(pending).rejects.toThrow("취소");
+  await vi.waitFor(() => expect(mocks.connect).toHaveBeenCalledOnce());
+  connection.closeSocket();
+  await rejected;
+  expect(closed).not.toHaveBeenCalled();
+  expect(mocks.close).toHaveBeenCalledOnce();
+  await connection.disconnect();
+});
+
+it("does not retry a socket failure when initial retry is omitted", async () => {
+  mocks.connect.mockRejectedValueOnce(new Error("4513"));
+  const connection = new GatewayConnection(vi.fn(), vi.fn());
+  await expect(connection.connect(localProfile, false, localTarget)).rejects.toThrow("4513");
+  expect(mocks.connect).toHaveBeenCalledOnce();
+  await connection.disconnect();
+});
+
+it("negotiates canonical attachments and retries a failed negotiation once", async () => {
+  mocks.mode = "canonical";
+  mocks.request.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce({});
+  const connection = new GatewayConnection(vi.fn(), vi.fn());
+  await connection.connect(localProfile, false, localTarget);
+  await connection.ensureExplicitAttachments();
+  await connection.ensureExplicitAttachments();
+  expect(mocks.request).toHaveBeenCalledTimes(2);
+  expect(mocks.request).toHaveBeenCalledWith("runtime.describe", {});
+  await connection.disconnect();
+});
+
+it("exhausts eight attempts and propagates the last failure", async () => {
+  vi.useFakeTimers();
+  mocks.socketUrl.mockResolvedValue("ws://example/ticket");
+  mocks.connect.mockRejectedValue(new Error("4513"));
+  const connection = new GatewayConnection(vi.fn(), vi.fn());
+  const result = expect(connection.connect({ mode: "remote", routing: "pinned", baseUrl: "http://example" }, false, undefined,
+    { initialRetry: true })).rejects.toThrow("4513");
+  await vi.advanceTimersByTimeAsync(21_000);
+  await result;
+  expect(mocks.connect).toHaveBeenCalledTimes(8);
+  expect(mocks.socketUrl).toHaveBeenCalledTimes(8);
+  vi.useRealTimers();
+});
+
+it("enforces the wall clock limit while a ticket request hangs", async () => {
+  vi.useFakeTimers();
+  mocks.socketUrl.mockReturnValue(new Promise(() => {}));
+  const connection = new GatewayConnection(vi.fn(), vi.fn());
+  const result = expect(connection.connect({ mode: "remote", routing: "pinned", baseUrl: "http://example" }, false, undefined,
+    { initialRetry: true })).rejects.toThrow("초과");
+  await vi.advanceTimersByTimeAsync(90_000);
+  await result;
+  expect(vi.getTimerCount()).toBe(0);
+  vi.useRealTimers();
+});
+
+it.each([new GatewayAuthError(401), new GatewayLoginError("login")])("does not retry authentication failure", async (error) => {
+  mocks.socketUrl.mockRejectedValue(error);
+  const connection = new GatewayConnection(vi.fn(), vi.fn());
+  await expect(connection.connect({ mode: "remote", routing: "pinned", baseUrl: "http://example" }, false, undefined,
+    { initialRetry: true })).rejects.toBe(error);
+  expect(mocks.socketUrl).toHaveBeenCalledOnce();
+});
+
+it("blocks attachments after retry failure and resets negotiation for the next socket", async () => {
+  mocks.mode = "canonical";
+  mocks.request.mockRejectedValueOnce(new Error("first")).mockRejectedValueOnce(new Error("second"));
+  const connection = new GatewayConnection(vi.fn(), vi.fn());
+  await connection.connect(localProfile, false, localTarget);
+  await expect(connection.ensureExplicitAttachments()).rejects.toThrow("첨부");
+  connection.closeSocket();
+  mocks.request.mockResolvedValueOnce({});
+  await connection.connect(localProfile, false, localTarget);
+  await connection.ensureExplicitAttachments();
+  expect(mocks.request).toHaveBeenCalledTimes(3);
+  await connection.disconnect();
 });
