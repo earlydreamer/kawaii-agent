@@ -3078,6 +3078,7 @@ describe('SessionRegistry canonical authority wire (v1.0.6)', () => {
     expect(callsOf('file.attach')[0].params.profile).toBe('work');
     const firstSubmit = callsOf('prompt.submit')[0].params;
     expect(typeof firstSubmit.submission_id).toBe('string');
+    expect(firstSubmit).not.toHaveProperty('surface');
     expect(firstSubmit.attachments).toEqual([{ path: '/srv/img.png', mime: 'image/png' }]);
 
     socket().emit('message.complete', 'live-s1', { status: 'complete' });
@@ -3086,6 +3087,7 @@ describe('SessionRegistry canonical authority wire (v1.0.6)', () => {
     expect(await registry.send('s1', '평문 전송')).toBe('sent');
     const plainSubmit = callsOf('prompt.submit')[1].params;
     expect(typeof plainSubmit.submission_id).toBe('string');
+    expect(plainSubmit).not.toHaveProperty('surface');
     expect(plainSubmit).not.toHaveProperty('attachments');
 
     socket().emit('message.complete', 'live-s1', { status: 'complete' });

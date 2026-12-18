@@ -861,7 +861,6 @@ export class SessionState {
         ? buildCanonicalSubmitParams({
             session_id: runtimeId,
             text: prompt,
-            surface: 'gui',
             ...scope,
             ...(canonicalAttachments.length ? { attachments: canonicalAttachments } : {}),
           })

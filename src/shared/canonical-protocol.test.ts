@@ -31,8 +31,11 @@ describe("canonical protocol", () => {
     expect(buildCanonicalResumeParams({ session_id: "s", profile: "p" })).toMatchObject({ profile: "p" });
     expect(buildCanonicalSubmitParams({ ...legacy, session_id: "s", text: "t", submission_id: "i", profile: "", attachments: [] }))
       .toEqual({ session_id: "s", text: "t", submission_id: "i" });
-    expect(buildCanonicalSubmitParams({ session_id: "s", text: "t", surface: "gui", profile: "p", attachments: [{ path: "x", mime: "image/png", extra: true } as { path: string; mime: string }] }))
-      .toMatchObject({ surface: "gui", profile: "p", submission_id: expect.any(String), attachments: [{ path: "x", mime: "image/png" }] });
+    const rejectedSurface = buildCanonicalSubmitParams({ session_id: "s", text: "t", surface: "gui", profile: "p", attachments: [{ path: "x", mime: "image/png", extra: true } as { path: string; mime: string }] });
+    expect(rejectedSurface).toMatchObject({ profile: "p", submission_id: expect.any(String), attachments: [{ path: "x", mime: "image/png" }] });
+    expect(rejectedSurface).not.toHaveProperty("surface");
+    expect(buildCanonicalSubmitParams({ session_id: "s", text: "t", surface: "hud" })).toMatchObject({ surface: "hud" });
+    expect(buildCanonicalSubmitParams({ session_id: "s", text: "t", surface: "desktop" })).toMatchObject({ surface: "desktop" });
   });
   it("classifies admission without treating unknown as success", () => {
     expect(["started", "queued", "unknown", "terminal", "other", null].map(classifyCanonicalAdmission)).toEqual(["accepted", "queued", "unknown", "terminal", "unknown", "unknown"]);

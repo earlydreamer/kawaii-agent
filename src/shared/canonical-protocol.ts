@@ -40,13 +40,14 @@ export function buildCanonicalResumeParams(input: CanonicalResumeInput): Record<
   return { session_id: input.session_id, source: "gui", ...(nonempty(input.profile) ? { profile: input.profile } : {}) };
 }
 
+const canonicalSubmitSurfaces = new Set(["desktop", "cli", "tui", "hud", "voice-live"]);
 export interface CanonicalSubmitInput {
   session_id: string; text: string; submission_id?: string; surface?: string; profile?: string;
   attachments?: Array<{ path: string; mime: string }>;
 }
 export function buildCanonicalSubmitParams(input: CanonicalSubmitInput): Record<string, unknown> {
   return { session_id: input.session_id, text: input.text, submission_id: input.submission_id || createWireId(),
-    ...(input.surface !== undefined ? { surface: input.surface } : {}),
+    ...(typeof input.surface === "string" && canonicalSubmitSurfaces.has(input.surface) ? { surface: input.surface } : {}),
     ...(nonempty(input.profile) ? { profile: input.profile } : {}),
     ...(input.attachments?.length ? { attachments: input.attachments.map(({ path, mime }) => ({ path, mime })) } : {}) };
 }
