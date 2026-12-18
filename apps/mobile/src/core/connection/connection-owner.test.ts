@@ -346,4 +346,103 @@ describe('ConnectionOwner', () => {
     expect(FakeSocket.instances).toHaveLength(before + 2);
     owner.stop();
   });
+
+  it('device.* 요청은 requestHandler 호출 전에 공식 4404(DEVICE_NOT_THIS)로 거절한다', async () => {
+    const { owner, socket } = await openDecliningLink();
+    const handler = vi.fn(() => true);
+    owner.setRequestHandler(handler);
+
+    socket.serverFrame({ jsonrpc: '2.0', id: 'srv-device-1', method: 'device.exec', params: { session_id: 's1' } });
+
+    expect(handler).not.toHaveBeenCalled();
+    expect(socket.sent.find(frame => frame.id === 'srv-device-1')).toMatchObject({ error: { code: 4404 } });
+    owner.stop();
+  });
+
+  it('plugin.request 요청은 미지원 기본값(-32601)으로 거절하고 unhandledRequests가 늘어난다', async () => {
+    const { owner, socket } = await openDecliningLink();
+    const seen: string[] = [];
+    owner.setRequestHandler(request => { seen.push(request.method); return false; });
+
+    socket.serverFrame({ jsonrpc: '2.0', id: 'srv-plugin-1', method: 'plugin.request', params: { session_id: 's1' } });
+
+    expect(seen).toEqual(['plugin.request']);
+    expect(owner.unhandledRequests).toBe(1);
+    expect(socket.sent.find(frame => frame.id === 'srv-plugin-1')).toMatchObject({ error: { code: -32601 } });
+    owner.stop();
+  });
+
+  it('gateway.ready가 resumed_handshake를 광고하면 client.hello를 보내고 구버전 서버는 client.capabilities를 유지한다', async () => {
+    const legacy = await openDecliningLink();
+    expect(legacy.socket.sent.some(frame => frame.method === 'client.hello')).toBe(false);
+    legacy.owner.stop();
+
+    const owner = new ConnectionOwner(makeSource());
+    const started = owner.start();
+    await settle();
+    const socket = FakeSocket.instances.at(-1)!;
+    socket.open();
+    await started;
+
+    socket.serverFrame({ jsonrpc: '2.0', method: 'event', params: { type: 'gateway.ready', payload: { heartbeat: false, resumed_handshake: true } } });
+    await settle();
+    const hello = socket.sent.find(frame => frame.method === 'client.hello');
+    expect(hello).toBeDefined();
+    socket.serverFrame({ jsonrpc: '2.0', id: hello?.id, result: { declines_not_shown: true, per_session_replay: [] } });
+    await settle();
+    expect(socket.sent.some(frame => frame.method === 'client.capabilities')).toBe(false);
+    owner.stop();
+  });
+
+  it('setWorkingSessionCount가 1이면 stall probe 1차 실패를 유예하고 0이면 즉시 연결을 닫는다', async () => {
+    const runProbeScenario = async (working: number) => {
+      const owner = new ConnectionOwner(makeSource());
+      owner.setWorkingSessionCount(() => working);
+      const started = owner.start();
+      await settle();
+      const socket = FakeSocket.instances.at(-1)!;
+      socket.open();
+      await started;
+
+      socket.serverFrame({ jsonrpc: '2.0', method: 'event', params: { type: 'gateway.ready', payload: { heartbeat: true } } });
+      await settle();
+      const cap = socket.sent.find(frame => frame.method === 'client.capabilities');
+      socket.serverFrame({ jsonrpc: '2.0', id: cap?.id, result: { declines_not_shown: true } });
+      await settle();
+
+      const stallProbes = () => socket.sent.filter(frame => frame.method === 'gateway.ping' && !String(frame.id).startsWith('heartbeat-')).length;
+      const pending = owner.client.request('prompt.submit', { session_id: 's1', text: 'wait' }).catch(() => undefined);
+      await vi.advanceTimersByTimeAsync(15_000);
+      await vi.advanceTimersByTimeAsync(15_000);
+      const probesAtFirstAttempt = stallProbes();
+      expect(probesAtFirstAttempt).toBe(1);
+
+      await vi.advanceTimersByTimeAsync(5_000);
+      const stateAfterFirstFailure = owner.state;
+      const readyAfterFirstFailure = socket.readyState;
+
+      let stateAfterSecondFailure = stateAfterFirstFailure;
+      let probesAtSecondAttempt = probesAtFirstAttempt;
+      if (working > 0) {
+        await vi.advanceTimersByTimeAsync(3_000);
+        probesAtSecondAttempt = stallProbes();
+        await vi.advanceTimersByTimeAsync(5_000);
+        stateAfterSecondFailure = owner.state;
+      }
+
+      owner.stop();
+      await pending;
+      return { stateAfterFirstFailure, readyAfterFirstFailure, probesAtSecondAttempt, stateAfterSecondFailure };
+    };
+
+    const busy = await runProbeScenario(1);
+    expect(busy.stateAfterFirstFailure).toBe('open');
+    expect(busy.readyAfterFirstFailure).toBe(1);
+    expect(busy.probesAtSecondAttempt).toBe(2);
+    expect(busy.stateAfterSecondFailure).toBe('reconnecting');
+
+    const idle = await runProbeScenario(0);
+    expect(idle.stateAfterFirstFailure).toBe('reconnecting');
+    expect(idle.readyAfterFirstFailure).toBe(3);
+  });
 });

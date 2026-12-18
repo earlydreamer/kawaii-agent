@@ -211,7 +211,7 @@ export function ConversationScreen() {
     </View>
     {(!!notice || session.historyState === 'failed' || session.telegramTailStale || !!fileError) &&
       <ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled" style={{ maxHeight: Math.max(44, Math.min(120, contentHeight * 0.2)) }}>
-        {!!notice && <Text accessibilityRole="alert" style={[typography.secondary, styles.notice, { color: session.failed || session.uncertain ? palette.warn : palette.ink2 }]}>{notice}</Text>}
+        {!!notice && <Text accessibilityRole="alert" style={[typography.secondary, styles.notice, { color: session.failed || session.uncertain || session.noticeTone === 'warn' ? palette.warn : palette.ink2 }]}>{notice}</Text>}
         {session.historyState === 'failed' && <Pressable accessibilityRole="button" onPress={() => void retrySession(storedId)} style={styles.retry}>
           <Text style={[typography.secondary, { color: palette.accentText }]}>대화 다시 불러오기</Text>
         </Pressable>}

@@ -420,6 +420,14 @@ export class SessionRegistry {
     }));
   }
 
+  private workingSessionCount(): number {
+    let count = 0;
+    for (const state of this.states.values()) {
+      if (state.snapshot.running) count++;
+    }
+    return count;
+  }
+
   /** 기존 인증 소유자를 재사용해 새 연결을 시험하고, 성공한 뒤에만 현재 범위를 바꾼다. */
   async switchProfile(profile: string, commit: () => void): Promise<void> {
     const next = profile.trim();
@@ -468,6 +476,7 @@ export class SessionRegistry {
         this.scopeReady = true;
         this.savedScope = '';
         this.observeAuth(auth);
+        candidate.setWorkingSessionCount?.(() => this.workingSessionCount());
         candidate.setRequestHandler(request => this.onRequest(candidate, request));
         this.detach.push(
           candidate.onState((state, warning) => this.onLink(state, warning)),
@@ -530,6 +539,7 @@ export class SessionRegistry {
     checkCurrent();
     const link = this.deps.link(auth);
     this.link = link;
+    link.setWorkingSessionCount?.(() => this.workingSessionCount());
     link.setRequestHandler(request => this.onRequest(link, request));
     this.detach.push(
       link.onState((state, warning) => this.onLink(state, warning)),

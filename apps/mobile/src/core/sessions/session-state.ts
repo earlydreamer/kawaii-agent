@@ -36,6 +36,7 @@ export interface SessionSnapshot {
   readOnly: boolean;
   failed: boolean;
   notice: string;
+  noticeTone?: 'warn';
   historyState?: 'loading' | 'ready' | 'failed';
   telegramTailStale?: boolean;
   sendReady?: boolean;
@@ -61,6 +62,7 @@ const DETACH_UNCERTAIN_NOTICE = '전송 실패 후 이미지 첨부 해제를 �
 const SUBMIT_UNCERTAIN_NOTICE = '전송 결과를 확인하지 못했어. 자동 재전송하지 않으니 복원 후 이력을 확인해줘.';
 const PENDING_IMAGE_NOTICE = '이전 이미지 첨부 상태가 확인되지 않아 이 대화에 보낼 수 없어. 서버의 이전 실행과 승인 요청을 확인하고 이전 런타임이 종료된 뒤 대화를 다시 열어줘. 새 대화에서도 이어갈 수 있어.';
 const IMAGE_STORE_NOTICE = '이전 이미지 전송 상태를 확인하지 못했어. 기기 저장소를 확인하고 대화를 다시 열어줘.';
+const UNSAVED_TURN_NOTICE = '이번 답변이 서버 대화 기록에 저장되지 않았어. 다시 연결하거나 대화를 다시 열면 남지 않을 수 있어.';
 const SUBMIT_PRE_ADMISSION_ERRORS = new Set([-32601, -32602, 4000, 4001, 4002, 4004, 4007, 4009, 4090, 5035]);
 
 /** 레지스트리가 세션에 빌려주는 연결·인증 접근. */
@@ -116,6 +118,8 @@ export class SessionState {
   private tailPending?: Promise<void>;
   private tailDirty = false;
   private telegramRows: TranscriptMessage[] = [];
+  private unsavedReply = false;
+  private turnNotice: 'none' | 'warning' | 'unsaved' = 'none';
   /** resume 중에는 다른 세션 것 포함 모든 이벤트를 버퍼에 둔다. */
   opening = false;
   /** 재연결 복원 대상인가(읽기 전용·거절·열기 실패는 아니다). */
@@ -152,7 +156,7 @@ export class SessionState {
     return !this.detached && this.wantsResume && !this.refused && !this.snap.readOnly
       && this.isTelegram && this.host.focused() === this.storedId
       && this.host.visible() && this.host.authenticated() && !!this.host.client() && !!this.host.transcriptProfile()
-      && !this.snap.running && !this.snap.streaming && !this.snap.uploading && !this.sendPending;
+      && !this.snap.running && !this.snap.streaming && !this.snap.uploading && !this.sendPending && !this.unsavedReply;
   }
 
   private pumpTelegramTail() {
@@ -208,7 +212,9 @@ export class SessionState {
     this.ready = true;
     this.cursor = undefined;
     this.streamTurnId = '';
-    this.set({ runtimeId: result.session_id, messages: result.messages ?? [], streaming: '', running: false, notice: '', historyState: 'ready' });
+    this.unsavedReply = false;
+    this.turnNotice = 'none';
+    this.set({ runtimeId: result.session_id, messages: result.messages ?? [], streaming: '', running: false, notice: '', noticeTone: undefined, historyState: 'ready' });
   }
 
   async open(hints: SessionHints): Promise<void> {
@@ -247,7 +253,7 @@ export class SessionState {
     if (!current()) return;
     this.refused = false;
     this.wantsResume = true;
-    this.set({ readOnly: false, notice: '' });
+    this.set({ readOnly: false, ...(this.ready && this.turnNotice === 'unsaved' ? {} : { notice: '', noticeTone: undefined }) });
     if (this.ready) return;
     if (this.host.client()) await this.restore();
   }
@@ -365,9 +371,13 @@ export class SessionState {
         ? open.flatMap(entry => (typeof (entry as { id?: unknown } | null)?.id === 'string' ? [(entry as { id: string }).id] : []))
         : undefined, mark);
       this.ready = true;
-      const historyReady = await this.refreshHistory(client, generation);
-      if (current()) this.set(historyReady ? { historyState: 'ready' }
-        : { historyState: 'failed', notice: HISTORY_FAILED_NOTICE });
+      if (this.unsavedReply) {
+        if (current()) this.set({ historyState: 'ready' });
+      } else {
+        const historyReady = await this.refreshHistory(client, generation);
+        if (current()) this.set(historyReady ? { historyState: 'ready' }
+          : { historyState: 'failed', notice: HISTORY_FAILED_NOTICE });
+      }
       // 복원한 세션이 이미 끝났고 화면도 보고 있지 않으면 추적에서 내린다(snapshot은 남는다).
       if (current() && !this.snap.running && !this.sendPending && this.host.focused() !== this.storedId && !this.host.retained?.(this.storedId) && !this.hasRequests()) {
         this.release();
@@ -403,6 +413,8 @@ export class SessionState {
     const running = result.running === true || inflight.streaming === true;
     this.cursor = undefined;
     this.streamTurnId = '';
+    this.unsavedReply = false;
+    this.turnNotice = 'none';
     this.set({
       runtimeId: live,
       messages: Array.isArray(result.messages)
@@ -413,6 +425,7 @@ export class SessionState {
       streaming: snapshotText,
       uncertain: false,
       notice: '',
+      noticeTone: undefined,
     });
     // resume 중 받은 이벤트: 스냅샷에 이미 들어 있는 delta 앞부분은 잘라 낸다(데스크톱 gateway-conversation.ts와 같음).
     const buffered = this.buffered.filter(event => event.session_id === live);
@@ -445,14 +458,16 @@ export class SessionState {
       read: () => client.request<SessionHistoryResult>('session.history', { session_id: runtimeId, ...this.host.scope() }),
     });
     if (result) {
-      const historyNotice = [HISTORY_FAILED_NOTICE, COMPLETED_HISTORY_FAILED_NOTICE, SENT_HISTORY_FAILED_NOTICE].includes(this.snap.notice);
+      const clearNotice = [HISTORY_FAILED_NOTICE, COMPLETED_HISTORY_FAILED_NOTICE, SENT_HISTORY_FAILED_NOTICE].includes(this.snap.notice) || this.turnNotice === 'unsaved';
+      this.unsavedReply = false;
+      if (this.turnNotice === 'unsaved') this.turnNotice = 'none';
       if (this.isTelegram && !result.messages.length && this.snap.messages.length) {
-        this.set({ historyState: 'ready', ...(historyNotice ? { notice: '' } : {}), ...(!this.snap.running && this.snap.streaming ? { streaming: '' } : {}) });
+        this.set({ historyState: 'ready', ...(clearNotice ? { notice: '', noticeTone: undefined } : {}), ...(!this.snap.running && this.snap.streaming ? { streaming: '' } : {}) });
         return true;
       }
       this.set({ messages: this.telegramRows.length && this.isTelegram
         ? mergeTelegramTail(result.messages, this.telegramRows) : result.messages, historyState: 'ready',
-      ...(historyNotice ? { notice: '' } : {}), ...(!this.snap.running ? { streaming: '' } : {}) });
+      ...(clearNotice ? { notice: '', noticeTone: undefined } : {}), ...(!this.snap.running ? { streaming: '' } : {}) });
       return true;
     }
     return false;
@@ -475,7 +490,9 @@ export class SessionState {
       if (turnId) this.streamTurnId = turnId;
       // 새 턴의 시작: 이전 실패 표시는 지우고, 추적에서 내린 세션이면 다시 추적한다(PC에서 시작한 턴 등).
       if (!this.wantsResume && !this.refused && !this.snap.readOnly) this.wantsResume = true;
-      this.set({ running: true, turnMarker: ++this.turnSerial, watchPhase: 'thinking', failed: false, ...(!this.snap.running ? { streaming: '' } : {}) });
+      const clearWarning = this.turnNotice === 'warning';
+      if (clearWarning) this.turnNotice = 'none';
+      this.set({ running: true, turnMarker: ++this.turnSerial, watchPhase: 'thinking', failed: false, ...(clearWarning ? { notice: '', noticeTone: undefined } : {}), ...(!this.snap.running ? { streaming: '' } : {}) });
     } else if (event.type === 'message.delta') {
       let text = typeof payload.text === 'string' ? payload.text : '';
       const stamp = segmentStamp(payload);
@@ -503,24 +520,53 @@ export class SessionState {
       this.set({ watchPhase: record(payload.result).error ? 'tool-error' : 'working' });
     } else if (event.type === 'message.complete') {
       const status = typeof payload.status === 'string' && payload.status ? payload.status : 'complete';
+      const warning = typeof payload.warning === 'string' ? payload.warning.trim() : '';
+      const unsaved = typeof payload.unsaved === 'string' ? payload.unsaved.trim() !== '' : payload.unsaved === true;
+      const finish = () => { if (!this.detached) this.host.ended(this); };
+      if (unsaved) {
+        const payloadText = typeof payload.text === 'string' ? payload.text : '';
+        const streamed = this.snap.streaming;
+        const lastMessage = this.snap.messages.at(-1);
+        const alreadySealed = !streamed && !!payloadText && lastMessage?.role === 'assistant' && lastMessage.text === payloadText;
+        const replyText = streamed || (alreadySealed ? '' : payloadText);
+        const nextMessages = replyText ? [...this.snap.messages, { role: 'assistant' as const, text: replyText }] : this.snap.messages;
+        this.unsavedReply = true;
+        this.turnNotice = 'unsaved';
+        this.set({
+          running: false,
+          turnMarker: undefined,
+          watchPhase: undefined,
+          ...(status === 'complete' ? { lastDoneAt: this.host.now() } : {}),
+          failed: status === 'error',
+          streaming: '',
+          messages: nextMessages,
+          notice: warning || UNSAVED_TURN_NOTICE,
+          noticeTone: 'warn',
+          ...(this.snap.historyState === 'loading' ? { historyState: 'ready' } : {}),
+        });
+        finish();
+        return;
+      }
+      if (warning) this.turnNotice = 'warning';
       this.set({ running: false, turnMarker: undefined, watchPhase: undefined,
         ...(status === 'complete' ? { lastDoneAt: this.host.now() } : {}),
         // 가장 최근 턴의 결과가 이긴다: error만 실패를 남기고 complete·interrupted는 지운다.
-        failed: status === 'error' });
+        failed: status === 'error',
+        ...(warning ? { notice: warning, noticeTone: 'warn' as const } : {}) });
       const client = this.host.client();
-      const finish = () => { if (!this.detached) this.host.ended(this); };
       if (client) {
         const generation = this.host.generation();
         const runtimeId = this.snap.runtimeId;
         const failed = () => { if (!this.detached && generation === this.host.generation() && client === this.host.client() && runtimeId === this.snap.runtimeId)
-          this.set({ notice: COMPLETED_HISTORY_FAILED_NOTICE, historyState: 'failed' }); };
+          this.set({ notice: COMPLETED_HISTORY_FAILED_NOTICE, noticeTone: undefined, historyState: 'failed' }); };
         void this.refreshHistory(client, generation)
           .then(ready => { if (!ready) failed(); })
           .catch(failed)
           .finally(finish);
       } else finish();
     } else if (event.type === 'error') {
-      this.set({ notice: '서버 오류 이벤트를 받았어. 상태를 확인해줘.' });
+      this.turnNotice = 'none';
+      this.set({ notice: '서버 오류 이벤트를 받았어. 상태를 확인해줘.', noticeTone: undefined });
     }
   }
 
@@ -618,7 +664,9 @@ export class SessionState {
       catch { this.set({ notice: IMAGE_STORE_NOTICE }); throw new SendFailure('rejected', IMAGE_STORE_NOTICE); }
     }
     const uploading = attachments.length > 0;
-    this.set({ running: true, turnMarker: undefined, watchPhase: 'thinking', streaming: '', notice: '', failed: false, uncertain: false, ...(uploading ? { uploading: true } : {}) });
+    this.unsavedReply = false;
+    this.turnNotice = 'none';
+    this.set({ running: true, turnMarker: undefined, watchPhase: 'thinking', streaming: '', notice: '', noticeTone: undefined, failed: false, uncertain: false, ...(uploading ? { uploading: true } : {}) });
     let prompt = text;
     let staged: string[] = [];
     let markerAttempted = false;
@@ -698,10 +746,12 @@ export class SessionState {
       throw new SendFailure('uncertain', '전송 결과 미확인');
     }
     if (!await clearImages()) this.set({ notice: IMAGE_STORE_NOTICE });
-    const historyFailed = () => { if (stillCurrent()) this.set({ notice: SENT_HISTORY_FAILED_NOTICE, historyState: 'failed' }); };
-    await this.refreshHistory(client, generation)
-      .then(ready => { if (!ready) historyFailed(); })
-      .catch(historyFailed);
+    if (!this.unsavedReply) {
+      const historyFailed = () => { if (stillCurrent() && !this.unsavedReply) this.set({ notice: SENT_HISTORY_FAILED_NOTICE, noticeTone: undefined, historyState: 'failed' }); };
+      await this.refreshHistory(client, generation)
+        .then(ready => { if (!ready) historyFailed(); })
+        .catch(historyFailed);
+    }
     return 'sent';
   }
 
@@ -757,5 +807,5 @@ export class SessionState {
   /** 추적(복원 대상)에서만 내린다. 스냅샷은 남겨 완료·실패·불확실 표시가 계속 보인다. 다시 open하면 resume한다. */
   release() { this.wantsResume = false; this.ready = false; this.resumeRun++; this.restorePending = undefined; this.opening = false; this.buffered = []; }
 
-  setNotice(notice: string) { this.set({ notice }); }
+  setNotice(notice: string) { this.turnNotice = 'none'; this.set({ notice, noticeTone: undefined }); }
 }

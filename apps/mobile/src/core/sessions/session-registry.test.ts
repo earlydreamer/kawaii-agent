@@ -2716,3 +2716,152 @@ describe('Telegram 외부 저장 이력 동기화', () => {
     expect(state.snapshot.messages[0]?.text).toBe('Telegram에서 보낸 말');
   });
 });
+
+describe('v1.0.6 서버 요청 거절 및 미저장 턴 경고', () => {
+  it('device.exec·device.authorize 요청은 4404(DEVICE_NOT_THIS)로 거절하고 요청 목록에 넣지 않는다', async () => {
+    const { snap } = await setup();
+
+    sendRequest('srq-dev-exec', 'device.exec', { session_id: 'live-s1', command: 'pwd' });
+    sendRequest('srq-dev-auth', 'device.authorize', { session_id: 'live-s1' });
+
+    await vi.waitFor(() => {
+      expect(replyFor('srq-dev-exec')).toMatchObject({ error: { code: 4404 } });
+      expect(replyFor('srq-dev-auth')).toMatchObject({ error: { code: 4404 } });
+    });
+    expect(snap().requests).toEqual([]);
+  });
+
+  it('plugin.request 요청은 -32601로 거절하고 요청 목록에 넣지 않는다', async () => {
+    const { snap } = await setup();
+
+    sendRequest('srq-plugin-1', 'plugin.request', { session_id: 'live-s1', plugin: 'demo' });
+
+    await vi.waitFor(() => expect(replyFor('srq-plugin-1')).toMatchObject({ error: { code: -32601 } }));
+    expect(snap().requests).toEqual([]);
+  });
+
+  it('unsaved 완료는 이력 재조회 없이 스트리밍 답변·경고를 유지하고 명시 복원 시 서버 이력으로 동기화한다', async () => {
+    const { registry, session } = await setup();
+    await registry.open('s1');
+    const historyCallsBeforeTurn = callsOf('session.history').length;
+
+    socket().emit('message.start', 'live-s1');
+    socket().emit('message.delta', 'live-s1', { text: '미저장 스트리밍 답변' });
+    socket().emit('message.complete', 'live-s1', {
+      status: 'complete',
+      text: '미저장 스트리밍 답변',
+      unsaved: 'disk',
+      warning: 'Disk full',
+    });
+    await frames();
+
+    expect(callsOf('session.history')).toHaveLength(historyCallsBeforeTurn);
+    expect(session('s1').streaming).toBe('');
+    expect(session('s1').messages.at(-1)).toMatchObject({ role: 'assistant', text: '미저장 스트리밍 답변' });
+    expect(session('s1').notice).toBe('Disk full');
+    expect(session('s1').noticeTone).toBe('warn');
+
+    await registry.open('s1');
+    expect(session('s1').messages.at(-1)).toMatchObject({ role: 'assistant', text: '미저장 스트리밍 답변' });
+    expect(session('s1').notice).toBe('Disk full');
+    expect(session('s1').noticeTone).toBe('warn');
+
+    FakeSocket.handlers['session.history'] = () => ({ count: 1, messages: [{ role: 'assistant', text: '복원된 서버 답변' }] });
+    await registry.retrySession('s1');
+    await frames();
+
+    expect(session('s1').messages).toEqual([{ role: 'assistant', text: '복원된 서버 답변' }]);
+    expect(session('s1').notice).toBe('');
+    expect(session('s1').noticeTone).toBeUndefined();
+  });
+
+  it('message.delta 없이 payload.text만 온 unsaved 완료와 warning 누락 시 기본 안내를 보존한다', async () => {
+    const { registry, session } = await setup();
+    await registry.open('s1');
+    const historyCallsBeforeTurn = callsOf('session.history').length;
+
+    socket().emit('message.start', 'live-s1');
+    socket().emit('message.complete', 'live-s1', {
+      status: 'complete',
+      text: '미저장 단문 답변',
+      unsaved: 'disk',
+    });
+    await frames();
+
+    expect(callsOf('session.history')).toHaveLength(historyCallsBeforeTurn);
+    expect(session('s1').messages.at(-1)).toMatchObject({ role: 'assistant', text: '미저장 단문 답변' });
+    expect(session('s1').notice).toBe('이번 답변이 서버 대화 기록에 저장되지 않았어. 다시 연결하거나 대화를 다시 열면 남지 않을 수 있어.');
+    expect(session('s1').noticeTone).toBe('warn');
+  });
+
+  it('warning만 있는 완료는 이력 재조회 뒤에도 경고를 유지하고 다음 message.start에서 지운다', async () => {
+    const { registry, session } = await setup();
+    await registry.open('s1');
+    const historyCallsBeforeTurn = callsOf('session.history').length;
+    FakeSocket.handlers['session.history'] = () => ({ count: 1, messages: [{ role: 'assistant', text: '저장된 답변' }] });
+
+    socket().emit('message.start', 'live-s1');
+    socket().emit('message.complete', 'live-s1', { status: 'complete', warning: '주의가 필요해' });
+    await vi.waitFor(() => expect(callsOf('session.history').length).toBeGreaterThan(historyCallsBeforeTurn));
+
+    expect(session('s1').messages).toEqual([{ role: 'assistant', text: '저장된 답변' }]);
+    expect(session('s1').notice).toBe('주의가 필요해');
+    expect(session('s1').noticeTone).toBe('warn');
+
+    socket().emit('message.start', 'live-s1');
+    expect(session('s1').notice).toBe('');
+    expect(session('s1').noticeTone).toBeUndefined();
+  });
+
+  it('prompt.submit 응답보다 unsaved 완료가 먼저 도착해도 send 후속 이력 조회가 답변을 덮어쓰지 않는다', async () => {
+    const { registry, session } = await setup();
+    await registry.open('s1');
+    const historyCallsBeforeSend = callsOf('session.history').length;
+    FakeSocket.handlers['session.history'] = () => ({ count: 1, messages: [{ role: 'assistant', text: '오래된 서버 이력' }] });
+    FakeSocket.handlers['prompt.submit'] = () => {
+      socket().emit('message.start', 'live-s1');
+      socket().emit('message.complete', 'live-s1', {
+        status: 'complete',
+        text: '조기 미저장 답변',
+        unsaved: 'disk',
+        warning: 'Disk full',
+      });
+      return { status: 'streaming' };
+    };
+
+    const result = await registry.send('s1', '질문');
+    await frames();
+
+    expect(result).toBe('sent');
+    expect(callsOf('session.history')).toHaveLength(historyCallsBeforeSend);
+    expect(session('s1').messages.at(-1)).toMatchObject({ role: 'assistant', text: '조기 미저장 답변' });
+    expect(session('s1').notice).toBe('Disk full');
+    expect(session('s1').noticeTone).toBe('warn');
+  });
+
+  it('session.resume 중 버퍼된 unsaved 완료도 restore 후속 이력 조회에 의해 덮어쓰이지 않는다', async () => {
+    const { registry, session } = await setup();
+    await registry.open('s1');
+    const historyCallsBeforeRestore = callsOf('session.history').length;
+    FakeSocket.handlers['session.history'] = () => ({ count: 1, messages: [{ role: 'assistant', text: 'stale server history' }] });
+    FakeSocket.handlers['session.resume'] = () => {
+      socket().emit('message.start', 'live-s1');
+      socket().emit('message.complete', 'live-s1', {
+        status: 'complete',
+        text: '복원 중 미저장 답변',
+        unsaved: 'disk',
+        warning: 'Disk full',
+      });
+      return { session_id: 'live-s1', stored_session_id: 's1', messages: [{ role: 'user', text: '이전 질문' }], info: {}, running: false };
+    };
+
+    await registry.retrySession('s1');
+    await frames();
+
+    expect(callsOf('session.history')).toHaveLength(historyCallsBeforeRestore);
+    expect(session('s1').historyState).toBe('ready');
+    expect(session('s1').messages.at(-1)).toMatchObject({ role: 'assistant', text: '복원 중 미저장 답변' });
+    expect(session('s1').notice).toBe('Disk full');
+    expect(session('s1').noticeTone).toBe('warn');
+  });
+});
