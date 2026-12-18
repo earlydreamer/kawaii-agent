@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WS_CLOSE_GATEWAY_UNAVAILABLE } from '../../../../../vendor/hermes-shared/src/json-rpc-gateway';
 import { reconnectBackoffDelayMs } from '../../../../../vendor/hermes-shared/src/reconnect-backoff';
 import { GatewayReauthRequiredError } from '../../../../../vendor/hermes-shared/src/websocket-url';
 import { ConnectionOwner, type LinkState } from './connection-owner';
@@ -39,9 +40,10 @@ class FakeSocket extends EventTarget {
   }
 
   /** The server closes an open connection. */
-  serverClose() {
+  serverClose(code = 1000, reason = '') {
     this.readyState = 3;
-    this.dispatchEvent(new Event('close'));
+    const event = Object.assign(new Event('close'), { code, reason });
+    this.dispatchEvent(event);
   }
 
   serverFrame(frame: unknown) {
@@ -444,5 +446,151 @@ describe('ConnectionOwner', () => {
     const idle = await runProbeScenario(0);
     expect(idle.stateAfterFirstFailure).toBe('reconnecting');
     expect(idle.readyAfterFirstFailure).toBe(3);
+  });
+
+  it('gateway.ready(session_authority:true) 전까지 waitForReady가 대기하고 수신 후 canonical과 runtime.describe를 시작한다', async () => {
+    const owner = new ConnectionOwner(makeSource());
+    const started = owner.start();
+    await settle();
+    const socket = FakeSocket.instances[0];
+    socket.open();
+    await started;
+
+    let readyDone = false;
+    const waiting = owner.waitForReady().then(() => { readyDone = true; });
+    await settle();
+    expect(readyDone).toBe(false);
+    expect(owner.wireMode).toBe('legacy');
+
+    socket.serverFrame({ jsonrpc: '2.0', method: 'event', params: { type: 'gateway.ready', payload: { session_authority: true, change_events: true } } });
+    await waiting;
+    await settle();
+
+    expect(owner.wireMode).toBe('canonical');
+    expect(owner.changeEvents).toBe(true);
+    const describe = socket.sent.find(frame => frame.method === 'runtime.describe');
+    expect(describe).toBeDefined();
+    socket.serverFrame({ jsonrpc: '2.0', id: describe?.id, result: { ok: true } });
+    await settle();
+    await expect(owner.ensureExplicitAttachments()).resolves.toBeUndefined();
+    owner.stop();
+  });
+
+  it('ensureExplicitAttachments는 초기 협상 실패 시 1회 재시도하고 재실패 시 오류를 던진다', async () => {
+    const owner = new ConnectionOwner(makeSource());
+    const started = owner.start();
+    await settle();
+    const socket = FakeSocket.instances[0];
+    socket.open();
+    await started;
+
+    socket.serverFrame({ jsonrpc: '2.0', method: 'event', params: { type: 'gateway.ready', payload: { session_authority: true } } });
+    await settle();
+    const first = socket.sent.find(frame => frame.method === 'runtime.describe');
+    expect(first).toBeDefined();
+    socket.serverFrame({ jsonrpc: '2.0', id: first?.id, error: { code: -32000, message: 'boom' } });
+    await settle();
+
+    const retrying = owner.ensureExplicitAttachments();
+    await settle();
+    const second = socket.sent.filter(frame => frame.method === 'runtime.describe')[1];
+    expect(second).toBeDefined();
+    socket.serverFrame({ jsonrpc: '2.0', id: second?.id, error: { code: -32000, message: 'boom-again' } });
+    await expect(retrying).rejects.toThrow('첨부 파일 전송을 위한 Gateway 협상에 실패했어.');
+    owner.stop();
+  });
+
+  it('gateway.ready 미수신 시 readyTimeoutMs(기본 15초) 경과 후 legacy로 풀지 않고 소켓을 닫아 reconnecting으로 전환한다', async () => {
+    const owner = new ConnectionOwner(makeSource());
+    const started = owner.start();
+    await settle();
+    const socket = FakeSocket.instances[0];
+    socket.open();
+    await started;
+
+    let done = false;
+    const waiting = owner.waitForReady().then(() => { done = true; });
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(done).toBe(false);
+    expect(owner.state).toBe('open');
+    expect(socket.readyState).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(1);
+    await waiting;
+    expect(done).toBe(true);
+    expect(socket.readyState).toBe(3);
+    expect(owner.state).toBe('reconnecting');
+    owner.stop();
+  });
+
+  it('8초 지연된 gateway.ready(SessionRelay cold start)도 타임아웃 없이 canonical로 확정하고 중복 ready는 무시한다', async () => {
+    const owner = new ConnectionOwner(makeSource());
+    const started = owner.start();
+    await settle();
+    const socket = FakeSocket.instances[0];
+    socket.open();
+    await started;
+
+    const waiting = owner.waitForReady();
+    await vi.advanceTimersByTimeAsync(8_000);
+    expect(owner.state).toBe('open');
+
+    socket.serverFrame({ jsonrpc: '2.0', method: 'event', params: { type: 'gateway.ready', payload: { session_authority: true } } });
+    await waiting;
+    expect(owner.wireMode).toBe('canonical');
+
+    socket.serverFrame({ jsonrpc: '2.0', method: 'event', params: { type: 'gateway.ready', payload: { session_authority: false } } });
+    await settle();
+    expect(owner.wireMode).toBe('canonical');
+    owner.stop();
+  });
+
+  it('stop 직후 start하면 이전 mintTicket의 늦은 완료와 실패가 새 세대를 덮어쓰지 않는다', async () => {
+    let rejectFirst!: (error: unknown) => void;
+    let resolveSecond!: (ticket: string) => void;
+    let calls = 0;
+    const source = {
+      baseUrl: 'https://example.test',
+      mintTicket: vi.fn(() => (++calls === 1
+        ? new Promise<string>((_resolve, reject) => { rejectFirst = reject; })
+        : new Promise<string>(resolve => { resolveSecond = resolve; }))),
+    };
+    const owner = new ConnectionOwner(source);
+    const first = owner.start().catch((reason: unknown) => reason);
+    owner.stop();
+    const second = owner.start();
+
+    rejectFirst(new GatewayReauthRequiredError('stale auth'));
+    await settle();
+    expect(owner.state).toBe('connecting');
+
+    resolveSecond('fresh-ticket');
+    await settle();
+    expect(FakeSocket.instances).toHaveLength(1);
+    expect(FakeSocket.instances[0].protocols).toContain('hermes-gateway-ticket.fresh-ticket');
+    FakeSocket.instances[0].open();
+    expect(await first).toBeInstanceOf(GatewayReauthRequiredError);
+    await second;
+    expect(owner.state).toBe('open');
+    owner.stop();
+  });
+
+  it('close 4513을 받으면 재연결 중 gatewayStarting이 true가 되고 ready 수신 후 해제된다', async () => {
+    const owner = new ConnectionOwner(makeSource());
+    const started = owner.start();
+    await settle();
+    FakeSocket.instances[0].open();
+    await started;
+
+    FakeSocket.instances[0].serverClose(WS_CLOSE_GATEWAY_UNAVAILABLE, 'starting');
+    expect(owner.state).toBe('reconnecting');
+    expect(owner.gatewayStarting).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(reconnectBackoffDelayMs(0));
+    await settle();
+    FakeSocket.instances[1].open();
+    await settle();
+    expect(owner.gatewayStarting).toBe(false);
+    owner.stop();
   });
 });

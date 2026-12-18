@@ -6,6 +6,7 @@
  */
 import { JsonRpcGatewayError } from '../../../../../vendor/hermes-shared/src/json-rpc-channel';
 import type { JsonRpcGatewayClient } from '../../../../../vendor/hermes-shared/src/json-rpc-gateway';
+import type { WireMode } from '../../../../../src/shared/canonical-protocol';
 import {
   IMAGE_MESSAGE,
   base64DecodedLength,
@@ -24,6 +25,9 @@ export interface UploadDeps {
   stillCurrent(): boolean;
   /** 세션 요청이 싣는 프로필 범위(`host.scope()`). 없으면 싣지 않는다. */
   scope?: { profile?: string };
+  wireMode?: WireMode;
+  ensureExplicitAttachments?(): Promise<void>;
+  onCanonicalImage?(item: { path: string; mime: string }): void;
   /** 이미지 RPC의 접수 불명과 확인된 경로를 호출 전에 기록한다. */
   imageStarted?(paths: string[]): void | Promise<void>;
   imageConfirmed?(paths: string[]): void;
@@ -34,7 +38,7 @@ export type UploadOutcome =
   | { ok: true; prompt: string; stagedImagePaths: string[] }
   | { ok: false; kind: 'rejected' | 'uncertain'; message: string; stagedImagePaths: string[] };
 
-export type DetachDeps = Pick<UploadDeps, 'client' | 'runtimeId' | 'scope'> & { stillCurrent?: () => boolean; onDetached?: (path: string) => void };
+export type DetachDeps = Pick<UploadDeps, 'client' | 'runtimeId' | 'scope' | 'wireMode'> & { stillCurrent?: () => boolean; onDetached?: (path: string) => void };
 
 const STALE_IMAGE = '이미지 업로드 중 연결이 바뀌었어. 서버 기록을 확인해줘.';
 const STALE_FILE = '파일 업로드 중 연결이 바뀌었어. 서버 기록을 확인해줘.';
@@ -68,6 +72,7 @@ export async function uploadAttachments(deps: UploadDeps, originalText: string, 
   const stagedImagePaths: string[] = [];
   const refTexts: string[] = [];
   const scope = deps.scope ?? {};
+  const isCanonical = deps.wireMode === 'canonical';
 
   if (!images.every(imageIsConsistent)) {
     return { ok: false, kind: 'rejected', message: IMAGE_MESSAGE, stagedImagePaths };
@@ -85,6 +90,25 @@ export async function uploadAttachments(deps: UploadDeps, originalText: string, 
     return { ok: false, kind: 'uncertain', message: isFile ? UNCERTAIN_FILE : UNCERTAIN_IMAGE, stagedImagePaths };
   };
 
+  if (isCanonical && images.length > 0 && deps.ensureExplicitAttachments) {
+    if (!deps.stillCurrent()) return stale(false);
+    try {
+      await deps.ensureExplicitAttachments();
+    } catch (error) {
+      if (!deps.stillCurrent()) return stale(false);
+      const raw = error instanceof Error ? error.message : '';
+      const message = !raw || raw.startsWith('ERR_GATEWAY_')
+        ? '첨부 파일 전송 중 연결이 바뀌었어. 다시 연결해서 시도해줘.'
+        : raw;
+      return {
+        ok: false,
+        kind: 'rejected',
+        message,
+        stagedImagePaths,
+      };
+    }
+  }
+
   for (const image of images) {
     if (!deps.stillCurrent()) return stale(false);
     try { await deps.imageStarted?.([...stagedImagePaths]); }
@@ -99,6 +123,7 @@ export async function uploadAttachments(deps: UploadDeps, originalText: string, 
       // 형식이 어긋난 응답은 접수 여부를 알 수 없다(데스크톱도 일반 Error로 불확실 처리).
       if (result.attached !== true || !path) throw new Error('첨부 접수 상태를 확인하지 못했어.');
       stagedImagePaths.push(path);
+      if (isCanonical) deps.onCanonicalImage?.({ path, mime: str(result.mime) || image.mimeType });
       deps.imageConfirmed?.([...stagedImagePaths]);
     } catch (error) {
       if (error instanceof JsonRpcGatewayError && typeof error.code === 'number' && IMAGE_PRE_ADMISSION_ERRORS.has(error.code)) deps.imageRejected?.([...stagedImagePaths]);
@@ -127,6 +152,10 @@ export async function uploadAttachments(deps: UploadDeps, originalText: string, 
 
 /** 스테이징한 이미지를 모두 해제한다. `4001`(이미 없음)은 성공이고, 그 밖의 실패가 하나라도 있으면 불확실이다. */
 export async function detachStagedImages(deps: DetachDeps, paths: string[]): Promise<'detached' | 'uncertain'> {
+  if (deps.wireMode === 'canonical') {
+    for (const path of paths) deps.onDetached?.(path);
+    return 'detached';
+  }
   let outcome: 'detached' | 'uncertain' = 'detached';
   for (const path of paths) {
     if (deps.stillCurrent && !deps.stillCurrent()) return 'uncertain';

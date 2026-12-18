@@ -3,6 +3,7 @@
  * 형태 검증은 데스크톱 gateway-rpc.ts serverRequestEvent와 같고, 응답 형태는 데스크톱 respondClarify와 같다.
  * 화면·연결·전송은 이 모듈을 쓰는 쪽이 맡고, 여기서는 순수 변환만 한다.
  */
+import { type CanonicalPrompt } from '../../../../../src/shared/canonical-protocol';
 import { approvalNamesNothing, approvalTarget, type ApprovalTarget } from './approval-target';
 
 export type ApprovalChoice = 'once' | 'session' | 'always' | 'deny';
@@ -30,6 +31,9 @@ export interface ParsedRequest {
   choices: ApprovalChoice[];
   /** clarify만. approval은 []. */
   questions: ClarifyQuestionView[];
+  source?: 'server-request' | 'canonical-prompt';
+  promptId?: string;
+  executionGeneration?: number;
 }
 
 const APPROVAL_CHOICES: readonly ApprovalChoice[] = ['once', 'session', 'always', 'deny'];
@@ -130,6 +134,27 @@ export function clarifyResult(questions: ClarifyQuestionView[], answers: Record<
       question.multiSelect ? JSON.stringify(answers[question.qid].split('\n').filter(Boolean)) : answers[question.qid],
     ])),
   };
+}
+
+export function canonicalPromptWireId(kind: 'approval' | 'clarify', promptId: string): string {
+  return `canonical:${kind}:${promptId}`;
+}
+
+export function parsedRequestFromCanonicalPrompt(prompt: CanonicalPrompt): ParsedRequest | undefined {
+  const parsed = parseServerRequest(canonicalPromptWireId(prompt.kind, prompt.prompt_id), prompt.kind, prompt.params);
+  if (!parsed) return undefined;
+  return {
+    ...parsed,
+    source: 'canonical-prompt',
+    promptId: prompt.prompt_id,
+    executionGeneration: prompt.execution_generation,
+  };
+}
+
+export function canonicalClarifyAnswer(questions: ClarifyQuestionView[], answers: Record<string, string>): string {
+  const open = questions.filter((question) => question.answer === undefined);
+  if (open.length !== 1) throw new Error('이 질문 형식은 응답할 수 없어. 다시 연결해 확인해줘.');
+  return clarifyResult(questions, answers).answers[open[0].qid];
 }
 
 export const approvalLabel: Record<ApprovalChoice, string> = {
