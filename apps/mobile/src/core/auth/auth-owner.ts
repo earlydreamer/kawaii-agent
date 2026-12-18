@@ -43,6 +43,11 @@ export class AuthOwner {
   private storage: Promise<void> = Promise.resolve();
   // Fences a refresh that finishes after a login or logout replaced the credentials.
   private authEpoch = 0;
+  private clearedEpoch = 0;
+  // Blocks new refresh attempts while an explicit replacement is awaiting SecureStore.
+  private pendingReplacements = 0;
+  private replacementChain: Promise<void> = Promise.resolve();
+  private clearingForLogout = false;
   private abortLogin?: () => void;
   private readonly listeners = new Set<(state: AuthState) => void>();
   private readonly coordinator = createNativeAccessTokenCoordinator({
@@ -51,18 +56,36 @@ export class AuthOwner {
     // [REVISE] Desktop's store is synchronous. SecureStore is not, so every write is awaited
     // before this in-memory swap: a failed write keeps the old credentials and surfaces the error.
     storeTokens: (_url, tokens) => { this.tokens = tokens; },
-    clearTokens: () => { this.tokens = null; this.notificationOwnerId = null; void this.write(null).catch(() => undefined); },
+    clearTokens: () => {
+      this.tokens = null;
+      this.notificationOwnerId = null;
+      // logout() bumps clearedEpoch and awaits its own final delete so callers observe SecureStore failures.
+      if (this.clearingForLogout) return;
+      this.clearedEpoch = ++this.authEpoch;
+      void this.writeDelete().catch(() => undefined);
+    },
     // Desktop main.ts: only a 401 from /auth/native/refresh ends the session; 503 and transport errors keep it.
     isRefreshAuthRejection: error => isStatus(error, 401),
     refreshTokens: async (url, tokens) => {
       const epoch = this.authEpoch;
       const notificationOwner = this.notificationOwnerId;
-      const rotated = parseTokens(await requestJson(url + '/auth/native/refresh', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ refresh_token: tokens.refreshToken, provider: tokens.provider }),
-      }, 10_000));
+      let rotated: Tokens;
+      try {
+        rotated = parseTokens(await requestJson(url + '/auth/native/refresh', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refresh_token: tokens.refreshToken, provider: tokens.provider }),
+        }, 10_000));
+      } catch (error) {
+        // A refresh superseded by replacement or logout must not let coordinator clearTokens delete the newer/previous session.
+        if (epoch !== this.authEpoch) throw new NativeAuthChangedError();
+        throw error;
+      }
       if (epoch !== this.authEpoch) throw new NativeAuthChangedError();
-      await this.write(rotated, notificationOwner);
+      await this.writeTokens(rotated, notificationOwner, epoch, () => {
+        this.notificationOwnerId = notificationOwner;
+        this.tokens = rotated;
+      });
+      if (epoch !== this.authEpoch) throw new NativeAuthChangedError();
       return rotated;
     },
     tokenNeedsRefresh,
@@ -86,36 +109,52 @@ export class AuthOwner {
     for (const listener of this.listeners) listener(state);
   }
 
-  /** Serialized so a late write never lands after a newer one. The returned promise carries this write's failure. */
-  private write(tokens: Tokens | null, notificationOwner = this.notificationOwnerId): Promise<void> {
-    const next = this.storage.then(() => tokens
-      ? SecureStore.setItemAsync(storageKey, JSON.stringify({ baseUrl: this.baseUrl, tokens, notificationOwner }), storeOptions)
-      : SecureStore.deleteItemAsync(storageKey));
+  /**
+   * Serialized so SecureStore mutations never reorder. Once setItemAsync starts, SecureStore cannot cancel it;
+   * committing in-memory credentials as soon as that write resolves (unless a later clear/logout already wiped
+   * memory, whose queued deleteItemAsync runs next) keeps memory and storage identical if a later write fails.
+   */
+  private writeTokens(
+    tokens: Tokens,
+    notificationOwner: string | null,
+    expectedEpoch: number,
+    commitMemory: () => void,
+  ): Promise<void> {
+    const next = this.storage.then(async () => {
+      if (expectedEpoch !== this.authEpoch) throw new NativeAuthChangedError();
+      await SecureStore.setItemAsync(
+        storageKey,
+        JSON.stringify({ baseUrl: this.baseUrl, tokens, notificationOwner }),
+        storeOptions,
+      );
+      if (expectedEpoch <= this.clearedEpoch) throw new NativeAuthChangedError();
+      commitMemory();
+    });
     this.storage = next.catch(() => undefined);
     return next;
   }
 
-  // Explicit replacement (login, load, verification hook): swap memory first so a refresh that
-  // starts while the write is pending reads the new credentials. The coordinator's epoch fences
-  // a refresh already in flight. Refresh results keep the write-before-swap order above.
-  private async replaceTokens(tokens: Tokens, notificationOwner = this.notificationOwnerId ?? Crypto.randomUUID()) {
+  private writeDelete(): Promise<void> {
+    const next = this.storage.then(() => SecureStore.deleteItemAsync(storageKey));
+    this.storage = next.catch(() => undefined);
+    return next;
+  }
+
+  // Persist to SecureStore before updating in-memory credentials so a failed replacement never leaves
+  // unsaved tokens in memory, while bumping authEpoch immediately to fence in-flight refreshes.
+  private replaceTokens(tokens: Tokens, notificationOwner = this.notificationOwnerId ?? Crypto.randomUUID()): Promise<void> {
     const epoch = ++this.authEpoch;
-    const previous = this.tokens;
-    const previousOwner = this.notificationOwnerId;
-    this.notificationOwnerId = notificationOwner;
-    this.coordinator.storeTokens(this.baseUrl, tokens);
-    try {
-      await this.write(tokens, notificationOwner);
-    } catch (error) {
-      // An unsaved replacement must not stay in memory. Restore the previous credentials unless a
-      // newer change won, and bump the epoch so a refresh that read the unsaved value is discarded.
-      if (epoch === this.authEpoch) {
-        this.authEpoch++;
-        this.tokens = previous;
-        this.notificationOwnerId = previousOwner;
-      }
-      throw error;
-    }
+    this.pendingReplacements++;
+    const run = this.replacementChain
+      .then(() => this.writeTokens(tokens, notificationOwner, epoch, () => {
+        this.notificationOwnerId = notificationOwner;
+        this.coordinator.storeTokens(this.baseUrl, tokens);
+      }))
+      .finally(() => {
+        this.pendingReplacements--;
+      });
+    this.replacementChain = run.catch(() => undefined);
+    return run;
   }
 
   /**
@@ -213,6 +252,10 @@ export class AuthOwner {
   }
 
   private async accessToken(options?: NativeAccessTokenOptions): Promise<string> {
+    // Wait until any in-flight explicit replacement settles so a refresh never races or wipes a failed write.
+    while (this.pendingReplacements > 0) {
+      await this.replacementChain;
+    }
     const token = await this.coordinator.ensure(this.baseUrl, options);
     if (!token) throw this.reauthRequired();
     return token;
@@ -276,11 +319,16 @@ export class AuthOwner {
 
   async logout(): Promise<void> {
     this.abortLogin?.();
-    this.authEpoch++;
-    this.coordinator.clearTokens(this.baseUrl);
+    this.clearedEpoch = ++this.authEpoch;
+    this.clearingForLogout = true;
+    try {
+      this.coordinator.clearTokens(this.baseUrl);
+    } finally {
+      this.clearingForLogout = false;
+    }
     this.setState('signed-out');
     // The coordinator's clear is best-effort; an explicit logout must not report success
     // while the credential is still stored, so this delete's failure reaches the caller.
-    await this.write(null);
+    await this.writeDelete();
   }
 }
