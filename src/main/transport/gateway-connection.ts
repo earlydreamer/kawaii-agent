@@ -1,6 +1,6 @@
 import type { ConnectionProfile, ResolvedConnection } from "../../shared/protocol";
 import { resolveLocalGatewayTarget, type LocalGatewayTarget } from "../profile-resolver";
-import { GatewayAuth, GatewayAuthError, gatewaySocketUrl } from "./gateway-auth";
+import { GatewayAuth, GatewayAuthError, GatewayLoginError, gatewaySocketUrl } from "./gateway-auth";
 import { GatewayProcess } from "./gateway-process";
 import { GatewayRpc, type GatewayEvent } from "./gateway-rpc";
 
@@ -15,73 +15,141 @@ export class GatewayConnection {
   private auth?: GatewayAuth;
   private connecting = false;
   private generation = 0;
+  private cancelConnect?: () => void;
+  private attachmentReady = false;
+  private attachmentPromise?: Promise<void>;
 
   constructor(private readonly onEvent: (event: GatewayEvent) => void,
     private readonly onClose: () => void) {}
 
-  async connect(connection: ConnectionProfile, allowLogin = false, localTarget?: LocalGatewayTarget): Promise<ResolvedConnection> {
+  get wireMode(): "canonical" | "legacy" { return this.rpc?.wireMode ?? "legacy"; }
+
+  async connect(connection: ConnectionProfile, allowLogin = false, localTarget?: LocalGatewayTarget,
+    options?: { initialRetry?: boolean }): Promise<ResolvedConnection> {
     if (this.connecting || this.rpc) throw new Error("기존 Gateway 연결을 먼저 종료해.");
     this.connecting = true;
     const generation = ++this.generation;
+    const cancelled = () => new Error("Gateway 연결이 취소됐어.");
+    const check = () => { if (generation !== this.generation) throw cancelled(); };
+    let candidate: GatewayRpc | undefined;
+    let waitTimer: ReturnType<typeof setTimeout> | undefined;
+    let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+    let rejectAbort!: (error: Error) => void;
+    const abort = new Promise<never>((_, reject) => { rejectAbort = reject; });
+    void abort.catch(() => {});
+    this.cancelConnect = () => {
+      if (waitTimer) clearTimeout(waitTimer);
+      const rpc = candidate; candidate = undefined; rpc?.close();
+      rejectAbort(cancelled());
+    };
+    if (options?.initialRetry) deadlineTimer = setTimeout(() => {
+      if (waitTimer) clearTimeout(waitTimer);
+      const rpc = candidate; candidate = undefined; rpc?.close();
+      rejectAbort(new Error("Gateway 초기 연결 시간이 초과됐어."));
+    }, 90_000);
+    const race = <T>(promise: Promise<T>): Promise<T> => Promise.race([promise, abort]);
     try {
-      let url: string;
+      let localUrl: string | undefined;
       let target: ResolvedConnection;
       if (connection.mode === "local-attach") {
         const resolved = localTarget ?? resolveLocalGatewayTarget(connection);
         if (this.owned && this.owned.current?.localTargetId !== resolved.targetId) {
-          await this.owned.stop();
-          if (generation !== this.generation) throw new Error("Gateway 연결이 취소됐어.");
-          this.owned = undefined;
+          await race(this.owned.stop()); check(); this.owned = undefined;
         }
         if (!this.owned) {
-          const owned = new GatewayProcess({ onExit: () => {
-            if (this.owned === owned) this.rpc?.close();
-          } });
+          const owned = new GatewayProcess({ onExit: () => { if (this.owned === owned) this.rpc?.close(); } });
           this.owned = owned;
         }
-        const local = this.owned.current ?? await this.owned.start(connection, resolved);
-        if (generation !== this.generation) throw new Error("Gateway 연결이 취소됐어.");
-        target = { baseUrl: local.baseUrl, profileId: local.profileId, source: resolved.source,
-          localTargetId: local.localTargetId };
+        const local = this.owned.current ?? await race(this.owned.start(connection, resolved));
+        check();
+        target = { baseUrl: local.baseUrl, profileId: local.profileId, source: resolved.source, localTargetId: local.localTargetId };
         this.auth = new GatewayAuth(local.baseUrl, local.profileId, local.token);
-        url = gatewaySocketUrl(local.baseUrl, "token", local.token);
+        localUrl = gatewaySocketUrl(local.baseUrl, "token", local.token);
       } else {
-        if (this.owned) {
-          await this.owned.stop();
-          if (generation !== this.generation) throw new Error("Gateway 연결이 취소됐어.");
-          this.owned = undefined;
-        }
+        if (this.owned) { await race(this.owned.stop()); check(); this.owned = undefined; }
         this.auth = new GatewayAuth(connection.baseUrl, connection.profileId);
         target = { baseUrl: this.auth.baseUrl, profileId: connection.profileId, source: "remote" };
+      }
+      const auth = this.auth;
+      const attempts = options?.initialRetry ? 8 : 1;
+      let loggedIn = false;
+      for (let attempt = 0; attempt < attempts; attempt++) {
+        check();
         try {
-          url = await this.auth.socketUrl();
+          let url = localUrl;
+          if (!url) {
+            try { url = await race(auth.socketUrl()); }
+            catch (error) {
+              check();
+              if (!allowLogin || loggedIn || !(error instanceof GatewayAuthError) || ![401, 403].includes(error.status)) throw error;
+              loggedIn = true;
+              await race(auth.login()); check();
+              url = await race(auth.socketUrl());
+            }
+          }
+          check();
+          let candidateClosed = false;
+          const rpc = new GatewayRpc({ onClose: () => {
+            candidateClosed = true;
+            if (this.rpc !== rpc || generation !== this.generation) return;
+            this.rpc = undefined;
+            this.attachmentReady = false;
+            this.attachmentPromise = undefined;
+            this.onClose();
+          } });
+          candidate = rpc;
+          await race(rpc.connect(url));
+          check();
+          rpc.advertiseServerRequests();
+          check();
+          if (candidateClosed) throw new Error("Gateway 연결이 종료됐어.");
+          this.rpc = rpc;
+          candidate = undefined;
+          rpc.onEvent((event) => { if (this.rpc === rpc && generation === this.generation) this.onEvent(event); });
+          if (rpc.wireMode === "canonical") void this.negotiateAttachments(rpc).catch(() => {});
+          return target;
         } catch (error) {
-          if (!allowLogin || !(error instanceof GatewayAuthError) || ![401, 403].includes(error.status)) throw error;
-          if (generation !== this.generation) throw new Error("Gateway 연결이 취소됐어.");
-          await this.auth.login();
-          if (generation !== this.generation) throw new Error("Gateway 연결이 취소됐어.");
-          url = await this.auth.socketUrl();
+          candidate?.close(); candidate = undefined;
+          check();
+          if (error instanceof GatewayLoginError || (error instanceof GatewayAuthError && [401, 403].includes(error.status)) || attempt === attempts - 1) throw error;
+          check();
+          await race(new Promise<void>((resolve) => { waitTimer = setTimeout(() => { waitTimer = undefined; resolve(); }, 3_000); }));
+          check();
         }
       }
-      if (generation !== this.generation) throw new Error("Gateway 연결이 취소됐어.");
-      const rpc = new GatewayRpc({ onClose: () => {
-        if (this.rpc !== rpc || generation !== this.generation) return;
-        this.rpc = undefined;
-        this.onClose();
-      } });
-      this.rpc = rpc;
-      rpc.onEvent((event) => {
-        if (this.rpc === rpc && generation === this.generation) this.onEvent(event);
-      });
-      await rpc.connect(url);
-      if (generation !== this.generation) throw new Error("Gateway 연결이 취소됐어.");
-      if (this.rpc !== rpc) throw new Error("Gateway 연결이 종료됐어.");
-      rpc.advertiseServerRequests();
-      return target;
+      throw new Error("Gateway 연결에 실패했어.");
     } catch (error) {
       if (generation === this.generation) this.closeSocket();
       throw error;
-    } finally { this.connecting = false; }
+    } finally {
+      if (deadlineTimer) clearTimeout(deadlineTimer);
+      if (waitTimer) clearTimeout(waitTimer);
+      if (generation === this.generation) this.cancelConnect = undefined;
+      this.connecting = false;
+    }
+  }
+
+  private negotiateAttachments(rpc: GatewayRpc): Promise<void> {
+    if (this.attachmentPromise) return this.attachmentPromise;
+    const pending = rpc.request("runtime.describe", {}).then(() => {
+      if (this.rpc !== rpc) throw new Error("Gateway 연결이 변경됐어.");
+      this.attachmentReady = true;
+    }).finally(() => { if (this.attachmentPromise === pending) this.attachmentPromise = undefined; });
+    this.attachmentPromise = pending;
+    return pending;
+  }
+
+  async ensureExplicitAttachments(): Promise<void> {
+    const rpc = this.rpc;
+    if (!rpc) throw new Error("Gateway 연결이 필요해.");
+    if (rpc.wireMode !== "canonical" || this.attachmentReady) return;
+    if (this.attachmentPromise) {
+      try { await this.attachmentPromise; } catch { /* Retry once after the initial negotiation. */ }
+      if (this.rpc !== rpc) throw new Error("Gateway 연결이 변경됐어.");
+      if (this.attachmentReady) return;
+    }
+    try { await this.negotiateAttachments(rpc); }
+    catch { throw new Error("첨부 파일 전송을 위한 Gateway 협상에 실패했어. 다시 연결해서 시도해줘."); }
   }
 
   request<T = unknown>(method: string, params?: Record<string, unknown>, timeoutMs?: number): Promise<T> {
@@ -657,6 +725,11 @@ export class GatewayConnection {
 
   closeSocket(): void {
     ++this.generation;
+    const cancel = this.cancelConnect;
+    this.cancelConnect = undefined;
+    cancel?.();
+    this.attachmentReady = false;
+    this.attachmentPromise = undefined;
     this.auth?.cancelLogin();
     const rpc = this.rpc;
     this.rpc = undefined;

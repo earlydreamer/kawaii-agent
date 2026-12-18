@@ -1256,7 +1256,7 @@ it("requires explicit Gateway address confirmation for an older remote setting w
   expect(controller.getSettings().connection).toEqual({ baseUrl: "https://old-api.example", mode: "remote", routing: "pinned", profileId: "remote", transport: "gateway" });
   mocks.connect.mockResolvedValueOnce({ baseUrl: "https://old-api.example", profileId: "remote", source: "remote" });
   await controller.connect(true);
-  expect(mocks.connect).toHaveBeenCalledWith(expect.objectContaining({ transport: "gateway", baseUrl: "https://old-api.example", profileId: "remote" }), true, undefined);
+  expect(mocks.connect).toHaveBeenCalledWith(expect.objectContaining({ transport: "gateway", baseUrl: "https://old-api.example", profileId: "remote" }), true, undefined, { initialRetry: true });
 });
 
 it("keeps the selected connection and complete settings after a failed save, and blocks concurrent mutations", async () => {
@@ -2428,7 +2428,7 @@ it("auto-connects without API keys, uses the ready endpoint, and preserves store
   expect(controller.shouldAutoConnect()).toBe(true);
   await Promise.all([controller.connect(), controller.connect()]);
   expect(mocks.connect).toHaveBeenCalledOnce();
-  expect(mocks.connect).toHaveBeenCalledWith(stored.connection, false, fixtureLocalTarget());
+  expect(mocks.connect).toHaveBeenCalledWith(stored.connection, false, fixtureLocalTarget(), { initialRetry: true });
   expect(controller.getConnectionSummary()).toMatchObject({ state: "connected", baseUrl: "http://127.0.0.1:32123", capabilities: { features: { run_submission: true } } });
   expect(controller.getConnectionSummary().sessionId).toBe("stored-new");
   expect(controller.getSettings().connection).toEqual(stored.connection);
@@ -2444,15 +2444,15 @@ it("opens the login window on automatic remote connect and suppresses repopup af
   // 자동 연결도 인증이 필요하면 로그인 창을 연다.
   mocks.connect.mockRejectedValueOnce(new GatewayLoginError("Gateway 로그인을 취소했어."));
   await expect(controller.connect()).rejects.toThrow("취소");
-  expect(mocks.connect).toHaveBeenLastCalledWith(expect.objectContaining({ mode: "remote" }), true, undefined);
+  expect(mocks.connect).toHaveBeenLastCalledWith(expect.objectContaining({ mode: "remote" }), true, undefined, { initialRetry: true });
   // 창이 결과 없이 닫힌 뒤의 자동 재시도는 창을 다시 띄우지 않고 배너로 남는다.
   mocks.connect.mockRejectedValueOnce(new GatewayAuthError(401));
   await expect(controller.connect()).rejects.toThrow("로그인이 필요");
-  expect(mocks.connect).toHaveBeenLastCalledWith(expect.objectContaining({ mode: "remote" }), false, undefined);
+  expect(mocks.connect).toHaveBeenLastCalledWith(expect.objectContaining({ mode: "remote" }), false, undefined, { initialRetry: true });
   // 사용자가 다시 연결을 누르면 억제가 풀리고, 성공한 연결은 억제를 초기화한다.
   mocks.connect.mockResolvedValueOnce({ baseUrl: "https://remote.example", source: "remote" });
   await controller.connect(true);
-  expect(mocks.connect).toHaveBeenLastCalledWith(expect.objectContaining({ mode: "remote" }), true, undefined);
+  expect(mocks.connect).toHaveBeenLastCalledWith(expect.objectContaining({ mode: "remote" }), true, undefined, { initialRetry: true });
   await controller.disconnect();
 });
 
@@ -2474,7 +2474,7 @@ it("does not let a stale generation's login failure suppress auto-login", async 
   // 구 세대의 취소는 억제에 반영되지 않아 다음 자동 연결도 로그인 창을 연다.
   mocks.connect.mockResolvedValueOnce({ baseUrl: "https://a.example", source: "remote" });
   await controller.connect();
-  expect(mocks.connect).toHaveBeenLastCalledWith(expect.objectContaining({ baseUrl: "https://a.example" }), true, undefined);
+  expect(mocks.connect).toHaveBeenLastCalledWith(expect.objectContaining({ baseUrl: "https://a.example" }), true, undefined, { initialRetry: true });
   await controller.disconnect();
 });
 

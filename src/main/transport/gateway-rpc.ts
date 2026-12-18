@@ -35,10 +35,32 @@ function refusedServerRequest(method: unknown): { code: number; message: string 
 /** 서버가 `error.data.reason`으로 알리는 정적 식별자만 허용한다. 자유 텍스트는 받지 않는다. */
 export type GatewayRpcReason = "SESSION_OWNER_BUSY" | "SESSION_OWNER_UNCONFIRMED" | "SESSION_NOT_OWNED";
 
+export type GatewayRpcErrorData = { reason?: string; revision?: number; execution_generation?: number; fields?: string[]; confirm?: string };
+
+function cleanErrorData(value: unknown): GatewayRpcErrorData | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const input = value as Record<string, unknown>;
+  const data: GatewayRpcErrorData = {};
+  if (typeof input.reason === "string" && /^(?:[a-z_]{1,64}|[A-Z_]{1,64})$/.test(input.reason)) data.reason = input.reason;
+  if (Number.isSafeInteger(input.revision)) data.revision = input.revision as number;
+  if (Number.isSafeInteger(input.execution_generation)) data.execution_generation = input.execution_generation as number;
+  if (Array.isArray(input.fields) && input.fields.length <= 32 && input.fields.every((field) => typeof field === "string" && /^[a-zA-Z0-9_.-]{1,64}$/.test(field))) data.fields = [...input.fields];
+  if (typeof input.confirm === "string") data.confirm = input.confirm;
+  return Object.keys(data).length ? data : undefined;
+}
+
+export class GatewaySocketClosedError extends Error {
+  readonly reason: string;
+  constructor(readonly code: number | undefined, reason: string) {
+    super("Gateway 연결이 종료됐어.");
+    this.reason = reason.slice(0, 123);
+  }
+}
+
 const GATEWAY_RPC_REASONS = new Set<string>(["SESSION_OWNER_BUSY", "SESSION_OWNER_UNCONFIRMED", "SESSION_NOT_OWNED"]);
 
 export class GatewayRpcError extends Error {
-  constructor(readonly code: number | undefined, readonly serverMessage?: string, readonly reason?: GatewayRpcReason) {
+  constructor(readonly code: number | undefined, readonly serverMessage?: string, readonly reason?: GatewayRpcReason, readonly data?: GatewayRpcErrorData) {
     // Server messages may contain credentials, paths or submitted content.
     super(`Hermes Gateway 요청 실패${code === undefined ? "" : ` (${code})`}.`);
   }
@@ -68,7 +90,11 @@ export class GatewayRpc {
   private heartbeat?: ReturnType<typeof setInterval>;
   private closed = false;
   private ready = false;
+  private mode: "canonical" | "legacy" = "legacy";
+  private errorTimer?: ReturnType<typeof setTimeout>;
   private lastInbound = 0;
+
+  get wireMode(): "canonical" | "legacy" { return this.mode; }
 
   constructor(private readonly options: {
     socketFactory?: (url: string) => WebSocket;
@@ -90,8 +116,15 @@ export class GatewayRpc {
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => this.close(), this.options.timeoutMs ?? 90_000);
       this.rejectConnect = (error) => { clearTimeout(timer); reject(error); };
-      socket.addEventListener("error", () => this.close());
-      socket.addEventListener("close", () => this.close());
+      socket.addEventListener("error", () => {
+        if (this.ready) this.close();
+        else if (!this.errorTimer) this.errorTimer = setTimeout(() => this.close(), 25);
+      });
+      socket.addEventListener("close", (event) => {
+        const close = event as CloseEvent;
+        this.close(new GatewaySocketClosedError(typeof close.code === "number" ? close.code : undefined,
+          typeof close.reason === "string" ? close.reason : ""));
+      });
       socket.addEventListener("message", (message) => {
         if (this.closed) return;
         this.lastInbound = Date.now();
@@ -111,6 +144,8 @@ export class GatewayRpc {
             }
           }
           if (event.type === "gateway.ready" && !this.ready) {
+            if (this.errorTimer) { clearTimeout(this.errorTimer); this.errorTimer = undefined; }
+            this.mode = (event.payload as { session_authority?: unknown } | undefined)?.session_authority === true ? "canonical" : "legacy";
             this.ready = true;
             clearTimeout(timer);
             this.rejectConnect = undefined;
@@ -149,7 +184,7 @@ export class GatewayRpc {
             && typeof frame.error.message === "string" ? frame.error.message.slice(0, 300) : undefined;
           const reason = typeof frame.error.data?.reason === "string" && GATEWAY_RPC_REASONS.has(frame.error.data.reason)
             ? frame.error.data.reason as GatewayRpcReason : undefined;
-          pending.reject(new GatewayRpcError(code, message, reason));
+          pending.reject(new GatewayRpcError(code, message, reason, cleanErrorData(frame.error.data)));
         } else if (Object.hasOwn(frame, "result")) {
           // A reconnect snapshot restores reply identities on this new socket. It does not
           // replay requests or publish cards; the conversation reconciles the snapshot.
@@ -218,13 +253,14 @@ export class GatewayRpc {
     });
   }
 
-  close(): void {
+  close(connectError?: Error): void {
     if (this.closed) return;
     this.closed = true;
     this.ready = false;
+    if (this.errorTimer) clearTimeout(this.errorTimer);
     if (this.heartbeat) clearInterval(this.heartbeat);
     const error = new Error("Gateway 연결이 종료됐어. 진행 중 요청의 접수 상태를 다시 확인해야 해.");
-    this.rejectConnect?.(error);
+    this.rejectConnect?.(connectError ?? error);
     this.rejectConnect = undefined;
     for (const pending of this.pending.values()) {
       clearTimeout(pending.timer);

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { GatewayRpc, GatewayRpcError } from "./gateway-rpc";
+import { GatewayRpc, GatewayRpcError, GatewaySocketClosedError } from "./gateway-rpc";
 
 class Socket extends EventTarget {
   readyState = 1;
@@ -123,4 +123,54 @@ describe("Gateway RPC", () => {
     await vi.advanceTimersByTimeAsync(2_000);
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+});
+
+
+it("preserves close details after a handshake error and falls back when no close follows", async () => {
+  vi.useFakeTimers();
+  const socket = new Socket();
+  const rpc = new GatewayRpc({ socketFactory: () => socket as unknown as WebSocket });
+  const pending = rpc.connect("ws://example").catch((error) => error);
+  socket.dispatchEvent(new Event("error"));
+  const close = Object.assign(new Event("close"), { code: 4513, reason: "gateway_unavailable" });
+  socket.dispatchEvent(close);
+  expect(await pending).toMatchObject({ code: 4513, reason: "gateway_unavailable" });
+  expect(await pending).toBeInstanceOf(GatewaySocketClosedError);
+  const other = new Socket();
+  const rpc2 = new GatewayRpc({ socketFactory: () => other as unknown as WebSocket });
+  const failure = rpc2.connect("ws://example").catch((error) => error);
+  other.dispatchEvent(new Event("error"));
+  await vi.advanceTimersByTimeAsync(25);
+  expect(await failure).not.toBeInstanceOf(GatewaySocketClosedError);
+});
+
+it.each([[true, "canonical"], [undefined, "legacy"], ["true", "legacy"]] as const)("selects wire mode for %s", async (authority, expected) => {
+  const socket = new Socket();
+  const rpc = new GatewayRpc({ socketFactory: () => socket as unknown as WebSocket });
+  const pending = rpc.connect("ws://example");
+  socket.receive({ method: "event", params: { type: "gateway.ready", payload: { session_authority: authority } } });
+  await pending;
+  expect(rpc.wireMode).toBe(expected);
+  rpc.close();
+});
+
+it("sanitizes canonical error data and retains confirmation tokens", async () => {
+  const { rpc, socket } = await connected();
+  const result = rpc.request("session.mutate").catch((error) => error);
+  socket.receive({ id: socket.sent[0].id, error: { code: 4001, message: "secret", data: {
+    reason: "revision_conflict", revision: 3, execution_generation: 2, fields: ["model"], confirm: "token", private: "secret" } } });
+  expect(await result).toMatchObject({ data: { reason: "revision_conflict", revision: 3, execution_generation: 2, fields: ["model"], confirm: "token" } });
+  expect((await result as GatewayRpcError).serverMessage).toBeUndefined();
+  const invalid = rpc.request("x").catch((error) => error);
+  socket.receive({ id: socket.sent[1].id, error: { code: 4001, data: { reason: "free text", revision: 1.5, execution_generation: 1e100, fields: ["free text"] } } });
+  expect((await invalid as GatewayRpcError).data).toBeUndefined();
+  rpc.close();
+});
+
+it.each(["SESSION_OWNER_BUSY", "SESSION_OWNER_UNCONFIRMED", "SESSION_NOT_OWNED"] as const)("retains legacy reason %s", async (reason) => {
+  const { rpc, socket } = await connected();
+  const result = rpc.request("prompt.submit").catch((error) => error as GatewayRpcError);
+  socket.receive({ id: socket.sent[0].id, error: { code: 4001, data: { reason } } });
+  expect((await result as GatewayRpcError).reason).toBe(reason);
+  rpc.close();
 });

@@ -395,7 +395,7 @@ export class AgentController {
       // 원격 연결에서 인증이 필요하면 로그인 창을 연다 — 사용자 동작뿐 아니라 자동 연결·재연결에서도.
       // 사용자가 창을 닫아 로그인이 실패한 뒤에는 재연결 루프에서 다시 띄우지 않는다.
       const allowLogin = interactive || (this.settings.connection.mode === "remote" && !this.autoLoginSuppressed);
-      const target = await gateway.connect(this.settings.connection, allowLogin, resolved.localTarget);
+      const target = await gateway.connect(this.settings.connection, allowLogin, resolved.localTarget, { initialRetry: !this.reconnectDeadline });
       this.autoLoginSuppressed = false;
       if (generation !== this.connectionGeneration || this.quitting) return;
       this.resolvedConnection = target;
