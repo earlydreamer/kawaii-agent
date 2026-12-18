@@ -31,17 +31,20 @@ export class ConnectionOwner {
   private retryTimer?: ReturnType<typeof setTimeout>;
   private dialing?: Promise<void>;
   private link: LinkState = 'idle';
+  private workingSessionCountProvider: () => number = () => 0;
   private readonly listeners = new Set<(link: LinkState, warning: boolean) => void>();
 
   constructor(private readonly auth: TicketSource) {
     this.client = new JsonRpcGatewayClient({
       requestIdPrefix: `${Platform.OS}-mobile-${Date.now()}`,
       socketFactory: url => new WebSocket(url, ['hermes-gateway-v1', `hermes-gateway-ticket.${this.ticket}`]),
+      workingSessionCount: () => this.workingSessionCountProvider(),
     });
     // Same split as Desktop: a window-owned request gets the NOT_SHOWN decline (this client hosts
-    // no such pane). Everything else falls through to the official -32601, which the agent treats
-    // as withdrawn or skipped. A unanimous decline would settle approval/secret/sudo with the
-    // NOT_SHOWN JSON as the answer (tui_gateway/server_requests.py _decline), so never decline those.
+    // no such pane). Vendor json-rpc-channel rejects device.* with DEVICE_NOT_THIS (4404) when
+    // userDevice is not declared. Everything else falls through to the official -32601, which
+    // the agent treats as withdrawn or skipped. A unanimous decline would settle approval/secret/sudo
+    // with the NOT_SHOWN JSON as the answer (tui_gateway/server_requests.py _decline), so never decline those.
     this.client.onRequest(request => {
       if (windowOwnedRequests.has(request.method)) {
         this.unhandledRequests++;
@@ -67,6 +70,9 @@ export class ConnectionOwner {
 
   /** window-owned가 아닌 요청을 먼저 받을 처리기. 처리하면 true, 아니면 false(-32601). */
   setRequestHandler(handler?: (request: ServerRequest) => boolean) { this.requestHandler = handler; }
+
+  /** Reports currently running sessions to the channel's v1.0.6 stall probe policy. */
+  setWorkingSessionCount(provider?: () => number) { this.workingSessionCountProvider = provider ?? (() => 0); }
 
   onState(listener: (link: LinkState, warning: boolean) => void): () => void {
     this.listeners.add(listener);
