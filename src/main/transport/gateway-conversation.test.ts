@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { HarnessEvent } from "../../shared/events";
+import { compressionIsBusy } from "../../shared/session-progress";
 import { GatewayConversation, type GatewayRequest } from "./gateway-conversation";
 import { GatewayRpcError } from "./gateway-rpc";
 
@@ -1273,4 +1274,99 @@ it("v1.0.6 keeps unsaved reply and notice across deferred compression settlement
   expect(request.mock.calls.filter(([method]) => method === "session.history")).toHaveLength(historyCallsBeforeTurn);
   expect(conversation.getProgress().notices).toContainEqual({ id: "turn-unsaved", text: "Disk full", level: "warn" });
   expect(conversation.getDisplay()?.messages.at(-1)).toMatchObject({ role: "assistant", text: "미저장 압축 답변" });
+});
+
+it("v1.0.6 keeps unsaved reply and notice across synchronous compression receipt", async () => {
+  const { conversation, request } = setup();
+  await conversation.open();
+  const base = request.getMockImplementation()!;
+  request.mockImplementation(async (method, params) => {
+    if (method === "session.compress") {
+      conversation.event({ type: "message.start", session_id: "live-1" });
+      conversation.event({ type: "message.delta", session_id: "live-1", payload: { text: "미저장 동기 압축 답변" } });
+      conversation.event({
+        type: "message.complete",
+        session_id: "live-1",
+        payload: { status: "complete", text: "미저장 동기 압축 답변", unsaved: "disk", warning: "Disk full" },
+      });
+      return {
+        status: "compressed",
+        messages: [{ role: "assistant", text: "stale compressed" }],
+        summary: { headline: "압축 완료" },
+      };
+    }
+    return base(method, params);
+  });
+
+  const historyCallsBeforeCompression = request.mock.calls.filter(([method]) => method === "session.history").length;
+  await conversation.compressSession("");
+
+  expect(request.mock.calls.filter(([method]) => method === "session.history")).toHaveLength(historyCallsBeforeCompression);
+  expect(conversation.getProgress().notices).toContainEqual({ id: "turn-unsaved", text: "Disk full", level: "warn" });
+  expect(conversation.getProgress().compression?.phase).toBe("completed");
+  expect(compressionIsBusy(conversation.getProgress())).toBe(false);
+  expect(conversation.busy).toBe(false);
+  expect(conversation.getDisplay()?.messages.at(-1)).toMatchObject({ role: "assistant", text: "미저장 동기 압축 답변" });
+});
+
+it("v1.0.6 keeps unsaved reply and notice when synchronous compression fails with 5xxx", async () => {
+  const { conversation, request } = setup();
+  await conversation.open();
+  const base = request.getMockImplementation()!;
+  request.mockImplementation(async (method, params) => {
+    if (method === "session.compress") {
+      conversation.event({ type: "message.start", session_id: "live-1" });
+      conversation.event({ type: "message.delta", session_id: "live-1", payload: { text: "미저장 5xxx 압축 답변" } });
+      conversation.event({
+        type: "message.complete",
+        session_id: "live-1",
+        payload: { status: "complete", text: "미저장 5xxx 압축 답변", unsaved: "disk", warning: "Disk full" },
+      });
+      throw new GatewayRpcError(5000, "compression failed");
+    }
+    return base(method, params);
+  });
+
+  const historyCallsBeforeCompression = request.mock.calls.filter(([method]) => method === "session.history").length;
+  await expect(conversation.compressSession("")).rejects.toThrow("서버가 압축 실패를 보고했어");
+  await Promise.resolve();
+
+  expect(request.mock.calls.filter(([method]) => method === "session.history")).toHaveLength(historyCallsBeforeCompression);
+  expect(conversation.getProgress().notices).toContainEqual({ id: "turn-unsaved", text: "Disk full", level: "warn" });
+  expect(conversation.getProgress().compression?.phase).toBe("failed");
+  expect(conversation.getDisplay()?.messages.at(-1)).toMatchObject({ role: "assistant", text: "미저장 5xxx 압축 답변" });
+});
+
+it("v1.0.6 preserves unsaved reply when regeneration completes before its submit receipt", async () => {
+  const { conversation, request, state } = rewriteSetup();
+  await conversation.open();
+  await conversation.refreshHistory();
+  const prepared = await conversation.prepareLastReply(20);
+  const base = request.getMockImplementation()!;
+  let historyCallsAtSubmit = 0;
+  request.mockImplementation(async (method, params) => {
+    if (method === "prompt.submit") {
+      historyCallsAtSubmit = request.mock.calls.filter(([called]) => called === "session.history").length;
+      state.history = [
+        ...state.history.slice(0, 2),
+        { role: "user", row_id: 50, text: "last question" },
+        { role: "assistant", row_id: 51, text: "stale server history" },
+      ];
+      conversation.event({ type: "message.start", session_id: "live-1" });
+      conversation.event({
+        type: "message.complete",
+        session_id: "live-1",
+        payload: { status: "complete", text: "미저장 재생성 답변", unsaved: "disk", warning: "Disk full" },
+      });
+    }
+    return base(method, params);
+  });
+
+  await conversation.regenerateLastReply(prepared);
+  await Promise.resolve();
+
+  expect(historyCallsAtSubmit).toBeGreaterThan(0);
+  expect(request.mock.calls.filter(([method]) => method === "session.history")).toHaveLength(historyCallsAtSubmit);
+  expect(conversation.getProgress().notices).toContainEqual({ id: "turn-unsaved", text: "Disk full", level: "warn" });
+  expect(conversation.getDisplay()?.messages.at(-1)).toMatchObject({ role: "assistant", text: "미저장 재생성 답변" });
 });
