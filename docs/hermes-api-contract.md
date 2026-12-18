@@ -1,5 +1,13 @@
 # Kawaii Agent의 Hermes Gateway 계약
 
+[REVISE 2026-12-19] Hermes v1.0.6(`bfc3c81`)의 `gateway.ready.session_authority === true`는 SessionRelay와 AuthorityConnection의 canonical 경로를 선택하며, 그 밖에는 legacy 경로를 유지합니다. canonical 생성은 `source: "gui"`와 `request_id`, 재개는 `source: "gui"`를 사용하고 닫기는 `session.detach`입니다. `prompt.submit`은 `submission_id`와 `started`, `queued`, `unknown`, `terminal` 접수 상태를 사용하며 interrupt와 steer에는 `execution_generation`이 필요합니다. `session.mutate`는 rename, sidebar, delete, branch, compress, rewind, regenerate의 rewind, model, reasoning에 대응합니다. 프롬프트 스냅샷과 이벤트 커서로 대기 상태를 복원하고 `approval.respond`와 `clarify.respond`로 응답합니다. 초기 연결은 최대 8회, 3초 간격, 전체 90초 상한으로 재시도합니다. v0.23.4 이하와 `dashboard.sessions: legacy` 호환 경로도 유지합니다. 근거는 `tui_gateway/ws.py`, `gateway/session_mutations.py`, `apps/desktop/src/api/canonical-protocol.ts`입니다. 격리 라이브 통합 검증은 #7의 후속 작업이며 현재 실행 기준 안정판은 변경하지 않습니다.
+
+[REVISE 2026-12-19] 아래 표의 개발판 canonical 계약에 관한 제한은 당시의 판단으로 보존합니다. v1.0.6에서는 canonical이 기본 안정판 경로입니다.
+
+[REVISE 2026-12-19] canonical 소켓은 첫 이미지 업로드 전에 `runtime.describe`로 명시적 첨부 모드를 협상합니다. 업로드 결과는 `{path, mime}`으로 `prompt.submit.attachments`에 전달하며 첨부가 없으면 필드를 생략합니다. 빈 배열은 4001로 거절됩니다. canonical에서는 `image.detach`로 해제하지 않습니다. 근거는 `gateway/session_controls.py`, `gateway/session_images.py`, `gateway/session_ingress_media.py`입니다.
+
+[REVISE 2026-12-19] `GatewayProcess.stop()`은 앱이 시작한 `hermes serve` 트리만 종료합니다. SessionRelay가 시작한 detached `gateway run --idle-exit` 데몬은 앱이 종료하지 않으며 공식 유휴 타이머의 기본 600초 또는 `gateway.unmanaged_idle_exit_seconds`에 따라 자체 종료합니다. `hermes_cli/web_server_session_relay.py`와 `gateway/run_idle_exit.py`의 동작이며 #7에서 라이브 확인할 대상입니다.
+
 ## v0.22.2 기준 확인 (H22-00)
 
 [REVISE 2026-12-18] 공식 최신 안정판 `v1.0.6`(`bfc3c81caa2837c53baa6930c3c9a458b1c0acc0`, 2026-12-16 발행)을 `v0.23.4`(`8fc0374447313e276f6b9a2764bfc750190c966a`)와 source로 대조했습니다. 앱이 소비하는 RPC, 이벤트, 서버 요청 중 제거된 항목은 없습니다. REST는 `POST /api/mcp/servers/{name:path}/auth` 경로 매개변수가 확장되었고, 내장 MCP 카탈로그는 제거되어 `GET /api/mcp/catalog`는 빈 배열을 반환하며 `POST /api/mcp/catalog/install`은 `410 Gone`을 응답합니다. H10-1에서는 공용 메신저 출처 10종(`teams`, `whatsapp_cloud`, `irc`, `line`, `simplex`, `buzz`, `ntfy`, `raft`, `googlechat`, `google_chat`) 분류와 라벨, `model.options`의 `reasoning_efforts`·`persistent_reasoning`·`context_window` 및 `persistent` 추론 강도, MCP 카탈로그 `410` 거절 및 빈 목록 안내, `message.complete`의 `unsaved`·`warning` 세션 알림(`progress.notices`) 및 진단 이벤트 전달을 반영했습니다(`unsaved` 턴은 직후 이력 재조회로 화면 답변을 덮어쓰지 않습니다). Device bridge(`device.*`), Cloud machines, Plugin UI(`plugin.request`, `plugin.card`), Voice/Live, Group Chat 확장, `media.attach`는 범위 밖으로 두고 미지원 서버 요청은 `-32601` 거절을 유지하며, 턴 종료 뒤 폴더·사이트 승인 카드 유지도 계속 보류합니다. v1.0.6 격리 실행 통합 검증은 후속 H10-3에서 수행하므로, 현재 실행 기준 안정판은 `v0.23.4`를 유지합니다.
