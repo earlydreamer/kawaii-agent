@@ -6,6 +6,16 @@
 import type { GatewayEvent, SessionCreateResult, SessionHistoryResult, SessionResumeResult, TranscriptMessage } from '../../../../../vendor/hermes-shared/src/gateway-events';
 import { JsonRpcGatewayError } from '../../../../../vendor/hermes-shared/src/json-rpc-channel';
 import type { JsonRpcGatewayClient } from '../../../../../vendor/hermes-shared/src/json-rpc-gateway';
+import {
+  buildCanonicalResumeParams,
+  buildCanonicalSubmitParams,
+  classifyCanonicalAdmission,
+  normalizeCanonicalPrompt,
+  parseCanonicalRefusal,
+  synthesizeSnapshotPrompts,
+  type CanonicalFenceStore,
+  type WireMode,
+} from '../../../../../src/shared/canonical-protocol';
 import { isSyntheticCronOutput } from '../../../../../src/shared/cron-run';
 import { admitSegmentDelta, admitSegmentSeal, segmentStamp, suffixPrefixOverlap, type SegmentCursor } from '../../../../../src/shared/stream-segments';
 import { readStableHistory } from '../../protocol';
@@ -13,6 +23,7 @@ import type { ActivityEntry } from '../activity/activity-log';
 import type { Attachment } from '../attachments/attachment';
 import { detachStagedImages, uploadAttachments, type UploadOutcome } from '../attachments/attachment-upload';
 import { imageMarkerToken, type ImageJournal, type ImageJournalScope } from '../attachments/image-journal';
+import { canonicalPromptWireId, parsedRequestFromCanonicalPrompt, type ParsedRequest } from '../requests/server-request';
 import { type CronAuthority, ReadOnlyCronError } from './cron-authority';
 import { SendFailure, type SendResult } from './send-result';
 import { mergeTelegramTail, replaceStoredTelegramTail, restTranscript, telegramTranscript, TELEGRAM_TAIL_LIMIT } from './telegram-transcript';
@@ -91,9 +102,16 @@ export interface SessionHost {
   requests: {
     mark(): number;
     reconcile(runtimeId: string, openIds: string[] | undefined, mark: number): void;
+    reconcilePrompts?(runtimeId: string, prompts: ParsedRequest[]): void;
+    addPrompt?(parsed: ParsedRequest): boolean;
+    settlePrompt?(wireId: string, kind: 'approval' | 'clarify', runtimeId: string): void;
     /** 이 runtime id의 요청이 하나라도 있다(stale 포함). */
     has(runtimeId: string): boolean;
   };
+  wireMode?(): WireMode;
+  waitReady?(): Promise<void>;
+  ensureExplicitAttachments?(): Promise<void>;
+  fences?: CanonicalFenceStore;
   pendingImages(): Map<string, PendingImages>;
   imageScope(): ImageJournalScope;
   imageJournal: ImageJournal;
@@ -106,6 +124,8 @@ export class SessionState {
   private snap: SessionSnapshot;
   private hints: SessionHints;
   private cursor?: SegmentCursor;
+  private promptCursor?: { generation: number; epoch: string; sequence: number };
+  private replayGapPending = false;
   private streamTurnId = '';
   private turnSerial = 0;
   private revision = 0;
@@ -140,6 +160,16 @@ export class SessionState {
   get sending() { return this.sendPending; }
   get available() { return this.ready && !this.opening && this.wantsResume && !this.detached; }
   get isTelegram() { return this.hints.telegram ?? (this.snap.source?.trim().toLowerCase() === 'telegram'); }
+  private get isCanonical() { return this.host.wireMode?.() === 'canonical'; }
+  private get profileKey() { return this.host.scope().profile; }
+
+  private adoptFence(sessionId: string, value: Record<string, unknown>) {
+    this.host.fences?.adopt(this.profileKey, sessionId, {
+      revision: typeof value.revision === 'number' ? value.revision : undefined,
+      executionGeneration: typeof value.execution_generation === 'number' ? value.execution_generation : undefined,
+      subscriptionId: typeof value.subscription_id === 'string' ? value.subscription_id : undefined,
+    });
+  }
 
   private set(patch: Partial<SessionSnapshot>) {
     this.snap = { ...this.snap, ...patch };
@@ -212,9 +242,24 @@ export class SessionState {
     this.wantsResume = true;
     this.ready = true;
     this.cursor = undefined;
+    this.promptCursor = undefined;
+    this.replayGapPending = false;
     this.streamTurnId = '';
     this.unsavedReply = false;
     this.turnNotice = 'none';
+    const row = record(result);
+    if (this.isCanonical) {
+      this.adoptFence(result.session_id, row);
+      if (Array.isArray(row.prompts)) {
+        const prompts = synthesizeSnapshotPrompts(result.session_id, row)
+          .filter(prompt => !this.host.fences?.isStaleGeneration(this.profileKey, result.session_id, prompt.execution_generation))
+          .flatMap(prompt => {
+            const parsed = parsedRequestFromCanonicalPrompt(prompt);
+            return parsed ? [parsed] : [];
+          });
+        this.host.requests.reconcilePrompts?.(result.session_id, prompts);
+      }
+    }
     this.set({ runtimeId: result.session_id, messages: result.messages ?? [], streaming: '', running: false, notice: '', noticeTone: undefined, historyState: 'ready' });
   }
 
@@ -343,6 +388,15 @@ export class SessionState {
     try { await promise; } finally { if (this.restorePending?.promise === promise) this.restorePending = undefined; }
   }
 
+  /** Defer replay_gap recovery while a canonical send is in flight so it cannot race submit/upload. */
+  onReplayGap() {
+    if (this.isCanonical && this.sendPending) {
+      this.replayGapPending = true;
+      return;
+    }
+    void this.restore();
+  }
+
   private async restoreOnce(): Promise<void> {
     if (!this.wantsResume || this.detached) return;
     const client = this.host.client();
@@ -353,19 +407,22 @@ export class SessionState {
     this.ready = false;
     this.set({ historyState: 'loading' });
     try {
-      const journalReady = await this.loadImageMarkers(current);
-      if (journalReady && !this.sendPending) await this.recoverImages(client, current);
+      await this.host.waitReady?.();
+      if (!current()) return;
+      const isCanonical = this.isCanonical;
+      const journalReady = isCanonical ? true : await this.loadImageMarkers(current);
+      if (!isCanonical && journalReady && !this.sendPending) await this.recoverImages(client, current);
       if (!current()) return;
       if (this.snap.runtimeId && (await client.sessionReplayBarrier(this.snap.runtimeId)) === false) throw new Error('replay pending');
       if (!current()) return;
       this.opening = true;
       this.buffered = [];
       const mark = this.host.requests.mark();
-      const result = await this.requestResume(client, current);
+      const result = await this.requestResume(client, current, isCanonical);
       if (!current()) return;
-      this.applyResume(result);
-      if (!journalReady) this.set({ notice: IMAGE_STORE_NOTICE });
-      else if (!this.sendPending && this.host.pendingImages().has(result.session_id)) this.set({ notice: PENDING_IMAGE_NOTICE });
+      this.applyResume(result, isCanonical);
+      if (!isCanonical && !journalReady) this.set({ notice: IMAGE_STORE_NOTICE });
+      else if (!isCanonical && !this.sendPending && this.host.pendingImages().has(result.session_id)) this.set({ notice: PENDING_IMAGE_NOTICE });
       // 대조는 이번 resume이 아직 유효할 때만 한다(이전 세대 결과가 요청을 내리면 안 된다).
       const open = (result as { open_requests?: unknown }).open_requests;
       this.host.requests.reconcile(result.session_id, Array.isArray(open)
@@ -393,13 +450,14 @@ export class SessionState {
   }
 
   /** 데스크톱 resumeConversation: 4009는 총 3번, 4007은 총 2번, 1초 간격. 새 세션 생성으로 대신하지 않는다. */
-  private async requestResume(client: JsonRpcGatewayClient, current: () => boolean): Promise<SessionResumeResult> {
+  private async requestResume(client: JsonRpcGatewayClient, current: () => boolean, isCanonical: boolean): Promise<SessionResumeResult> {
+    const params = isCanonical
+      ? buildCanonicalResumeParams({ session_id: this.storedId, ...this.host.scope() })
+      : { session_id: this.storedId, ...this.host.scope(), source: 'gui', close_on_disconnect: false };
     for (let attempt = 1; ; attempt++) {
       if (!current()) throw new Error('stale resume');
       try {
-        return await client.request<SessionResumeResult>('session.resume', {
-          session_id: this.storedId, ...this.host.scope(), source: 'gui', close_on_disconnect: false,
-        });
+        return await client.request<SessionResumeResult>('session.resume', params);
       } catch (error) {
         const code = error instanceof JsonRpcGatewayError ? error.code : undefined;
         if (!(code === 4009 ? attempt < 3 : code === 4007 && attempt === 1)) throw error;
@@ -408,12 +466,21 @@ export class SessionState {
     }
   }
 
-  private applyResume(result: SessionResumeResult) {
+  private applyResume(result: SessionResumeResult, isCanonical: boolean) {
     const live = result.session_id;
+    const resultRow = record(result);
+    const info = record(result.info);
     const inflight = record(result.inflight);
     const snapshotText = typeof inflight.assistant === 'string' ? inflight.assistant : '';
-    const running = result.running === true || inflight.streaming === true;
+    const running = result.running === true || inflight.streaming === true || (isCanonical && info.running === true);
     this.cursor = undefined;
+    this.promptCursor = isCanonical
+      && typeof resultRow.execution_generation === 'number'
+      && typeof resultRow.replay_epoch === 'string'
+      && typeof resultRow.last_sequence === 'number'
+      ? { generation: resultRow.execution_generation, epoch: resultRow.replay_epoch, sequence: resultRow.last_sequence }
+      : undefined;
+    if (isCanonical) this.adoptFence(live, resultRow);
     this.streamTurnId = '';
     this.unsavedReply = false;
     this.turnNotice = 'none';
@@ -429,6 +496,15 @@ export class SessionState {
       notice: '',
       noticeTone: undefined,
     });
+    if (isCanonical && Array.isArray(resultRow.prompts)) {
+      const prompts = synthesizeSnapshotPrompts(live, resultRow)
+        .filter(prompt => !this.host.fences?.isStaleGeneration(this.profileKey, live, prompt.execution_generation))
+        .flatMap(prompt => {
+          const parsed = parsedRequestFromCanonicalPrompt(prompt);
+          return parsed ? [parsed] : [];
+        });
+      this.host.requests.reconcilePrompts?.(live, prompts);
+    }
     // resume 중 받은 이벤트: 스냅샷에 이미 들어 있는 delta 앞부분은 잘라 낸다(데스크톱 gateway-conversation.ts와 같음).
     const buffered = this.buffered.filter(event => event.session_id === live);
     this.buffered = [];
@@ -486,6 +562,46 @@ export class SessionState {
   private apply(event: GatewayEvent) {
     this.revision++;
     const payload = record(event.payload);
+    if (this.isCanonical) {
+      const frame = event as unknown as Record<string, unknown>;
+      const eventGen = frame.execution_generation ?? payload.execution_generation;
+      const targetSession = event.session_id ?? this.snap.runtimeId ?? '';
+      // Skip only fence/prompt bookkeeping on stale stamps so idle events still flow through.
+      const stale = targetSession ? (this.host.fences?.isStaleGeneration(this.profileKey, targetSession, eventGen) ?? false) : false;
+      if (stale && (event.type === 'approval.request' || event.type === 'clarify.request')) return;
+      if (['approval.request', 'clarify.request', 'approval.settled', 'clarify.settled'].includes(event.type)
+        && this.promptCursor && typeof eventGen === 'number') {
+        const cursor = this.promptCursor;
+        if (eventGen < cursor.generation
+          || (eventGen === cursor.generation && frame.replay_epoch === cursor.epoch
+            && typeof frame.seq === 'number' && frame.seq <= cursor.sequence)) {
+          return;
+        }
+      }
+      if (!stale && event.session_id) {
+        this.adoptFence(event.session_id, {
+          execution_generation: eventGen,
+          ...(['session.info', 'session.updated'].includes(event.type) ? { revision: frame.revision ?? payload.revision } : {}),
+        });
+      }
+      if (event.type === 'approval.request' || event.type === 'clarify.request') {
+        const kind = event.type === 'approval.request' ? 'approval' : 'clarify';
+        const prompt = normalizeCanonicalPrompt(kind, targetSession, payload);
+        if (!prompt) return;
+        const parsed = parsedRequestFromCanonicalPrompt(prompt);
+        if (!parsed) return;
+        this.host.requests.addPrompt?.(parsed);
+        return;
+      }
+      if (event.type === 'approval.settled' || event.type === 'clarify.settled') {
+        const kind = event.type === 'approval.settled' ? 'approval' : 'clarify';
+        const promptId = typeof payload.prompt_id === 'string' ? payload.prompt_id : '';
+        if (promptId && event.session_id) {
+          this.host.requests.settlePrompt?.(canonicalPromptWireId(kind, promptId), kind, event.session_id);
+        }
+        return;
+      }
+    }
     this.logActivity(event, payload);
     if (event.type === 'message.start') {
       // 이미 받은 턴의 start가 다시 오면(재접속 재생) 새 턴이 아니다.
@@ -498,7 +614,9 @@ export class SessionState {
       if (clearWarning) this.turnNotice = 'none';
       this.set({ running: true, turnMarker: ++this.turnSerial, watchPhase: 'thinking', failed: false, ...(clearWarning ? { notice: '', noticeTone: undefined } : {}), ...(!this.snap.running ? { streaming: '' } : {}) });
     } else if (event.type === 'message.delta') {
-      let text = typeof payload.text === 'string' ? payload.text : '';
+      // Canonical viewer turns emit { text: null } segment boundaries before tool output.
+      if (typeof payload.text !== 'string' || !payload.text) return;
+      let text = payload.text;
       const stamp = segmentStamp(payload);
       if (stamp) {
         const admitted = admitSegmentDelta(this.cursor, stamp, text);
@@ -615,10 +733,15 @@ export class SessionState {
       return await this.sendLocked(text, attachments, admitted);
     } finally {
       this.sendPending = false;
-      if (this.tailDirty) this.pumpTelegramTail();
-      if (!this.detached && !this.snap.running && this.host.focused() !== this.storedId && !this.host.retained?.(this.storedId) && !this.hasRequests()) {
-        this.release();
-        this.host.changed();
+      if (this.replayGapPending && !this.detached) {
+        this.replayGapPending = false;
+        void this.restore();
+      } else {
+        if (this.tailDirty) this.pumpTelegramTail();
+        if (!this.detached && !this.snap.running && this.host.focused() !== this.storedId && !this.host.retained?.(this.storedId) && !this.hasRequests()) {
+          this.release();
+          this.host.changed();
+        }
       }
     }
   }
@@ -642,6 +765,10 @@ export class SessionState {
     const cronProfile = this.host.transcriptProfile();
     const stillCurrent = () => !this.detached && generation === this.host.generation() && client === this.host.client()
       && runtimeId === this.snap.runtimeId && authorityRun === this.authorityRun && cronProfile === this.host.transcriptProfile();
+    await this.host.waitReady?.();
+    if (!stillCurrent()) return 'not-sent';
+    const isCanonical = this.isCanonical;
+    const wireMode: WireMode = isCanonical ? 'canonical' : 'legacy';
     const pendingImages = this.host.pendingImages();
     const journalScope = this.host.imageScope();
     try {
@@ -653,19 +780,19 @@ export class SessionState {
         ...(error instanceof ReadOnlyCronError ? { readOnly: true } : {}) });
       throw new SendFailure('rejected', error instanceof Error ? error.message : '이 세션에는 보낼 수 없어.');
     }
-    if (!await this.loadImageMarkers(stillCurrent)) {
+    if (!isCanonical && !await this.loadImageMarkers(stillCurrent)) {
       if (!stillCurrent()) return 'not-sent';
       this.set({ notice: IMAGE_STORE_NOTICE });
       throw new SendFailure('rejected', IMAGE_STORE_NOTICE);
     }
     // 판정 중 PC가 실행을 시작했거나 연결·세션이 바뀌면 아무 요청도 보내지 않는다.
     if (!stillCurrent() || !admitted() || !this.ready || this.snap.running || this.snap.uploading || this.snap.readOnly || this.refused) return 'not-sent';
-    if (pendingImages.has(runtimeId)) {
+    if (!isCanonical && pendingImages.has(runtimeId)) {
       this.set({ notice: PENDING_IMAGE_NOTICE });
       throw new SendFailure('rejected', PENDING_IMAGE_NOTICE);
     }
     let imageToken = '';
-    if (attachments.some(item => item.kind === 'image')) {
+    if (!isCanonical && attachments.some(item => item.kind === 'image')) {
       try { imageToken = imageMarkerToken(); }
       catch { this.set({ notice: IMAGE_STORE_NOTICE }); throw new SendFailure('rejected', IMAGE_STORE_NOTICE); }
     }
@@ -675,10 +802,12 @@ export class SessionState {
     this.set({ running: true, turnMarker: undefined, watchPhase: 'thinking', streaming: '', notice: '', noticeTone: undefined, failed: false, uncertain: false, ...(uploading ? { uploading: true } : {}) });
     let prompt = text;
     let staged: string[] = [];
+    const canonicalAttachments: Array<{ path: string; mime: string }> = [];
     let markerAttempted = false;
     const recordImages = (paths: string[] | null, submitUncertain = false) =>
       pendingImages.set(runtimeId, { storedId: this.storedId, paths, submitUncertain, token: imageToken });
     const clearImages = async () => {
+      if (isCanonical) return true;
       const entry = pendingImages.get(runtimeId);
       if (!entry || entry.token !== imageToken) return true;
       const cleared = await this.host.imageJournal.clear(journalScope, this.storedId, { runtimeId, token: imageToken }).catch(() => false);
@@ -691,8 +820,15 @@ export class SessionState {
     };
     if (uploading) {
       // restore와 같은 기준: 세션이 떨어졌거나 연결 세대·소켓·runtime id가 바뀌면 이어서 보내지 않는다.
-      const outcome = await uploadAttachments({ client, runtimeId, scope, stillCurrent,
-        imageStarted: async () => {
+      const outcome = await uploadAttachments({
+        client,
+        runtimeId,
+        scope,
+        wireMode,
+        ensureExplicitAttachments: isCanonical ? this.host.ensureExplicitAttachments : undefined,
+        onCanonicalImage: isCanonical ? item => canonicalAttachments.push(item) : undefined,
+        stillCurrent,
+        imageStarted: isCanonical ? undefined : async () => {
           const existing = pendingImages.get(runtimeId);
           if (existing && existing.token !== imageToken) throw new Error('확인되지 않은 이미지가 있어.');
           recordImages(null);
@@ -706,11 +842,11 @@ export class SessionState {
             }
           }
         },
-        imageConfirmed: paths => recordImages(paths),
-        imageRejected: paths => recordImages(paths),
+        imageConfirmed: isCanonical ? undefined : paths => recordImages(paths),
+        imageRejected: isCanonical ? undefined : paths => recordImages(paths),
       }, text, attachments);
       staged = outcome.stagedImagePaths;
-      if (!outcome.ok) return this.failUpload(outcome, client, runtimeId, scope, clearImages, stillCurrent, onDetached);
+      if (!outcome.ok) return this.failUpload(outcome, client, runtimeId, scope, clearImages, stillCurrent, onDetached, wireMode);
       prompt = outcome.prompt;
       this.set({ uploading: false });
       if (!stillCurrent()) {
@@ -719,13 +855,42 @@ export class SessionState {
         throw new SendFailure('uncertain', notice);
       }
     }
-    if (staged.length) recordImages(staged, true);
+    if (!isCanonical && staged.length) recordImages(staged, true);
     try {
-      const receipt = record(await client.request('prompt.submit', { session_id: runtimeId, ...scope, text: prompt, surface: 'gui' }, promptSubmitTimeoutMs));
-      if (receipt.status !== 'streaming' && receipt.status !== 'queued' && receipt.status !== 'steered' && receipt.status !== 'redirected') {
+      const submitParams = isCanonical
+        ? buildCanonicalSubmitParams({
+            session_id: runtimeId,
+            text: prompt,
+            surface: 'gui',
+            ...scope,
+            ...(canonicalAttachments.length ? { attachments: canonicalAttachments } : {}),
+          })
+        : { session_id: runtimeId, ...scope, text: prompt, surface: 'gui' };
+      const receipt = record(await client.request('prompt.submit', submitParams, promptSubmitTimeoutMs));
+      if (isCanonical) {
+        this.adoptFence(runtimeId, receipt);
+        const admission = classifyCanonicalAdmission(receipt.status);
+        if (admission === 'terminal') {
+          this.set({ running: false, notice: SUBMIT_REJECTED_NOTICE });
+          throw new SendFailure('rejected', '전송 종료');
+        }
+        if (admission === 'unknown') {
+          throw new Error('전송 접수 응답을 확인하지 못했어.');
+        }
+      } else if (receipt.status !== 'streaming' && receipt.status !== 'queued' && receipt.status !== 'steered' && receipt.status !== 'redirected') {
         throw new Error('전송 접수 응답을 확인하지 못했어.');
       }
     } catch (error) {
+      if (error instanceof SendFailure) throw error;
+      if (isCanonical && error instanceof JsonRpcGatewayError) {
+        const refusal = parseCanonicalRefusal(error.code, error.data);
+        if (refusal) {
+          this.host.fences?.adopt(this.profileKey, runtimeId, {
+            revision: refusal.revision,
+            executionGeneration: refusal.executionGeneration,
+          });
+        }
+      }
       const reason = error instanceof JsonRpcGatewayError ? (error.data as { reason?: unknown } | undefined)?.reason : undefined;
       if (error instanceof JsonRpcGatewayError && error.code === 4090 && reason === 'SESSION_OWNER_UNCONFIRMED') {
         // 소유자가 접수를 확인하지 못한 4090은 큐에 들어갔을 수 있어 거절이 아니라 불확실이다(데스크톱과 같음).
@@ -733,9 +898,9 @@ export class SessionState {
         throw new SendFailure('uncertain', '전송 결과 미확인');
       }
       if (error instanceof JsonRpcGatewayError && typeof error.code === 'number' && SUBMIT_PRE_ADMISSION_ERRORS.has(error.code)) {
-        if (staged.length) recordImages(staged);
+        if (!isCanonical && staged.length) recordImages(staged);
         // 거절됐으니 스테이징한 이미지는 이 세션에 남기지 않는다. 해제를 확인하지 못하면 불확실이다.
-        if (staged.length && await detachStagedImages({ client, runtimeId, scope, stillCurrent, onDetached }, staged) === 'uncertain') {
+        if (staged.length && await detachStagedImages({ client, runtimeId, scope, wireMode, stillCurrent, onDetached }, staged) === 'uncertain') {
           this.set({ running: false, uncertain: true, notice: DETACH_UNCERTAIN_NOTICE });
           throw new SendFailure('uncertain', DETACH_UNCERTAIN_NOTICE);
         }
@@ -763,10 +928,10 @@ export class SessionState {
   }
 
   /** 업로드가 끝나지 않은 첨부 전송을 정리하고 호출자에게 실패를 던진다. 거절이면 스테이징한 이미지를 먼저 해제한다. */
-  private async failUpload(outcome: Extract<UploadOutcome, { ok: false }>, client: JsonRpcGatewayClient, runtimeId: string, scope: { profile?: string }, clearImages: () => Promise<boolean>, stillCurrent: () => boolean, onDetached: (path: string) => void): Promise<never> {
+  private async failUpload(outcome: Extract<UploadOutcome, { ok: false }>, client: JsonRpcGatewayClient, runtimeId: string, scope: { profile?: string }, clearImages: () => Promise<boolean>, stillCurrent: () => boolean, onDetached: (path: string) => void, wireMode: WireMode): Promise<never> {
     if (outcome.kind === 'rejected') {
       const detached = outcome.stagedImagePaths.length
-        ? await detachStagedImages({ client, runtimeId, scope, stillCurrent, onDetached }, outcome.stagedImagePaths)
+        ? await detachStagedImages({ client, runtimeId, scope, wireMode, stillCurrent, onDetached }, outcome.stagedImagePaths)
         : 'detached';
       if (detached === 'uncertain') {
         this.set({ running: false, uploading: false, uncertain: true, notice: DETACH_UNCERTAIN_NOTICE });
@@ -793,7 +958,14 @@ export class SessionState {
       return;
     }
     try {
-      await client.request('session.interrupt', { session_id: runtimeId, ...this.host.scope() });
+      const executionGeneration = this.isCanonical
+        ? this.host.fences?.get(this.profileKey, runtimeId)?.executionGeneration
+        : undefined;
+      await client.request('session.interrupt', {
+        session_id: runtimeId,
+        ...this.host.scope(),
+        ...(executionGeneration !== undefined ? { execution_generation: executionGeneration } : {}),
+      });
     } catch {
       this.set({ notice: '중단 요청을 보내지 못했어. 상태를 확인해줘.' });
     }
@@ -812,7 +984,25 @@ export class SessionState {
   }
 
   /** 추적(복원 대상)에서만 내린다. 스냅샷은 남겨 완료·실패·불확실 표시가 계속 보인다. 다시 open하면 resume한다. */
-  release() { this.wantsResume = false; this.ready = false; this.resumeRun++; this.restorePending = undefined; this.opening = false; this.buffered = []; }
+  release() {
+    if (this.isCanonical && this.snap.runtimeId) {
+      const runtimeId = this.snap.runtimeId;
+      const subscriptionId = this.host.fences?.get(this.profileKey, runtimeId)?.subscriptionId;
+      const client = this.host.client();
+      if (client && subscriptionId) {
+        void client.request('session.detach', { session_id: runtimeId, subscription_id: subscriptionId, ...this.host.scope() }).catch(() => undefined);
+      }
+      this.host.fences?.deleteSession(this.profileKey, runtimeId);
+    }
+    this.promptCursor = undefined;
+    this.replayGapPending = false;
+    this.wantsResume = false;
+    this.ready = false;
+    this.resumeRun++;
+    this.restorePending = undefined;
+    this.opening = false;
+    this.buffered = [];
+  }
 
   setNotice(notice: string) { this.turnNotice = 'none'; this.set({ notice, noticeTone: undefined }); }
 }

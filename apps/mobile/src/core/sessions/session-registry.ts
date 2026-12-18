@@ -5,7 +5,9 @@
  */
 import * as SecureStore from 'expo-secure-store';
 import type { GatewayEvent, SessionCreateResult } from '../../../../../vendor/hermes-shared/src/gateway-events';
+import { APPROVAL_RESPOND_TIMEOUT_MS } from '../../../../../vendor/hermes-shared/src/json-rpc-gateway';
 import { GatewayReauthRequiredError } from '../../../../../vendor/hermes-shared/src/websocket-url';
+import { buildCanonicalCreateParams, CanonicalFenceStore } from '../../../../../src/shared/canonical-protocol';
 import { gatewayBase } from '../../protocol';
 import { AuthOwner, HttpError } from '../auth/auth-owner';
 import { systemLoginBrowser } from '../auth/login-browser';
@@ -19,7 +21,7 @@ import { sessionFileLinks } from '../../../../../src/shared/session-file-links';
 import { parseGatewaySessionList } from '../../../../../src/shared/session-list';
 import type { FileAccess } from '../attachments/file-preview';
 import { type PendingRequest, RequestBook } from '../requests/request-book';
-import { type ApprovalChoice, approvalResult, clarifyResult, type ParsedRequest, parseServerRequest } from '../requests/server-request';
+import { type ApprovalChoice, approvalResult, canonicalClarifyAnswer, clarifyResult, type ParsedRequest, parseServerRequest } from '../requests/server-request';
 import { approvalCopy } from '../requests/approval-target';
 import { CronAuthority } from './cron-authority';
 import { clearScope, loadScope, type SessionScope, saveScope } from './persisted';
@@ -138,6 +140,7 @@ export class SessionRegistry {
   private readonly noticeListeners = new Set<(notice: RegistryNotice) => void>();
   private detach: (() => void)[] = [];
   private readonly cron: CronAuthority;
+  private readonly fences = new CanonicalFenceStore();
   private readonly requests: RequestBook;
   private readonly activityLog: ActivityLog;
   private readonly host: SessionHost;
@@ -178,8 +181,28 @@ export class SessionRegistry {
       requests: {
         mark: () => this.requests.mark(),
         reconcile: (runtimeId, openIds, mark) => { this.logEnded(this.requests.reconcile(runtimeId, openIds, mark)); },
+        reconcilePrompts: (runtimeId, prompts) => { this.logEnded(this.requests.reconcilePrompts(runtimeId, prompts, this.generation)); },
+        addPrompt: parsed => {
+          const owner = [...this.states.values()].find(state => state.runtimeId === parsed.runtimeSessionId);
+          const tracked = !!owner?.wantsResume;
+          const alreadyKnown = this.requests.list().some(item => item.wireId === parsed.wireId);
+          const added = this.requests.addPrompt(parsed, this.generation);
+          if (added) {
+            if (owner?.retrackForRequest()) this.publish();
+            if (owner && tracked && !alreadyKnown) this.notice({ kind: 'request', storedId: owner.storedId, wireId: parsed.wireId });
+          }
+          return added;
+        },
+        settlePrompt: (wireId, kind, runtimeId) => {
+          const removed = this.requests.settlePrompt(wireId, kind, runtimeId);
+          if (removed) this.logEnded([removed]);
+        },
         has: runtimeId => this.requests.list().some(entry => entry.runtimeSessionId === runtimeId),
       },
+      wireMode: () => this.link?.wireMode ?? 'legacy',
+      waitReady: () => this.link?.waitForReady() ?? Promise.resolve(),
+      ensureExplicitAttachments: () => this.link?.ensureExplicitAttachments() ?? Promise.reject(new Error(notConnected)),
+      fences: this.fences,
       pendingImages: () => {
         const key = JSON.stringify([this.auth?.baseUrl ?? '', this.profile]);
         let scoped = this.pendingImages.get(key);
@@ -221,9 +244,13 @@ export class SessionRegistry {
   private notice(value: RegistryNotice) { for (const listener of this.noticeListeners) listener(value); }
 
   get ws(): (method: string, params: object) => Promise<unknown> {
-    return (method, params) => {
+    return async (method, params) => {
+      const link = this.link;
+      if (!link || !this.host.client()) throw new Error(notConnected);
+      const generation = this.generation;
+      await link.waitForReady();
       const client = this.host.client();
-      if (!client) return Promise.reject(new Error(notConnected));
+      if (!client || generation !== this.generation || this.link !== link) throw new Error(notConnected);
       return client.request(method, params as Record<string, unknown>);
     };
   }
@@ -398,6 +425,7 @@ export class SessionRegistry {
     this.scopeReady = false;
     this.savedScope = '';
     this.requests.clear();
+    this.fences.clear();
     this.activityLog.clear();
     if (this.listPoll) clearInterval(this.listPoll);
     if (this.tailPoll) clearInterval(this.tailPoll);
@@ -451,6 +479,8 @@ export class SessionRegistry {
     try {
       await candidate.start();
       if (!valid() || candidate.state !== 'open') throw new Error('연결이 바뀌었어. 다시 시도해줘.');
+      await candidate.waitForReady();
+      if (!valid() || candidate.state !== 'open') throw new Error('연결이 바뀌었어. 다시 시도해줘.');
       parseGatewaySessionList(await candidate.client.request('session.list', { ...(next ? { profile: next } : {}), limit: 1, include_hidden: false }));
       if (!valid() || candidate.state !== 'open') throw new Error('연결이 바뀌었어. 다시 시도해줘.');
       const oldRefs = this.tracked.map(id => {
@@ -470,6 +500,7 @@ export class SessionRegistry {
         this.profile = next;
         this.transcriptProfile = next;
         this.link = candidate;
+        this.changeEvents = candidate.changeEvents;
         this.connection = 'open';
         this.warning = false;
         this.scopeKey = { baseUrl: auth.baseUrl, profile: next };
@@ -570,6 +601,7 @@ export class SessionRegistry {
   private onLink(state: LinkState, warning: boolean) {
     this.connection = state;
     if (state === 'open') {
+      this.fences.clearConnectionState();
       this.changeEvents = false;
       this.warning = false;
       this.newGeneration(true);
@@ -577,10 +609,12 @@ export class SessionRegistry {
       this.setAuth({ phase: '연결·복원 중', notice: '' });
       void this.restoreAll();
     } else if (state === 'reconnecting') {
+      this.fences.clearConnectionState();
       this.changeEvents = false;
       this.newGeneration(false);
       this.warning = warning;
-      this.setAuth({ phase: '다시 연결 중' });
+      const startingNotice = this.link?.gatewayStarting ? 'Hermes 게이트웨이를 시작하는 중이야. 잠시만 기다려줘.' : '';
+      this.setAuth({ phase: '다시 연결 중', ...(startingNotice ? { notice: startingNotice } : {}) });
     } else if (state === 'connecting') {
       this.setAuth({ phase: '연결·복원 중' });
     } else {
@@ -591,6 +625,13 @@ export class SessionRegistry {
   /** After every (re)open: restore every tracked session (resume + history); each reports its own failure. */
   private async restoreAll(): Promise<void> {
     const generation = this.generation;
+    const link = this.link;
+    if (link) {
+      await link.waitForReady();
+      if (generation !== this.generation || this.link !== link) return;
+      this.changeEvents = link.changeEvents;
+      this.syncPolling();
+    }
     await Promise.all([...this.states.values()].map(state => state.restore()));
     if (generation !== this.generation) return;
     // 추적 상태가 없는 세션의 stale 요청은 다시 전달될 길이 없으니 내린다.
@@ -635,7 +676,7 @@ export class SessionRegistry {
     }
     if (event.type === 'session.replay_gap') {
       const owner = [...this.states.values()].find(state => state.runtimeId === event.session_id);
-      if (owner) void owner.restore();
+      if (owner) owner.onReplayGap();
       return;
     }
     const payload = event.payload && typeof event.payload === 'object' ? event.payload as Record<string, unknown> : {};
@@ -728,13 +769,21 @@ export class SessionRegistry {
   }
 
   private async createSession(focus: boolean): Promise<string> {
-    const client = this.host.client();
-    if (!client) throw new Error(notConnected);
+    const link = this.link;
+    if (!link || !this.host.client()) throw new Error(notConnected);
     const generation = this.generation;
-    const result = await client.request<SessionCreateResult>('session.create', {
-      ...this.host.scope(), source: 'gui', close_on_disconnect: false,
-      idempotency_key: `kawaii-mobile-${Date.now()}-${Math.random().toString(16).slice(2)}`,
-    });
+    await link.waitForReady();
+    const client = this.host.client();
+    if (!client || generation !== this.generation || this.link !== link) {
+      throw new Error('연결이 바뀌어 새 세션을 열지 못했어. 다시 시도해줘.');
+    }
+    const params = link.wireMode === 'canonical'
+      ? buildCanonicalCreateParams({ ...this.host.scope() })
+      : {
+          ...this.host.scope(), source: 'gui', close_on_disconnect: false,
+          idempotency_key: `kawaii-mobile-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+        };
+    const result = await client.request<SessionCreateResult>('session.create', params);
     if (generation !== this.generation) throw new Error('연결이 바뀌어 새 세션을 열지 못했어. 다시 시도해줘.');
     const state = new SessionState(result.stored_session_id, this.host);
     state.adoptCreated(result);
@@ -866,14 +915,51 @@ export class SessionRegistry {
   async respondApproval(wireId: string, choice: ApprovalChoice): Promise<void> {
     const entry = this.requests.list().find(candidate => candidate.wireId === wireId);
     if (!entry || entry.kind !== 'approval') throw new Error('이미 처리된 요청이야.');
-    this.requests.respond(wireId, approvalResult(choice), this.generation, this.authState.authenticated && this.link?.state === 'open');
+    const linkOpen = this.authState.authenticated && this.link?.state === 'open';
+    if (entry.source === 'canonical-prompt') {
+      const client = this.host.client();
+      const executionGeneration = entry.executionGeneration;
+      const promptId = entry.promptId;
+      await this.requests.respond(wireId, {}, this.generation, linkOpen, () => {
+        if (!client || executionGeneration === undefined || !promptId) return Promise.reject(new Error('이미 처리된 요청이야.'));
+        return client.request('approval.respond', {
+          session_id: entry.runtimeSessionId,
+          ...this.host.scope(),
+          execution_generation: executionGeneration,
+          prompt_id: promptId,
+          choice,
+        }, APPROVAL_RESPOND_TIMEOUT_MS);
+      });
+      this.logAnswered(entry);
+      return;
+    }
+    await this.requests.respond(wireId, approvalResult(choice), this.generation, linkOpen);
     this.logAnswered(entry);
   }
 
   async respondClarify(wireId: string, answers: Record<string, string>): Promise<void> {
     const entry = this.requests.list().find(candidate => candidate.wireId === wireId);
     if (!entry || entry.kind !== 'clarify') throw new Error('이미 처리된 요청이야.');
-    this.requests.respond(wireId, clarifyResult(entry.questions, answers), this.generation, this.authState.authenticated && this.link?.state === 'open');
+    const linkOpen = this.authState.authenticated && this.link?.state === 'open';
+    if (entry.source === 'canonical-prompt') {
+      const answer = canonicalClarifyAnswer(entry.questions, answers);
+      const client = this.host.client();
+      const executionGeneration = entry.executionGeneration;
+      const promptId = entry.promptId;
+      await this.requests.respond(wireId, {}, this.generation, linkOpen, () => {
+        if (!client || executionGeneration === undefined || !promptId) return Promise.reject(new Error('이미 처리된 요청이야.'));
+        return client.request('clarify.respond', {
+          session_id: entry.runtimeSessionId,
+          ...this.host.scope(),
+          execution_generation: executionGeneration,
+          prompt_id: promptId,
+          answer,
+        }, APPROVAL_RESPOND_TIMEOUT_MS);
+      });
+      this.logAnswered(entry);
+      return;
+    }
+    await this.requests.respond(wireId, clarifyResult(entry.questions, answers), this.generation, linkOpen);
     this.logAnswered(entry);
   }
 

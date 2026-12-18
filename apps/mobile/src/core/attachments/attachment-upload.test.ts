@@ -247,4 +247,64 @@ describe('detachStagedImages', () => {
     expect(await detachStagedImages({ ...d, stillCurrent: () => current }, ['/a.png', '/b.png'])).toBe('uncertain');
     expect(calls.map(call => call.params.path)).toEqual(['/a.png']);
   });
+
+  it('canonical 모드에서는 image.detach를 보내지 않고 onDetached만 호출한 뒤 detached를 반환한다', async () => {
+    const { deps: d, calls } = deps(() => ({ detached: true }));
+    const detached: string[] = [];
+    expect(await detachStagedImages({ ...d, wireMode: 'canonical', onDetached: path => detached.push(path) }, ['/a.png', '/b.png'])).toBe('detached');
+    expect(calls).toEqual([]);
+    expect(detached).toEqual(['/a.png', '/b.png']);
+  });
+});
+
+describe('uploadAttachments canonical 모드', () => {
+  it('이미지 업로드 전 협상을 수행하고 mime을 수집하며 file.attach에서도 profile을 유지한다', async () => {
+    const order: string[] = [];
+    const collected: Array<{ path: string; mime: string }> = [];
+    const { deps, calls } = setup({
+      'image.attach_bytes': () => { order.push('image'); return { attached: true, path: '/srv/img-1.png', mime: 'image/png' }; },
+      'file.attach': () => { order.push('file'); return { attached: true, ref_text: '@file:ref-1' }; },
+    }, { profile: 'prof' });
+    const outcome = await uploadAttachments({
+      ...deps,
+      wireMode: 'canonical',
+      ensureExplicitAttachments: async () => { order.push('negotiate'); },
+      onCanonicalImage: item => collected.push(item),
+    }, '본문', [image('a'), file('f')]);
+
+    expect(outcome).toEqual({ ok: true, prompt: '@file:ref-1\n\n본문', stagedImagePaths: ['/srv/img-1.png'] });
+    expect(order).toEqual(['negotiate', 'image', 'file']);
+    expect(collected).toEqual([{ path: '/srv/img-1.png', mime: 'image/png' }]);
+    expect(calls[0].params.profile).toBe('prof');
+    expect(calls[1].params.profile).toBe('prof');
+  });
+
+  it('협상이 내부 ERR_GATEWAY_* 오류로 실패하면 영문 코드 대신 한국어 안내로 변환한다', async () => {
+    const { deps, calls } = setup();
+    const outcome = await uploadAttachments({
+      ...deps,
+      wireMode: 'canonical',
+      ensureExplicitAttachments: async () => { throw new Error('ERR_GATEWAY_CHANGED: Gateway connection changed.'); },
+    }, '본문', [image('a')]);
+
+    expect(outcome).toEqual({
+      ok: false,
+      kind: 'rejected',
+      message: '첨부 파일 전송 중 연결이 바뀌었어. 다시 연결해서 시도해줘.',
+      stagedImagePaths: [],
+    });
+    expect(calls).toEqual([]);
+  });
+
+  it('협상이 실패하면 어떤 업로드 RPC도 보내지 않고 rejected를 반환한다', async () => {
+    const { deps, calls } = setup();
+    const outcome = await uploadAttachments({
+      ...deps,
+      wireMode: 'canonical',
+      ensureExplicitAttachments: async () => { throw new Error('첨부 협상 실패'); },
+    }, '본문', [image('a')]);
+
+    expect(outcome).toEqual({ ok: false, kind: 'rejected', message: '첨부 협상 실패', stagedImagePaths: [] });
+    expect(calls).toEqual([]);
+  });
 });

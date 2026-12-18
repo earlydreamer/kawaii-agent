@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { approvalLabel, approvalResult, clarifyResult, parseServerRequest, type ClarifyQuestionView } from './server-request';
+import {
+  approvalLabel,
+  approvalResult,
+  canonicalClarifyAnswer,
+  canonicalPromptWireId,
+  clarifyResult,
+  parseServerRequest,
+  parsedRequestFromCanonicalPrompt,
+  type ClarifyQuestionView,
+} from './server-request';
+import { normalizeCanonicalPrompt } from '../../../../../src/shared/canonical-protocol';
 
 const approval = (extra: Record<string, unknown> = {}) => ({
   session_id: 'rt-1',
@@ -181,5 +191,52 @@ describe('approvalLabel', () => {
       always: '항상 허용',
       deny: '거부',
     });
+  });
+});
+
+describe('canonical prompt 변환', () => {
+  it('canonical approval과 clarify를 source·promptId·executionGeneration과 함께 변환한다', () => {
+    const approvalPrompt = normalizeCanonicalPrompt('approval', 'rt-1', {
+      prompt_id: 'ap-1',
+      execution_generation: 3,
+      command: 'ls',
+      choices: ['once', 'deny'],
+    })!;
+    expect(parsedRequestFromCanonicalPrompt(approvalPrompt)).toEqual({
+      wireId: canonicalPromptWireId('approval', 'ap-1'),
+      kind: 'approval',
+      runtimeSessionId: 'rt-1',
+      requestId: 'ap-1',
+      command: 'ls',
+      choices: ['once', 'deny'],
+      questions: [],
+      source: 'canonical-prompt',
+      promptId: 'ap-1',
+      executionGeneration: 3,
+    });
+
+    const clarifyPrompt = normalizeCanonicalPrompt('clarify', 'rt-2', {
+      prompt_id: 'cl-1',
+      execution_generation: 4,
+      question: '어느 쪽?',
+      choices: ['A', 'B'],
+    })!;
+    expect(parsedRequestFromCanonicalPrompt(clarifyPrompt)).toMatchObject({
+      wireId: 'canonical:clarify:cl-1',
+      kind: 'clarify',
+      source: 'canonical-prompt',
+      promptId: 'cl-1',
+      executionGeneration: 4,
+      questions: [{ qid: 'cl-1', question: '어느 쪽?', choices: ['A', 'B'], multiSelect: false }],
+    });
+  });
+
+  it('canonicalClarifyAnswer는 단일·다중 선택 답을 문자열로 직렬화하고 열린 질문이 2개면 거절한다', () => {
+    const single: ClarifyQuestionView = { qid: 'q1', question: 'Q', choices: [], multiSelect: false };
+    const multi: ClarifyQuestionView = { qid: 'q2', question: 'M', choices: ['a', 'b'], multiSelect: true };
+    expect(canonicalClarifyAnswer([single], { q1: '답변' })).toBe('답변');
+    expect(canonicalClarifyAnswer([multi], { q2: 'a\n\nb' })).toBe('["a","b"]');
+    expect(() => canonicalClarifyAnswer([single, multi], { q1: 'a', q2: 'b' }))
+      .toThrow('이 질문 형식은 응답할 수 없어. 다시 연결해 확인해줘.');
   });
 });

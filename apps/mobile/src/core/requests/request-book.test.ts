@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { ServerRequest } from '../../../../../vendor/hermes-shared/src/json-rpc-channel';
+import { JsonRpcGatewayError, type ServerRequest } from '../../../../../vendor/hermes-shared/src/json-rpc-channel';
+import { normalizeCanonicalPrompt } from '../../../../../src/shared/canonical-protocol';
 import { RequestBook } from './request-book';
-import { parseServerRequest, type ParsedRequest } from './server-request';
+import { canonicalPromptWireId, parseServerRequest, parsedRequestFromCanonicalPrompt, type ParsedRequest } from './server-request';
 
 const approvalParams = (sessionId: string, requestId: string) => ({
   session_id: sessionId,
@@ -345,5 +346,70 @@ describe('RequestBook.forSession and clear', () => {
     book.clear();
     expect(book.list()).toHaveLength(0);
     expect(changed).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('RequestBook canonical prompts', () => {
+  function makeCanonicalApproval(sessionId: string, promptId: string, generation = 2) {
+    const prompt = normalizeCanonicalPrompt('approval', sessionId, {
+      prompt_id: promptId,
+      execution_generation: generation,
+      command: 'echo hi',
+      choices: ['once', 'deny'],
+    })!;
+    return parsedRequestFromCanonicalPrompt(prompt)!;
+  }
+
+  it('legacy reconcile는 canonical 프롬프트를 내리지 않고 reconcilePrompts는 누락 항목을 정리한다', () => {
+    const { book } = setup();
+    const srv = makeRequest('srv-1', 'approval', approvalParams('rt-1', 'r1'));
+    const p1 = makeCanonicalApproval('rt-1', 'ap-1');
+    const p2 = makeCanonicalApproval('rt-1', 'ap-2');
+    book.add(srv.request, srv.parsed, 1);
+    book.addPrompt(p1, 1);
+    book.addPrompt(p2, 1);
+
+    book.reconcile('rt-1', [], book.mark());
+    expect(book.list().map(entry => entry.wireId)).toEqual([p1.wireId, p2.wireId]);
+
+    const removed = book.reconcilePrompts('rt-1', [p2], 1);
+    expect(removed.map(entry => entry.wireId)).toEqual([p1.wireId]);
+    expect(book.list().map(entry => entry.wireId)).toEqual([p2.wireId]);
+  });
+
+  it('settlePrompt는 canonical 항목만 정리하고 같은 세대 재등록을 막는다', () => {
+    const { book } = setup();
+    const srv = makeRequest(canonicalPromptWireId('approval', 'ap-1'), 'approval', approvalParams('rt-1', 'ap-1'));
+    book.add(srv.request, srv.parsed, 1);
+    expect(book.settlePrompt(srv.parsed.wireId, 'approval', 'rt-1')).toBeUndefined();
+    expect(book.list()).toHaveLength(1);
+
+    book.clear();
+    const p1 = makeCanonicalApproval('rt-1', 'ap-1');
+    book.addPrompt(p1, 1);
+    expect(book.settlePrompt(p1.wireId, 'approval', 'rt-1')).toMatchObject({ wireId: p1.wireId });
+    expect(book.addPrompt(p1, 1)).toBe(false);
+  });
+
+  it('canonical respond는 성공 시 제거하고, 4001 만료 시 카드 제거 후 안내하며, 일반 오류 시 sending을 푼다', async () => {
+    const { book } = setup();
+    const p1 = makeCanonicalApproval('rt-1', 'ap-1');
+    book.addPrompt(p1, 1);
+    await book.respond(p1.wireId, {}, 1, true, async () => ({ ok: true }));
+    expect(book.list()).toHaveLength(0);
+
+    const p2 = makeCanonicalApproval('rt-1', 'ap-2');
+    book.addPrompt(p2, 1);
+    await expect(book.respond(p2.wireId, {}, 1, true, async () => {
+      throw new JsonRpcGatewayError('expired', { code: 4001, data: { reason: 'approval_not_pending' } });
+    })).rejects.toThrow('이 요청은 이미 만료됐어. 다시 연결해 상태를 확인해줘.');
+    expect(book.list()).toHaveLength(0);
+
+    const p3 = makeCanonicalApproval('rt-1', 'ap-3');
+    book.addPrompt(p3, 1);
+    await expect(book.respond(p3.wireId, {}, 1, true, async () => {
+      throw new Error('network');
+    })).rejects.toThrow('network');
+    expect(book.list()[0]).toMatchObject({ wireId: p3.wireId, sending: false });
   });
 });

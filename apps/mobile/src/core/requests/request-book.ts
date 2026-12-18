@@ -1,4 +1,5 @@
-import type { ServerRequest } from '../../../../../vendor/hermes-shared/src/json-rpc-channel';
+import { JsonRpcGatewayError, type ServerRequest } from '../../../../../vendor/hermes-shared/src/json-rpc-channel';
+import { parseCanonicalRefusal } from '../../../../../src/shared/canonical-protocol';
 import type { ParsedRequest } from './server-request';
 
 /**
@@ -20,7 +21,7 @@ export interface PendingRequest extends ParsedRequest {
 }
 
 interface Stored {
-  request: ServerRequest;
+  request?: ServerRequest;
   entry: PendingRequest;
 }
 
@@ -32,6 +33,8 @@ export interface RequestBookDeps {
 const LINK_CLOSED = '연결이 바뀌어 답을 보내지 못했어. 다시 연결되면 요청을 다시 확인해줘.';
 const SENDING = '응답을 보내는 중이야.';
 const ALREADY_HANDLED = '이미 처리된 요청이야.';
+const STALE_PROMPT = '이 요청은 이미 만료됐어. 다시 연결해 상태를 확인해줘.';
+const EXPIRED_PROMPT_REASONS = new Set(['approval_not_pending', 'stale_generation', 'unknown_execution', 'not_found']);
 
 export class RequestBook {
   private readonly items = new Map<string, Stored>();
@@ -114,12 +117,105 @@ export class RequestBook {
     return this.seq;
   }
 
+  /** canonical approval.request / clarify.request 이벤트를 등록한다. */
+  addPrompt(parsed: ParsedRequest, generation: number): boolean {
+    if (this.settled.has(parsed.wireId)) return false;
+    const existing = this.items.get(parsed.wireId);
+    if (existing) {
+      existing.entry = {
+        ...parsed,
+        receivedAt: existing.entry.receivedAt,
+        generation,
+        seq: existing.entry.seq,
+        stale: false,
+        sending: existing.entry.sending,
+      };
+    } else {
+      this.seq += 1;
+      this.items.set(parsed.wireId, {
+        entry: {
+          ...parsed,
+          receivedAt: this.deps.now(),
+          generation,
+          seq: this.seq,
+          stale: false,
+          sending: false,
+        },
+      });
+    }
+    this.deps.changed();
+    return true;
+  }
+
+  /** resume 스냅샷의 prompts[]로 canonical 프롬프트 목록을 동기화한다. */
+  reconcilePrompts(runtimeSessionId: string, prompts: ParsedRequest[], generation: number): PendingRequest[] {
+    const incomingIds = new Set(prompts.map((item) => item.wireId));
+    const removed: PendingRequest[] = [];
+    let changed = false;
+    for (const [wireId, stored] of this.items) {
+      if (stored.entry.runtimeSessionId === runtimeSessionId
+        && stored.entry.source === 'canonical-prompt'
+        && !incomingIds.has(wireId)) {
+        this.items.delete(wireId);
+        removed.push({ ...stored.entry });
+        changed = true;
+      }
+    }
+    for (const parsed of prompts) {
+      // A resume snapshot is authoritative for prompts still open on the server.
+      this.settled.delete(parsed.wireId);
+      const existing = this.items.get(parsed.wireId);
+      if (existing) {
+        existing.entry = {
+          ...parsed,
+          receivedAt: existing.entry.receivedAt,
+          generation,
+          seq: existing.entry.seq,
+          stale: false,
+          sending: existing.entry.sending,
+        };
+      } else {
+        this.seq += 1;
+        this.items.set(parsed.wireId, {
+          entry: {
+            ...parsed,
+            receivedAt: this.deps.now(),
+            generation,
+            seq: this.seq,
+            stale: false,
+            sending: false,
+          },
+        });
+      }
+      changed = true;
+    }
+    if (changed) this.deps.changed();
+    return removed.sort((a, b) => a.seq - b.seq);
+  }
+
+  /** canonical approval.settled / clarify.settled */
+  settlePrompt(wireId: string, kind: 'approval' | 'clarify', runtimeSessionId: string): PendingRequest | undefined {
+    const stored = this.items.get(wireId);
+    if (!stored) {
+      this.settled.add(wireId);
+      return undefined;
+    }
+    if (stored.entry.source !== 'canonical-prompt' || stored.entry.kind !== kind || stored.entry.runtimeSessionId !== runtimeSessionId) {
+      return undefined;
+    }
+    this.items.delete(wireId);
+    this.settled.add(wireId);
+    this.deps.changed();
+    return { ...stored.entry };
+  }
+
   /** resume 결과의 open_requests로 그 세션을 대조한다. 내린 요청을 돌려준다. openIds가 undefined면 아무것도 하지 않는다. */
   reconcile(runtimeSessionId: string, openIds: string[] | undefined, mark: number): PendingRequest[] {
     if (openIds === undefined) return [];
     const open = new Set(openIds);
     return this.removeWhere((stored) =>
       stored.entry.runtimeSessionId === runtimeSessionId
+      && stored.entry.source !== 'canonical-prompt'
       && (stored.entry.stale || (stored.entry.seq <= mark && !open.has(stored.entry.wireId))), false);
   }
 
@@ -140,12 +236,50 @@ export class RequestBook {
     return this.removeWhere((stored) => stored.entry.stale && !keepSessions.has(stored.entry.runtimeSessionId), false);
   }
 
-  respond(wireId: string, result: Record<string, unknown>, generation: number, linkOpen: boolean): void {
+  // Keep validation synchronous so existing server-request callers/tests keep throwing synchronously.
+  respond(
+    wireId: string,
+    result: Record<string, unknown>,
+    generation: number,
+    linkOpen: boolean,
+    sendCanonical?: () => Promise<unknown>,
+  ): Promise<void> {
     const stored = this.items.get(wireId);
     if (!stored) throw new Error(ALREADY_HANDLED);
     if (stored.entry.stale || stored.entry.generation !== generation || !linkOpen) throw new Error(LINK_CLOSED);
     if (stored.entry.sending) throw new Error(SENDING);
     stored.entry.sending = true;
+    if (stored.entry.source === 'canonical-prompt') {
+      if (!sendCanonical) {
+        stored.entry.sending = false;
+        throw new Error(LINK_CLOSED);
+      }
+      return sendCanonical().then(() => {
+        if (this.items.get(wireId) === stored) {
+          this.items.delete(wireId);
+          if (stored.entry.generation === generation) this.settled.add(wireId);
+          this.deps.changed();
+        }
+      }, (error: unknown) => {
+        const refusal = error instanceof JsonRpcGatewayError
+          ? parseCanonicalRefusal(error.code, error.data)
+          : undefined;
+        if (refusal && EXPIRED_PROMPT_REASONS.has(refusal.reason)) {
+          if (this.items.get(wireId) === stored) {
+            this.items.delete(wireId);
+            if (stored.entry.generation === generation) this.settled.add(wireId);
+            this.deps.changed();
+          }
+          throw new Error(STALE_PROMPT);
+        }
+        if (this.items.get(wireId) === stored) stored.entry.sending = false;
+        throw error;
+      });
+    }
+    if (!stored.request) {
+      stored.entry.sending = false;
+      throw new Error(LINK_CLOSED);
+    }
     try {
       stored.request.respond(result);
     } catch (error) {
@@ -155,6 +289,7 @@ export class RequestBook {
     this.items.delete(wireId);
     this.settled.add(wireId);
     this.deps.changed();
+    return Promise.resolve();
   }
 
   clear(): void {

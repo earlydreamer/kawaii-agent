@@ -166,7 +166,7 @@ async function setup(profile = '', auth = fakeAuth(), scope = fakeScope()) {
   let snap!: RegistrySnapshot;
   const deps: RegistryDeps = {
     auth: () => auth as unknown as AuthOwner,
-    link: owner => new ConnectionOwner(owner),
+    link: owner => new ConnectionOwner(owner, { readyTimeoutMs: 0 }),
     now: () => 1_000,
     sleep: async () => undefined,
     scope,
@@ -1133,7 +1133,7 @@ describe('SessionRegistry 첨부 전송', () => {
     const auth = fakeAuth();
     let snap!: RegistrySnapshot;
     const next = new SessionRegistry(value => { snap = value; }, {
-      auth: () => auth as unknown as AuthOwner, link: owner => new ConnectionOwner(owner), scope: fakeScope(), sleep: async () => undefined,
+      auth: () => auth as unknown as AuthOwner, link: owner => new ConnectionOwner(owner, { readyTimeoutMs: 0 }), scope: fakeScope(), sleep: async () => undefined,
     });
     current = next;
     await next.signIn(BASE, 'prof', 'login');
@@ -2975,5 +2975,253 @@ describe('v1.0.6 서버 요청 거절 및 미저장 턴 경고', () => {
     ]);
     expect(session('s1').notice).toBe('');
     expect(session('s1').noticeTone).toBeUndefined();
+  });
+});
+
+describe('SessionRegistry canonical authority wire (v1.0.6)', () => {
+  const canonicalPng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4, 5, 6, 7, 8]).toString('base64');
+  const emitReady = (target: FakeSocket, payload: Record<string, unknown> = { session_authority: true, change_events: true }) => {
+    target.serverFrame({ jsonrpc: '2.0', method: 'event', params: { type: 'gateway.ready', payload } });
+  };
+  const emitCanonical = (target: FakeSocket, frame: Record<string, unknown>) => {
+    target.serverFrame({ jsonrpc: '2.0', method: 'event', params: frame });
+  };
+
+  async function setupCanonical(profile = '') {
+    const auth = fakeAuth();
+    const scope = fakeScope();
+    let snap!: RegistrySnapshot;
+    const deps: RegistryDeps = {
+      auth: () => auth as unknown as AuthOwner,
+      link: owner => new ConnectionOwner(owner),
+      now: () => 1_000,
+      sleep: async () => undefined,
+      scope,
+    };
+    const registry = new SessionRegistry(next => { snap = next; }, deps);
+    current = registry;
+    await registry.signIn(BASE, profile, 'saved');
+    await vi.waitFor(() => expect(FakeSocket.instances).toHaveLength(1));
+    await frames();
+    return { registry, auth, scope, snap: () => snap, session: (id: string) => snap.sessions[id] };
+  }
+
+  it('gateway.ready 전에는 resume/create를 보류하고 canonical 수신 뒤 닫힌 키 집합으로 전송한다', async () => {
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['session.list'] = () => ({ sessions: [] });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: `live-${params.session_id}`,
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      revision: 1,
+      execution_generation: 2,
+      subscription_id: 'sub-1',
+    });
+    FakeSocket.handlers['session.create'] = () => ({
+      session_id: 'live-created',
+      stored_session_id: 'stored-created',
+      messages: [],
+      info: {},
+      revision: 1,
+      execution_generation: 1,
+      subscription_id: 'sub-new',
+    });
+
+    const { registry, snap } = await setupCanonical('work');
+    const listing = registry.ws('session.list', { limit: 1 });
+    const opening = registry.open('s1');
+    const creating = registry.create();
+    await frames();
+    expect(callsOf('session.list')).toHaveLength(0);
+    expect(callsOf('session.resume')).toHaveLength(0);
+    expect(callsOf('session.create')).toHaveLength(0);
+
+    emitReady(socket());
+    await listing;
+    await opening;
+    await creating;
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+
+    expect(callsOf('session.list')).toHaveLength(1);
+    expect(callsOf('session.resume')[0].params).toEqual({ session_id: 's1', source: 'gui', profile: 'work' });
+    const createParams = callsOf('session.create')[0].params;
+    expect(createParams.source).toBe('gui');
+    expect(createParams.profile).toBe('work');
+    expect(typeof createParams.request_id).toBe('string');
+    expect(createParams).not.toHaveProperty('close_on_disconnect');
+    expect(createParams).not.toHaveProperty('idempotency_key');
+  });
+
+  it('canonical 이미지·파일·평문 전송과 실패 시 image.detach 미호출 및 started 접수를 지킨다', async () => {
+    const order: string[] = [];
+    FakeSocket.handlers['runtime.describe'] = () => { order.push('runtime.describe'); return { ok: true }; };
+    FakeSocket.handlers['image.attach_bytes'] = () => { order.push('image.attach_bytes'); return { attached: true, path: '/srv/img.png', mime: 'image/png' }; };
+    FakeSocket.handlers['file.attach'] = () => { order.push('file.attach'); return { attached: true, ref_text: '@file:r1' }; };
+    FakeSocket.handlers['session.resume'] = () => ({
+      session_id: 'live-s1', stored_session_id: 's1', messages: [], info: {}, running: false,
+      revision: 1, execution_generation: 2, subscription_id: 'sub-1',
+    });
+    FakeSocket.handlers['prompt.submit'] = () => { order.push('prompt.submit'); return { status: 'started', execution_generation: 3, revision: 2 }; };
+
+    const { registry, snap } = await setupCanonical('work');
+    emitReady(socket());
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    await registry.open('s1');
+
+    const img: Attachment = { kind: 'image', id: 'i1', name: 'i1.png', mimeType: 'image/png', size: 16, contentBase64: canonicalPng, previewUri: 'file:///p.png' };
+    const doc: Attachment = { kind: 'file', id: 'f1', name: 'doc.txt', size: 5, dataUrl: 'data:text/plain;base64,aGVsbG8=' };
+    expect(await registry.send('s1', '이미지 첨부', [img, doc])).toBe('sent');
+    expect(order).toContain('runtime.describe');
+    expect(order.indexOf('runtime.describe')).toBeLessThan(order.indexOf('image.attach_bytes'));
+    expect(callsOf('file.attach')[0].params.profile).toBe('work');
+    const firstSubmit = callsOf('prompt.submit')[0].params;
+    expect(typeof firstSubmit.submission_id).toBe('string');
+    expect(firstSubmit.attachments).toEqual([{ path: '/srv/img.png', mime: 'image/png' }]);
+
+    socket().emit('message.complete', 'live-s1', { status: 'complete' });
+    await vi.waitFor(() => expect(snap().sessions.s1.running).toBe(false));
+
+    expect(await registry.send('s1', '평문 전송')).toBe('sent');
+    const plainSubmit = callsOf('prompt.submit')[1].params;
+    expect(typeof plainSubmit.submission_id).toBe('string');
+    expect(plainSubmit).not.toHaveProperty('attachments');
+
+    socket().emit('message.complete', 'live-s1', { status: 'complete' });
+    await vi.waitFor(() => expect(snap().sessions.s1.running).toBe(false));
+
+    FakeSocket.handlers['prompt.submit'] = () => { throw { code: 4001, serverMessage: 'conflict', data: { reason: 'revision_conflict', revision: 9, execution_generation: 4 } }; };
+    await expect(registry.send('s1', '거절될 이미지', [img])).rejects.toThrow();
+    expect(callsOf('image.detach')).toHaveLength(0);
+  });
+
+  it('스냅샷 커서로 프롬프트를 복원하고 approval.respond/clarify.respond 및 4001 만료를 처리한다', async () => {
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['session.resume'] = () => ({
+      session_id: 'live-s1',
+      stored_session_id: 's1',
+      messages: [],
+      info: {},
+      running: true,
+      revision: 3,
+      execution_generation: 5,
+      replay_epoch: 'ep-1',
+      last_sequence: 10,
+      prompts: [
+        { kind: 'approval', prompt_id: 'ap-1', execution_generation: 5, command: 'rm -rf tmp', choices: ['once', 'deny'] },
+        { kind: 'clarify', prompt_id: 'cl-1', execution_generation: 5, question: '계속?', choices: ['yes', 'no'] },
+      ],
+    });
+    FakeSocket.handlers['approval.respond'] = () => ({ ok: true });
+    FakeSocket.handlers['clarify.respond'] = () => {
+      throw { code: 4001, serverMessage: 'stale', data: { reason: 'approval_not_pending' } };
+    };
+
+    const { registry, snap } = await setupCanonical();
+    emitReady(socket());
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    await registry.open('s1');
+    expect(snap().requests.map(r => r.promptId)).toEqual(['ap-1', 'cl-1']);
+
+    emitCanonical(socket(), { type: 'approval.settled', session_id: 'live-s1', seq: 9, replay_epoch: 'ep-1', execution_generation: 5, payload: { prompt_id: 'ap-1' } });
+    await frames();
+    expect(snap().requests.map(r => r.promptId)).toEqual(['ap-1', 'cl-1']);
+
+    const apWire = snap().requests[0].wireId;
+    const clWire = snap().requests[1].wireId;
+    await registry.respondApproval(apWire, 'once');
+    expect(callsOf('approval.respond')[0].params).toEqual({
+      session_id: 'live-s1',
+      execution_generation: 5,
+      prompt_id: 'ap-1',
+      choice: 'once',
+    });
+    expect(snap().requests.map(r => r.promptId)).toEqual(['cl-1']);
+
+    await expect(registry.respondClarify(clWire, { 'cl-1': 'yes' }))
+      .rejects.toThrow('이 요청은 이미 만료됐어. 다시 연결해 상태를 확인해줘.');
+    expect(snap().requests).toHaveLength(0);
+  });
+
+  it('message.delta null 가드·interrupt execution_generation·leave session.detach·replay_gap 지연·4513 안내를 지킨다', async () => {
+    let releaseSubmit!: (value: unknown) => void;
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['session.resume'] = () => ({
+      session_id: 'live-s1',
+      stored_session_id: 's1',
+      messages: [],
+      info: {},
+      running: false,
+      revision: 1,
+      execution_generation: 7,
+      subscription_id: 'sub-7',
+    });
+    vi.mocked(JsonRpcGatewayClient.prototype.request).mockRestore();
+    const freshOrig = JsonRpcGatewayClient.prototype.request;
+    vi.spyOn(JsonRpcGatewayClient.prototype, 'request').mockImplementation(function (this: JsonRpcGatewayClient, ...args: unknown[]) {
+      if (args[0] === 'prompt.submit') return new Promise(resolve => { releaseSubmit = resolve; }) as never;
+      return (freshOrig as (...a: unknown[]) => Promise<unknown>).apply(this, args);
+    } as never);
+
+    const { registry, snap, session } = await setupCanonical();
+    emitReady(socket());
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    await registry.open('s1');
+
+    socket().emit('message.start', 'live-s1');
+    socket().emit('message.delta', 'live-s1', { text: '안녕' });
+    socket().emit('message.delta', 'live-s1', { text: null });
+    await frames();
+    expect(session('s1').streaming).toBe('안녕');
+
+    await registry.interrupt('s1');
+    expect(callsOf('session.interrupt')[0].params).toEqual({ session_id: 'live-s1', execution_generation: 7 });
+
+    socket().emit('message.complete', 'live-s1', { status: 'complete' });
+    await frames();
+    const resumesBeforeSend = callsOf('session.resume').length;
+    const sending = registry.send('s1', '전송 중');
+    await vi.waitFor(() => expect(releaseSubmit).toBeTypeOf('function'));
+
+    emitCanonical(socket(), { type: 'session.replay_gap', session_id: 'live-s1', payload: {} });
+    await frames();
+    expect(callsOf('session.resume')).toHaveLength(resumesBeforeSend);
+
+    releaseSubmit({ status: 'started', execution_generation: 8, revision: 2 });
+    expect(await sending).toBe('sent');
+    await vi.waitFor(() => expect(callsOf('session.resume').length).toBeGreaterThan(resumesBeforeSend));
+
+    registry.leave('s1');
+    await frames();
+    expect(callsOf('session.detach')[0].params).toEqual({ session_id: 'live-s1', subscription_id: 'sub-7' });
+
+    socket().dispatchEvent(Object.assign(new Event('close'), { code: 4513, reason: 'starting' }));
+    await frames();
+    expect(snap().auth.notice).toContain('Hermes 게이트웨이를 시작하는 중이야.');
+  });
+
+  it('gateway.ready 타임아웃 시 레거시 session.resume/session.create를 보내지 않고 reconnecting으로 전환한다', async () => {
+    const auth = fakeAuth();
+    const scope = fakeScope();
+    let snap!: RegistrySnapshot;
+    const registry = new SessionRegistry(next => { snap = next; }, {
+      auth: () => auth as unknown as AuthOwner,
+      link: owner => new ConnectionOwner(owner, { readyTimeoutMs: 200 }),
+      now: () => 1_000,
+      sleep: async () => undefined,
+      scope,
+    });
+    current = registry;
+    await registry.signIn(BASE, 'work', 'saved');
+    await vi.waitFor(() => expect(FakeSocket.instances).toHaveLength(1));
+
+    const opening = registry.open('s1');
+    const creating = registry.create().catch((error: unknown) => error);
+    await vi.waitFor(() => expect(snap.connection).toBe('reconnecting'), { timeout: 2_000 });
+    await opening;
+    expect(await creating).toBeInstanceOf(Error);
+    expect(callsOf('session.resume')).toHaveLength(0);
+    expect(callsOf('session.create')).toHaveLength(0);
   });
 });
