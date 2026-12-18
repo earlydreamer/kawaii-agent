@@ -1400,6 +1400,97 @@ describe("canonical conversation wire", () => {
     return { conversation, request, fences, ensure, events };
   }
 
+  it("restores snapshot prompts, filters old events, and settles later prompts", async () => {
+    const f = canonicalSetup();
+    f.request.mockResolvedValueOnce({ session_id: "s1", messages: [], execution_generation: 4, replay_epoch: "e", last_sequence: 10,
+      prompts: [{ kind: "approval", prompt_id: "a", execution_generation: 4, command: "ls", choices: ["once", "deny"] },
+        { kind: "clarify", prompt_id: "q", execution_generation: 4, question: "왜?" }] });
+    await f.conversation.open();
+    expect(f.conversation.getPendingActions().map(a => a.actionId)).toEqual(["a", "q"]);
+    const send = (type: string, seq: number, payload: Record<string, unknown>) => f.conversation.event(
+      { type, session_id: "s1", replay_epoch: "e", seq, execution_generation: 4, payload } as never);
+    send("approval.request", 9, { prompt_id: "old", execution_generation: 4, command: "ls", choices: ["once"] });
+    send("approval.settled", 10, { prompt_id: "a", execution_generation: 4 });
+    expect(f.conversation.getPendingActions().map(a => a.actionId)).toEqual(["a", "q"]);
+    send("approval.request", 11, { prompt_id: "new", execution_generation: 4, command: "ls", choices: ["once"] });
+    send("approval.settled", 12, { prompt_id: "a", execution_generation: 4 });
+    send("approval.settled", 14, { prompt_id: "late", execution_generation: 4 });
+    send("approval.request", 13, { prompt_id: "late", execution_generation: 4, command: "ls", choices: ["once"] });
+    expect(f.conversation.getPendingActions().map(a => a.actionId)).toEqual(["q", "new"]);
+    expect(f.events).toContainEqual(expect.objectContaining({ type: "action.resolved", actionId: "a" }));
+  });
+
+  it("reconciles buffered settled and request frames against the snapshot cursor", async () => {
+    const f = canonicalSetup();
+    let resume!: (value: Record<string, unknown>) => void;
+    f.request.mockImplementationOnce(() => new Promise(done => { resume = done; }));
+    const opening = f.conversation.open("s1");
+    const send = (type: string, seq: number, payload: Record<string, unknown>) => f.conversation.event(
+      { type, session_id: "s1", replay_epoch: "e", seq, execution_generation: 4, payload } as never);
+    send("approval.request", 8, { prompt_id: "ended", execution_generation: 4, command: "ls", choices: ["once"] });
+    send("approval.settled", 9, { prompt_id: "ended", execution_generation: 4 });
+    send("approval.request", 11, { prompt_id: "new", execution_generation: 4, command: "ls", choices: ["once"] });
+    resume({ session_id: "s1", messages: [], execution_generation: 4, replay_epoch: "e", last_sequence: 10, prompts: [] });
+    await opening;
+    expect(f.conversation.getPendingActions().map(a => a.actionId)).toEqual(["new"]);
+  });
+
+  it("sends canonical responses and retains a card until the RPC succeeds", async () => {
+    const f = canonicalSetup();
+    f.request.mockResolvedValueOnce({ session_id: "s1", messages: [], execution_generation: 4, prompts: [
+      { kind: "approval", prompt_id: "a", execution_generation: 4, command: "ls", choices: ["once"] },
+      { kind: "clarify", prompt_id: "q", execution_generation: 4, question: "왜?" }] });
+    await f.conversation.open();
+    let resolve!: (value: Record<string, unknown>) => void;
+    f.request.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+    const sending = f.conversation.respondApproval("a", "once");
+    expect(f.conversation.getPendingActions().find(a => a.actionId === "a")?.submission).toBe("sending");
+    expect(f.request).toHaveBeenLastCalledWith("approval.respond", { session_id: "s1", execution_generation: 4, prompt_id: "a", choice: "once" });
+    resolve({ status: "resolved" }); await sending;
+    await f.conversation.respondClarify("q", { q: "답" });
+    expect(f.request).toHaveBeenLastCalledWith("clarify.respond", { session_id: "s1", execution_generation: 4, prompt_id: "q", answer: "답" });
+    expect(f.conversation.getPendingActions()).toEqual([]);
+  });
+
+  it("adopts a refusal fence and removes an expired canonical prompt", async () => {
+    const f = canonicalSetup();
+    f.request.mockResolvedValueOnce({ session_id: "s1", messages: [], execution_generation: 4, prompts: [
+      { kind: "approval", prompt_id: "a", execution_generation: 4, command: "ls", choices: ["once"] }] });
+    await f.conversation.open();
+    f.request.mockRejectedValueOnce(new GatewayRpcError(4001, "refused", undefined, { reason: "stale_generation", revision: 8, execution_generation: 5 }));
+    await expect(f.conversation.respondApproval("a", "once")).rejects.toThrow("stale_generation");
+    expect(f.conversation.getPendingActions()).toEqual([]);
+    expect(f.fences.get("profile", "s1")).toMatchObject({ revision: 8, executionGeneration: 5 });
+  });
+
+  it("does not resend an uncertain canonical response", async () => {
+    const f = canonicalSetup();
+    f.request.mockResolvedValueOnce({ session_id: "s1", messages: [], execution_generation: 4, prompts: [
+      { kind: "approval", prompt_id: "a", execution_generation: 4, command: "ls", choices: ["once"] }] });
+    await f.conversation.open();
+    f.request.mockRejectedValueOnce(new Error("timeout"));
+    await expect(f.conversation.respondApproval("a", "once")).rejects.toThrow("timeout");
+    await expect(f.conversation.respondApproval("a", "once")).rejects.toThrow("불확실");
+    expect(f.request.mock.calls.filter(([method]) => method === "approval.respond")).toHaveLength(1);
+  });
+
+  it("routes server requests and canonical prompts independently", async () => {
+    const f = canonicalSetup();
+    const answer = vi.fn(async () => undefined);
+    const conversation = new GatewayConversation(f.request as GatewayRequest, () => undefined, async () => undefined,
+      "profile", undefined, undefined, undefined, answer, undefined,
+      { wireMode: () => "canonical", fences: f.fences, ensureExplicitAttachments: f.ensure });
+    f.request.mockResolvedValueOnce({ session_id: "s1", messages: [], execution_generation: 4,
+      prompts: [{ kind: "approval", prompt_id: "canonical", execution_generation: 4, command: "ls", choices: ["once"] }],
+      open_requests: [{ id: "wire", method: "approval", params: { session_id: "s1", request_id: "server", command: "pwd", choices: ["once"] } }] });
+    await conversation.open();
+    expect(conversation.getPendingActions().map(a => a.actionId).sort()).toEqual(["canonical", "server"]);
+    await conversation.respondApproval("server", "once");
+    await conversation.respondApproval("canonical", "once");
+    expect(answer).toHaveBeenCalledWith("wire", "s1", { choice: "once", all: false });
+    expect(f.request).toHaveBeenCalledWith("approval.respond", { session_id: "s1", execution_generation: 4, prompt_id: "canonical", choice: "once" });
+  });
+
   it("uses canonical create, resume, submit and detach frames", async () => {
     const f = canonicalSetup();
     await f.conversation.open();

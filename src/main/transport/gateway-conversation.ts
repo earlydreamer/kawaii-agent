@@ -1,4 +1,4 @@
-import { buildCanonicalCreateParams, buildCanonicalResumeParams, buildCanonicalSubmitParams, classifyCanonicalAdmission, parseCanonicalRefusal } from "../../shared/canonical-protocol";
+import { buildCanonicalCreateParams, buildCanonicalResumeParams, buildCanonicalSubmitParams, classifyCanonicalAdmission, parseCanonicalRefusal, normalizeCanonicalPrompt, synthesizeSnapshotPrompts } from "../../shared/canonical-protocol";
 import { adoptCanonicalFence, type DesktopCanonicalContext } from "./gateway-canonical";
 import type { ConversationDisplay, PendingAction } from "../../shared/surface-state";
 import { applyDisplayEvent } from "../../shared/display-messages";
@@ -49,10 +49,14 @@ export class GatewayConversation {
   private revision = 0;
   private turnRevision = 0;
   private buffered: GatewayEvent[] = [];
+  private promptCursor?: { generation: number; epoch: string; sequence: number };
   private readonly actions = new Map<string, {
     kind: "approval" | "clarify"; payload: Row; order: number; fromEvent: boolean;
     submission?: "sending" | "uncertain"; answered: Set<string>;
     serverRequestId?: string;
+    source?: "canonical-prompt" | "server-request";
+    promptId?: string;
+    executionGeneration?: number;
   }>();
   private readonly resolvedActions = new Set<string>();
   private readonly cancelledServerRequests = new Set<string>();
@@ -554,6 +558,8 @@ export class GatewayConversation {
       await this.onIdentity(identity, method === "session.resume" ? string(params.session_id) : undefined);
       this.assertCurrent(epoch);
       const sameLive = this.identity?.liveId === identity.liveId;
+      this.promptCursor = this.isCanonical && typeof result.execution_generation === "number" && typeof result.replay_epoch === "string" && typeof result.last_sequence === "number"
+        ? { generation: result.execution_generation, epoch: result.replay_epoch, sequence: result.last_sequence } : undefined;
       if (!sameLive) { this.resolvedActions.clear(); this.cancelledServerRequests.clear(); }
       this.identity = identity;
       this.currentImages = [];
@@ -574,6 +580,7 @@ export class GatewayConversation {
       // Events received during identity persistence belong after this boundary.
       for (const event of this.buffered.slice(0, snapshotBoundary)) {
         if (event.session_id !== liveId || (event.type !== "approval.request" && event.type !== "clarify.request")) continue;
+        if (this.isCanonical && !event.serverRequestId) continue;
         const kind = event.type === "approval.request" ? "approval" : "clarify";
         const payload = record(event.payload), id = string(payload.request_id), key = actionId(kind, id);
         // This frame may postdate the server's snapshot, even though it arrived
@@ -582,7 +589,7 @@ export class GatewayConversation {
         if (!id || this.actions.has(key) || this.resolvedActions.has(key) || namesNothing(kind, payload)
           || (event.serverRequestId && this.cancelledServerRequests.has(event.serverRequestId))) continue;
         ++this.revision;
-        this.actions.set(key, { kind, payload, serverRequestId: event.serverRequestId,
+        this.actions.set(key, { kind, payload, serverRequestId: event.serverRequestId, source: event.serverRequestId ? "server-request" : undefined,
           order: this.nextActionOrder(), fromEvent: true, answered: new Set() });
         staged.push(key);
       }
@@ -619,7 +626,7 @@ export class GatewayConversation {
         const currentKeys = new Set(openRequests.map((event) => actionId(
           event.type === "approval.request" ? "approval" : "clarify", string(record(event.payload).request_id))));
         for (const key of this.actions.keys()) {
-          if (!currentKeys.has(key) && !bufferedServerActions.has(key)) {
+          if ((!this.isCanonical || this.actions.get(key)?.source !== "canonical-prompt") && !currentKeys.has(key) && !bufferedServerActions.has(key)) {
             this.actions.delete(key);
             this.resolvedActions.add(key);
           }
@@ -629,8 +636,25 @@ export class GatewayConversation {
           const value = record(event.payload), id = string(value.request_id), key = actionId(kind, id);
           if (this.resolvedActions.has(key) || this.cancelledServerRequests.has(event.serverRequestId!)) continue;
           const existing = this.actions.get(key);
-          this.actions.set(key, { kind, payload: value, serverRequestId: event.serverRequestId,
+          this.actions.set(key, { kind, payload: value, serverRequestId: event.serverRequestId, source: "server-request",
             order: existing?.order ?? this.nextActionOrder(), fromEvent: existing?.fromEvent ?? false, answered: new Set() });
+          if (!staged.includes(key)) staged.push(key);
+        }
+      }
+      if (this.isCanonical && Array.isArray(result.prompts)) {
+        const prompts = synthesizeSnapshotPrompts(liveId, result);
+        const keys = new Set(prompts.map(prompt => actionId(prompt.kind, prompt.prompt_id)));
+        for (const [key, action] of this.actions) {
+          if (action.source === "canonical-prompt" && !keys.has(key)) this.actions.delete(key);
+        }
+        for (const prompt of prompts) {
+          const key = actionId(prompt.kind, prompt.prompt_id);
+          if (this.canonical!.fences.isStaleGeneration(this.profile, liveId, prompt.execution_generation)) continue;
+          const existing = this.actions.get(key);
+          this.resolvedActions.delete(key);
+          this.actions.set(key, { kind: prompt.kind, payload: { ...prompt.params, request_id: prompt.prompt_id },
+            source: "canonical-prompt", promptId: prompt.prompt_id, executionGeneration: prompt.execution_generation,
+            order: existing?.order ?? this.nextActionOrder(), fromEvent: false, answered: new Set() });
           if (!staged.includes(key)) staged.push(key);
         }
       }
@@ -942,6 +966,11 @@ export class GatewayConversation {
         await this.answerServerRequest(action.serverRequestId, liveId, { choice, all: false });
         return;
       }
+      if (action.source === "canonical-prompt") {
+        await this.request("approval.respond", { session_id: liveId, execution_generation: action.executionGeneration,
+          prompt_id: action.promptId, choice });
+        return;
+      }
       const result = await this.request<Row>("approval.respond", {
         session_id: liveId, request_id: requestId, choice, all: false,
       });
@@ -964,6 +993,13 @@ export class GatewayConversation {
         await this.answerServerRequest(action.serverRequestId, liveId, { answers: Object.fromEntries(questions.map((question) => [
           question.id, question.multiSelect ? JSON.stringify(answers[question.id].split("\n").filter(Boolean)) : answers[question.id],
         ])) });
+        return;
+      }
+      if (action.source === "canonical-prompt") {
+        if (questions.length !== 1) throw new GatewayRpcError(4001, "이 질문 형식은 응답할 수 없어. 다시 연결해 확인해줘.");
+        const question = questions[0];
+        await this.request("clarify.respond", { session_id: liveId, execution_generation: action.executionGeneration,
+          prompt_id: action.promptId, answer: question.multiSelect ? JSON.stringify(answers[question.id].split("\n").filter(Boolean)) : answers[question.id] });
         return;
       }
       for (const question of questions) {
@@ -1002,11 +1038,20 @@ export class GatewayConversation {
       this.resolvedActions.add(key);
       this.emit({ type: "action.resolved", runId, actionId: requestId, kind });
     } catch (error) {
+      const refusal = action.source === "canonical-prompt" && error instanceof GatewayRpcError
+        ? parseCanonicalRefusal(error.code, error.data) : undefined;
+      if (refusal && ["approval_not_pending", "stale_generation", "unknown_execution", "not_found"].includes(refusal.reason)
+        && this.actions.get(key) === action) {
+        this.actions.delete(key);
+        this.resolvedActions.add(key);
+        this.emit({ type: "action.resolved", runId, actionId: requestId, kind });
+      }
       if (!this.disposed && epoch === this.epoch && this.identity?.liveId === liveId
         && this.runId === runId && this.actions.get(key) === action) {
         action.submission = error instanceof GatewayRpcError ? undefined : "uncertain";
         this.emitAction(key);
       }
+      if (refusal) throw new Error(`요청 응답을 처리하지 못했어 (${refusal.reason}). 현재 세션 상태를 확인해줘.`);
       throw error;
     }
   }
@@ -1024,6 +1069,12 @@ export class GatewayConversation {
       const frame = event as unknown as Row;
       const generation = frame.execution_generation ?? payload.execution_generation;
       if (this.canonical!.fences.isStaleGeneration(this.profile, event.session_id, generation)) return;
+      if (!event.serverRequestId && ["approval.request", "clarify.request", "approval.settled", "clarify.settled"].includes(event.type)
+        && this.promptCursor && typeof generation === "number") {
+        const cursor = this.promptCursor;
+        if (generation < cursor.generation || (generation === cursor.generation && frame.replay_epoch === cursor.epoch
+          && typeof frame.seq === "number" && frame.seq <= cursor.sequence)) return;
+      }
       adoptCanonicalFence(this.canonical!, this.profile, event.session_id, {
         execution_generation: generation,
         ...(["session.info", "session.updated"].includes(event.type) ? { revision: frame.revision ?? payload.revision } : {}),
@@ -1110,6 +1161,19 @@ export class GatewayConversation {
       this.reportDelivery(this.runId!, "accepted"); return;
     }
     if (event.type === "approval.request" || event.type === "clarify.request") {
+      if (this.isCanonical && !event.serverRequestId) {
+        const kind = event.type === "approval.request" ? "approval" : "clarify";
+        const prompt = normalizeCanonicalPrompt(kind, event.session_id, payload);
+        if (!prompt) return;
+        const key = actionId(kind, prompt.prompt_id);
+        if (this.actions.has(key) || this.resolvedActions.has(key)) return;
+        if (!this.runId) this.beginTurn();
+        this.actions.set(key, { kind, payload: { ...prompt.params, request_id: prompt.prompt_id }, source: "canonical-prompt",
+          promptId: prompt.prompt_id, executionGeneration: prompt.execution_generation,
+          order: this.nextActionOrder(), fromEvent: true, answered: new Set() });
+        this.emitAction(key);
+        return;
+      }
       const id = string(payload.request_id);
       if (!id) return;
       const kind = event.type === "approval.request" ? "approval" : "clarify";
@@ -1119,9 +1183,19 @@ export class GatewayConversation {
       const existing = this.actions.get(key);
       if (existing && (!event.serverRequestId || existing.serverRequestId === event.serverRequestId)) return;
       if (!this.runId) this.beginTurn();
-      this.actions.set(key, { kind, payload, serverRequestId: event.serverRequestId,
+      this.actions.set(key, { kind, payload, serverRequestId: event.serverRequestId, source: event.serverRequestId ? "server-request" : undefined,
         order: existing?.order ?? this.nextActionOrder(), fromEvent: true, answered: new Set() });
       this.emitAction(key);
+      return;
+    }
+    if (this.isCanonical && (event.type === "approval.settled" || event.type === "clarify.settled")) {
+      const id = string(payload.prompt_id), kind = event.type === "approval.settled" ? "approval" : "clarify";
+      const key = actionId(kind, id), action = this.actions.get(key);
+      if (!id || (action && action.source !== "canonical-prompt")) return;
+      this.resolvedActions.add(key);
+      if (!action) return;
+      this.actions.delete(key);
+      if (this.runId) this.emit({ type: "action.resolved", runId: this.runId, actionId: id, kind });
       return;
     }
     if (event.type === "clarify.expire" || event.type === "approval.expire") {
