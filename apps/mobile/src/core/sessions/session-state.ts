@@ -119,6 +119,7 @@ export class SessionState {
   private tailDirty = false;
   private telegramRows: TranscriptMessage[] = [];
   private unsavedReply = false;
+  private unsavedEpoch = 0;
   private turnNotice: 'none' | 'warning' | 'unsaved' = 'none';
   /** resume 중에는 다른 세션 것 포함 모든 이벤트를 버퍼에 둔다. */
   opening = false;
@@ -374,8 +375,9 @@ export class SessionState {
       if (this.unsavedReply) {
         if (current()) this.set({ historyState: 'ready' });
       } else {
+        const unsavedEpoch = this.unsavedEpoch;
         const historyReady = await this.refreshHistory(client, generation);
-        if (current()) this.set(historyReady ? { historyState: 'ready' }
+        if (current() && unsavedEpoch === this.unsavedEpoch) this.set(historyReady ? { historyState: 'ready' }
           : { historyState: 'failed', notice: HISTORY_FAILED_NOTICE });
       }
       // 복원한 세션이 이미 끝났고 화면도 보고 있지 않으면 추적에서 내린다(snapshot은 남는다).
@@ -451,8 +453,10 @@ export class SessionState {
   private async refreshHistory(client: JsonRpcGatewayClient, generation: number) {
     const runtimeId = this.snap.runtimeId;
     if (!runtimeId) return false;
+    const unsavedEpoch = this.unsavedEpoch;
     const result = await readStableHistory({
-      current: () => !this.detached && generation === this.host.generation() && client === this.host.client() && runtimeId === this.snap.runtimeId,
+      current: () => !this.detached && generation === this.host.generation() && client === this.host.client()
+        && runtimeId === this.snap.runtimeId && unsavedEpoch === this.unsavedEpoch,
       revision: () => this.revision,
       barrier: () => client.sessionReplayBarrier(runtimeId),
       read: () => client.request<SessionHistoryResult>('session.history', { session_id: runtimeId, ...this.host.scope() }),
@@ -531,6 +535,7 @@ export class SessionState {
         const replyText = streamed || (alreadySealed ? '' : payloadText);
         const nextMessages = replyText ? [...this.snap.messages, { role: 'assistant' as const, text: replyText }] : this.snap.messages;
         this.unsavedReply = true;
+        this.unsavedEpoch++;
         this.turnNotice = 'unsaved';
         this.set({
           running: false,
@@ -557,7 +562,8 @@ export class SessionState {
       if (client) {
         const generation = this.host.generation();
         const runtimeId = this.snap.runtimeId;
-        const failed = () => { if (!this.detached && generation === this.host.generation() && client === this.host.client() && runtimeId === this.snap.runtimeId)
+        const unsavedEpoch = this.unsavedEpoch;
+        const failed = () => { if (!this.detached && generation === this.host.generation() && client === this.host.client() && runtimeId === this.snap.runtimeId && unsavedEpoch === this.unsavedEpoch)
           this.set({ notice: COMPLETED_HISTORY_FAILED_NOTICE, noticeTone: undefined, historyState: 'failed' }); };
         void this.refreshHistory(client, generation)
           .then(ready => { if (!ready) failed(); })
@@ -747,7 +753,8 @@ export class SessionState {
     }
     if (!await clearImages()) this.set({ notice: IMAGE_STORE_NOTICE });
     if (!this.unsavedReply) {
-      const historyFailed = () => { if (stillCurrent() && !this.unsavedReply) this.set({ notice: SENT_HISTORY_FAILED_NOTICE, noticeTone: undefined, historyState: 'failed' }); };
+      const unsavedEpoch = this.unsavedEpoch;
+      const historyFailed = () => { if (stillCurrent() && unsavedEpoch === this.unsavedEpoch) this.set({ notice: SENT_HISTORY_FAILED_NOTICE, noticeTone: undefined, historyState: 'failed' }); };
       await this.refreshHistory(client, generation)
         .then(ready => { if (!ready) historyFailed(); })
         .catch(historyFailed);
