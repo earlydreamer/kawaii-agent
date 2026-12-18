@@ -1599,17 +1599,45 @@ describe("canonical conversation wire", () => {
     expect(resumes()).toBe(2);
   });
 
-  it("adds the profile envelope only to strict session verbs", async () => {
+  it("adds the profile envelope only to methods whose contract takes it", async () => {
     const f = canonicalSetup(); await f.conversation.open();
     await f.conversation.refreshHistory();
-    expect(f.request).toHaveBeenLastCalledWith("session.history", { session_id: "s1" });
+    expect(f.request).toHaveBeenLastCalledWith("session.history", { session_id: "s1", profile: "profile" });
+    await f.conversation.refreshProgress();
+    expect(f.request).toHaveBeenLastCalledWith("subagent.list", { session_id: "s1" });
+  });
+
+  it("replays stale-stamped buffered events after a snapshot but drops stale prompts", async () => {
+    const f = canonicalSetup();
+    f.request.mockImplementationOnce(async () => {
+      f.conversation.event({ type: "status.update", session_id: "s1", execution_generation: 3, payload: { kind: "status", text: "idle" } } as never);
+      f.conversation.event({ type: "approval.request", session_id: "s1", execution_generation: 3,
+        payload: { prompt_id: "old", execution_generation: 3, command: "ls", choices: ["once", "deny"] } } as never);
+      return { session_id: "s1", messages: [], info: {}, revision: 2, execution_generation: 4, subscription_id: "sub1" };
+    });
+    await f.conversation.open();
+    expect(f.conversation.getProgress().status).toEqual({ kind: "status", text: "idle" });
+    expect(f.conversation.getPendingActions()).toEqual([]);
+  });
+
+  it("defers a replay gap until a send in preparation has submitted", async () => {
+    const f = canonicalSetup(); await f.conversation.open();
+    const resumes = () => f.request.mock.calls.filter(([method]) => method === "session.resume").length;
+    await f.conversation.submit("hello", async () => {
+      f.conversation.event({ type: "session.replay_gap", session_id: "s1", payload: {} });
+      await new Promise(resolve => setTimeout(resolve, 5));
+      expect(resumes()).toBe(0);
+      return "hello";
+    });
+    expect(f.request).toHaveBeenCalledWith("prompt.submit", expect.objectContaining({ text: "hello" }));
+    await vi.waitFor(() => expect(resumes()).toBe(1));
   });
 
   it("fences execution controls, stale events and refusal data", async () => {
     const f = canonicalSetup(); await f.conversation.open(); await f.conversation.submit("hello");
     await f.conversation.interrupt(); await f.conversation.steer("change");
     expect(f.request).toHaveBeenCalledWith("session.interrupt", { session_id: "s1", execution_generation: 4, profile: "profile" });
-    expect(f.request).toHaveBeenCalledWith("session.steer", { session_id: "s1", text: "change", execution_generation: 4 });
+    expect(f.request).toHaveBeenCalledWith("session.steer", { session_id: "s1", text: "change", execution_generation: 4, profile: "profile" });
     f.conversation.event({ type: "session.updated", session_id: "s1", payload: { revision: 9, execution_generation: 3 } });
     expect(f.fences.get("profile", "s1")?.revision).toBe(2);
     f.conversation.event({ type: "session.updated", session_id: "s1", execution_generation: 5, payload: { revision: 8 } } as Parameters<typeof f.conversation.event>[0]);

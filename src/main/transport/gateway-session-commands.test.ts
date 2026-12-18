@@ -170,3 +170,28 @@ it("defers a replay gap re-snapshot until a rewrite finishes", async () => {
   await f.conversation.regenerateLastReply(prepared);
   await vi.waitFor(() => expect(f.request.mock.calls.filter(([method]) => method === "session.resume").length).toBe(resumesBefore + 1));
 });
+it("lets a fork's own snapshot supersede a replay gap", async () => {
+  const f = canonicalFixture(); await f.conversation.open();
+  const base = f.request.getMockImplementation()!;
+  f.request.mockImplementation(async (method, params, timeout) => {
+    if (method === "session.mutate" && params?.operation === "branch") f.conversation.event({ type: "session.replay_gap", session_id: "s", payload: {} });
+    return base(method, params, timeout);
+  });
+  await f.conversation.fork();
+  await new Promise(resolve => setTimeout(resolve, 10));
+  expect(f.conversation.identity?.storedId).toBe("child");
+  expect(f.request.mock.calls.filter(([method, params]) => method === "session.resume" && params?.session_id === "s")).toHaveLength(0);
+});
+it("completes a compression before re-snapshotting a replay gap", async () => {
+  const f = canonicalFixture(); await f.conversation.open();
+  const base = f.request.getMockImplementation()!;
+  f.request.mockImplementation(async (method, params, timeout) => {
+    if (method === "session.mutate" && params?.operation === "compress") f.conversation.event({ type: "session.replay_gap", session_id: "s", payload: {} });
+    return base(method, params, timeout);
+  });
+  const resumes = () => f.request.mock.calls.filter(([method]) => method === "session.resume").length;
+  await f.conversation.compressSession("");
+  expect(f.conversation.getProgress().compression?.phase).not.toBe("failed");
+  const afterCompression = resumes();
+  await vi.waitFor(() => expect(resumes()).toBe(afterCompression + 1));
+});

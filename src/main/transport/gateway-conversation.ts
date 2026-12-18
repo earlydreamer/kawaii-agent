@@ -65,10 +65,12 @@ export class GatewayConversation {
   private rewritingNow = false;
   private replayGapPending = false;
   private resyncing = false;
+  private sending = 0;
+  private compressRequesting = false;
   private get rewriting(): boolean { return this.rewritingNow; }
   private set rewriting(value: boolean) {
     this.rewritingNow = value;
-    if (!value && this.replayGapPending) { this.replayGapPending = false; this.resyncAfterReplayGap(); }
+    if (!value) this.scheduleReplayGapResync();
   }
   private rewriteRunId?: string;
   private rewriteTurnObserved = false;
@@ -210,6 +212,12 @@ export class GatewayConversation {
   }
 
   async compressSession(focusTopic: string): Promise<void> {
+    this.compressRequesting = true;
+    try { await this.compressSessionNow(focusTopic); }
+    finally { this.compressRequesting = false; this.scheduleReplayGapResync(); }
+  }
+
+  private async compressSessionNow(focusTopic: string): Promise<void> {
     if (typeof focusTopic !== "string") throw new Error("압축 주제를 텍스트로 입력해줘.");
     if (this.busy || this.uncertain || this.disposed || !this.identity) throw new Error("현재 실행과 연결 상태를 먼저 확인해줘.");
     const epoch = this.epoch, liveId = this.identity.liveId, version = this.infoVersion, turnRevision = this.turnRevision, revision = ++this.revision;
@@ -675,6 +683,7 @@ export class GatewayConversation {
       const wireMethod = this.isCanonical && method === "session.activate" ? "session.resume" : method;
       const result = await this.request<Row>(wireMethod, wireParams);
       this.assertCurrent(epoch);
+      this.replayGapPending = false;
       if (this.isCanonical) {
         // Only prompts of a superseded execution are dropped; other stale-stamped events replay.
         this.buffered = this.buffered.filter(event => {
@@ -855,6 +864,7 @@ export class GatewayConversation {
     } finally {
       this.opening = false;
       this.buffered = [];
+      this.scheduleReplayGapResync();
     }
   }
 
@@ -883,6 +893,12 @@ export class GatewayConversation {
   }
 
   private async send(runId: string, epoch: number, text: string, prepare?: (identity: ConversationIdentity) => Promise<string>, image?: GatewayImage | GatewayImage[], file?: GatewayFile | GatewayFile[]): Promise<void> {
+    this.sending++;
+    try { await this.sendNow(runId, epoch, text, prepare, image, file); }
+    finally { this.sending--; this.scheduleReplayGapResync(); }
+  }
+
+  private async sendNow(runId: string, epoch: number, text: string, prepare?: (identity: ConversationIdentity) => Promise<string>, image?: GatewayImage | GatewayImage[], file?: GatewayFile | GatewayFile[]): Promise<void> {
     try {
       this.identity!.retain = true;
       await this.onIdentity(this.identity!);
@@ -1201,8 +1217,8 @@ export class GatewayConversation {
       // The owner's replay window no longer covers this viewer: re-snapshot authoritatively.
       // A snapshot already being taken (opening) supersedes the gap.
       if (this.isCanonical && !this.opening && this.identity && event.session_id === this.identity.liveId) {
-        if (this.rewriting) this.replayGapPending = true;
-        else this.resyncAfterReplayGap();
+        this.replayGapPending = true;
+        this.scheduleReplayGapResync();
       }
       return;
     }
@@ -1210,15 +1226,28 @@ export class GatewayConversation {
     this.handle(event);
   }
 
+  /**
+   * A re-snapshot replaces the epoch, so it must never interrupt a local flow (send, rewrite,
+   * compression, fork) that is still awaiting its own replies. It runs on a later task once
+   * none is in progress; each flow re-schedules it when it ends, and any fresh snapshot
+   * (`select`) clears it. Deferring also lets a flow that continues straight into its own
+   * snapshot, like fork, start that snapshot first.
+   */
+  private scheduleReplayGapResync(): void {
+    if (this.replayGapPending) setTimeout(() => this.resyncAfterReplayGap(), 0);
+  }
+
   private resyncAfterReplayGap(): void {
     const storedId = this.identity?.storedId;
-    if (this.disposed || this.opening || this.resyncing || !storedId || !this.isCanonical) return;
+    if (!this.replayGapPending || this.disposed || this.opening || this.resyncing || this.rewriting
+      || this.sending > 0 || this.compressRequesting || !storedId || !this.isCanonical) return;
+    this.replayGapPending = false;
     this.resyncing = true;
     void this.open(storedId).catch(() => {
       if (this.disposed) return;
       this.uncertain = true;
       this.emit({ type: "conversation.progress" });
-    }).finally(() => { this.resyncing = false; });
+    }).finally(() => { this.resyncing = false; this.scheduleReplayGapResync(); });
   }
 
   private handle(event: GatewayEvent): void {
