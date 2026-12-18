@@ -1056,6 +1056,7 @@ export class GatewayConversation {
       this.emit({ type: "conversation.reasoning", runId, text: string(payload.text), replace: event.type === "reasoning.available" });
     } else if (event.type === "message.delta") {
       let text = string(payload.text);
+      if (!text) return;
       const stamp = segmentStamp(payload);
       if (stamp) {
         const admitted = admitSegmentDelta(this.segmentCursor, stamp, text);

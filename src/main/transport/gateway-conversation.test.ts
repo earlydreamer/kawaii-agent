@@ -20,6 +20,15 @@ function setup(beforeSubmit?: () => Promise<void>) {
 
 const image = { contentBase64: "c2Vuc2l0aXZl", filename: "attachment.png", name: "example.png", previewUrl: "data:image/jpeg;base64,dGlueQ==" };
 
+it("ignores empty message deltas with or without a segment stamp", async () => {
+  const { conversation, events } = setup();
+  await conversation.open();
+  await conversation.submit("hello");
+  conversation.event({ type: "message.delta", session_id: "live-1", payload: { text: null } });
+  conversation.event({ type: "message.delta", session_id: "live-1", payload: { text: "", turn_id: "turn-1", segment: 0, offset: 0 } });
+  expect(events.filter((event) => event.type === "conversation.delta")).toEqual([]);
+});
+
 it("preserves notification presentation when restoring an in-flight background process turn", async () => {
   const { conversation, request, events } = setup();
   request.mockResolvedValueOnce({ session_id: "live-2", session_key: "stored-1", messages: [], running: true,
