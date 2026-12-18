@@ -1,3 +1,5 @@
+import { buildCanonicalCreateParams, buildCanonicalResumeParams, buildCanonicalSubmitParams, classifyCanonicalAdmission, parseCanonicalRefusal } from "../../shared/canonical-protocol";
+import { adoptCanonicalFence, type DesktopCanonicalContext } from "./gateway-canonical";
 import type { ConversationDisplay, PendingAction } from "../../shared/surface-state";
 import { applyDisplayEvent } from "../../shared/display-messages";
 import { randomUUID } from "node:crypto";
@@ -80,7 +82,7 @@ export class GatewayConversation {
   private segmentCursor?: SegmentCursor;
   private streamTurnId?: string;
 
-  constructor(private readonly request: GatewayRequest,
+  constructor(private readonly rpc: GatewayRequest,
     private readonly publish: (event: HarnessEvent) => void,
     private readonly onIdentity: (identity: ConversationIdentity, predecessor?: string) => Promise<void>,
     private readonly profile?: string,
@@ -88,7 +90,41 @@ export class GatewayConversation {
     private readonly isLiveIdClaimed?: (liveId: string) => boolean,
     private readonly nextActionOrder: () => number = () => this.revision,
     private readonly answerServerRequest?: (id: string, sessionId: string, result: Row) => Promise<void>,
-    private readonly beforeSubmit?: (identity: ConversationIdentity) => Promise<void>) {}
+    private readonly beforeSubmit?: (identity: ConversationIdentity) => Promise<void>,
+    private readonly canonical?: DesktopCanonicalContext) {}
+
+  private get isCanonical(): boolean { return this.canonical?.wireMode() === "canonical"; }
+
+  private async request<T = unknown>(method: string, params?: Row, timeoutMs?: number): Promise<T> {
+    try {
+      const result = timeoutMs === undefined ? await this.rpc<T>(method, params) : await this.rpc<T>(method, params, timeoutMs);
+      if (this.isCanonical) {
+        const data = record(result), id = string(data.session_id) || string(params?.session_id);
+        if (id) adoptCanonicalFence(this.canonical!, this.profile, id, data);
+      }
+      return result;
+    } catch (error) {
+      if (this.isCanonical && error instanceof GatewayRpcError) {
+        const refusal = parseCanonicalRefusal(error.code, error.data), id = string(params?.session_id);
+        if (refusal && id) this.canonical!.fences.adopt(this.profile, id, { revision: refusal.revision, executionGeneration: refusal.executionGeneration });
+      }
+      throw error;
+    }
+  }
+
+  private async closeSession(liveId: string): Promise<boolean> {
+    if (!this.isCanonical) return (await this.request<Row>("session.close", { session_id: liveId })).closed === true;
+    const subscriptionId = this.canonical!.fences.get(this.profile, liveId)?.subscriptionId;
+    if (!subscriptionId) return true;
+    return (await this.request<Row>("session.detach", { session_id: liveId, subscription_id: subscriptionId })).detached === true;
+  }
+
+  private executionFence(liveId: string): Row {
+    if (!this.isCanonical) return {};
+    const generation = this.canonical!.fences.get(this.profile, liveId)?.executionGeneration;
+    if (generation === undefined) throw new Error("실행 상태를 확인할 수 없어. 세션을 다시 연결해줘.");
+    return { execution_generation: generation };
+  }
 
   getDisplay(): ConversationDisplay | undefined { return this.display; }
   getProgress(): SessionProgress { return this.progress; }
@@ -442,9 +478,9 @@ export class GatewayConversation {
     this.identity = undefined;
     this.actions.clear();
     try {
-      const result = await this.request<Row>("session.close", { session_id: liveId });
+      const closed = await this.closeSession(liveId);
       this.assertCurrent(epoch);
-      if (result.closed !== true) throw new Error("서버의 세션 닫기를 확인하지 못했어.");
+      if (!closed) throw new Error("서버의 세션 닫기를 확인하지 못했어.");
       this.pendingImages.delete(liveId);
     } finally { this.opening = false; this.buffered = []; }
   }
@@ -485,19 +521,31 @@ export class GatewayConversation {
         if (liveId !== this.identity?.liveId && this.isLiveIdClaimed?.(liveId)) continue;
         if (path) { for (const item of path) await this.detachImage(liveId, item); }
         else {
-          const closed = await this.request<Row>("session.close", { session_id: liveId });
-          if (typeof closed.closed !== "boolean") throw new Error("이전 이미지 업로드 상태를 정리하지 못했어. 다시 연결해줘.");
+          const closed = this.isCanonical ? await this.closeSession(liveId)
+            : typeof (await this.request<Row>("session.close", { session_id: liveId })).closed === "boolean";
+          if (!closed) throw new Error("이전 이미지 업로드 상태를 정리하지 못했어. 다시 연결해줘.");
         }
         this.pendingImages.delete(liveId);
         this.assertCurrent(epoch);
       }
-      const result = await this.request<Row>(method, params);
+      const wireParams = this.isCanonical && method === "session.create" ? buildCanonicalCreateParams(params)
+        : this.isCanonical && (method === "session.resume" || method === "session.activate")
+          ? buildCanonicalResumeParams({ session_id: string(params.session_id), profile: this.profile }) : params;
+      const wireMethod = this.isCanonical && method === "session.activate" ? "session.resume" : method;
+      const result = await this.request<Row>(wireMethod, wireParams);
       this.assertCurrent(epoch);
+      if (this.isCanonical) {
+        this.buffered = this.buffered.filter(event => {
+          const frame = event as unknown as Row;
+          const generation = frame.execution_generation ?? record(event.payload).execution_generation;
+          return !event.session_id || !this.canonical!.fences.isStaleGeneration(this.profile, event.session_id, generation);
+        });
+      }
       const snapshotBoundary = this.buffered.length;
       const info = record(result.info);
       const liveId = string(result.session_id);
       const canonicalId = string(info.stored_session_id) || string(result.stored_session_id)
-        || string(result.session_key) || string(result.resumed);
+        || string(result.session_key) || string(result.resumed) || (this.isCanonical ? liveId : "");
       if (!liveId || !canonicalId || result.hydrating === true || result.messages_omitted === true) {
         if (method === "session.branch") throw new Error("서버가 포크의 대화 정보를 보내지 않았어. 목록에서 생성 여부를 확인해줘.");
         throw new Error("Hermes 세션의 식별자와 기록을 확인하지 못했어. 다시 연결해.");
@@ -700,21 +748,40 @@ export class GatewayConversation {
     }
     const liveId = this.identity!.liveId;
     const attachedPaths: string[] = [];
+    const attachments: Array<{ path: string; mime: string }> = [];
     this.currentImages = [];
     const list = image ? Array.isArray(image) ? image : [image] : [];
     // 아직 업로드하지 않은 이미지도 말풍선에 남기려고 전체 미리보기를 먼저 만든다.
     const previews = list.map((item) => ({ path: "", name: item.name, previewUrl: item.previewUrl }));
+    if (list.length && this.isCanonical) {
+      try {
+        await this.canonical!.ensureExplicitAttachments();
+        this.assertCurrent(epoch);
+        if (this.runId !== runId) throw new Error("전송 준비를 중단했어.");
+      } catch {
+        if (!this.disposed && epoch === this.epoch && this.runId === runId) {
+          this.reportDelivery(runId, "failed");
+          this.finish("error", { error: "이미지 첨부 협상에 실패해서 메시지를 전송하지 않았어. 다시 연결해줘." });
+        }
+        throw new Error("이미지 첨부 협상에 실패해서 메시지를 전송하지 않았어. 다시 연결해줘.");
+      }
+    }
     for (const item of list) {
       const image = item;
       this.uploading = true;
-      this.pendingImages.set(liveId, undefined);
+      if (!this.isCanonical) this.pendingImages.set(liveId, undefined);
       try {
         const result = await this.request<Row>("image.attach_bytes", { session_id: liveId, content_base64: image.contentBase64, filename: image.filename });
         this.assertCurrent(epoch);
         if (result.attached !== true || !string(result.path)) throw new Error("첨부 접수 상태를 확인하지 못했어.");
         const attachedPath = string(result.path);
         attachedPaths.push(attachedPath);
-        this.pendingImages.set(liveId, [...attachedPaths]);
+        if (this.isCanonical) {
+          const ext = image.filename.split(".").pop()?.toLowerCase();
+          const mime = string(result.mime) || (ext === "jpg" || ext === "jpeg" ? "image/jpeg" : `image/${ext}`);
+          attachments.push({ path: attachedPath, mime });
+        }
+        if (!this.isCanonical) this.pendingImages.set(liveId, [...attachedPaths]);
         this.currentImages.push({ path: attachedPath, name: image.name, previewUrl: image.previewUrl });
         this.imagePaths.add(attachedPath);
         this.reportDelivery(runId, "sending", [...this.currentImages, ...previews.slice(this.currentImages.length)]);
@@ -772,9 +839,17 @@ export class GatewayConversation {
     }
     this.preparingRunId = undefined;
     try {
-      const response = await this.request<Row>("prompt.submit", { session_id: liveId, text: prompt });
+      const response = await this.request<Row>("prompt.submit", this.isCanonical
+        ? buildCanonicalSubmitParams({ session_id: liveId, text: prompt, attachments }) : { session_id: liveId, text: prompt });
       this.assertCurrent(epoch);
-      if (!["streaming", "queued", "steered", "redirected"].includes(string(response.status))) {
+      const admission = this.isCanonical ? classifyCanonicalAdmission(response.status) : undefined;
+      if (admission === "terminal") {
+        this.pendingImages.delete(liveId);
+        this.reportDelivery(runId, "failed");
+        this.finish("error", { error: "Hermes가 메시지 제출을 종료했어. 대화 상태를 확인해줘." });
+        throw new Error("Hermes가 메시지 제출을 종료했어.");
+      }
+      if (admission === "unknown" || (!this.isCanonical && !["streaming", "queued", "steered", "redirected"].includes(string(response.status)))) {
         throw new Error("Hermes의 메시지 접수 상태를 확인하지 못했어.");
       }
       this.pendingImages.delete(liveId);
@@ -814,7 +889,7 @@ export class GatewayConversation {
       this.finish("interrupted", {});
       return;
     }
-    await this.request("session.interrupt", { session_id: identity.liveId });
+    await this.request("session.interrupt", { session_id: identity.liveId, ...this.executionFence(identity.liveId) });
     if (this.runId === runId && !this.disposed) this.emit({ type: "run.connection-gap", runId, message: "중단 요청을 접수했어. 실제 종료를 기다리는 중이야." });
   }
 
@@ -836,6 +911,7 @@ export class GatewayConversation {
   }
 
   private async detachImage(liveId: string, path: string): Promise<void> {
+    if (this.isCanonical) return;
     try {
       const result = await this.request<Row>("image.detach", { session_id: liveId, path });
       if (typeof result.detached !== "boolean") throw new Error("첨부 해제 확인 실패");
@@ -849,7 +925,7 @@ export class GatewayConversation {
     const identity = this.requireRunning();
     const runId = this.runId!;
     if (!text.trim()) throw new Error("조향할 내용을 입력해줘.");
-    const result = await this.request<Row>("session.steer", { session_id: identity.liveId, text: text.trim() });
+    const result = await this.request<Row>("session.steer", { session_id: identity.liveId, text: text.trim(), ...this.executionFence(identity.liveId) });
     // rejected는 serve에 실행 중인 턴이 없다는 뜻이다(턴 종료 직후, 소유자 FIFO 대기). 공식 Desktop처럼 호출자가 입력을 다음 턴으로 보관한다.
     if (result.status === "rejected") return "rejected";
     if (result.status !== "queued") throw new Error("Hermes가 조향 요청을 받아들이지 않았어.");
@@ -944,6 +1020,15 @@ export class GatewayConversation {
   private handle(event: GatewayEvent): void {
     if (!this.identity || event.session_id !== this.identity.liveId) return;
     const payload = record(event.payload);
+    if (this.isCanonical) {
+      const frame = event as unknown as Row;
+      const generation = frame.execution_generation ?? payload.execution_generation;
+      if (this.canonical!.fences.isStaleGeneration(this.profile, event.session_id, generation)) return;
+      adoptCanonicalFence(this.canonical!, this.profile, event.session_id, {
+        execution_generation: generation,
+        ...(["session.info", "session.updated"].includes(event.type) ? { revision: frame.revision ?? payload.revision } : {}),
+      });
+    }
     // 제목은 대화 내용이 아니다. 늦은 제목 이벤트가 최종 history 조회를 버리지 않게 한다.
     if (event.type === "session.title") return;
     const kind = string(payload.kind);

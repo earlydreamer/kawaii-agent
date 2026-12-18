@@ -1,3 +1,4 @@
+import { CanonicalFenceStore } from "../shared/canonical-protocol";
 import type { ActionReference, PendingAction, SurfaceRuntime, SurfaceSnapshot } from "../shared/surface-state";
 import type { HarnessEvent } from "../shared/events";
 import type { SteerResult } from "../shared/ipc";
@@ -65,6 +66,7 @@ export class AgentController {
   private gatewayNotices: { generation: number; items: GatewayNotice[] } = { generation: -1, items: [] };
   private readonly settingsStore = new SettingsStore();
   private gateway?: GatewayConnection;
+  private readonly canonicalFences = new CanonicalFenceStore();
   /** liveId → conversation. 각 세션이 자기 run·승인·이벤트를 소유한다. */
   private readonly conversations = new Map<string, GatewayConversation>();
   /** Ownership begins before create/resume sends its first request. */
@@ -386,6 +388,7 @@ export class AgentController {
       },
       () => {
         if (gateway !== this.gateway || this.quitting) return;
+        this.canonicalFences.clearConnectionState();
         this.detachAllConversations();
         this.scheduleReconnect();
       },
@@ -506,6 +509,7 @@ export class AgentController {
     const generation = ++this.connectionGeneration;
     ++this.sessionListRequest;
     this.sessionListLimit = SESSION_LIST_STEP;
+    this.canonicalFences.clearConnectionState();
     this.detachAllConversations();
     this.currentPendingImages = undefined;
     this.resumeFailures.clear();
@@ -1869,6 +1873,7 @@ export class AgentController {
           || this.summary.state !== "connected" || conversation.identity?.liveId !== liveId
           || conversation.identity?.storedId !== storedId) throw new Error("전송 준비 중 연결이나 세션이 바뀌었어.");
       },
+      { wireMode: () => gateway.wireMode, fences: this.canonicalFences, ensureExplicitAttachments: () => gateway.ensureExplicitAttachments() },
     );
     this.ownedConversations.add(conversation);
     return conversation;

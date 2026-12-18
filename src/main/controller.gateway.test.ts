@@ -31,6 +31,8 @@ const mocks = vi.hoisted(() => ({
   profile: vi.fn(() => ({ name: "charlotte", source: "active-profile" as const })),
   event: (_event: { type: string; session_id?: string; payload?: unknown }) => {},
   close: () => {},
+  wireMode: "legacy" as "legacy" | "canonical",
+  ensureExplicitAttachments: vi.fn(async () => undefined),
 }));
 vi.mock("electron", () => ({ app: { getPath: () => "C:/temp/controller-gateway" }, nativeImage: { createFromBuffer: () => ({ isEmpty: () => false, getSize: () => ({ width: 1, height: 1 }), resize: () => ({ toJPEG: () => Buffer.from("thumbnail") }) }) } }));
 vi.mock("./settings", async (original) => ({ ...await original<object>(), SettingsStore: class {
@@ -52,6 +54,8 @@ vi.mock("./transport/gateway-connection", () => ({ GatewayConnection: class {
     mocks.event = onEvent;
     mocks.close = onClose;
   }
+  get wireMode() { return mocks.wireMode; }
+  ensureExplicitAttachments = mocks.ensureExplicitAttachments;
   connect = mocks.connect; disconnect = mocks.disconnect;
   closeSocket = mocks.closeSocket;
   request = mocks.request;
@@ -5039,4 +5043,23 @@ it("H22-01 only accepts the latest overlapping detail and preserves its read-onl
   await expect(controller.sendMessage("newer")).rejects.toThrow("읽기 전용");
   resolve({ id, source: "cron", scheduler_owned: true }); await rejected;
   expect(mocks.request).not.toHaveBeenCalled();
+});
+
+
+it("injects canonical context and clears connection subscriptions on close", async () => {
+  mocks.wireMode = "canonical";
+  try {
+    const base = mocks.request.getMockImplementation()!;
+    mocks.request.mockImplementation(async (method, params) => method === "session.create"
+      ? { session_id: "canonical-live", messages: [], info: {}, revision: 2, execution_generation: 3, subscription_id: "sub" }
+      : base(method, params));
+    const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+    await controller.createSession();
+    expect(mocks.request).toHaveBeenCalledWith("session.create", expect.objectContaining({ source: "gui", request_id: expect.any(String) }));
+    const fences = (controller as unknown as { canonicalFences: { get(profile: string | undefined, id: string): unknown } }).canonicalFences;
+    expect(fences.get("charlotte", "canonical-live")).toMatchObject({ subscriptionId: "sub", revision: 2, executionGeneration: 3 });
+    mocks.close();
+    expect(fences.get("charlotte", "canonical-live")).toEqual({ revision: 2, executionGeneration: 3 });
+    await controller.disconnect();
+  } finally { mocks.wireMode = "legacy"; }
 });
