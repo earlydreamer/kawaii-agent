@@ -1206,6 +1206,17 @@ describe("ManagementSurface MCP catalog", () => {
     rerender(<ManagementSurface connection={{ ...connection, profileId: "other" }} settings={settings} />);
     expect(screen.queryByText("파일 읽기 도구")).toBeNull();
   });
+
+  it("shows a removal notice when the server returns an empty catalog stub", async () => {
+    const getMcpServers = vi.fn().mockResolvedValue({ servers: [], skipped: 0 });
+    const listMcpCatalog = vi.fn().mockResolvedValue({ entries: [], skipped: 0 });
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { getMcpServers, listMcpCatalog } });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+    selectArea("MCP 서버");
+    await screen.findByText("등록된 MCP 서버가 없어.");
+    fireEvent.click(screen.getByRole("button", { name: "카탈로그 불러오기" }));
+    await screen.findByText(/내장 MCP 카탈로그가 제거돼/);
+  });
 });
 
 describe("ManagementSurface MCP OAuth", () => {

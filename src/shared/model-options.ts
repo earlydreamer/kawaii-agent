@@ -7,6 +7,9 @@ export interface HermesModelOption {
     fast?: boolean;
     ultrafast?: boolean;
     can_disable_reasoning?: boolean;
+    persistent_reasoning?: boolean;
+    reasoning_efforts?: ReasoningEffort[];
+    context_window?: number;
   };
 }
 
@@ -58,9 +61,24 @@ export function parseHermesModelOptions(payload: unknown): HermesModelCatalog {
         const raw = row.capabilities && typeof row.capabilities === "object"
           ? (row.capabilities as Record<string, unknown>)[id] : undefined;
         const capabilities: NonNullable<HermesModelOption["capabilities"]> = {};
-        if (raw && typeof raw === "object") for (const key of ["reasoning", "fast", "ultrafast", "can_disable_reasoning"] as const) {
-          const value = (raw as Record<string, unknown>)[key];
-          if (typeof value === "boolean") capabilities[key] = value;
+        if (raw && typeof raw === "object") {
+          const capsRecord = raw as Record<string, unknown>;
+          for (const key of ["reasoning", "fast", "ultrafast", "can_disable_reasoning", "persistent_reasoning"] as const) {
+            const value = capsRecord[key];
+            if (typeof value === "boolean") capabilities[key] = value;
+          }
+          if (typeof capsRecord.context_window === "number" && Number.isSafeInteger(capsRecord.context_window) && capsRecord.context_window > 0) {
+            capabilities.context_window = capsRecord.context_window;
+          }
+          if (Array.isArray(capsRecord.reasoning_efforts)) {
+            const allowed = new Set(
+              capsRecord.reasoning_efforts
+                .filter((item): item is string => typeof item === "string")
+                .map(item => item.trim().toLowerCase()),
+            );
+            const normalized = REASONING_EFFORTS.filter(level => level !== "none" && allowed.has(level));
+            if (normalized.length > 0) capabilities.reasoning_efforts = normalized;
+          }
         }
         models.push({ id, provider: providerId, ...(aliases.length ? { aliases: [...new Set(aliases)] } : {}),
           ...(Object.keys(capabilities).length ? { capabilities } : {}) });
@@ -88,10 +106,19 @@ export function currentModelOption(catalog: HermesModelCatalog | undefined, mode
     ?? rows.find(row => row.aliases?.some(alias => alias.toLowerCase() === value));
 }
 
-export const REASONING_EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"] as const;
+export const REASONING_EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"] as const;
 export const FAST_MODES = ["normal", "fast", "ultrafast", "auto", "cold"] as const;
 export type ReasoningEffort = typeof REASONING_EFFORTS[number];
 export type FastMode = typeof FAST_MODES[number];
+/** Official Desktop declaredEffortChoices + canDisableReasoning rules for session reasoning options. */
+export function offeredReasoningEfforts(caps?: HermesModelOption["capabilities"]): ReasoningEffort[] {
+  if (caps?.reasoning !== true) return [];
+  const levels = (caps.reasoning_efforts?.length
+    ? REASONING_EFFORTS.filter(value => value !== "none" && caps.reasoning_efforts!.includes(value))
+    : REASONING_EFFORTS.filter(value => value !== "none"))
+    .filter(value => value !== "persistent" || caps.persistent_reasoning === true);
+  return caps.can_disable_reasoning !== false ? ["none", ...levels] : levels;
+}
 /** server.py session.info: fast는 정적 tier의 실제 적용 보고이며 auto/cold의 전송 속도를 뜻하지 않는다. */
 export function fastReportMatches(mode: FastMode, report?: { tier: string; fast: boolean }): boolean {
   return Boolean(report && report.tier === (mode === "normal" ? "" : mode === "fast" ? "priority" : mode)

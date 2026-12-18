@@ -21,8 +21,9 @@ const LOCAL_SOURCES = new Set(["cli", "codex", "desktop", "gateway", "gui", "loc
 const API_SOURCES = new Set(["api", "api_server", "webhook"]);
 /** Telegram 외 외부 메신저 출처 — 공식 Desktop의 MESSAGING_SESSION_SOURCE_IDS에서 telegram·api 계열을 뺀 집합. */
 const MESSAGING_SOURCES = new Set([
-  "discord", "slack", "mattermost", "matrix", "signal", "whatsapp", "bluebubbles",
-  "photon", "homeassistant", "email", "sms", "weixin", "wecom", "qqbot", "yuanbao",
+  "discord", "slack", "mattermost", "matrix", "signal", "whatsapp", "whatsapp_cloud", "bluebubbles",
+  "photon", "homeassistant", "email", "sms", "irc", "line", "simplex", "buzz", "ntfy", "raft",
+  "teams", "googlechat", "google_chat", "weixin", "wecom", "qqbot", "yuanbao",
   "dingtalk", "feishu",
 ]);
 const INTERNAL_SOURCES = new Set<string>(SESSION_LIST_INTERNAL_SOURCES);
@@ -43,14 +44,15 @@ export function sessionSourceLabel(source?: string): string | undefined {
   const id = source?.trim().toLowerCase();
   if (!id) return undefined;
   const labels: Record<string, string> = {
-    api: "API", api_server: "API", bluebubbles: "iMessage", cli: "CLI", codex: "Codex",
-    cron: "자동 실행", desktop: "데스크톱", discord: "Discord", email: "Email",
-    gateway: "Gateway", gui: "앱", homeassistant: "Home Assistant", kanban: "Kanban", local: "로컬",
-    matrix: "Matrix", mattermost: "Mattermost", oneshot: "일회성", photon: "iMessage",
-    qqbot: "QQ", signal: "Signal", slack: "Slack", sms: "SMS", subagent: "서브에이전트",
-    telegram: "Telegram", tool: "도구", tui: "TUI", webhook: "Webhook", weixin: "WeChat",
-    whatsapp: "WhatsApp", yuanbao: "Yuanbao", wecom: "WeCom", dingtalk: "DingTalk",
-    feishu: "Feishu",
+    api: "API", api_server: "API", bluebubbles: "iMessage", buzz: "Buzz", cli: "CLI", codex: "Codex",
+    cron: "자동 실행", desktop: "데스크톱", dingtalk: "DingTalk", discord: "Discord", email: "Email",
+    feishu: "Feishu", gateway: "Gateway", google_chat: "Google Chat", googlechat: "Google Chat",
+    gui: "앱", homeassistant: "Home Assistant", irc: "IRC", kanban: "Kanban", line: "LINE",
+    local: "로컬", matrix: "Matrix", mattermost: "Mattermost", ntfy: "ntfy", oneshot: "일회성",
+    photon: "iMessage", qqbot: "QQ", raft: "Raft", signal: "Signal", simplex: "SimpleX Chat",
+    slack: "Slack", sms: "SMS", subagent: "서브에이전트", teams: "Microsoft Teams",
+    telegram: "Telegram", tool: "도구", tui: "TUI", webhook: "Webhook", wecom: "WeCom",
+    weixin: "WeChat", whatsapp: "WhatsApp", whatsapp_cloud: "WhatsApp", yuanbao: "Yuanbao",
   };
   return labels[id] ?? id;
 }

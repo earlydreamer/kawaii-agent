@@ -1074,10 +1074,26 @@ export class GatewayConversation {
     } else if (event.type === "message.complete") {
       this.bindRunRows(runId, payload.persisted_turn);
       this.reportDelivery(runId, "accepted");
+      const warning = string(payload.warning).trim();
+      const unsaved = string(payload.unsaved).trim();
       // 공식 계약에서 status는 생략할 수 있다. 소유자를 놓친 relay는 {text: ""}만 보내며 공식 Desktop은 이를
       // 실패로 보지 않는다(turnFailure는 "error"만). 실제 결과는 이어지는 기록 재조회가 보여 준다.
       this.finish(string(payload.status) || "complete", payload);
-      this.refreshAfterTurn();
+      if (unsaved || warning) {
+        const noticeId = unsaved ? "turn-unsaved" : "turn-warning";
+        const message = warning || "이 답변이 서버 세션 저장소에 저장되지 않았어. 다시 연결하거나 대화를 다시 열면 남지 않을 수 있어.";
+        this.progress = { ...this.progress, notices: updateNotices(this.progress.notices, "notification.show", { text: message, level: "warn", kind: "sticky" }, noticeId) };
+        this.emit({ type: "conversation.progress" });
+        this.emit({ type: "diagnostic", message });
+      }
+      if (unsaved) {
+        // Keep the unpersisted reply on screen instead of overwriting it with an immediate history reread.
+        if (this.compressionTerminal && ["pending", "unknown", "refreshing"].includes(this.progress.compression?.phase || "")) {
+          void this.settleDeferredCompression();
+        }
+      } else {
+        this.refreshAfterTurn();
+      }
     } else if (event.type === "tool.start" || event.type === "tool.complete") {
       const id = string(payload.tool_id);
       if (!id) return;
@@ -1127,6 +1143,9 @@ export class GatewayConversation {
     ++this.turnRevision;
     ++this.revision; // An older history request cannot replace this local submission, even if it fails before server events.
     this.runId = randomUUID(); // Display-only; never sent as a durable turn/idempotency ID.
+    if (this.progress.notices.some((notice) => notice.id === "turn-warning")) {
+      this.progress = { ...this.progress, notices: updateNotices(this.progress.notices, "notification.clear", { key: "turn-warning" }, "") };
+    }
     this.emit({ type: "run.started", runId: this.runId, sessionId: this.identity!.storedId });
   }
 
@@ -1155,6 +1174,9 @@ export class GatewayConversation {
   }
 
   private emitHistory(value: unknown): void {
+    if (this.progress.notices.some((notice) => notice.id === "turn-unsaved")) {
+      this.progress = { ...this.progress, notices: updateNotices(this.progress.notices, "notification.clear", { key: "turn-unsaved" }, "") };
+    }
     this.emit({ type: "session.history", sessionId: this.identity!.storedId, messages: this.displayHistoryRows(value) });
   }
 

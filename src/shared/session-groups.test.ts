@@ -22,6 +22,9 @@ describe("sessionArea", () => {
     expect(sessionArea(item({ source: "tui" }))).toBe("conversation");
     expect(sessionArea(item({ source: "discord" }))).toBe("messaging");
     expect(sessionArea(item({ source: "slack" }))).toBe("messaging");
+    for (const source of ["teams", "whatsapp_cloud", "irc", "line", "simplex", "buzz", "ntfy", "raft", "googlechat", "google_chat"]) {
+      expect(sessionArea(item({ source }))).toBe("messaging");
+    }
   });
 
   it("keeps internal and unknown sources out of the conversation area", () => {
@@ -98,6 +101,12 @@ describe("sessionSourceLabel", () => {
     expect(sessionSourceLabel("api_server")).toBe("API");
     expect(sessionSourceLabel("telegram")).toBe("Telegram");
     expect(sessionSourceLabel("gui")).toBe("앱");
+    expect(sessionSourceLabel("teams")).toBe("Microsoft Teams");
+    expect(sessionSourceLabel("whatsapp_cloud")).toBe("WhatsApp");
+    expect(sessionSourceLabel("google_chat")).toBe("Google Chat");
+    expect(sessionSourceLabel("googlechat")).toBe("Google Chat");
+    expect(sessionSourceLabel("ntfy")).toBe("ntfy");
+    expect(sessionSourceLabel("simplex")).toBe("SimpleX Chat");
     expect(sessionSourceLabel("from-future")).toBe("from-future");
     expect(sessionSourceLabel(undefined)).toBeUndefined();
   });
