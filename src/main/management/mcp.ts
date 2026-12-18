@@ -391,6 +391,7 @@ export class McpManagement {
     try { value = await gateway!.listMcpCatalog(this.ctx.summary.profileId); } catch (error) {
       if (error instanceof GatewayAuthError) {
         if (error.status === 404 || error.status === 405) throw new Error("이 서버는 MCP 카탈로그 조회를 지원하지 않아.");
+        if (error.status === 410) throw new Error("이 서버에서는 MCP 카탈로그가 제거됐어. 위 'MCP 서버 추가'에서 직접 서버를 등록해줘.");
         if (error.status === 401 || error.status === 403) throw new Error("MCP 카탈로그를 읽을 권한이 없어. Gateway 로그인을 확인해줘.");
       }
       throw new Error("서버에서 MCP 카탈로그를 불러오지 못했어. 다시 시도해줘.");
@@ -470,6 +471,7 @@ export class McpManagement {
         if (error instanceof GatewayAuthError) {
           if (error.status === 404) throw new Error("카탈로그에서 이 항목을 찾지 못했어. 목록을 다시 불러와줘.");
           if (error.status === 405) throw new Error("이 서버는 MCP 카탈로그 설치를 지원하지 않아.");
+          if (error.status === 410) throw new Error("이 서버에서는 MCP 카탈로그가 제거됐어. 위 'MCP 서버 추가'에서 직접 서버를 등록해줘.");
           if (error.status === 401 || error.status === 403) throw new Error("MCP 카탈로그 설치 권한이 없어. Gateway 로그인을 확인해줘.");
           if (error.status === 400 || error.status === 422) throw new Error("서버가 이 카탈로그 설치를 거부했어. 항목과 입력값을 확인해줘.");
         }

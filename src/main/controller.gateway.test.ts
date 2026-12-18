@@ -1668,7 +1668,7 @@ function modelGateway() {
   });
 }
 
-function h22ModelGateway(caps = { reasoning: true, fast: true, ultrafast: true, can_disable_reasoning: true }) {
+function h22ModelGateway(caps: Record<string, unknown> = { reasoning: true, fast: true, ultrafast: true, can_disable_reasoning: true }) {
   modelGateway();
   const base = mocks.request.getMockImplementation()!;
   const values = new Map<string, { reasoning: string; fast: string }>();
@@ -2172,6 +2172,28 @@ it("H22-02 requires official capabilities, allowlisted session words and a curre
   expect(mocks.request).not.toHaveBeenCalled();
   await controller.setSessionModelOption("fast", "normal", target);
   expect(controller.getConnectionSummary().modelSettings?.configuredFast).toBe("normal");
+  await controller.disconnect();
+});
+
+it("v1.0.6 accepts persistent reasoning and enforces declared reasoning_efforts per model", async () => {
+  const { values } = h22ModelGateway({
+    reasoning: true,
+    fast: false,
+    ultrafast: false,
+    can_disable_reasoning: true,
+    persistent_reasoning: true,
+    reasoning_efforts: ["medium", "high", "persistent"],
+  });
+  values.set("live-1", { reasoning: "persistent", fast: "normal" });
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  const target = controller.getConnectionSummary();
+  await controller.refreshSessionModelSettings(target);
+  expect(controller.getConnectionSummary().modelSettings?.configuredReasoning).toBe("persistent");
+  await expect(controller.setSessionModelOption("reasoning", "low", target)).rejects.toThrow("지원하는 추론");
+  await controller.setSessionModelOption("reasoning", "high", target);
+  expect(controller.getConnectionSummary().modelSettings?.configuredReasoning).toBe("high");
+  await controller.setSessionModelOption("reasoning", "persistent", target);
+  expect(controller.getConnectionSummary().modelSettings?.configuredReasoning).toBe("persistent");
   await controller.disconnect();
 });
 
@@ -3105,6 +3127,10 @@ it("returns background action handle and rejects malformed install responses", a
   }
   mocks.installMcpCatalogEntry.mockRejectedValueOnce(new GatewayAuthError(404));
   await expect(controller.mcp.installMcpCatalogEntry({ name: "github" }, target)).rejects.toThrow("찾지 못했어");
+  mocks.listMcpCatalog.mockRejectedValueOnce(new GatewayAuthError(410));
+  await expect(controller.mcp.listMcpCatalog(target)).rejects.toThrow("제거됐어");
+  mocks.installMcpCatalogEntry.mockRejectedValueOnce(new GatewayAuthError(410));
+  await expect(controller.mcp.installMcpCatalogEntry({ name: "github" }, target)).rejects.toThrow("제거됐어");
 });
 
 it("reports action status without log lines and maps unknown actions", async () => {

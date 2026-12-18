@@ -191,15 +191,15 @@ export class GatewayConversation {
       if (this.infoVersion === version && result.info && typeof result.info === "object") await this.applyInfo(record(result.info));
       if (!current()) throw new Error("압축 결과를 읽는 동안 연결이 바뀌었어.");
       // 압축 뒤 queue에서 새 턴이 시작되면 그 턴의 stream/history가 우선이다.
-      if (!this.runId) {
+      if (!this.runId && !this.hasUnsavedReply()) {
         const readRevision = this.revision;
         const history = this.turnRevision === turnRevision && Array.isArray(result.messages)
           ? result : await this.request<Row>("session.history", { session_id: liveId });
         if (!current()) throw new Error("압축 기록을 읽는 동안 연결이 바뀌었어.");
-        if (!this.runId && readRevision === this.revision) {
+        if (!this.runId && !this.hasUnsavedReply() && readRevision === this.revision) {
           if (!Array.isArray(history.messages)) throw new Error("압축 뒤 기록을 확인하지 못했어.");
           this.emitHistory(history.messages);
-        } else if (!this.runId) throw new Error("압축 뒤 최신 기록의 상태가 바뀌었어.");
+        } else if (!this.runId && !this.hasUnsavedReply()) throw new Error("압축 뒤 최신 기록의 상태가 바뀌었어.");
       }
       const summary = record(result.summary);
       const aborted = result.status === "aborted" || summary.aborted === true || summary.refused_would_grow === true;
@@ -217,7 +217,7 @@ export class GatewayConversation {
         if (current()) {
           this.compression("failed", message);
           // 일부 단계 이후의 서버 실패일 수 있으므로 원본 유지 대신 공식 이력을 조회한다.
-          if (rpcFailure && ![-32601, -32602, 4001, 4002, 4009].includes(rpcFailure.code!)) {
+          if (rpcFailure && ![-32601, -32602, 4001, 4002, 4009].includes(rpcFailure.code!) && !this.hasUnsavedReply()) {
             void this.refreshHistory().catch(() => { if (current()) this.emit({ type: "diagnostic", message: "서버가 압축 실패를 보고한 뒤 최신 이력은 읽지 못했어. 다시 연결해 확인해줘." }); });
           }
         }
@@ -243,6 +243,7 @@ export class GatewayConversation {
       this.compression("pending", "압축 종료 신호를 받았어. 이어진 실행이 끝난 뒤 공식 기록을 확인할 때까지 기다리고 있어.");
       return;
     }
+    if (this.preserveUnsavedOverCompression()) return;
     const reading = { epoch, turn, storedId };
     this.compressionReading = reading;
     this.compression("refreshing", "압축 종료 신호를 받았어. 공식 기록을 다시 읽고 있어…");
@@ -253,6 +254,7 @@ export class GatewayConversation {
         this.compression("pending", "서버 상태가 바뀌었어. 압축 종료 후 최신 기록 확인을 기다리고 있어.");
         return;
       }
+      if (this.preserveUnsavedOverCompression()) return;
       if (!Array.isArray(history.messages)) throw new Error("history unavailable");
       this.emitHistory(history.messages);
       if (this.compressionOwnsUncertainty) this.uncertain = false;
@@ -390,7 +392,7 @@ export class GatewayConversation {
       this.pendingImages.delete(liveId);
       this.rebindRunRows(storedId, result.survivor_row_id_map);
       // 접수 응답보다 완료와 기록 재조회가 먼저 끝났으면, 옮긴 연결로 기록을 다시 그린다.
-      if (this.runId !== runId && this.identity?.storedId === storedId) {
+      if (this.runId !== runId && this.identity?.storedId === storedId && !this.hasUnsavedReply()) {
         void this.refreshHistory().catch(() => this.emit({ type: "diagnostic", message: "최신 대화 기록을 불러오지 못했어. 다시 연결해 확인해." }));
       }
       if (this.runId === runId && this.identity?.liveId === liveId) {
@@ -1074,10 +1076,26 @@ export class GatewayConversation {
     } else if (event.type === "message.complete") {
       this.bindRunRows(runId, payload.persisted_turn);
       this.reportDelivery(runId, "accepted");
+      const warning = string(payload.warning).trim();
+      const unsaved = string(payload.unsaved).trim();
       // 공식 계약에서 status는 생략할 수 있다. 소유자를 놓친 relay는 {text: ""}만 보내며 공식 Desktop은 이를
       // 실패로 보지 않는다(turnFailure는 "error"만). 실제 결과는 이어지는 기록 재조회가 보여 준다.
       this.finish(string(payload.status) || "complete", payload);
-      this.refreshAfterTurn();
+      if (unsaved || warning) {
+        const noticeId = unsaved ? "turn-unsaved" : "turn-warning";
+        const message = warning || "이 답변이 서버 세션 저장소에 저장되지 않았어. 다시 연결하거나 대화를 다시 열면 남지 않을 수 있어.";
+        this.progress = { ...this.progress, notices: updateNotices(this.progress.notices, "notification.show", { text: message, level: "warn", kind: "sticky" }, noticeId) };
+        this.emit({ type: "conversation.progress" });
+        this.emit({ type: "diagnostic", message });
+      }
+      if (unsaved) {
+        // Keep the unpersisted reply on screen instead of overwriting it with an immediate history reread.
+        if (this.compressionTerminal && ["pending", "unknown", "refreshing"].includes(this.progress.compression?.phase || "")) {
+          void this.settleDeferredCompression();
+        }
+      } else {
+        this.refreshAfterTurn();
+      }
     } else if (event.type === "tool.start" || event.type === "tool.complete") {
       const id = string(payload.tool_id);
       if (!id) return;
@@ -1127,6 +1145,9 @@ export class GatewayConversation {
     ++this.turnRevision;
     ++this.revision; // An older history request cannot replace this local submission, even if it fails before server events.
     this.runId = randomUUID(); // Display-only; never sent as a durable turn/idempotency ID.
+    if (this.progress.notices.some((notice) => notice.id === "turn-warning")) {
+      this.progress = { ...this.progress, notices: updateNotices(this.progress.notices, "notification.clear", { key: "turn-warning" }, "") };
+    }
     this.emit({ type: "run.started", runId: this.runId, sessionId: this.identity!.storedId });
   }
 
@@ -1154,7 +1175,22 @@ export class GatewayConversation {
     else this.emit({ type: "run.failed", runId, message: string(payload.error) || "Hermes 실행 결과를 확인하지 못했어." });
   }
 
+  private hasUnsavedReply(): boolean {
+    return this.progress.notices.some((notice) => notice.id === "turn-unsaved");
+  }
+
+  private preserveUnsavedOverCompression(): boolean {
+    if (!this.hasUnsavedReply()) return false;
+    this.uncertain = true;
+    this.compressionOwnsUncertainty = true;
+    this.compression("unknown", "압축 종료 신호는 받았지만 미저장 답변을 보존하려고 기록을 자동으로 덮어쓰지 않았어. 답변을 확인한 뒤 다시 연결해 공식 기록을 확인해줘.");
+    return true;
+  }
+
   private emitHistory(value: unknown): void {
+    if (this.hasUnsavedReply()) {
+      this.progress = { ...this.progress, notices: updateNotices(this.progress.notices, "notification.clear", { key: "turn-unsaved" }, "") };
+    }
     this.emit({ type: "session.history", sessionId: this.identity!.storedId, messages: this.displayHistoryRows(value) });
   }
 

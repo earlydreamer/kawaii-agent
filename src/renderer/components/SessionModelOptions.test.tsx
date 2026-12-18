@@ -65,3 +65,52 @@ it("does not infer reasoning from names and routes a catalog fast sibling throug
   fireEvent.click(screen.getByRole("button", { name: /빠른 모델로 전환/ }));
   expect(onSelect).toHaveBeenCalledWith("p::reasoning-ultra-fast");
 });
+
+it("limits reasoning options to declared reasoning_efforts and persistent_reasoning and marks unsupported carried effort", () => {
+  const onSet = vi.fn();
+  const target: ConnectionSummary = {
+    state: "connected",
+    model: "a",
+    modelOptions: {
+      provider: "p",
+      models: [{
+        id: "a",
+        provider: "p",
+        capabilities: {
+          reasoning: true,
+          can_disable_reasoning: true,
+          persistent_reasoning: false,
+          reasoning_efforts: ["low", "high", "persistent"],
+        },
+      }],
+    },
+    modelSettings: { configuredReasoning: "persistent", configuredFast: "normal" },
+  };
+  const { rerender } = render(<SessionModelOptions connection={target} disabled={false} onRefresh={vi.fn()} onSet={onSet} onSelect={vi.fn()} />);
+  expect(screen.getByLabelText("추론 강도")).toHaveProperty("value", "persistent");
+  expect(screen.getByRole("option", { name: "현재 설정: persistent" })).toHaveProperty("disabled", true);
+  expect(screen.queryByRole("option", { name: "medium" })).toBeNull();
+  expect(screen.getByRole("option", { name: "low" })).toBeTruthy();
+  expect(screen.getByRole("option", { name: "high" })).toBeTruthy();
+
+  rerender(<SessionModelOptions connection={{
+    ...target,
+    modelOptions: {
+      provider: "p",
+      models: [{
+        id: "a",
+        provider: "p",
+        capabilities: {
+          reasoning: true,
+          can_disable_reasoning: true,
+          persistent_reasoning: true,
+          reasoning_efforts: ["low", "high", "persistent"],
+        },
+      }],
+    },
+  }} disabled={false} onRefresh={vi.fn()} onSet={onSet} onSelect={vi.fn()} />);
+  const persistentOption = screen.getByRole("option", { name: "persistent" }) as HTMLOptionElement;
+  expect(persistentOption.disabled).toBe(false);
+  fireEvent.change(screen.getByLabelText("추론 강도"), { target: { value: "high" } });
+  expect(onSet).toHaveBeenCalledWith("reasoning", "high");
+});

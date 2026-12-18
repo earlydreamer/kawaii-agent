@@ -1,5 +1,5 @@
 import type { ConnectionSummary } from "../../shared/protocol";
-import { currentModelOption, encodeModelChoice, fastVariant, REASONING_EFFORTS, type SessionOptionKey } from "../../shared/model-options";
+import { currentModelOption, encodeModelChoice, fastVariant, offeredReasoningEfforts, type SessionOptionKey } from "../../shared/model-options";
 
 /** 공식 지원 정보와 마지막 실행 보고, config.get 설정값을 분리해서 표시한다. */
 export function SessionModelOptions({ connection, disabled, onRefresh, onSet, onSelect }: {
@@ -11,6 +11,7 @@ export function SessionModelOptions({ connection, disabled, onRefresh, onSet, on
 }) {
   const row = currentModelOption(connection.modelOptions, connection.model, connection.modelOptions?.provider);
   const caps = row?.capabilities, settings = connection.modelSettings;
+  const efforts = offeredReasoningEfforts(caps);
   const variant = fastVariant(connection.modelOptions, row);
   const pending = settings?.reasoningPending || Boolean(settings?.modelPending);
   const speedPending = settings?.speedPending || Boolean(settings?.modelPending);
@@ -28,10 +29,9 @@ export function SessionModelOptions({ connection, disabled, onRefresh, onSet, on
       <select aria-label="추론 강도" disabled={blocked} value={settings?.configuredReasoning ?? ""}
         onChange={event => onSet("reasoning", event.currentTarget.value)}>
         <option value="" disabled>선택</option>
-        {settings?.configuredReasoning === "none" && caps.can_disable_reasoning === false
-          ? <option value="none" disabled>현재 설정: none</option> : null}
-        {REASONING_EFFORTS.filter(level => level !== "none" || caps.can_disable_reasoning !== false)
-          .map(level => <option key={level} value={level}>{level === "none" ? "끔 (none)" : level}</option>)}
+        {settings?.configuredReasoning && !efforts.includes(settings.configuredReasoning)
+          ? <option value={settings.configuredReasoning} disabled>현재 설정: {settings.configuredReasoning}</option> : null}
+        {efforts.map(level => <option key={level} value={level}>{level === "none" ? "끔 (none)" : level}</option>)}
       </select>
     </label> : <p className="popover-note">{caps?.reasoning === false ? "이 모델은 추론 옵션을 제공하지 않아." : "추론 지원 정보를 받지 못했어."}</p>}
     {caps?.fast === true || caps?.ultrafast === true || canResetSpeed ? <label className="menu-item">속도

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseHermesModelOptions, currentModelOption, fastVariant } from "./model-options";
+import { parseHermesModelOptions, currentModelOption, fastVariant, offeredReasoningEfforts } from "./model-options";
 
 describe("parseHermesModelOptions", () => {
   it("keeps only official provider-level boolean capabilities and aliases", () => {
@@ -44,5 +44,80 @@ describe("parseHermesModelOptions", () => {
     expect(parseHermesModelOptions(null)).toEqual({ models: [] });
     expect(parseHermesModelOptions({ providers: [{ slug: "x", models: ["", { id: "  " }] }] }))
       .toEqual({ models: [] });
+  });
+
+  it("parses persistent_reasoning, reasoning_efforts and positive integer context_window", () => {
+    const catalog = parseHermesModelOptions({
+      providers: [{
+        slug: "p",
+        models: ["a", "b"],
+        capabilities: {
+          a: {
+            reasoning: true,
+            fast: false,
+            persistent_reasoning: true,
+            reasoning_efforts: ["HIGH", "persistent", "low", "unknown", "low", "none"],
+            context_window: 900000,
+            api_key: "secret",
+          },
+          b: {
+            reasoning: true,
+            fast: false,
+            reasoning_efforts: ["unknown-only"],
+            context_window: -1,
+          },
+        },
+      }],
+    });
+    expect(catalog.models).toEqual([
+      {
+        id: "a",
+        provider: "p",
+        capabilities: {
+          reasoning: true,
+          fast: false,
+          persistent_reasoning: true,
+          reasoning_efforts: ["low", "high", "persistent"],
+          context_window: 900000,
+        },
+      },
+      {
+        id: "b",
+        provider: "p",
+        capabilities: { reasoning: true, fast: false },
+      },
+    ]);
+    expect(JSON.stringify(catalog)).not.toContain("secret");
+  });
+});
+
+describe("offeredReasoningEfforts", () => {
+  it("filters by declared reasoning_efforts, persistent_reasoning and can_disable_reasoning", () => {
+    expect(offeredReasoningEfforts(undefined)).toEqual([]);
+    expect(offeredReasoningEfforts({ reasoning: false })).toEqual([]);
+    expect(offeredReasoningEfforts({ reasoning: true })).toEqual([
+      "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
+    ]);
+    expect(offeredReasoningEfforts({ reasoning: true, persistent_reasoning: true })).toEqual([
+      "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent",
+    ]);
+    expect(offeredReasoningEfforts({
+      reasoning: true,
+      can_disable_reasoning: false,
+      persistent_reasoning: false,
+      reasoning_efforts: ["low", "high", "persistent"],
+    })).toEqual(["low", "high"]);
+    expect(offeredReasoningEfforts({
+      reasoning: true,
+      can_disable_reasoning: true,
+      persistent_reasoning: true,
+      reasoning_efforts: ["low", "high"],
+    })).toEqual(["none", "low", "high"]);
+    expect(offeredReasoningEfforts({
+      reasoning: true,
+      can_disable_reasoning: true,
+      persistent_reasoning: true,
+      reasoning_efforts: ["high", "persistent"],
+    })).toEqual(["none", "high", "persistent"]);
   });
 });

@@ -1,3 +1,4 @@
+import { API_SESSION_SOURCES, LOCAL_SESSION_SOURCES, MESSAGING_SESSION_SOURCES } from '../../../../../src/shared/session-groups';
 import { parseProfilesSessionList, SESSION_LIST_INTERNAL_SOURCES, type SessionListItem } from '../../../../../src/shared/session-list';
 import type { CronJobRow } from './cron';
 import type { SessionPin } from './pins';
@@ -9,11 +10,10 @@ export type SessionSearchHit = SessionListItem & { searchProfile?: string };
 
 // sessionArea의 출처 분류와 같은 값이다. origin만 Telegram인 기록은 서버 source 필터가 알 수 없으므로 로컬 목록에서 추가한다.
 const sources: Record<Exclude<SessionSearchFilter, 'all' | 'other'>, readonly string[]> = {
-  conversation: ['cli', 'codex', 'desktop', 'gateway', 'gui', 'local', 'tui'],
+  conversation: LOCAL_SESSION_SOURCES,
   telegram: ['telegram'],
-  messaging: ['discord', 'slack', 'mattermost', 'matrix', 'signal', 'whatsapp', 'bluebubbles', 'photon',
-    'homeassistant', 'email', 'sms', 'weixin', 'wecom', 'qqbot', 'yuanbao', 'dingtalk', 'feishu'],
-  api: ['api', 'api_server', 'webhook'],
+  messaging: MESSAGING_SESSION_SOURCES,
+  api: API_SESSION_SOURCES,
   cron: ['cron'],
 };
 

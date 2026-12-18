@@ -621,6 +621,7 @@ export function McpServersPanel({ target, disabled }: {
       {catalogOpen && catalog ? <>
         <p className="muted" role="status">카탈로그 항목 {catalog.entries.length}개 · 설치됨 {catalog.entries.filter((entry) => entry.installed).length}개
           {catalog.skipped > 0 ? ` · 읽지 못한 항목 ${catalog.skipped}개는 건너뛰었어.` : ""}</p>
+        {catalog.entries.length === 0 && catalog.skipped === 0 ? <p className="muted">서버에서 제공하는 카탈로그 항목이 없어. Hermes v1.0 이상에서는 내장 MCP 카탈로그가 제거돼 위 'MCP 서버 추가'로 직접 등록해야 해.</p> : null}
         <div className="mcp-servers-list">
           {catalog.entries.map((entry) => <div key={entry.name} className="mcp-server-row">
             <div className="mcp-server-head">

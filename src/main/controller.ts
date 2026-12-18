@@ -16,7 +16,7 @@ import type {
   WindowBounds,
 } from "../shared/protocol";
 import { withConnectionCapabilities, MAX_ATTACHMENTS, MAX_ATTACHMENT_TOTAL_BYTES, MAX_IMAGE_BYTES, isSupportedImageType } from "../shared/protocol";
-import { parseModelChoice, parseHermesModelOptions, currentModelOption, REASONING_EFFORTS, FAST_MODES, fastReportMatches,
+import { parseModelChoice, parseHermesModelOptions, currentModelOption, offeredReasoningEfforts, REASONING_EFFORTS, FAST_MODES, fastReportMatches,
   type HermesSessionModelSettings, type SessionOptionKey, type ReasoningEffort, type FastMode } from "../shared/model-options";
 import { parseSessionCommand, type SessionCommandResult } from "../shared/session-commands";
 import { isCronRunSessionId, isResumableCronRun, isSyntheticCronOutput } from "../shared/cron-run";
@@ -1499,8 +1499,7 @@ export class AgentController {
     if (this.modelState(conversation).modelPending) throw new Error("예약한 모델이 적용된 뒤 세션 옵션을 바꿔줘.");
     const caps = currentModelOption(this.summary.modelOptions, this.summary.model, this.summary.modelOptions?.provider)?.capabilities;
     if (key === "reasoning") {
-      if (!REASONING_EFFORTS.includes(value as ReasoningEffort) || caps?.reasoning !== true
-        || (value === "none" && caps.can_disable_reasoning === false)) throw new Error("이 모델이 지원하는 추론 강도를 선택해줘.");
+      if (!offeredReasoningEfforts(caps).includes(value as ReasoningEffort)) throw new Error("이 모델이 지원하는 추론 강도를 선택해줘.");
     } else if (key === "fast") {
       if (!["normal", "fast", "ultrafast"].includes(value) || (value === "fast" && caps?.fast !== true)
         || (value === "ultrafast" && caps?.ultrafast !== true)) throw new Error("이 모델이 지원하는 속도를 선택해줘.");

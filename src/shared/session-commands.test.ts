@@ -6,7 +6,8 @@ it.each(["/reasoning show", "/reasoning hide", "/reasoning full", "/reasoning of
   expect(() => parseSessionCommand(value)).toThrow();
 });
 it.each([
-  ["/Reasoning high --session", "reasoning", "high"], ["/fast", "fast", ""], ["/fast ultra", "fast", "ultra"],
+  ["/Reasoning high --session", "reasoning", "high"], ["/reasoning persistent", "reasoning", "persistent"],
+  ["/fast", "fast", ""], ["/fast ultra", "fast", "ultra"],
   ["/fast cold", "fast", "cold"], ["/undo 2", "undo", "2"], ["/retry", "retry", ""], ["/compact focus topic", "compact", "focus topic"],
   ["/compact compare the -g behavior", "compact", "compare the -g behavior"], ["/compress --global topic", "compress", "--global topic"],
 ])("keeps the adopted official command %s", (text, name, arg) => expect(parseSessionCommand(text)).toEqual({ name, arg }));
