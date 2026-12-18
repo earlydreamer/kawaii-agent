@@ -1303,6 +1303,7 @@ it("returns the local receipt and user bubble while persistence is pending, with
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.wireMode = "legacy";
   mocks.load.mockResolvedValue(structuredClone(defaultSettings));
   mocks.disconnect.mockResolvedValue(undefined);
   mocks.connect.mockImplementation(async (_connection, _interactive, target) => ({ baseUrl: "http://127.0.0.1:32123",
@@ -2919,6 +2920,130 @@ async function visibilityController() {
   await controller.refreshSessions();
   return controller;
 }
+
+it("uses canonical metadata fences for rename and sidebar", async () => {
+  const controller = await visibilityController();
+  mocks.wireMode = "canonical";
+  controller["canonicalFences"].adopt("charlotte", "stored-new", { revision: 4, executionGeneration: 2 });
+  const base = mocks.request.getMockImplementation()!;
+  mocks.request.mockImplementation(async (method, params) => method === "session.mutate"
+    ? { session_id: "stored-new", revision: 5, hidden: params?.payload?.hidden } : base(method, params));
+  await controller.renameSession("이름", controller.getConnectionSummary());
+  await controller.setSessionHidden(false, controller.getConnectionSummary());
+  const calls = mocks.request.mock.calls.filter(([method]) => method === "session.mutate");
+  expect(calls[0][1]).toMatchObject({ operation: "rename", payload: { title: "이름" }, expected_revision: 4 });
+  expect(calls[0][1]).not.toHaveProperty("expected_generation");
+  expect(calls[1][1]).toMatchObject({ operation: "sidebar", payload: { hidden: false }, expected_revision: 5 });
+  await controller.disconnect();
+});
+
+it.each([true, false])("verifies canonical delete receipt and preserves fences on failure (%s)", async (included) => {
+  const controller = await visibilityController();
+  mocks.wireMode = "canonical";
+  controller["canonicalFences"].adopt("charlotte", "stored-new", { revision: 4, executionGeneration: 2 });
+  const base = mocks.request.getMockImplementation()!;
+  mocks.request.mockImplementation(async (method, params) => {
+    if (method === "session.detach") return { detached: true };
+    if (method === "session.mutate") return { session_id: "stored-new", revision: 5, deleted_ids: included ? ["stored-new"] : [] };
+    if (method === "session.create" || method === "session.resume") return { session_id: included ? "replacement" : "stored-new", messages: [], info: {}, revision: 6, execution_generation: 2 };
+    return base(method, params);
+  });
+  const deletion = controller.deleteSession(controller.getConnectionSummary());
+  if (included) await deletion; else await expect(deletion).rejects.toThrow("삭제 여부");
+  const calls = mocks.request.mock.calls.filter(([method]) => method === "session.mutate");
+  expect(calls).toHaveLength(1);
+  expect(calls[0][1]).toMatchObject({ operation: "delete", payload: {}, expected_revision: 4 });
+  expect(calls[0][1]).not.toHaveProperty("expected_generation");
+  expect(controller["canonicalFences"].get("charlotte", "stored-new")?.revision).toBe(included ? undefined : 6);
+  await controller.disconnect();
+});
+
+it("sends a canonical model confirmation once and clears it when disconnected", async () => {
+  h22ModelGateway();
+  const controller = new AgentController(vi.fn(), undefined, vi.fn(async () => true));
+  await controller.initialize(); await controller.connect();
+  mocks.wireMode = "canonical";
+  controller["canonicalFences"].adopt("charlotte", "stored-1", { revision: 4, executionGeneration: 2 });
+  const base = mocks.request.getMockImplementation()!;
+  mocks.request.mockImplementation(async (method, params) => method === "session.mutate"
+    ? params?.payload?.confirm ? { session_id: "stored-1", revision: 5, model: "b" } : { session_id: "stored-1", status: "confirmation_required", confirm: "token" }
+    : base(method, params));
+  await controller.selectModel("p::b", controller.getConnectionSummary());
+  const calls = mocks.request.mock.calls.filter(([method]) => method === "session.mutate");
+  expect(calls).toHaveLength(2);
+  expect(calls[0][1]).toMatchObject({ operation: "model", expected_revision: 4, expected_generation: 2, payload: { model: "b", provider: "p" } });
+  expect(calls[1][1].payload).toEqual({ model: "b", provider: "p", confirm: "token" });
+  controller["modelConfirmations"].set("charlotte", "stored-1", "other");
+  await controller.disconnect();
+  expect(controller["modelConfirmations"].consume("charlotte", "stored-1")).toBeUndefined();
+});
+
+it("retries canonical reasoning once after a revision refusal", async () => {
+  h22ModelGateway();
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  mocks.wireMode = "canonical";
+  controller["canonicalFences"].adopt("charlotte", "stored-1", { revision: 4, executionGeneration: 2 });
+  const base = mocks.request.getMockImplementation()!;
+  let attempts = 0;
+  mocks.request.mockImplementation(async (method, params) => {
+    if (method !== "session.mutate") return base(method, params);
+    if (++attempts === 1) throw new GatewayRpcError(4001, undefined, undefined, { reason: "revision_conflict", revision: 7, execution_generation: 3 });
+    return { session_id: "stored-1", revision: 8, execution_generation: 4, effort: "high" };
+  });
+  await controller.setSessionModelOption("reasoning", "high", controller.getConnectionSummary());
+  const calls = mocks.request.mock.calls.filter(([method]) => method === "session.mutate");
+  expect(calls).toHaveLength(2);
+  expect(calls[0][1]).toMatchObject({ operation: "reasoning", payload: { effort: "high" }, expected_revision: 4, expected_generation: 2 });
+  expect(calls[1][1]).toMatchObject({ expected_revision: 7, expected_generation: 3 });
+  await controller.disconnect();
+});
+
+it("retries a canonical model conflict and retains deferred state", async () => {
+  h22ModelGateway();
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  mocks.wireMode = "canonical";
+  controller["canonicalFences"].adopt("charlotte", "stored-1", { revision: 4, executionGeneration: 2 });
+  const base = mocks.request.getMockImplementation()!;
+  let attempts = 0;
+  mocks.request.mockImplementation(async (method, params) => {
+    if (method !== "session.mutate") return base(method, params);
+    if (++attempts === 1) throw new GatewayRpcError(4001, undefined, undefined, { reason: "revision_conflict", revision: 7, execution_generation: 3 });
+    return { session_id: "stored-1", revision: 8, execution_generation: 3, status: "deferred" };
+  });
+  await controller.selectModel("p::b", controller.getConnectionSummary());
+  expect(controller.getConnectionSummary().modelSettings?.modelPending).toEqual({ id: "b", provider: "p" });
+  const calls = mocks.request.mock.calls.filter(([method]) => method === "session.mutate");
+  expect(calls).toHaveLength(2);
+  expect(calls[1][1]).toMatchObject({ operation: "model", expected_revision: 7, expected_generation: 3 });
+  await controller.disconnect();
+});
+
+it("passes gateway image reads into the canonical conversation context", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  mocks.readImage.mockResolvedValueOnce({ data: "image" });
+  await expect(controller["canonicalContext"](controller["gateway"]!).readImage!("image.png")).resolves.toEqual({ data: "image" });
+  expect(mocks.readImage).toHaveBeenCalledWith("image.png");
+  await controller.disconnect();
+});
+
+it("shares a manual connection with the reconnect loop", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
+  mocks.close();
+  const base = mocks.request.getMockImplementation()!;
+  mocks.request.mockImplementation(async (method, params) => method === "session.resume"
+    ? { session_id: "live-new", stored_session_id: params?.session_id, messages: [], info: {} } : base(method, params));
+  let finish!: (value: unknown) => void;
+  mocks.connect.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const manual = controller.connect(true);
+  await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+  const retry = controller["attemptReconnect"]();
+  finish({ baseUrl: "http://127.0.0.1:32123", profileId: "charlotte", source: "active-profile", localTargetId: fixtureLocalTarget().targetId });
+  await Promise.all([manual, retry]);
+  expect(mocks.connect).toHaveBeenCalledTimes(2);
+  expect(mocks.connect.mock.calls[1][3]).toEqual({ initialRetry: false });
+  expect(controller["reconnectDeadline"]).toBe(0);
+  await controller.disconnect();
+});
 
 it("hides a stored session, opens a new draft, includes hidden sessions and restores the selected one", async () => {
   const controller = await visibilityController();

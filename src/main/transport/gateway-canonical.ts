@@ -61,13 +61,16 @@ export async function canonicalMutate(context: DesktopCanonicalContext, request:
 }
 
 export class ModelConfirmations {
-  private readonly tokens = new Map<string, string>();
+  private readonly tokens = new Map<string, { token: string; target?: string }>();
   private key(profile: string | undefined, sessionId: string): string { return JSON.stringify([profile || "default", sessionId]); }
-  set(profile: string | undefined, sessionId: string, token: string): void { this.tokens.set(this.key(profile, sessionId), token); }
+  set(profile: string | undefined, sessionId: string, token: string, target?: string): void { this.tokens.set(this.key(profile, sessionId), { token, target }); }
+  has(profile: string | undefined, sessionId: string, target: string): boolean {
+    return this.tokens.get(this.key(profile, sessionId))?.target === target;
+  }
   consume(profile: string | undefined, sessionId: string): string | undefined {
     const key = this.key(profile, sessionId), token = this.tokens.get(key);
     this.tokens.delete(key);
-    return token;
+    return token?.token;
   }
   clearConnectionState(): void { this.tokens.clear(); }
 }
