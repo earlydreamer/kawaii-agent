@@ -1,5 +1,5 @@
 import { buildCanonicalCreateParams, buildCanonicalResumeParams, buildCanonicalSubmitParams, classifyCanonicalAdmission, parseCanonicalRefusal, normalizeCanonicalPrompt, synthesizeSnapshotPrompts } from "../../shared/canonical-protocol";
-import { adoptCanonicalFence, canonicalMutate, type DesktopCanonicalContext } from "./gateway-canonical";
+import { adoptCanonicalFence, canonicalMutate, withProfileEnvelope, type DesktopCanonicalContext } from "./gateway-canonical";
 import type { ConversationDisplay, PendingAction } from "../../shared/surface-state";
 import { applyDisplayEvent } from "../../shared/display-messages";
 import { randomUUID } from "node:crypto";
@@ -62,7 +62,14 @@ export class GatewayConversation {
   private readonly cancelledServerRequests = new Set<string>();
   private display?: ConversationDisplay;
   private progress: SessionProgress = emptySessionProgress();
-  private rewriting = false;
+  private rewritingNow = false;
+  private replayGapPending = false;
+  private resyncing = false;
+  private get rewriting(): boolean { return this.rewritingNow; }
+  private set rewriting(value: boolean) {
+    this.rewritingNow = value;
+    if (!value && this.replayGapPending) { this.replayGapPending = false; this.resyncAfterReplayGap(); }
+  }
   private rewriteRunId?: string;
   private rewriteTurnObserved = false;
   private compressionTerminal = false;
@@ -100,6 +107,7 @@ export class GatewayConversation {
   private get isCanonical(): boolean { return this.canonical?.wireMode() === "canonical"; }
 
   private async request<T = unknown>(method: string, params?: Row, timeoutMs?: number): Promise<T> {
+    if (this.isCanonical) params = withProfileEnvelope(method, params, this.profile);
     try {
       const result = timeoutMs === undefined ? await this.rpc<T>(method, params) : await this.rpc<T>(method, params, timeoutMs);
       if (this.isCanonical) {
@@ -526,7 +534,7 @@ export class GatewayConversation {
     }
     const { epoch, liveId, storedId, target } = fresh;
     const attachments: Array<{ path: string; mime: string }> = [];
-    let rewound = false, issued = false, runId: string | undefined;
+    let rewound = false, issued = false, refused = false, runId: string | undefined;
     this.rewriting = true;
     try {
       await this.beforeSubmit?.(this.identity!);
@@ -550,7 +558,10 @@ export class GatewayConversation {
       this.assertCurrent(epoch);
       this.beginTurn(); runId = this.runId!;
       const result = await this.request<Row>("prompt.submit", buildCanonicalSubmitParams({ session_id: liveId, profile: this.profile, text: target.text, attachments }));
-      if (classifyCanonicalAdmission(result.status) !== "accepted") throw new Error("재생성 접수를 확인하지 못했어.");
+      // A queued reply waits behind another viewer's turn: it is admitted, like a queued send.
+      const admission = classifyCanonicalAdmission(result.status);
+      if (admission === "terminal") { refused = true; throw new Error("Hermes가 재생성 제출을 종료했어."); }
+      if (admission === "unknown") throw new Error("재생성 접수를 확인하지 못했어.");
       this.assertCurrent(epoch);
       const history = await this.request<Row>("session.history", { session_id: liveId });
       if (Array.isArray(history.messages) && this.runId === runId) this.emitHistory(history.messages);
@@ -558,7 +569,7 @@ export class GatewayConversation {
     } catch (error) {
       if (rewound) {
         if (runId && this.runId === runId) this.finish("error", { error: "되감기는 완료됐지만 재생성을 확인하지 못했어. 서버 기록을 다시 읽을게." });
-        if (!(error instanceof GatewayRpcError)) this.uncertain = true;
+        if (!(error instanceof GatewayRpcError) && !refused) this.uncertain = true;
         try { await this.refreshHistory(); } catch { this.uncertain = true; }
         throw new Error("되감기는 완료됐지만 재생성을 확인하지 못했어. 자동으로 다시 되감거나 제출하지 않았어. 최신 기록을 확인해줘.");
       }
@@ -665,7 +676,9 @@ export class GatewayConversation {
       const result = await this.request<Row>(wireMethod, wireParams);
       this.assertCurrent(epoch);
       if (this.isCanonical) {
+        // Only prompts of a superseded execution are dropped; other stale-stamped events replay.
         this.buffered = this.buffered.filter(event => {
+          if (event.serverRequestId || (event.type !== "approval.request" && event.type !== "clarify.request")) return true;
           const frame = event as unknown as Row;
           const generation = frame.execution_generation ?? record(event.payload).execution_generation;
           return !event.session_id || !this.canonical!.fences.isStaleGeneration(this.profile, event.session_id, generation);
@@ -1184,8 +1197,28 @@ export class GatewayConversation {
 
   event(event: GatewayEvent): void {
     if (this.disposed) return;
+    if (event.type === "session.replay_gap") {
+      // The owner's replay window no longer covers this viewer: re-snapshot authoritatively.
+      // A snapshot already being taken (opening) supersedes the gap.
+      if (this.isCanonical && !this.opening && this.identity && event.session_id === this.identity.liveId) {
+        if (this.rewriting) this.replayGapPending = true;
+        else this.resyncAfterReplayGap();
+      }
+      return;
+    }
     if (this.opening) { this.buffered.push(event); return; }
     this.handle(event);
+  }
+
+  private resyncAfterReplayGap(): void {
+    const storedId = this.identity?.storedId;
+    if (this.disposed || this.opening || this.resyncing || !storedId || !this.isCanonical) return;
+    this.resyncing = true;
+    void this.open(storedId).catch(() => {
+      if (this.disposed) return;
+      this.uncertain = true;
+      this.emit({ type: "conversation.progress" });
+    }).finally(() => { this.resyncing = false; });
   }
 
   private handle(event: GatewayEvent): void {
@@ -1194,17 +1227,23 @@ export class GatewayConversation {
     if (this.isCanonical) {
       const frame = event as unknown as Row;
       const generation = frame.execution_generation ?? payload.execution_generation;
-      if (this.canonical!.fences.isStaleGeneration(this.profile, event.session_id, generation)) return;
+      // The server keeps stamping idle events with the last execution after a mutation has
+      // advanced the generation, so a stale stamp only skips the fence and prompt bookkeeping
+      // (as the official client does); the event itself still reaches the conversation.
+      const stale = this.canonical!.fences.isStaleGeneration(this.profile, event.session_id, generation);
+      if (stale && !event.serverRequestId && (event.type === "approval.request" || event.type === "clarify.request")) return;
       if (!event.serverRequestId && ["approval.request", "clarify.request", "approval.settled", "clarify.settled"].includes(event.type)
         && this.promptCursor && typeof generation === "number") {
         const cursor = this.promptCursor;
         if (generation < cursor.generation || (generation === cursor.generation && frame.replay_epoch === cursor.epoch
           && typeof frame.seq === "number" && frame.seq <= cursor.sequence)) return;
       }
-      adoptCanonicalFence(this.canonical!, this.profile, event.session_id, {
-        execution_generation: generation,
-        ...(["session.info", "session.updated"].includes(event.type) ? { revision: frame.revision ?? payload.revision } : {}),
-      });
+      if (!stale) {
+        adoptCanonicalFence(this.canonical!, this.profile, event.session_id, {
+          execution_generation: generation,
+          ...(["session.info", "session.updated"].includes(event.type) ? { revision: frame.revision ?? payload.revision } : {}),
+        });
+      }
     }
     // 제목은 대화 내용이 아니다. 늦은 제목 이벤트가 최종 history 조회를 버리지 않게 한다.
     if (event.type === "session.title") return;

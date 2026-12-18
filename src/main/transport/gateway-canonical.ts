@@ -9,6 +9,22 @@ export interface DesktopCanonicalContext {
   readImage?(path: string): Promise<unknown>;
 }
 
+/**
+ * Strict session verbs whose `profile` the server strips for its own home and routes to a
+ * sibling profile otherwise (gateway/session_controls.py `_PROFILE_IMPLICIT`). Other handlers
+ * validate `profile` themselves, so the envelope is never added to them. `session.create`
+ * carries it through its own closed-key builder.
+ */
+const PROFILE_ENVELOPE_METHODS = new Set(["session.list", "session.info", "session.resume", "session.detach",
+  "prompt.submit", "prompt.receipt", "prompt.cancel", "prompt.resolve_unknown", "prompt.steer_queued",
+  "prompt.replace_queued", "prompt.resume_queue", "session.interrupt", "session.events.since", "session.mutate",
+  "session.stats", "session.account_usage", "approval.respond", "clarify.respond"]);
+
+export function withProfileEnvelope(method: string, params: Record<string, unknown> | undefined, profile: string | undefined): Record<string, unknown> | undefined {
+  if (!profile || !PROFILE_ENVELOPE_METHODS.has(method) || params?.profile !== undefined) return params;
+  return { ...params, profile };
+}
+
 export function adoptCanonicalFence(context: DesktopCanonicalContext, profile: string | undefined, sessionId: string, value: Record<string, unknown>): void {
   context.fences.adopt(profile, sessionId, {
     revision: typeof value.revision === "number" ? value.revision : undefined,
@@ -73,4 +89,20 @@ export class ModelConfirmations {
     return token?.token;
   }
   clearConnectionState(): void { this.tokens.clear(); }
+}
+
+/**
+ * A refused delete is definite (nothing was deleted), unlike a lost reply. Fence refusals are
+ * already adopted by `canonicalMutate`, so asking the user to retry is enough. Other RPC errors
+ * pass through for the caller's method-specific messages.
+ */
+export function canonicalDeleteError(error: unknown): Error {
+  const refusal = error instanceof GatewayRpcError ? parseCanonicalRefusal(error.code, error.data) : undefined;
+  if (refusal?.reason === "session_busy") return new Error("서버에서 사용 중인 세션이라 삭제하지 않았어. 잠시 뒤 다시 시도해줘.");
+  if (refusal && (refusal.reason === "revision_conflict" || refusal.reason === "stale_generation")) {
+    return new Error("세션 상태가 바뀌어서 삭제하지 않았어. 다시 시도해줘.");
+  }
+  if (refusal) return new Error(`서버가 세션 삭제를 거절했어 (${refusal.reason}).`);
+  if (error instanceof GatewayRpcError) return error;
+  return new Error("삭제 결과를 받지 못했어. 목록에서 삭제 여부를 확인해줘.");
 }

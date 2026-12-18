@@ -37,7 +37,7 @@ import type { AvatarPackInfo, AvatarPackManifest } from "../shared/avatar-pack";
 import { GatewayConnection } from "./transport/gateway-connection";
 import { GatewayRpcError, type GatewayEvent } from "./transport/gateway-rpc";
 import { GatewayConversation, type ConversationIdentity, type CompressionResume } from "./transport/gateway-conversation";
-import { canonicalMutate, ModelConfirmations, type DesktopCanonicalContext } from "./transport/gateway-canonical";
+import { canonicalDeleteError, canonicalMutate, ModelConfirmations, type DesktopCanonicalContext } from "./transport/gateway-canonical";
 import { prepareGatewayImage } from "./transport/gateway-image";
 import { prepareGatewayFile } from "./transport/gateway-file";
 import { gatewaySkills, skillInvocation, dispatchSkill } from "./transport/gateway-skills";
@@ -68,6 +68,8 @@ export class AgentController {
   private readonly settingsStore = new SettingsStore();
   private gateway?: GatewayConnection;
   private readonly canonicalFences = new CanonicalFenceStore();
+  /** Connection target the fences belong to: runtime ids are only unique per server. */
+  private canonicalFenceScope?: string;
   private readonly modelConfirmations = new ModelConfirmations();
   /** liveId → conversation. 각 세션이 자기 run·승인·이벤트를 소유한다. */
   private readonly conversations = new Map<string, GatewayConversation>();
@@ -405,6 +407,12 @@ export class AgentController {
       this.autoLoginSuppressed = false;
       if (generation !== this.connectionGeneration || this.quitting) return;
       this.resolvedConnection = target;
+      const fenceScope = JSON.stringify([target.baseUrl, target.localTargetId ?? null, target.profileId ?? null]);
+      if (this.canonicalFenceScope !== fenceScope) {
+        this.canonicalFences.clear();
+        this.modelConfirmations.clearConnectionState();
+        this.canonicalFenceScope = fenceScope;
+      }
       this.capabilities = { features: {
         run_submission: true, run_stop: true, run_steer: true, run_approval_response: true,
         session_resources: true, skills_api: true, session_fork: true,
@@ -770,7 +778,7 @@ export class AgentController {
     const storedId = identity.storedId;
     const profile = this.summary.profileId;
     const canonical = gateway.wireMode === "canonical";
-    const mutation = { profile, sessionId: storedId, operation: "delete", payload: {} };
+    const mutation = { profile, sessionId: storedId, operation: "delete", payload: {}, withGeneration: true };
     const requestGeneration = this.connectionGeneration;
     const current = () => requestGeneration === this.connectionGeneration && gateway === this.gateway && conversation === this.selected && this.summary.state === "connected";
     let closing = false;
@@ -796,12 +804,14 @@ export class AgentController {
       await conversation.closeForDeletion();
       if (!current()) throw new Error("연결이 바뀌었어. 삭제를 다시 확인해줘.");
       const result = canonical
-        ? await canonicalMutate(this.canonicalContext(gateway), (method, params, timeout) => gateway.request(method, { ...params, expected_revision: fence!.revision }, timeout), mutation).then((res) => {
+        // The fence is read at send time: a turn that settled after the check above may have
+        // advanced the revision, and the store only ever moves forward.
+        ? await canonicalMutate(this.canonicalContext(gateway), gateway.request.bind(gateway), mutation).then((res) => {
           if (!Array.isArray(res.deleted_ids) || !res.deleted_ids.includes(storedId)) throw new Error("삭제 여부를 확인하지 못했어. 목록에서 다시 확인해줘.");
           this.canonicalFences.deleteSession(profile, storedId);
           this.modelConfirmations.consume(profile, storedId);
           return { ...res, deleted: storedId };
-        }, () => { throw new Error("삭제 결과를 받지 못했어. 목록에서 삭제 여부를 확인해줘."); })
+        }, (error: unknown) => { throw canonicalDeleteError(error); })
         : await gateway.request<{ deleted?: string }>("session.delete", {
           session_id: storedId, ...(profile ? { profile } : {}),
         });
@@ -1697,15 +1707,19 @@ export class AgentController {
         if (res.status === "confirmation_required") {
           if (typeof res.confirm !== "string") throw new Error("모델 확인 정보를 받지 못했어. 다시 선택해줘.");
           this.modelConfirmations.set(this.summary.profileId, storedId, res.confirm, confirmationTarget);
-          return { confirm_required: true, confirm_message: "서버에서 추가 확인이 필요한 모델이야. 확인하려면 다시 선택해줘." };
+          return { confirm_required: true, confirm_message: "서버에서 추가 확인이 필요한 모델이야." };
         }
         return { value: typeof res.model === "string" ? res.model : choice.id, scope: "session", deferred: res.status === "deferred" };
       };
       const pendingConfirmation = gateway.wireMode === "canonical" && this.modelConfirmations.has(this.summary.profileId, storedId, confirmationTarget);
-      let result = pendingConfirmation ? (this.confirmModelSwitch ? { confirm_required: true } : await requestSwitch(true)) : await requestSwitch();
+      // Without a confirmation prompt a stored token is never sent: the server simply asks again.
+      let result = pendingConfirmation && this.confirmModelSwitch ? { confirm_required: true } : await requestSwitch();
       if (!current()) throw new Error("연결이 바뀌었어. 현재 세션 모델을 다시 확인해줘.");
       if (result.confirm_required) {
-        if (!this.confirmModelSwitch) throw new Error(result.confirm_message || "서버에서 추가 확인이 필요한 모델이야.");
+        if (!this.confirmModelSwitch) {
+          this.modelConfirmations.consume(this.summary.profileId, storedId);
+          throw new Error(result.confirm_message || "서버에서 추가 확인이 필요한 모델이야.");
+        }
         const accepted = await this.confirmModelSwitch(result.confirm_message || "서버에서 추가 확인이 필요한 모델이야.", choice.id);
         if (!current() || conversation.identity!.info.model !== oldModel || conversation.identity!.info.provider !== oldProvider) {
           throw new Error("확인하는 동안 세션이나 모델이 바뀌었어. 다시 선택해줘.");

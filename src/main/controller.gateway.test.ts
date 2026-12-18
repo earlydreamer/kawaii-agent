@@ -2953,8 +2953,61 @@ it.each([true, false])("verifies canonical delete receipt and preserves fences o
   const calls = mocks.request.mock.calls.filter(([method]) => method === "session.mutate");
   expect(calls).toHaveLength(1);
   expect(calls[0][1]).toMatchObject({ operation: "delete", payload: {}, expected_revision: 4 });
-  expect(calls[0][1]).not.toHaveProperty("expected_generation");
+  expect(calls[0][1]).toMatchObject({ expected_generation: 2 });
   expect(controller["canonicalFences"].get("charlotte", "stored-new")?.revision).toBe(included ? undefined : 6);
+  await controller.disconnect();
+});
+
+it("deletes with the fence current at send time and keeps refusal reasons distinct", async () => {
+  const controller = await visibilityController();
+  mocks.wireMode = "canonical";
+  controller["canonicalFences"].adopt("charlotte", "stored-new", { revision: 4, executionGeneration: 2 });
+  // A turn settling between the pre-check and the send advances the revision.
+  mocks.save.mockImplementationOnce(async () => { controller["canonicalFences"].adopt("charlotte", "stored-new", { revision: 7 }); });
+  const base = mocks.request.getMockImplementation()!;
+  mocks.request.mockImplementation(async (method, params) => {
+    if (method === "session.mutate") throw new GatewayRpcError(4001, undefined, undefined, { reason: "revision_conflict", revision: 8, execution_generation: 2 });
+    if (method === "session.resume") return { session_id: "stored-new", messages: [], info: {}, revision: 8, execution_generation: 2 };
+    return base(method, params);
+  });
+  await expect(controller.deleteSession(controller.getConnectionSummary())).rejects.toThrow("세션 상태가 바뀌어서");
+  const calls = mocks.request.mock.calls.filter(([method]) => method === "session.mutate");
+  expect(calls).toHaveLength(1);
+  expect(calls[0][1]).toMatchObject({ operation: "delete", expected_revision: 7, expected_generation: 2 });
+  expect(controller["canonicalFences"].get("charlotte", "stored-new")?.revision).toBe(8);
+  await controller.disconnect();
+});
+
+it("never sends a stored model confirmation without a confirmation prompt", async () => {
+  h22ModelGateway();
+  const controller = new AgentController(vi.fn());
+  await controller.initialize(); await controller.connect();
+  mocks.wireMode = "canonical";
+  controller["canonicalFences"].adopt("charlotte", "stored-1", { revision: 4, executionGeneration: 2 });
+  const base = mocks.request.getMockImplementation()!;
+  mocks.request.mockImplementation(async (method, params) => method === "session.mutate"
+    ? { session_id: "stored-1", status: "confirmation_required", confirm: "token" }
+    : base(method, params));
+  await expect(controller.selectModel("p::b", controller.getConnectionSummary())).rejects.toThrow("추가 확인");
+  await expect(controller.selectModel("p::b", controller.getConnectionSummary())).rejects.toThrow("추가 확인");
+  const calls = mocks.request.mock.calls.filter(([method]) => method === "session.mutate");
+  expect(calls).toHaveLength(2);
+  expect(calls.every(([, params]) => !("confirm" in (params?.payload ?? {})))).toBe(true);
+  await controller.disconnect();
+});
+
+it("starts an empty fence store when the connection target changes", async () => {
+  const controller = new AgentController(vi.fn());
+  await controller.initialize(); await controller.connect();
+  const base = mocks.request.getMockImplementation()!;
+  mocks.request.mockImplementation(async (method, params) => method === "session.resume"
+    ? { session_id: params?.session_id, session_key: params?.session_id, messages: [], info: {} } : base(method, params));
+  controller["canonicalFences"].adopt("charlotte", "s", { revision: 4, executionGeneration: 2 });
+  await controller.disconnect(); await controller.connect();
+  expect(controller["canonicalFences"].get("charlotte", "s")?.revision).toBe(4);
+  controller["canonicalFenceScope"] = JSON.stringify(["https://other.example", null, "charlotte"]);
+  await controller.disconnect(); await controller.connect();
+  expect(controller["canonicalFences"].get("charlotte", "s")).toBeUndefined();
   await controller.disconnect();
 });
 

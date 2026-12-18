@@ -1445,10 +1445,10 @@ describe("canonical conversation wire", () => {
     f.request.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
     const sending = f.conversation.respondApproval("a", "once");
     expect(f.conversation.getPendingActions().find(a => a.actionId === "a")?.submission).toBe("sending");
-    expect(f.request).toHaveBeenLastCalledWith("approval.respond", { session_id: "s1", execution_generation: 4, prompt_id: "a", choice: "once" });
+    expect(f.request).toHaveBeenLastCalledWith("approval.respond", { session_id: "s1", execution_generation: 4, prompt_id: "a", choice: "once", profile: "profile" });
     resolve({ status: "resolved" }); await sending;
     await f.conversation.respondClarify("q", { q: "답" });
-    expect(f.request).toHaveBeenLastCalledWith("clarify.respond", { session_id: "s1", execution_generation: 4, prompt_id: "q", answer: "답" });
+    expect(f.request).toHaveBeenLastCalledWith("clarify.respond", { session_id: "s1", execution_generation: 4, prompt_id: "q", answer: "답", profile: "profile" });
     expect(f.conversation.getPendingActions()).toEqual([]);
   });
 
@@ -1488,7 +1488,7 @@ describe("canonical conversation wire", () => {
     await conversation.respondApproval("server", "once");
     await conversation.respondApproval("canonical", "once");
     expect(answer).toHaveBeenCalledWith("wire", "s1", { choice: "once", all: false });
-    expect(f.request).toHaveBeenCalledWith("approval.respond", { session_id: "s1", execution_generation: 4, prompt_id: "canonical", choice: "once" });
+    expect(f.request).toHaveBeenCalledWith("approval.respond", { session_id: "s1", execution_generation: 4, prompt_id: "canonical", choice: "once", profile: "profile" });
   });
 
   it("uses canonical create, resume, submit and detach frames", async () => {
@@ -1496,12 +1496,12 @@ describe("canonical conversation wire", () => {
     await f.conversation.open();
     expect(f.request).toHaveBeenCalledWith("session.create", { request_id: expect.any(String), source: "gui", profile: "profile" });
     await f.conversation.submit("hello");
-    expect(f.request).toHaveBeenCalledWith("prompt.submit", { session_id: "s1", text: "hello", submission_id: expect.any(String) });
+    expect(f.request).toHaveBeenCalledWith("prompt.submit", { session_id: "s1", text: "hello", submission_id: expect.any(String), profile: "profile" });
     expect(f.fences.get("profile", "s1")).toEqual({ revision: 2, executionGeneration: 4, subscriptionId: "sub1" });
     const g = canonicalSetup(); await g.conversation.open("s1");
     expect(g.request).toHaveBeenCalledWith("session.resume", { session_id: "s1", source: "gui", profile: "profile" });
     await g.conversation.closeForDeletion();
-    expect(g.request).toHaveBeenCalledWith("session.detach", { session_id: "s1", subscription_id: "sub1" });
+    expect(g.request).toHaveBeenCalledWith("session.detach", { session_id: "s1", subscription_id: "sub1", profile: "profile" });
     expect(g.request.mock.calls.some(([method]) => method === "session.activate" || method === "session.close")).toBe(false);
   });
 
@@ -1572,10 +1572,43 @@ describe("canonical conversation wire", () => {
     expect(f.request.mock.calls.some(([method]) => ["session.interrupt", "session.steer"].includes(method))).toBe(false);
   });
 
+  it("delivers stale-stamped idle events but drops stale prompts", async () => {
+    const f = canonicalSetup(); await f.conversation.open();
+    f.conversation.event({ type: "status.update", session_id: "s1", execution_generation: 3, payload: { kind: "status", text: "idle" } } as never);
+    expect(f.conversation.getProgress().status).toEqual({ kind: "status", text: "idle" });
+    f.conversation.event({ type: "approval.request", session_id: "s1", execution_generation: 3,
+      payload: { prompt_id: "old", execution_generation: 3, command: "ls", choices: ["once", "deny"] } } as never);
+    expect(f.conversation.getPendingActions()).toEqual([]);
+    expect(f.fences.get("profile", "s1")?.executionGeneration).toBe(4);
+  });
+
+  it("re-snapshots on a replay gap and ignores one while a snapshot is in flight", async () => {
+    const f = canonicalSetup(); await f.conversation.open();
+    const resumes = () => f.request.mock.calls.filter(([method]) => method === "session.resume").length;
+    f.conversation.event({ type: "session.replay_gap", session_id: "s1", payload: {} });
+    await vi.waitFor(() => expect(resumes()).toBe(1));
+    expect(f.request).toHaveBeenLastCalledWith("session.resume", { session_id: "s1", source: "gui", profile: "profile" });
+    await vi.waitFor(() => expect(f.conversation["resyncing"]).toBe(false));
+    let release!: () => void;
+    f.request.mockImplementationOnce(async () => { await new Promise<void>(resolve => { release = resolve; });
+      return { session_id: "s1", messages: [], info: {}, revision: 3, execution_generation: 4, subscription_id: "sub2" }; });
+    f.conversation.event({ type: "session.replay_gap", session_id: "s1", payload: {} });
+    await vi.waitFor(() => expect(resumes()).toBe(2));
+    f.conversation.event({ type: "session.replay_gap", session_id: "s1", payload: {} });
+    release(); await vi.waitFor(() => expect(f.fences.get("profile", "s1")?.subscriptionId).toBe("sub2"));
+    expect(resumes()).toBe(2);
+  });
+
+  it("adds the profile envelope only to strict session verbs", async () => {
+    const f = canonicalSetup(); await f.conversation.open();
+    await f.conversation.refreshHistory();
+    expect(f.request).toHaveBeenLastCalledWith("session.history", { session_id: "s1" });
+  });
+
   it("fences execution controls, stale events and refusal data", async () => {
     const f = canonicalSetup(); await f.conversation.open(); await f.conversation.submit("hello");
     await f.conversation.interrupt(); await f.conversation.steer("change");
-    expect(f.request).toHaveBeenCalledWith("session.interrupt", { session_id: "s1", execution_generation: 4 });
+    expect(f.request).toHaveBeenCalledWith("session.interrupt", { session_id: "s1", execution_generation: 4, profile: "profile" });
     expect(f.request).toHaveBeenCalledWith("session.steer", { session_id: "s1", text: "change", execution_generation: 4 });
     f.conversation.event({ type: "session.updated", session_id: "s1", payload: { revision: 9, execution_generation: 3 } });
     expect(f.fences.get("profile", "s1")?.revision).toBe(2);

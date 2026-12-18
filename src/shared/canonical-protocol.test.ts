@@ -75,5 +75,7 @@ describe("canonical protocol", () => {
     store.deleteSession(undefined, "s");
     expect(store.get("default", "s")).toBeUndefined();
     expect(store.get("other", "s")).toEqual({ revision: 1 });
+    store.clear();
+    expect(store.get("other", "s")).toBeUndefined();
   });
 });

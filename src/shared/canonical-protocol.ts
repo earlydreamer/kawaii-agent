@@ -125,5 +125,7 @@ export class CanonicalFenceStore {
     return integer(generation) && current !== undefined && generation < current;
   }
   clearConnectionState(): void { for (const value of this.entries.values()) delete value.subscriptionId; }
+  /** Runtime ids are unique only per server, so a different connection target starts an empty store. */
+  clear(): void { this.entries.clear(); }
   deleteSession(profile: string | undefined, sessionId: string): void { this.entries.delete(this.key(profile, sessionId)); }
 }

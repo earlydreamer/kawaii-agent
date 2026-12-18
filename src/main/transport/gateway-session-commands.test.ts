@@ -146,3 +146,27 @@ it("keeps a lost submit uncertain after reconciling rewind history", async () =>
   const base = f.request.getMockImplementation()!; f.request.mockImplementation(async (method, params, timeout) => method === "prompt.submit" ? Promise.reject(new Error("timeout")) : base(method, params, timeout));
   await expect(f.conversation.regenerateLastReply(prepared)).rejects.toThrow(); expect(f.conversation.uncertain).toBe(true);
 });
+it("treats a queued canonical regenerate as admitted", async () => {
+  const f = canonicalFixture(); await f.conversation.open(); const prepared = await f.conversation.prepareLastReply(10);
+  const base = f.request.getMockImplementation()!; f.request.mockImplementation(async (method, params, timeout) => method === "prompt.submit" ? { status: "queued" } : base(method, params, timeout));
+  await expect(f.conversation.regenerateLastReply(prepared)).resolves.toEqual({ runId: expect.any(String) });
+  expect(f.conversation.uncertain).toBe(false);
+});
+it("reports a terminal canonical regenerate as a definite failure", async () => {
+  const f = canonicalFixture(); await f.conversation.open(); const prepared = await f.conversation.prepareLastReply(10);
+  const base = f.request.getMockImplementation()!; f.request.mockImplementation(async (method, params, timeout) => method === "prompt.submit" ? { status: "terminal" } : base(method, params, timeout));
+  await expect(f.conversation.regenerateLastReply(prepared)).rejects.toThrow("되감기");
+  expect(f.conversation.uncertain).toBe(false);
+  expect(f.request.mock.calls.filter(([method]) => method === "session.mutate")).toHaveLength(1);
+});
+it("defers a replay gap re-snapshot until a rewrite finishes", async () => {
+  const f = canonicalFixture(); await f.conversation.open(); const prepared = await f.conversation.prepareLastReply(10);
+  const base = f.request.getMockImplementation()!;
+  f.request.mockImplementation(async (method, params, timeout) => {
+    if (method === "session.mutate") f.conversation.event({ type: "session.replay_gap", session_id: "s", payload: {} });
+    return base(method, params, timeout);
+  });
+  const resumesBefore = f.request.mock.calls.filter(([method]) => method === "session.resume").length;
+  await f.conversation.regenerateLastReply(prepared);
+  await vi.waitFor(() => expect(f.request.mock.calls.filter(([method]) => method === "session.resume").length).toBe(resumesBefore + 1));
+});
