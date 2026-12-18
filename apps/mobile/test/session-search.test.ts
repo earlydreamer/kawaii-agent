@@ -11,8 +11,13 @@ describe('대화함 검색', () => {
     expect(sessionSearchPath('x', 'p', 'telegram')).toContain('&sources=telegram');
     expect(sessionSearchPath('x', 'p', 'cron')).toContain('&sources=cron');
     expect(sessionSearchPath('x', 'p', 'conversation')).toContain('&sources=cli%2Ccodex%2Cdesktop%2Cgateway%2Cgui%2Clocal%2Ctui');
-    expect(sessionSearchPath('x', 'p', 'other')).toContain('telegram');
-    expect(sessionSearchPath('x', 'p', 'other')).not.toContain('&sources=');
+    const messagingUrl = sessionSearchPath('x', 'p', 'messaging');
+    const messagingSources = decodeURIComponent(messagingUrl.split('&sources=')[1].split('&')[0]).split(',');
+    expect(messagingSources).toEqual(expect.arrayContaining(['discord', 'teams', 'line', 'whatsapp_cloud', 'google_chat']));
+    const otherUrl = sessionSearchPath('x', 'p', 'other');
+    const otherExcluded = decodeURIComponent(otherUrl.split('&exclude_sources=')[1].split('&')[0]).split(',');
+    expect(otherExcluded).toEqual(expect.arrayContaining(['telegram', 'teams', 'line', 'whatsapp_cloud', 'google_chat']));
+    expect(otherUrl).not.toContain('&sources=');
   });
 
   it('서버 검색 결과의 tip ID와 시각을 쓰고 다른 프로필·잘못된 행을 거절하며 보관된 행은 뺀다', () => {

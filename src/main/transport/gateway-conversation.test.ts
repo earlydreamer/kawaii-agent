@@ -1240,3 +1240,37 @@ it("v1.0.6 preserves warning-only notices across immediate history reread and cl
   await conversation.submit("next turn");
   expect(conversation.getProgress().notices.some((notice) => notice.id === "turn-warning")).toBe(false);
 });
+
+it("v1.0.6 keeps unsaved reply and notice across deferred compression settlement", async () => {
+  const { conversation, request } = setup();
+  await conversation.open();
+  const base = request.getMockImplementation()!;
+  request.mockImplementation(async (method, params) => method === "session.compress"
+    ? { status: "pending" } : base(method, params));
+  await conversation.compressSession("");
+  const historyCallsBeforeTurn = request.mock.calls.filter(([method]) => method === "session.history").length;
+
+  conversation.event({ type: "message.start", session_id: "live-1" });
+  conversation.event({ type: "status.update", session_id: "live-1", payload: { kind: "compressing", text: "working" } });
+  conversation.event({ type: "status.update", session_id: "live-1", payload: { kind: "compacted", text: "compacted" } });
+  expect(conversation.getProgress().compression?.phase).toBe("pending");
+
+  conversation.event({ type: "message.delta", session_id: "live-1", payload: { text: "미저장 압축 답변" } });
+  conversation.event({
+    type: "message.complete",
+    session_id: "live-1",
+    payload: { status: "complete", text: "미저장 압축 답변", unsaved: "disk", warning: "Disk full" },
+  });
+
+  expect(request.mock.calls.filter(([method]) => method === "session.history")).toHaveLength(historyCallsBeforeTurn);
+  expect(conversation.getProgress().notices).toContainEqual({ id: "turn-unsaved", text: "Disk full", level: "warn" });
+  expect(conversation.getProgress().compression?.phase).toBe("unknown");
+  expect(conversation.uncertain).toBe(true);
+  expect(conversation.getDisplay()?.messages.at(-1)).toMatchObject({ role: "assistant", text: "미저장 압축 답변" });
+
+  // A subsequent session.info event re-entering settleDeferredCompression must also preserve the unsaved reply.
+  conversation.event({ type: "session.info", session_id: "live-1", payload: { stored_session_id: "stored-1" } });
+  expect(request.mock.calls.filter(([method]) => method === "session.history")).toHaveLength(historyCallsBeforeTurn);
+  expect(conversation.getProgress().notices).toContainEqual({ id: "turn-unsaved", text: "Disk full", level: "warn" });
+  expect(conversation.getDisplay()?.messages.at(-1)).toMatchObject({ role: "assistant", text: "미저장 압축 답변" });
+});

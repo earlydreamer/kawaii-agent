@@ -243,6 +243,7 @@ export class GatewayConversation {
       this.compression("pending", "압축 종료 신호를 받았어. 이어진 실행이 끝난 뒤 공식 기록을 확인할 때까지 기다리고 있어.");
       return;
     }
+    if (this.preserveUnsavedOverCompression()) return;
     const reading = { epoch, turn, storedId };
     this.compressionReading = reading;
     this.compression("refreshing", "압축 종료 신호를 받았어. 공식 기록을 다시 읽고 있어…");
@@ -253,6 +254,7 @@ export class GatewayConversation {
         this.compression("pending", "서버 상태가 바뀌었어. 압축 종료 후 최신 기록 확인을 기다리고 있어.");
         return;
       }
+      if (this.preserveUnsavedOverCompression()) return;
       if (!Array.isArray(history.messages)) throw new Error("history unavailable");
       this.emitHistory(history.messages);
       if (this.compressionOwnsUncertainty) this.uncertain = false;
@@ -1173,8 +1175,20 @@ export class GatewayConversation {
     else this.emit({ type: "run.failed", runId, message: string(payload.error) || "Hermes 실행 결과를 확인하지 못했어." });
   }
 
+  private hasUnsavedReply(): boolean {
+    return this.progress.notices.some((notice) => notice.id === "turn-unsaved");
+  }
+
+  private preserveUnsavedOverCompression(): boolean {
+    if (!this.hasUnsavedReply()) return false;
+    this.uncertain = true;
+    this.compressionOwnsUncertainty = true;
+    this.compression("unknown", "압축 종료 신호는 받았지만 미저장 답변을 보존하려고 기록을 자동으로 덮어쓰지 않았어. 답변을 확인한 뒤 다시 연결해 공식 기록을 확인해줘.");
+    return true;
+  }
+
   private emitHistory(value: unknown): void {
-    if (this.progress.notices.some((notice) => notice.id === "turn-unsaved")) {
+    if (this.hasUnsavedReply()) {
       this.progress = { ...this.progress, notices: updateNotices(this.progress.notices, "notification.clear", { key: "turn-unsaved" }, "") };
     }
     this.emit({ type: "session.history", sessionId: this.identity!.storedId, messages: this.displayHistoryRows(value) });
