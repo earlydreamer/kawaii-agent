@@ -10,7 +10,11 @@ const { store, setCalls, writes, fileFetch, ids } = vi.hoisted(() => ({
    * A test sets `failing` to make SecureStore writes reject, and `deleteFailing` to make deletes reject.
    * `hold` delays a write whose value contains `marker` until `gate` resolves.
    */
-  writes: { failing: false, deleteFailing: false, hold: null as null | { marker: string; gate: Promise<void> } },
+  writes: {
+    failing: false,
+    deleteFailing: false,
+    hold: null as null | { marker: string; gate: Promise<void>; failAfter?: boolean },
+  },
   fileFetch: vi.fn(),
   ids: { next: 0 },
 }));
@@ -22,7 +26,10 @@ vi.mock('expo-secure-store', () => ({
   getItemAsync: async (key: string) => store.get(key) ?? null,
   setItemAsync: async (key: string, value: string, options?: unknown) => {
     if (writes.failing) throw new Error('저장 실패');
-    if (writes.hold && value.includes(writes.hold.marker)) await writes.hold.gate;
+    if (writes.hold && value.includes(writes.hold.marker)) {
+      await writes.hold.gate;
+      if (writes.hold.failAfter) throw new Error('저장 실패');
+    }
     setCalls.push({ key, value, options });
     store.set(key, value);
   },
@@ -281,7 +288,7 @@ describe('AuthOwner', () => {
     expect(JSON.parse(String(body))).toMatchObject({ refresh_token: 'invalid-refresh-token' });
   });
 
-  it('debugCorruptRefreshToken 쓰기가 끝나기 전에 시작한 request는 옛 token으로 회전하지 않고 reauth-required가 된다', async () => {
+  it('debugCorruptRefreshToken 쓰기가 끝나기 전에 시작한 request는 교체가 끝날 때까지 refresh를 미루고, 완료 뒤 새 token으로 회전해 reauth-required가 된다', async () => {
     const auth = await savedAuth(30);
     let releaseWrite!: () => void;
     writes.hold = { marker: 'invalid-refresh-token', gate: new Promise<void>(resolve => { releaseWrite = resolve; }) };
@@ -289,7 +296,9 @@ describe('AuthOwner', () => {
 
     const corrupt = auth.debugCorruptRefreshToken();
     const outcome = auth.request('/api/x').catch((reason: unknown) => reason);
-    await until(() => callsTo('/auth/native/refresh').length === 1);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(callsTo('/auth/native/refresh')).toHaveLength(0);
     releaseWrite();
     await corrupt;
 
@@ -299,6 +308,126 @@ describe('AuthOwner', () => {
     const body = callsTo('/auth/native/refresh')[0]?.[1]?.body;
     expect(JSON.parse(String(body))).toMatchObject({ refresh_token: 'invalid-refresh-token' });
     await until(() => !store.has(KEY));
+    expect(store.has(KEY)).toBe(false);
+  });
+
+  it('명시적 자격 교체 쓰기가 지연 뒤 실패해도 그 사이 대기한 request는 미저장 무효 token이 아닌 이전 자격을 유지하고 저장소도 일치한다', async () => {
+    const auth = await savedAuth(30);
+    let releaseWrite!: () => void;
+    writes.hold = {
+      marker: 'invalid-refresh-token',
+      gate: new Promise<void>(resolve => { releaseWrite = resolve; }),
+      failAfter: true,
+    };
+    route({
+      '/auth/native/refresh': () => json(401),
+      '/api/x': () => json(200, { ok: true }),
+    });
+
+    const corruptOutcome = auth.debugCorruptRefreshToken().catch((reason: unknown) => reason);
+    const requestOutcome = auth.request('/api/x').catch((reason: unknown) => reason);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(callsTo('/auth/native/refresh')).toHaveLength(0);
+
+    releaseWrite();
+    const corruptError = await corruptOutcome;
+    expect(corruptError).toBeInstanceOf(Error);
+    expect((corruptError as Error).message).toBe('저장 실패');
+
+    // Wait for the queued request to drain, then confirm it used the prior refresh token instead of the unsaved invalid one.
+    const reqResult = await requestOutcome;
+    const refreshBody = JSON.parse(String(callsTo('/auth/native/refresh')[0]?.[1]?.body ?? '{}'));
+    expect(refreshBody.refresh_token).toBe('r-a-old');
+    expect(isGatewayReauthRequired(reqResult)).toBe(true);
+  });
+
+  it('지연된 자격 교체 쓰기 실패와 교체 전 비행 중이던 refresh 401이 겹쳐도 메모리와 저장소가 모두 이전 자격으로 일치한다', async () => {
+    const auth = await savedAuth(30);
+    const inflightRefresh = gate();
+    route({
+      '/auth/native/refresh': () => inflightRefresh.wait,
+      '/api/x': () => json(200, { ok: true }),
+      '/api/y': init => (authOf(init) === 'Bearer a-old' ? json(200, { kept: true }) : json(401)),
+    });
+
+    // Start a refresh before replacement begins.
+    const firstRequest = auth.request('/api/x').catch((reason: unknown) => reason);
+    await until(() => callsTo('/auth/native/refresh').length === 1);
+
+    // Start an explicit replacement whose SecureStore write hangs and will eventually reject.
+    let releaseWrite!: () => void;
+    writes.hold = {
+      marker: 'invalid-refresh-token',
+      gate: new Promise<void>(resolve => { releaseWrite = resolve; }),
+      failAfter: true,
+    };
+    const corruptOutcome = auth.debugCorruptRefreshToken().catch((reason: unknown) => reason);
+
+    // While replacement write is pending, the superseded refresh gets 401; it must not clear storage or memory.
+    inflightRefresh.release(json(401));
+    await expect(firstRequest).resolves.toBeInstanceOf(Error);
+    expect(store.get(KEY)).toContain('a-old');
+    expect(auth.current).toBe('ready');
+
+    // Now the replacement write fails too; both memory and SecureStore stay on the previous credentials.
+    releaseWrite();
+    const corruptError = await corruptOutcome;
+    expect((corruptError as Error).message).toBe('저장 실패');
+    expect(auth.current).toBe('ready');
+    expect(store.get(KEY)).toContain('a-old');
+    expect(store.get(KEY)).not.toContain('invalid-refresh-token');
+
+    // Even if subsequent tokens remain valid on server (still unexpired or refreshed), memory sends a-old.
+    const { browser } = fakeBrowser();
+    const reloaded = new AuthOwner(BASE, browser);
+    await expect(reloaded.loadSaved()).resolves.toBe(true);
+    expect(JSON.parse(store.get(KEY) ?? '').tokens.accessToken).toBe('a-old');
+  });
+
+  it('교체 지연 중 이전 refresh가 401을 받고 교체 쓰기도 실패하면 만료 전 이전 자격으로 요청이 정상 통과한다', async () => {
+    const auth = await savedAuth(3600);
+    const inflightRefresh = gate();
+    route({
+      '/auth/native/refresh': () => inflightRefresh.wait,
+      '/api/y': init => (authOf(init) === 'Bearer a-old' ? json(200, { kept: true }) : json(401)),
+    });
+
+    const forced = auth.debugForceRefresh().catch((reason: unknown) => reason);
+    await until(() => callsTo('/auth/native/refresh').length === 1);
+
+    let releaseWrite!: () => void;
+    writes.hold = {
+      marker: 'invalid-refresh-token',
+      gate: new Promise<void>(resolve => { releaseWrite = resolve; }),
+      failAfter: true,
+    };
+    const corruptOutcome = auth.debugCorruptRefreshToken().catch((reason: unknown) => reason);
+
+    inflightRefresh.release(json(401));
+    await forced;
+
+    releaseWrite();
+    await corruptOutcome;
+
+    await expect(auth.request('/api/y')).resolves.toEqual({ kept: true });
+    expect(callsTo('/api/y').map(([, init]) => authOf(init))).toEqual(['Bearer a-old']);
+    expect(store.get(KEY)).toContain('a-old');
+  });
+
+  it('지연된 자격 교체 도중 logout이 끝나면 늦게 끝난 교체가 메모리나 저장소를 되살리지 않는다', async () => {
+    const auth = await savedAuth();
+    let releaseWrite!: () => void;
+    writes.hold = { marker: 'invalid-refresh-token', gate: new Promise<void>(resolve => { releaseWrite = resolve; }) };
+
+    const corruptOutcome = auth.debugCorruptRefreshToken().catch((reason: unknown) => reason);
+    const logoutPromise = auth.logout();
+    releaseWrite();
+
+    const error = await corruptOutcome;
+    expect(error).toBeInstanceOf(Error);
+    await logoutPromise;
+    expect(auth.current).toBe('signed-out');
     expect(store.has(KEY)).toBe(false);
   });
 
