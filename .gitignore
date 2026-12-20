@@ -94,6 +94,7 @@ TODOS.md
 *.local.md
 docs/adr/
 docs/design/
+docs/github-writing.md
 docs/handoffs/
 docs/history/
 docs/plans/
@@ -101,7 +102,9 @@ docs/purupuru-integration-research.md
 docs/research/
 docs/reviews/
 docs/validation/
+docs/versioning.md
 docs/workflow.md
+scripts/github-writing.py
 
 # Project-local git worktrees
 .worktrees/
