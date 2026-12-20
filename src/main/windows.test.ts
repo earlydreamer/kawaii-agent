@@ -652,4 +652,29 @@ describe("WindowManager character usability", () => {
     manager.setClickThrough(false);
     expect(manager.isCharacterWindowUsable()).toBe(true);
   });
+
+  it("passes the configured window icon to character, pet, and auxiliary windows", () => {
+    const icon = { tag: "charlotte-icon" } as unknown as Electron.NativeImage;
+    const manager = new WindowManager(
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      icon,
+    );
+    const characterWindow = manager.createCharacterWindow(settings) as unknown as InstanceType<
+      typeof electronMock.MockBrowserWindow
+    >;
+    manager.showPetWindow();
+    manager.showActivityWindow();
+    const petWindow = manager.getPetWindow() as unknown as InstanceType<
+      typeof electronMock.MockBrowserWindow
+    >;
+    const activityWindow = electronMock.MockBrowserWindow.instances.at(-1)!;
+
+    expect(characterWindow.options.icon).toBe(icon);
+    expect(petWindow.options.icon).toBe(icon);
+    expect(activityWindow.options.icon).toBe(icon);
+  });
 });
