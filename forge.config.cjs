@@ -7,10 +7,14 @@ const { VitePlugin } = require("@electron-forge/plugin-vite");
 module.exports = {
   packagerConfig: {
     asar: true,
+    icon: "./assets/icon",
   },
   rebuildConfig: {},
   makers: [
-    new MakerSquirrel({}),
+    new MakerSquirrel({
+      setupIcon: "./assets/icon.ico",
+      iconUrl: "https://raw.githubusercontent.com/earlydreamer/kawaii-agent/main/assets/icon.ico",
+    }),
     new MakerZIP({}, ["darwin"]),
     new MakerRpm({}),
     new MakerDeb({}),

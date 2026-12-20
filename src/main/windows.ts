@@ -56,6 +56,7 @@ export class WindowManager {
     ) => void = () => undefined,
     private readonly onManagementWindowHidden: () => void = () => undefined,
     private readonly onCharacterWindowHidden: () => void = () => undefined,
+    private readonly windowIcon?: Electron.NativeImage,
   ) {}
 
   createCharacterWindow(settings: StoredSettings): BrowserWindow {
@@ -86,6 +87,7 @@ export class WindowManager {
       alwaysOnTop: settings.alwaysOnTop,
       show: false,
       backgroundColor: "#00000000",
+      ...(this.windowIcon ? { icon: this.windowIcon } : {}),
       webPreferences: {
         preload: join(__dirname, "preload.js"),
         contextIsolation: true,
@@ -261,6 +263,7 @@ export class WindowManager {
         skipTaskbar: true,
         show: false,
         backgroundColor: "#00000000",
+        ...(this.windowIcon ? { icon: this.windowIcon } : {}),
         webPreferences: {
           preload: join(__dirname, "preload.js"),
           contextIsolation: true,
@@ -490,6 +493,7 @@ export class WindowManager {
       backgroundColor: "#00000000",
       alwaysOnTop: role !== "activity",
       resizable: true,
+      ...(this.windowIcon ? { icon: this.windowIcon } : {}),
       webPreferences: {
         preload: join(__dirname, "preload.js"),
         contextIsolation: true,
