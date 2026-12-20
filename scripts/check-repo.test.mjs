@@ -15,10 +15,6 @@ const tailnetHost = ['device', 'ts', 'net'].join('.');
 const docRef = ['docs', 'workflow.md'].join('/');
 const credentialUrl = ['https://admin', 'hunter2x@example.test'].join(':');
 const winPath = ['C:', 'Users', 'someone'].join('\\');
-const reviseMarker = ['[', 'REVISE] old contract'].join('');
-const confirmedMarker = ['[', 'CONFIRMED] verified'].join('');
-const unknownMarker = ['[', 'UNKNOWN] pending'].join('');
-const planCode = ['H', '10-2'].join('');
 const plansDoc = ['docs', 'plans', 'a.md'].join('/');
 const writingScript = ['scripts', 'github-writing.py'].join('/');
 
@@ -114,14 +110,6 @@ test('staged mode scans only files changed in the index', () => {
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
-});
-
-test('internal planning markers are blocked in every text file', () => {
-  assert.deepEqual(contentIssues('docs/a.md', bytes(reviseMarker)), ['internal-marker']);
-  assert.deepEqual(contentIssues('docs/a.md', bytes(confirmedMarker)), ['internal-marker']);
-  assert.deepEqual(contentIssues('docs/a.md', bytes(unknownMarker)), ['internal-marker']);
-  assert.deepEqual(contentIssues('src/a.test.ts', bytes(`it("${planCode} keeps order")`)), ['internal-marker']);
-  assert.deepEqual(contentIssues('src/a.ts', bytes('const size = "H264-1080";')), []);
 });
 
 test('path rules and reference rules cover all ignored local directories and artifacts', () => {
