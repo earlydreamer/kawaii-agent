@@ -16,8 +16,11 @@ const MAX_LINE = 200;
 const AGENT_TRAILER = /^Co-authored-by:.*(?:claude|anthropic|codex|openai|chatgpt|gemini|copilot|devin|opencode|cursor|\bai\b)/im;
 const AGENT_SIGNATURE = /Generated with|🤖/;
 
-export function commitMessageIssues(message) {
-  const lines = message.split(/\r?\n/).filter((line) => !line.startsWith('#'));
+// Only the hook sees editor comment lines. Committed messages keep every line, so a "#" line
+// cannot hide a leaked value from the range check.
+export function commitMessageIssues(message, { stripComments = false } = {}) {
+  const all = message.split(/\r?\n/);
+  const lines = stripComments ? all.filter((line) => !line.startsWith('#')) : all;
   while (lines.length && lines[0].trim() === '') lines.shift();
   const subject = (lines[0] || '').trim();
   if (!subject) return ['empty-message'];
@@ -59,7 +62,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   let targets;
   try {
     if (args[0] === '--range' && args[1]) targets = readRange(args[1]);
-    else if (args.length === 1) targets = [{ sha: 'HEAD', message: readFileSync(args[0], 'utf8') }];
+    else if (args.length === 1) targets = [{ sha: 'HEAD', message: readFileSync(args[0], 'utf8'), stripComments: true }];
   } catch {
     console.error('커밋 메시지를 읽지 못했습니다. 인자와 Git 상태를 확인하세요.');
     process.exitCode = 1;
@@ -72,7 +75,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   } else {
     let failed = 0;
     for (const target of targets) {
-      const issues = commitMessageIssues(target.message);
+      const issues = commitMessageIssues(target.message, { stripComments: target.stripComments });
       if (issues.length) {
         failed += 1;
         console.error(`${target.sha.slice(0, 7)}: ${issues.join(', ')}`);

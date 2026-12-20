@@ -18,7 +18,7 @@ test('skips generated messages', () => {
 test('rejects wrong type, empty and overlong subjects', () => {
   assert.deepEqual(issues('feat: add thing\n'), ['subject-format']);
   assert.deepEqual(issues('기능 설명만 있음\n'), ['subject-format']);
-  assert.deepEqual(issues('# comment only\n'), ['empty-message']);
+  assert.deepEqual(commitMessageIssues('# comment only\n', { stripComments: true }), ['empty-message']);
   const long = `기능: ${'가'.repeat(70)}`;
   assert.deepEqual(issues(`${long}\n`), ['subject-too-long']);
 });
@@ -38,4 +38,10 @@ test('rejects agent trailers and signatures', () => {
 test('reuses the repository leak rules for the body', () => {
   const host = ['device', 'ts', 'net'].join('.');
   assert.deepEqual(issues(`수정: 제목\n\n연결 대상 ${host}\n`), ['internal-host']);
+});
+
+test('keeps comment-prefixed lines in committed messages so leaks cannot hide there', () => {
+  const host = ['device', 'ts', 'net'].join('.');
+  assert.deepEqual(issues(`수정: 제목\n\n# ${host}\n`), ['internal-host']);
+  assert.deepEqual(commitMessageIssues(`수정: 제목\n\n# ${host}\n`, { stripComments: true }), []);
 });
