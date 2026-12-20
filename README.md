@@ -7,12 +7,14 @@
 <p align="center">에이전트를 바탕화면의 캐릭터로.</p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/platform-Windows-0078D4?style=flat-square" alt="Windows" />
-  <img src="https://img.shields.io/badge/status-in_development-6667AB?style=flat-square" alt="개발 중" />
+  <a href="https://github.com/earlydreamer/kawaii-agent/releases/tag/pc/v0.2.0"><img src="https://img.shields.io/badge/Desktop_(Windows_x64)-pc%2Fv0.2.0-0078D4?style=flat-square" alt="Windows x64 릴리스 pc/v0.2.0" /></a>
+  <a href="https://github.com/earlydreamer/kawaii-agent/releases/tag/android/v0.1.0"><img src="https://img.shields.io/badge/Android-android%2Fv0.1.0-0F9D58?style=flat-square" alt="Android 릴리스 android/v0.1.0" /></a>
+  <a href="https://github.com/earlydreamer/kawaii-agent/releases/tag/android/v0.1.0"><img src="https://img.shields.io/badge/Wear_OS-android%2Fv0.1.0-4285F4?style=flat-square" alt="Wear OS 릴리스 android/v0.1.0" /></a>
 </p>
 
 <p align="center">
   <a href="#소개">소개</a> ·
+  <a href="#다운로드">다운로드</a> ·
   <a href="#두-가지-사용-모드">사용 모드</a> ·
   <a href="#주요-기능">주요 기능</a> ·
   <a href="#시작하기">시작하기</a> ·
@@ -21,11 +23,25 @@
 
 ## 소개
 
-Kawaii Agent는 [Hermes](https://hermes-agent.nousresearch.com/docs/)를 캐릭터와 대화하듯 사용할 수 있는 데스크톱 앱입니다.
+Kawaii Agent는 [Hermes](https://hermes-agent.nousresearch.com/docs/)를 캐릭터와 대화하듯 사용할 수 있는 Windows 데스크톱 앱과 Android·Wear OS 컴패니언 앱입니다.
 
 터미널을 계속 들여다보지 않고도 에이전트에게 말을 걸고, 무슨 일을 하는지 살펴보고, 필요한 작업을 승인할 수 있도록 만들었습니다. 화면의 중심에는 캐릭터를 두고 대화, 작업 내역, 설정을 용도에 맞게 나눴습니다. 옆에 동료를 두고 함께 일하는 느낌을 담고자 합니다.
 
 대화에 집중할 때는 캐릭터와 메시지를 한 창에서 보고, 다른 일을 할 때는 캐릭터만 작은 창으로 바탕화면에 남겨둘 수 있습니다.
+
+## 다운로드
+
+플랫폼별로 독립된 릴리스 태그(`pc/v*`, `android/v*`)를 사용합니다. GitHub의 단일 `Latest` 배지는 가장 최근에 게시한 플랫폼 하나만 가리키므로, 아래 표나 [전체 Releases 목록](https://github.com/earlydreamer/kawaii-agent/releases)에서 각 플랫폼의 배포 파일을 받아 주세요.
+
+| 플랫폼 | 릴리스 | 설치 파일 바로 받기 | 무결성·빌드 정보 |
+| --- | --- | --- | --- |
+| **Desktop** (Windows x64) | [`pc/v0.2.0`](https://github.com/earlydreamer/kawaii-agent/releases/tag/pc/v0.2.0) | [`Setup.exe`](https://github.com/earlydreamer/kawaii-agent/releases/download/pc/v0.2.0/Kawaii-Agent-0.2.0-win-x64-Setup.exe) (설치형) · [`portable.zip`](https://github.com/earlydreamer/kawaii-agent/releases/download/pc/v0.2.0/Kawaii-Agent-0.2.0-win-x64-portable.zip) (무설치) | [`SHA256SUMS.txt`](https://github.com/earlydreamer/kawaii-agent/releases/download/pc/v0.2.0/SHA256SUMS.txt) · [`build-info.json`](https://github.com/earlydreamer/kawaii-agent/releases/download/pc/v0.2.0/build-info.json) |
+| **Android** (스마트폰·에뮬레이터) | [`android/v0.1.0`](https://github.com/earlydreamer/kawaii-agent/releases/tag/android/v0.1.0) | [`kawaii-hermes-phone.apk`](https://github.com/earlydreamer/kawaii-agent/releases/download/android/v0.1.0/kawaii-hermes-phone.apk) (`arm64-v8a`, `x86_64`) | [`SHA256SUMS.txt`](https://github.com/earlydreamer/kawaii-agent/releases/download/android/v0.1.0/SHA256SUMS.txt) · [`build-info.json`](https://github.com/earlydreamer/kawaii-agent/releases/download/android/v0.1.0/build-info.json) |
+| **Wear OS** (워치 컴패니언) | [`android/v0.1.0`](https://github.com/earlydreamer/kawaii-agent/releases/tag/android/v0.1.0) | [`kawaii-hermes-watch.apk`](https://github.com/earlydreamer/kawaii-agent/releases/download/android/v0.1.0/kawaii-hermes-watch.apk) (Wear OS, `minSdk 30`) | [`SHA256SUMS.txt`](https://github.com/earlydreamer/kawaii-agent/releases/download/android/v0.1.0/SHA256SUMS.txt) · [`build-info.json`](https://github.com/earlydreamer/kawaii-agent/releases/download/android/v0.1.0/build-info.json) |
+
+- 배포 파일에는 공식 Hermes 백엔드가 포함되어 있지 않으며, PC에 설치된 로컬 Hermes 또는 원격 Hermes Gateway에 연결해 사용합니다.
+- Android 폰과 Wear OS 워치를 연동할 때는 같은 릴리스의 두 APK를 설치합니다. 이전에 디버그 또는 내부 QA 서명 빌드를 설치한 기기에서는 서명 인증서가 다르므로 기존 앱을 먼저 삭제한 뒤 설치해야 합니다.
+- 모바일 앱과 워치 컴패니언의 기능·알림·연동 안내는 [`apps/mobile/README.md`](apps/mobile/README.md), 플랫폼별 태그와 버전 운영 기준은 [`docs/versioning.md`](docs/versioning.md)에서 확인할 수 있습니다.
 
 ## 두 가지 사용 모드
 
@@ -82,7 +98,7 @@ Kawaii Agent는 [Hermes](https://hermes-agent.nousresearch.com/docs/)를 캐릭�
 
 ## 시작하기
 
-Kawaii Agent는 현재 개발 중이며 Windows에서 소스로 실행할 수 있습니다. 사용하려면 이 PC에 설치했거나 원격에서 실행 중인 Hermes가 필요합니다. Hermes 준비는 [공식 안내](https://hermes-agent.nousresearch.com/docs/)를 참고하세요.
+[다운로드](#다운로드)에서 플랫폼별 배포 파일을 받아 설치하거나, 아래 순서로 Windows 데스크톱 앱을 소스에서 실행할 수 있습니다. 사용하려면 이 PC에 설치했거나 원격에서 실행 중인 Hermes가 필요합니다. Hermes 준비는 [공식 안내](https://hermes-agent.nousresearch.com/docs/)를 참고하세요.
 
 <details>
 <summary>소스에서 실행하기</summary>
@@ -98,11 +114,19 @@ npm start
 
 </details>
 
+**Windows 데스크톱**
+
 1. 연결 설정에서 로컬 또는 원격 Hermes를 선택하고 `저장하고 연결`을 누릅니다.
 2. 새 대화를 시작하거나 세션 목록에서 이전 대화를 선택합니다.
 3. 메시지를 보냅니다. 파일 첨부와 스킬 선택은 입력란의 `+` 메뉴에서 할 수 있습니다.
 
 창을 닫아도 작업을 이어가려면 설정의 `창 닫기`에서 `트레이에서 계속 실행`을 선택하세요. 트레이에서 창을 다시 열거나 앱을 종료할 수 있습니다.
+
+**Android 및 Wear OS**
+
+1. 폰 앱의 설정 화면에서 Hermes 서버 주소를 입력하고 `로그인`을 누릅니다.
+2. 페어링된 워치까지 함께 사용할 때는 워치 APK를 설치한 뒤 폰 설정에서 `워치 연결 켜기`를 누릅니다.
+3. 자세한 모바일 로그인·알림·워치 연동 절차는 [`apps/mobile/README.md`](apps/mobile/README.md)를 참고하세요.
 
 ## 피드백과 기여
 
@@ -112,7 +136,7 @@ npm start
 
 ## 관련 프로젝트
 
-[Hermes Agent](https://github.com/NousResearch/hermes-agent)는 이 앱이 연결하는 에이전트입니다. Kawaii Agent는 Hermes를 위한 별도의 캐릭터 데스크톱 앱으로 개발하고 있습니다.
+[Hermes Agent](https://github.com/NousResearch/hermes-agent)는 이 앱이 연결하는 에이전트입니다. Kawaii Agent는 Hermes를 위한 별도의 캐릭터 데스크톱·모바일 컴패니언 앱으로 개발하고 있습니다.
 
 ## 라이선스
 
