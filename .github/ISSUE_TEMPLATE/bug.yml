@@ -1,0 +1,62 @@
+name: 버그 제보
+description: 앱이 기대와 다르게 동작할 때 사용합니다.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: 비밀번호, 토큰, 개인 서버 주소, 대화 내용은 적지 않거나 지우고 올려 주세요.
+  - type: textarea
+    id: summary
+    attributes:
+      label: 현상
+      description: 어떤 문제가 있었는지 적어 주세요.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 재현 순서
+      placeholder: |
+        1. 앱을 실행합니다.
+        2. ...
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 기대한 동작과 실제 동작
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 사용 환경
+      multiple: true
+      options:
+        - Windows 데스크톱
+        - Android 폰
+        - Wear OS 워치
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 앱 버전
+      placeholder: 예) pc/v0.2.1, android/v0.1.1
+    validations:
+      required: true
+  - type: input
+    id: hermes
+    attributes:
+      label: 연결한 Hermes 버전
+      description: 알고 있다면 적어 주세요.
+    validations:
+      required: false
+  - type: textarea
+    id: logs
+    attributes:
+      label: 로그나 화면
+      description: 민감한 내용은 지우고 붙여 주세요.
+    validations:
+      required: false
