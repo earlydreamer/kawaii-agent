@@ -12,6 +12,8 @@
     "package": "electron-forge package",
     "make": "electron-forge make",
     "typecheck": "tsc --noEmit",
+    "check:repo": "node scripts/check-repo.mjs",
+    "test:scripts": "node --test \"scripts/*.test.mjs\"",
     "test": "vitest run",
     "test:watch": "vitest",
     "build:renderer": "vite build --config vite.renderer.config.ts"
