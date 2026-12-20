@@ -533,7 +533,7 @@ button { cursor: pointer; }
   object-fit: contain;
   -webkit-user-drag: none;
 }
-/* 아바타 팩 레이어(A02): 첫 레이어가 프레임 크기를 잡고 나머지는 그 위에 겹친다. */
+/* 아바타 팩 레이어: 첫 레이어가 프레임 크기를 잡고 나머지는 그 위에 겹친다. */
 .avatar-layer {
   display: block;
   height: 196px;

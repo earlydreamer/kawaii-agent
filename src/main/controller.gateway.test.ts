@@ -1315,7 +1315,7 @@ beforeEach(() => {
   mocks.listSessionsRest.mockRejectedValue(new GatewayAuthError(404));
 });
 
-it.each(["remote", "local-attach"] as const)("A07: normalizes file attachments for the actual %s connection", async (mode) => {
+it.each(["remote", "local-attach"] as const)("normalizes file attachments for the actual %s connection", async (mode) => {
   const baseUrl = mode === "remote" ? "https://remote.example" : "http://127.0.0.1:32123";
   mocks.load.mockResolvedValue({ ...structuredClone(defaultSettings), connection: {
     mode, routing: "pinned", transport: "gateway", baseUrl, profileId: "charlotte",
@@ -1492,7 +1492,7 @@ it("saves only current assistant file references to a user-picked path and maps 
 });
 
 it.each(["stream failure", "stream abort", "connection change", "success"])(
-  "A01: preserves the destination until a completed download can replace it (%s)", async (outcome) => {
+  "preserves the destination until a completed download can replace it (%s)", async (outcome) => {
     const { mkdtemp, writeFile, readFile, readdir, rm, rmdir } = await import("node:fs/promises");
     const { join } = await import("node:path");
     const { tmpdir } = await import("node:os");
@@ -3947,7 +3947,7 @@ it("lists cron delivery targets with local-first normalization", async () => {
   await expect(controller.cron.getCronDeliveryTargets({ ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
 });
 
-// --- B02: 세션 레지스트리 · 백그라운드 실행 · 세션별 이벤트 라우팅 ---
+// --- 세션 레지스트리 · 백그라운드 실행 · 세션별 이벤트 라우팅 ---
 
 it("keeps a background run alive across session switches and routes its completion to the owning session", async () => {
   const emit = vi.fn();
@@ -3975,7 +3975,7 @@ it("keeps a background run alive across session switches and routes its completi
   expect(controller.getActiveRuns()).toEqual([{ runId: receipt!.runId, sessionId: "stored-new" }]);
   expect(controller.getConnectionSummary().runningCount).toBe(1);
 
-  // 다른 세션 실행 중에도 대상 세션이 idle이면 제출할 수 있다 (B03).
+  // 다른 세션 실행 중에도 대상 세션이 idle이면 제출할 수 있다.
   mocks.request.mockResolvedValueOnce({ status: "streaming" });
   const second = await controller.sendMessage("두 번째 작업");
   await vi.waitFor(() => expect(mocks.request).toHaveBeenCalledWith("prompt.submit",
@@ -4004,7 +4004,7 @@ it("surfaces the server's 4090 concurrency-cap message as the session's run fail
   await vi.waitFor(() => expect(mocks.request).toHaveBeenCalledWith("prompt.submit",
     expect.objectContaining({ session_id: "live-new" })));
 
-  // 같은 세션의 중복 제출은 여전히 차단된다 (B03 기본값 — queued는 capability 게이트).
+  // 같은 세션의 중복 제출은 여전히 차단된다 (기본값 — queued는 capability 게이트).
   await expect(controller.sendMessage("같은 세션에 한 번 더")).rejects.toThrow("실행 상태를 확인한 뒤");
 
   mocks.request.mockImplementation(async (method: string, params?: { session_id?: string }) => {
@@ -4197,7 +4197,7 @@ it("returns the validated manifest and maps failures to undefined for the render
   await expect(controller.getAvatarManifest("broken")).resolves.toBeUndefined();
 });
 
-it("A04: delivers the same server-reported profile in the getter and connection event without changing auth scope", async () => {
+it("delivers the same server-reported profile in the getter and connection event without changing auth scope", async () => {
   // 0.18.x isolated serve reports its real profile in info.profile_name while the
   // configured label stays a client-side routing name (e.g. pinned "alice").
   mocks.request.mockImplementation(async (method: string) => method === "session.create"
@@ -4410,7 +4410,7 @@ it.each([
   expect(mocks.request.mock.calls.some(([name]) => name === "session.status")).toBe(false);
 });
 
-it.each(["before", "after", "saving"] as const)("A02 completes a running resume %s the response without a stuck run or badge", async (timing) => {
+it.each(["before", "after", "saving"] as const)("completes a running resume %s the response without a stuck run or badge", async (timing) => {
   mocks.load.mockResolvedValue({ ...structuredClone(defaultSettings), connection: {
     ...defaultSettings.connection, sessionId: "old-stored", sessionProfileId: "charlotte", sessionTargetId: fixtureLocalTarget().targetId,
   } });
@@ -4455,7 +4455,7 @@ it("cleans an unopened owner on failure and excludes detached opening replies an
   expect(controller.getSurfaceState()).toMatchObject({ pendingActions: [], activeRuns: [], connection: { state: "disconnected" } });
 });
 
-it("A05 keeps all observed requests across same-live resume, other-session resolution, duplicates and 230 later events", async () => {
+it("keeps all observed requests across same-live resume, other-session resolution, duplicates and 230 later events", async () => {
   const events: SurfaceEvent[] = [];
   let stream!: SurfaceEvents;
   const controller = new AgentController((event) => events.push(stream.publish(event)));

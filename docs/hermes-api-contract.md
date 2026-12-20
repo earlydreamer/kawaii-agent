@@ -57,9 +57,9 @@ legacy#162 서버 프로필 선택은 공식 Desktop `apps/desktop/src/api/profi
 
 legacy#160 텍스트 파일 미리보기는 현재 대화의 assistant Markdown 절대 경로 참조만 허용한다. main에서 요청 전후 현재 Gateway·세션·주소·프로필과 참조를 확인하고, 기존 인증 컨텍스트로 `GET /api/fs/read-text?path=...`를 요청한다. 공식 Desktop `desktop-fs.ts`와 설치 source `057dcdf`의 `web_server.py`가 소비·제공하는 `binary`, `text`, `byteSize`, `truncated`를 확인한다. 서버 미리보기 한도는 512KiB이며 binary는 텍스트로 표시하지 않는다. HTML도 일반 텍스트로만 렌더한다. 이 기능은 파일 쓰기·다운로드·외부 실행을 포함하지 않는다.
 
-[CONFIRMED] 새 backend는 공식 Desktop의 `hermes serve` + TUI Gateway JSON-RPC/WebSocket을 사용한다. 인증·파일 조회의 공식 HTTP 경로는 허용한다.
+확인 기준: 새 backend는 공식 Desktop의 `hermes serve` + TUI Gateway JSON-RPC/WebSocket을 사용한다. 인증·파일 조회의 공식 HTTP 경로는 허용한다.
 
-[CONFIRMED source] 앱 연결·대화·실행 제어·세션 관리·모델 선택·사용량·스킬·이미지 업로드는 Gateway를 소비한다. 과거 이미지 원본은 공식 인증 파일 조회를 사용한다. legacy#151에서 이전 Runs/Session Chat/SSE 실행 모듈과 controller의 복구·pagination·API 모델 잠금 분기, profile API endpoint/key 해석과 전용 매핑을 제거했다. 기존 설정의 모델 선호/잠금 데이터 타입은 파일 보존용이며 실행에 소비하지 않는다. source·로컬/원격 live·사용자 화면 증거는 각 검증 문서에서 구분한다.
+소스 기준: 앱 연결·대화·실행 제어·세션 관리·모델 선택·사용량·스킬·이미지 업로드는 Gateway를 소비한다. 과거 이미지 원본은 공식 인증 파일 조회를 사용한다. legacy#151에서 이전 Runs/Session Chat/SSE 실행 모듈과 controller의 복구·pagination·API 모델 잠금 분기, profile API endpoint/key 해석과 전용 매핑을 제거했다. 기존 설정의 모델 선호/잠금 데이터 타입은 파일 보존용이며 실행에 소비하지 않는다. source·로컬/원격 live·사용자 화면 증거는 각 검증 문서에서 구분한다.
 
 이미지는 기존 PNG/JPEG/WebP/GIF 각 10MB 입력을 유지하며 `image.attach_bytes({session_id, content_base64, filename})`의 attached/path를 확인한 뒤 같은 runtime ID의 `prompt.submit`으로 보낸다. 파일 선택·이미지 붙여넣기·입력칸 파일 드롭은 여러 첨부를 누적하며 개별 제거한다. IPC는 단일 첨부 또는 배열을 받고 main에서 모든 항목을 검증한다. 각 이미지 업로드·일반 파일 `file.attach`의 ref_text를 모두 준비한 뒤 prompt는 한 번만 제출한다. 한 이미지의 명시적 거절 또는 파일/제출 거절 시 앞서 스테이징한 모든 이미지를 해제하며, 해제 여부가 불확실하면 재전송을 막는다. client 경로를 서버 경로로 사용하지 않는다. main에서 형식·크기를 검증하고 GIF/WebP 미리보기는 Chromium에서 생성해 main에서 검증한다. 현재 턴과 canonical history의 `@image:` 또는 원격 서버 `[Image attached at: ...]` 참조를 작은 썸네일에 연결한다. 서버 이미지 data URL/base64 source가 도구 결과에 반복돼도 활동 로그와 history 표시 이벤트에서는 생략한다.
 
@@ -177,14 +177,14 @@ browser-control, jobs/cron 관리 API는 사용하지 않는다.
 
 ## Production transport 판정
 
-[CONFIRMED source/static] 세 HTTP 후보를 여섯 축으로 비교한 결과, 위 Hermes
+소스 정적 확인: 세 HTTP 후보를 여섯 축으로 비교한 결과, 위 Hermes
 commit에는 full-mode production transport가 없다. 세부 판정은 아래 표와 source 근거에 정리한다.
 
-[CONFIRMED historical runtime] 2026-08-30~31의 인증된 로컬 probe 결과는
+과거 런타임 기록: 2026-08-30~31의 인증된 로컬 probe 결과는
 병합하지 않은 과거 프로토타입 검증(legacy#71)
 exact HEAD `d205d371049f742ddd408a596f89953307aba492`에 보존한다.
 
-[UNKNOWN] legacy#77 문서 HEAD에서는 live Hermes probe를 다시 실행하지 않았다.
+미확인: legacy#77 문서 HEAD에서는 live Hermes probe를 다시 실행하지 않았다.
 현재 앱의 텍스트 경로는 계속 `input`, `session_id`, 선택적 `model`만
 `POST /v1/runs`에 보내므로 prototype이지 canonical continuity가 검증된
 production 경로가 아니다. frontend transcript 재구성, Hermes private patch,
@@ -475,7 +475,7 @@ POST /v1/runs/{run_id}/steer
 이는 접수 상태다. cooperative interrupt 결과는 `cancelled`, `completed`,
 `failed` 중 하나일 수 있으므로 SSE terminal event와 poll status를 함께
 읽는다. 과거 legacy#66 control probe는 session chat stream만 측정했고 독립 effect를
-관찰하지 못했다. Runs 자체 stop/steer live effect는 [UNKNOWN]이다.
+관찰하지 못했다. Runs 자체 stop/steer live effect는 아직 확인하지 못했다.
 
 승인:
 
@@ -549,7 +549,7 @@ subagent.start|complete -> 활동 로그 후보 (채팅 인라인 아님)
 stream sentinel이다. success는 `run.completed`와 poll `completed`를 함께
 남기지만 cancel/failure는 각각 poll `cancelled`/`failed`와 `done`으로
 끝나므로 결과는 poll status로 확인한다. cancel/failure의 live reconciliation은
-[UNKNOWN]이다. 이 endpoint의 `run_id`는 control registry 식별자이며 Runs
+아직 확인하지 못했다. 이 endpoint의 `run_id`는 control registry 식별자이며 Runs
 event queue 공유를 뜻하지 않는다.
 
 현재 Runs API의 도구 생명주기 이벤트는 안정적인 도구 호출(`tool-call`) 상관관계 ID를
@@ -597,7 +597,7 @@ MCP `enabled` 문자열 형태, 스킬 `skills.disabled` 문자열 형태와 토
 UI는 이 값들을 "서버 설정 상태"로 단정하지 않고 Gateway REST의 보고값으로 취급한다.
 
 
-## R4 관리 요청의 상태 경계
+## 관리 요청의 상태 경계
 
 관리 응답은 Gateway 객체·주소·프로필뿐 아니라 연결 세대를 확인한다. 같은 객체와 URL로 재연결한 뒤 도착한 이전 응답은 현재 화면에 적용하지 않는다. renderer 관리 패널도 세대가 바뀌면 폐기한다. 관리 대상 profileId와 서버가 세션 정보로 보고한 serverProfile을 구분하고 두 프로필 모두 이름 변경·삭제에서 보호한다.
 

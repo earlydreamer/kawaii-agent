@@ -213,7 +213,7 @@ html, body: height:100%; overflow:hidden   ← 페이지 스크롤 절대 금지
 
 - 트리거 `button` + `aria-haspopup="listbox"` + `aria-expanded`. 메뉴 `role="listbox"`.
 - `ArrowDown/Up` 이동, `Enter`/`Space` 선택, `Escape` 닫고 트리거로 복귀, `Tab`은 헤더 액션으로 나간다.
-- 활성 세션 하나만 보여 준다. 모아보기(E3) 타임라인을 여기 넣지 않는다.
+- 활성 세션 하나만 보여 준다. 모아보기 타임라인을 여기 넣지 않는다.
 - 삭제·이름 변경 컨트롤을 필에 넣지 않는다.
 
 ### 7.2 컨텍스트 사용량 칩과 미터 (F2 / legacy#10)
@@ -351,7 +351,7 @@ html, body: height:100%; overflow:hidden   ← 페이지 스크롤 절대 금지
 
 - 내장 폴백 에셋은 `src/renderer/assets/char/`의 PNG 11종이다. 모두 같은 321×291 RGBA 캔버스에 발끝(콘텐츠 하단)·가로 중앙이 정렬돼 있어 상태 전환 시 캐릭터가 흔들리지 않는다.
 - 원본은 Hermes 프로필의 `source-spritesheet.png`(4×5) 하나뿐이며 수정하지 않는다. 재분할은 `scripts/split-emotes.py`가 수행한다 — 테두리 flood fill로 근백색 배경만 지우고(외곽선에 둘러싸인 흰 내부 보존), 전경을 8-연결 덩어리로 나눈 뒤 각 덩어리를 중심이 속한 셀에 배정한다. 말풍선·하트·`!?`·이펙트처럼 셀 경계를 넘는 부속 요소가 원래 캐릭터에 붙은 채 유지된다.
-- 상태 키와 파일 대응은 `src/renderer/assets/char/README.md` 표가 기준이다. `Avatar`는 알 수 없는 상태 키에 `idle`을 쓰는 폴백 계약을 유지하고, `tool-error`·`done`·`ok`·`greeting`·`sleepy` 5종은 UX8 반응 상태를 위해 미리 매핑돼 있다.
+- 상태 키와 파일 대응은 `src/renderer/assets/char/README.md` 표가 기준이다. `Avatar`는 알 수 없는 상태 키에 `idle`을 쓰는 폴백 계약을 유지하고, `tool-error`·`done`·`ok`·`greeting`·`sleepy` 5종은 캐릭터 반응 상태를 위해 미리 매핑돼 있다.
 
 ### 7.10 캐릭터 반응 (v4 / legacy#310)
 

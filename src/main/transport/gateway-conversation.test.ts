@@ -884,7 +884,7 @@ it("does not retry or detach after a rejected prompt following a staged file", a
   await expect(conversation.submit("look", undefined, undefined, localFile)).rejects.toThrow();
   expect(conversation.uncertain).toBe(false);
   expect(conversation.busy).toBe(false);
-  // file.detach는 없다 — 스테이징된 파일은 서버 attachments/에 남는다(F01 §2.4).
+  // file.detach는 없다 — 스테이징된 파일은 서버 attachments/에 남는다.
   expect(request.mock.calls.some(([method]) => /detach/.test(method))).toBe(false);
 });
 

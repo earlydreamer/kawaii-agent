@@ -31,7 +31,7 @@ export class CronManagement {
       models: this.ctx.summary.modelOptions?.models ?? [] };
   }
 
-  /** 프로필을 생략하면 서버 프로세스 기본값으로 해석되므로 확인된 관리 profileId만 쓴다(C01 계약). */
+  /** 프로필을 생략하면 서버 프로세스 기본값으로 해석되므로 확인된 관리 profileId만 쓴다. */
   private requireProfile(): string {
     const profile = this.ctx.summary.profileId;
     if (!profile) throw new Error("관리 대상 프로필을 확인한 뒤 예약 작업을 다시 불러와줘.");
@@ -42,7 +42,7 @@ export class CronManagement {
    * `GET /api/cron/jobs?profile=` — 현재 연결 프로필의 예약 작업 목록.
    * `state`는 서버의 effective state를 그대로 통과시킨다. `latest_execution`의
    * `claimed`/`running`만 "실행 중"으로 취급할 수 있다 — 과거 실행 상태를
-   * 현재 실행으로 표시하면 안 된다(C01 계약).
+   * 현재 실행으로 표시하면 안 된다.
    */
   async listCronJobs(
     target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
@@ -246,7 +246,7 @@ export class CronManagement {
   /**
    * `POST /api/cron/jobs?profile=` — 잡 생성. 424(`job_saved:true`)는
    * 실패가 아니라 "저장됐지만 스케줄러 등록 실패"라 결과로 돌려준다 — 재생성하면
-   * 같은 잡이 두 개 생기므로 수정/resume으로 재시도해야 한다(C01 계약).
+   * 같은 잡이 두 개 생기므로 수정/resume으로 재시도해야 한다.
    */
   async createCronJob(
     input: CronJobInput,
@@ -401,7 +401,7 @@ export class CronManagement {
    * force=True로 원자적 resume+실행한다. 409는 서버 버전에 따라 claim 또는 실행 조건 충돌을
    * 뜻하므로 `conflict`로, 응답 미수신(타임아웃·끊김·대상 변경)은 실패가
    * 아니라 `outcomeUnknown`으로 돌려준다 — 서버 측 실행은 계속됐을 수 있으니
-   * 호출자는 목록을 다시 불러 회수해야 한다(C01 §7).
+   * 호출자는 목록을 다시 불러 회수해야 한다.
    */
   async triggerCronJob(
     jobId: string,
@@ -470,7 +470,7 @@ export class CronManagement {
 
   /**
    * `GET /api/cron/delivery-targets` — deliver 선택지. `local` + `bot-chat:<프로필>`만
-   * 1차 지원이고 나머지 플랫폼 대상은 미검증으로 표시한다(C01 계약).
+   * 1차 지원이고 나머지 플랫폼 대상은 미검증으로 표시한다.
    */
   async getCronDeliveryTargets(
     target: Pick<ConnectionSummary, "baseUrl" | "profileId">,

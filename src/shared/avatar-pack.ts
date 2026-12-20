@@ -1,5 +1,5 @@
 /**
- * A01 확정 계약(① in-process 레이어 rig)의 아바타 팩 매니페스트.
+ * in-process 레이어 rig 계약의 아바타 팩 매니페스트.
  * 팩은 `<userData>/avatars/<폴더>/avatar.json` + PNG 레이어로 구성되고,
  * 모든 경로는 팩 디렉터리 상대만 허용한다 — 절대경로·`..`·URL 스킴은 거부.
  */

@@ -444,7 +444,7 @@ export class GatewayConnection {
   /**
    * `GET /api/cron/jobs?profile=` — 예약 작업 목록. `?profile`을 항상 명시한다:
    * 생략 시 서버 기본 프로필로 해석되고 `all`은 다른 프로필 스토어까지 읽는
-   * 집계라 이 앱의 프로필 격리 규칙에 어긋난다(C01 계약).
+   * 집계라 이 앱의 프로필 격리 규칙에 어긋난다.
    */
   async listCronJobs(profileId?: string): Promise<unknown> {
     if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
@@ -473,7 +473,7 @@ export class GatewayConnection {
    * `POST /api/cron/jobs?profile=` — 잡 생성. 200 job / 400 검증 실패 /
    * 424 `CronSchedulerRegistrationError`({error,job_id,job_saved:true})를
    * 그대로 올린다 — 424는 저장된 잡이 있으니 재생성이 아니라 수정/resume으로
-   * 재시도해야 한다(C01 계약).
+   * 재시도해야 한다.
    */
   async createCronJob(input: Record<string, unknown>, profileId?: string): Promise<unknown> {
     if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
@@ -506,7 +506,7 @@ export class GatewayConnection {
    * `POST /api/cron/jobs/{id}/trigger?profile=` — 동기 실행. 응답은 잡이
    * 끝난 뒤 돌아오므로 이 호출에만 24h 타임아웃을 둔다(공식 Desktop의
    * `CRON_TRIGGER_REQUEST_TIMEOUT_MS`와 동일 — 전체 timeout을 약화하지 않는다).
-   * 이미 실행 중/다른 스케줄러가 claim → 409(C01 §7).
+   * 이미 실행 중/다른 스케줄러가 claim → 409.
    */
   async triggerCronJob(jobId: string, profileId?: string): Promise<unknown> {
     if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
@@ -526,7 +526,7 @@ export class GatewayConnection {
   /**
    * `GET /api/cron/delivery-targets` — deliver 선택지. `local`은 항상 선두이며
    * `home_target_set:false`인 대상은 home channel 미설정으로 표시해야 한다.
-   * 프로필 인자 없음(C01 계약).
+   * 프로필 인자 없음.
    */
   async getCronDeliveryTargets(): Promise<unknown> {
     if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
@@ -717,7 +717,7 @@ export class GatewayConnection {
     return this.auth.requestJson(`/api/fs/read-text?path=${encodeURIComponent(path)}`, "GET", true);
   }
 
-  /** `/api/files/download` — 호출자가 response.body를 스트리밍 소비한다(F01 §5.2). */
+  /** `/api/files/download` — 호출자가 response.body를 스트리밍 소비한다. */
   async downloadFile(path: string): Promise<Response> {
     if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해.");
     return this.auth.requestFile(`/api/files/download?path=${encodeURIComponent(path)}`);

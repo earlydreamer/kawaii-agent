@@ -4,7 +4,7 @@ import { toErrorMessage } from "../lib/format";
 import { getTheme, storeTheme, type Theme } from "../theme";
 import type { AvatarPackInfo } from "../../shared/avatar-pack";
 
-/** 아바타 팩 선택 — 선택 즉시 저장되며 목록은 `<userData>/avatars`를 열거한 결과다(A02). */
+/** 아바타 팩 선택 — 선택 즉시 저장되며 목록은 `<userData>/avatars`를 열거한 결과다. */
 function AvatarPackField({ selected }: { selected?: string }) {
   const [packs, setPacks] = useState<AvatarPackInfo[]>();
   const [directory, setDirectory] = useState<string>();

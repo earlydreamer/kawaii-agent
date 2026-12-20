@@ -41,6 +41,7 @@ Kawaii Agent는 [Hermes](https://hermes-agent.nousresearch.com/docs/)를 캐릭�
 
 - 배포 파일에는 공식 Hermes 백엔드가 포함되어 있지 않습니다. PC에 설치한 로컬 Hermes 또는 원격 Hermes Gateway에 연결해 사용합니다.
 - Android 폰과 Wear OS 워치를 함께 사용할 때는 같은 릴리스의 두 APK를 설치합니다.
+- Wear OS 워치 컴패니언 앱의 소스 코드는 별도로 관리하며, 이 저장소의 Android 릴리스에서 서명된 APK를 함께 제공합니다.
 - 모바일 앱과 워치 컴패니언의 기능, 알림, 연동 안내는 [`apps/mobile/README.md`](apps/mobile/README.md)에서 확인할 수 있습니다.
 
 ## 두 가지 사용 모드

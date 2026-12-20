@@ -128,7 +128,7 @@ export class AgentController {
   /** 자동 표시된 로그인 창이 결과 없이 닫힌 뒤 재연결 루프에서 다시 띄우지 않는다. 사용자 연결·대상 변경·로그인 성공 시 해제. */
   private autoLoginSuppressed = false;
   private readonly pendingImages = new Map<string, Map<string, string[] | undefined>>();
-  /** `<userData>/avatars`의 사용자 소유 팩 저장소 — A01 ①안(A02). */
+  /** `<userData>/avatars`의 사용자 소유 팩 저장소. */
   private readonly avatarPacks = new AvatarPackStore(join(app.getPath("userData"), "avatars"));
 
   /** 관리 도메인이 공유하는 대상·세대·잠금 context. 세션 내부 상태는 host 콜백으로만 노출한다. */
@@ -1213,14 +1213,14 @@ export class AgentController {
     if (result.binary !== true && result.binary !== false || typeof result.text !== "string" || result.text.length > 512 * 1024
       || typeof result.byteSize !== "number" || !Number.isSafeInteger(result.byteSize) || result.byteSize < 0
       || typeof result.truncated !== "boolean") throw new Error("파일 미리보기 응답 형식을 확인하지 못했어.");
-    // 바이너리는 decode된 text를 버리고 binary 표시만 돌려준다 — renderer가 "저장만 가능" 안내를 띄운다(F01 §5.2).
+    // 바이너리는 decode된 text를 버리고 binary 표시만 돌려준다 — renderer가 "저장만 가능" 안내를 띄운다.
     return result.binary === true
       ? { text: "", byteSize: result.byteSize, truncated: result.truncated, binary: true }
       : { text: result.text, byteSize: result.byteSize, truncated: result.truncated };
   }
 
   /**
-   * 현재 대화가 참조한 서버 파일을 사용자가 고른 로컬 경로에 명시적으로 저장한다(F03).
+   * 현재 대화가 참조한 서버 파일을 사용자가 고른 로컬 경로에 명시적으로 저장한다.
    * 다운로드는 `/api/files/download`(서버의 민감경로·크기 검사)를 main에서 스트리밍하고,
    * 대상 경로는 OS 저장 대화상자가 반환한 값만 쓴다 — 자동 다운로드·무문의 덮어쓰기는 없다.
    */
