@@ -52,3 +52,20 @@ test('pull request titles follow the subject rules', () => {
   const planCode = ['H', '10-2'].join('');
   assert.deepEqual(titleIssues(`기능: ${planCode} 모바일 갱신`), ['internal-marker']);
 });
+
+test('commit subjects are checked with repository leak rules', () => {
+  const revise = ['[', 'REVISE]'].join('');
+  const planCode = ['H', '10-1'].join('');
+  const host = ['device', 'ts', 'net'].join('.');
+  const doc = ['AGENTS', 'md'].join('.');
+  assert.deepEqual(issues(`수정: ${revise} 계약 정리\n`), ['internal-marker']);
+  assert.deepEqual(issues(`수정: ${planCode} 테스트\n`), ['internal-marker']);
+  assert.deepEqual(issues(`수정: ${host} 연결\n`), ['internal-host']);
+  assert.deepEqual(issues(`문서: ${doc} 수정\n`), ['internal-doc-reference']);
+});
+
+test('comment stripping applies to agent trailers and signatures in hook mode only', () => {
+  const trailer = `Co-Authored-By: ${['Claude', '<noreply@example.com>'].join(' ')}`;
+  assert.deepEqual(commitMessageIssues(`수정: 정상 제목\n# ${trailer}\n`, { stripComments: true }), []);
+  assert.deepEqual(commitMessageIssues(`수정: 정상 제목\n\n# ${trailer}\n`), ['agent-trailer']);
+});

@@ -14,7 +14,7 @@ const AUTO_GENERATED = /^(?:Merge |Revert |fixup! |squash! )/;
 const MAX_SUBJECT = 72;
 const MAX_BODY_LINES = 8;
 const MAX_LINE = 200;
-const AGENT_TRAILER = /^Co-authored-by:.*(?:claude|anthropic|codex|openai|chatgpt|gemini|copilot|devin|opencode|cursor|\bai\b)/im;
+const AGENT_TRAILER = /^(?:#[ \t]*)?Co-authored-by:.*(?:claude|anthropic|codex|openai|chatgpt|gemini|copilot|devin|opencode|cursor|\bai\b)/im;
 const AGENT_SIGNATURE = /Generated with|🤖/;
 
 // Only the hook sees editor comment lines. Committed messages keep every line, so a "#" line
@@ -32,16 +32,18 @@ export function commitMessageIssues(message, { stripComments = false } = {}) {
   if (Array.from(subject).length > MAX_SUBJECT) issues.push('subject-too-long');
   if (lines.length > 1 && lines[1].trim() !== '') issues.push('missing-blank-line');
 
+  // Only the hook sees editor comment lines. Committed messages keep every line, so a "#" line
+  // cannot hide a leaked value from the range check.
+  const effectiveText = lines.join('\n');
   const body = lines.slice(1);
-  const bodyText = body.join('\n').trim();
   const bodyLines = body.filter((line) => line.trim() !== '');
   if (bodyLines.length > MAX_BODY_LINES) issues.push('body-too-long');
   if (bodyLines.some((line) => Array.from(line).length > MAX_LINE)) issues.push('line-too-long');
-  if (AGENT_TRAILER.test(message)) issues.push('agent-trailer');
-  if (AGENT_SIGNATURE.test(message)) issues.push('agent-signature');
-  // Reuse the repository leak rules so a body cannot carry what a file may not.
+  if (AGENT_TRAILER.test(effectiveText)) issues.push('agent-trailer');
+  if (AGENT_SIGNATURE.test(effectiveText)) issues.push('agent-signature');
+  // Reuse the repository leak rules across both subject and body so nothing can slip through the title.
   // Signatures and trailers are already reported above, so that rule is skipped here.
-  for (const rule of contentIssues('commit-message.md', Buffer.from(bodyText, 'utf8'))) {
+  for (const rule of contentIssues('commit-message.md', Buffer.from(effectiveText, 'utf8'))) {
     if (rule !== 'agent-signature' && !issues.includes(rule)) issues.push(rule);
   }
   return issues;
@@ -90,7 +92,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   }
   if (!targets) {
     if (process.exitCode !== 1) {
-      console.error('사용법: node scripts/check-commit-msg.mjs <message-file> | --range <base>..<head>');
+      console.error('사용법: node scripts/check-commit-msg.mjs <message-file> | --range <base>..<head> | --title <pull request title>');
       process.exitCode = 1;
     }
   } else {
