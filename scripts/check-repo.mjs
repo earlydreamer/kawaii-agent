@@ -27,6 +27,9 @@ const ALL_TEXT_RULES = [
   // Hostnames under an example. label are documentation fixtures.
   ['internal-host', /(?<![\w.-])(?!(?:[\w-]+\.)*example\.)[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.(?:ts\.net|home\.arpa)(?![\w.-])/i],
   ['private-resource', /\b(?:obsidian|vault):\/\/|\[\[[^\]\n]*(?:vault|handoff|decisions|retrospectives)[^\]\n]*\]\]/i],
+  // Planning codes and review markers from private notes mean nothing to outside readers.
+  // Built from parts so this file does not match its own rule.
+  ['internal-marker', new RegExp(['\\[', 'REVISE\\b', '|\\b(?:H|MC)\\d{1,2}-\\d{1,2}\\b'].join(''))],
 ];
 
 // Prose and config files only. Source and test fixtures legitimately contain sample values.

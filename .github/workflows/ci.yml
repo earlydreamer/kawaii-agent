@@ -79,6 +79,12 @@ jobs:
       - name: 검사 스크립트 테스트
         run: node --test "scripts/*.test.mjs"
 
+      - name: PR 제목 검사
+        if: github.event_name == 'pull_request'
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: node scripts/check-commit-msg.mjs --title "$PR_TITLE"
+
       - name: 커밋 메시지 검사
         if: github.event_name == 'pull_request'
         run: node scripts/check-commit-msg.mjs --range "${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"

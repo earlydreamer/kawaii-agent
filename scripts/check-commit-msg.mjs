@@ -1,6 +1,7 @@
 // Commit message check. Used by the commit-msg hook and by CI for pull request ranges.
 // Usage: node scripts/check-commit-msg.mjs <message-file>
 //        node scripts/check-commit-msg.mjs --range <base>..<head>
+//        node scripts/check-commit-msg.mjs --title <pull request title>
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -46,6 +47,20 @@ export function commitMessageIssues(message, { stripComments = false } = {}) {
   return issues;
 }
 
+// Pull request titles follow the commit subject rules, since merge commits carry them into history.
+export function titleIssues(title) {
+  const subject = (title || '').trim();
+  if (!subject) return ['empty-message'];
+  const issues = [];
+  if (!SUBJECT.test(subject)) issues.push('subject-format');
+  if (Array.from(subject).length > MAX_SUBJECT) issues.push('subject-too-long');
+  if (AGENT_SIGNATURE.test(subject)) issues.push('agent-signature');
+  for (const rule of contentIssues('pull-request-title.md', Buffer.from(subject, 'utf8'))) {
+    if (rule !== 'agent-signature' && !issues.includes(rule)) issues.push(rule);
+  }
+  return issues;
+}
+
 function readRange(range) {
   const out = execFileSync('git', ['log', '--no-merges', '--format=%H%x00%B%x01', range], {
     encoding: 'utf8',
@@ -61,6 +76,12 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const args = process.argv.slice(2);
   let targets;
   try {
+    if (args[0] === '--title') {
+      const issues = titleIssues(args.slice(1).join(' '));
+      if (issues.length) console.error(`PR 제목: ${issues.join(', ')}`);
+      console.log(`PR 제목 검사: ${issues.length ? '차단' : '통과'}`);
+      process.exit(issues.length ? 1 : 0);
+    }
     if (args[0] === '--range' && args[1]) targets = readRange(args[1]);
     else if (args.length === 1) targets = [{ sha: 'HEAD', message: readFileSync(args[0], 'utf8'), stripComments: true }];
   } catch {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { commitMessageIssues } from './check-commit-msg.mjs';
+import { commitMessageIssues, titleIssues } from './check-commit-msg.mjs';
 
 const issues = (message) => commitMessageIssues(message);
 
@@ -44,4 +44,11 @@ test('keeps comment-prefixed lines in committed messages so leaks cannot hide th
   const host = ['device', 'ts', 'net'].join('.');
   assert.deepEqual(issues(`수정: 제목\n\n# ${host}\n`), ['internal-host']);
   assert.deepEqual(commitMessageIssues(`수정: 제목\n\n# ${host}\n`, { stripComments: true }), []);
+});
+
+test('pull request titles follow the subject rules', () => {
+  assert.deepEqual(titleIssues('문서: 기여 안내 보강'), []);
+  assert.deepEqual(titleIssues('[모바일] 첨부 저장 경로 보정'), ['subject-format']);
+  const planCode = ['H', '10-2'].join('');
+  assert.deepEqual(titleIssues(`기능: ${planCode} 모바일 갱신`), ['internal-marker']);
 });

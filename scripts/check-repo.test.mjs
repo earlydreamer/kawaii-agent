@@ -15,6 +15,8 @@ const tailnetHost = ['device', 'ts', 'net'].join('.');
 const docRef = ['docs', 'workflow.md'].join('/');
 const credentialUrl = ['https://admin', 'hunter2x@example.test'].join(':');
 const winPath = ['C:', 'Users', 'someone'].join('\\');
+const reviseMarker = ['[', 'REVISE] old contract'].join('');
+const planCode = ['H', '10-2'].join('');
 
 test('path rules block local-only files and keep examples', () => {
   assert.deepEqual(pathIssues('.env.example'), []);
@@ -108,4 +110,10 @@ test('staged mode scans only files changed in the index', () => {
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('internal planning markers are blocked in every text file', () => {
+  assert.deepEqual(contentIssues('docs/a.md', bytes(reviseMarker)), ['internal-marker']);
+  assert.deepEqual(contentIssues('src/a.test.ts', bytes(`it("${planCode} keeps order")`)), ['internal-marker']);
+  assert.deepEqual(contentIssues('src/a.ts', bytes('const size = "H264-1080";')), []);
 });
