@@ -33,15 +33,15 @@ Kawaii Agent는 [Hermes](https://hermes-agent.nousresearch.com/docs/)를 캐릭�
 
 플랫폼별로 독립된 릴리스 태그(`pc/v*`, `android/v*`)를 사용합니다. GitHub의 단일 `Latest` 배지는 가장 최근에 게시한 플랫폼 하나만 가리키므로, 아래 표나 [전체 Releases 목록](https://github.com/earlydreamer/kawaii-agent/releases)에서 각 플랫폼의 배포 파일을 받아 주세요.
 
-| 플랫폼 | 릴리스 | 설치 파일 바로 받기 | 무결성·빌드 정보 |
+| 플랫폼 | 릴리스 | 설치 파일 바로 받기 | 체크섬 |
 | --- | --- | --- | --- |
-| **Desktop** (Windows x64) | [`pc/v0.2.1`](https://github.com/earlydreamer/kawaii-agent/releases/tag/pc/v0.2.1) | [`Setup.exe`](https://github.com/earlydreamer/kawaii-agent/releases/download/pc/v0.2.1/Kawaii-Agent-0.2.1-win-x64-Setup.exe) (설치형) · [`portable.zip`](https://github.com/earlydreamer/kawaii-agent/releases/download/pc/v0.2.1/Kawaii-Agent-0.2.1-win-x64-portable.zip) (무설치) | [`SHA256SUMS.txt`](https://github.com/earlydreamer/kawaii-agent/releases/download/pc/v0.2.1/SHA256SUMS.txt) · [`build-info.json`](https://github.com/earlydreamer/kawaii-agent/releases/download/pc/v0.2.1/build-info.json) |
-| **Android** (스마트폰·에뮬레이터) | [`android/v0.1.1`](https://github.com/earlydreamer/kawaii-agent/releases/tag/android/v0.1.1) | [`kawaii-hermes-phone.apk`](https://github.com/earlydreamer/kawaii-agent/releases/download/android/v0.1.1/kawaii-hermes-phone.apk) (`arm64-v8a`, `x86_64`) | [`SHA256SUMS.txt`](https://github.com/earlydreamer/kawaii-agent/releases/download/android/v0.1.1/SHA256SUMS.txt) · [`build-info.json`](https://github.com/earlydreamer/kawaii-agent/releases/download/android/v0.1.1/build-info.json) |
-| **Wear OS** (워치 컴패니언) | [`android/v0.1.1`](https://github.com/earlydreamer/kawaii-agent/releases/tag/android/v0.1.1) | [`kawaii-hermes-watch.apk`](https://github.com/earlydreamer/kawaii-agent/releases/download/android/v0.1.1/kawaii-hermes-watch.apk) (Wear OS, `minSdk 30`) | [`SHA256SUMS.txt`](https://github.com/earlydreamer/kawaii-agent/releases/download/android/v0.1.1/SHA256SUMS.txt) · [`build-info.json`](https://github.com/earlydreamer/kawaii-agent/releases/download/android/v0.1.1/build-info.json) |
+| Desktop (Windows x64) | [`pc/v0.2.1`](https://github.com/earlydreamer/kawaii-agent/releases/tag/pc/v0.2.1) | [`Setup.exe`](https://github.com/earlydreamer/kawaii-agent/releases/download/pc/v0.2.1/Kawaii-Agent-0.2.1-win-x64-Setup.exe) (설치형) · [`portable.zip`](https://github.com/earlydreamer/kawaii-agent/releases/download/pc/v0.2.1/Kawaii-Agent-0.2.1-win-x64-portable.zip) (무설치) | [`SHA256SUMS.txt`](https://github.com/earlydreamer/kawaii-agent/releases/download/pc/v0.2.1/SHA256SUMS.txt) |
+| Android (스마트폰·에뮬레이터) | [`android/v0.1.1`](https://github.com/earlydreamer/kawaii-agent/releases/tag/android/v0.1.1) | [`kawaii-hermes-phone.apk`](https://github.com/earlydreamer/kawaii-agent/releases/download/android/v0.1.1/kawaii-hermes-phone.apk) (`arm64-v8a`, `x86_64`) | [`SHA256SUMS.txt`](https://github.com/earlydreamer/kawaii-agent/releases/download/android/v0.1.1/SHA256SUMS.txt) |
+| Wear OS (워치 컴패니언) | [`android/v0.1.1`](https://github.com/earlydreamer/kawaii-agent/releases/tag/android/v0.1.1) | [`kawaii-hermes-watch.apk`](https://github.com/earlydreamer/kawaii-agent/releases/download/android/v0.1.1/kawaii-hermes-watch.apk) (Wear OS, `minSdk 30`) | [`SHA256SUMS.txt`](https://github.com/earlydreamer/kawaii-agent/releases/download/android/v0.1.1/SHA256SUMS.txt) |
 
-- 배포 파일에는 공식 Hermes 백엔드가 포함되어 있지 않으며, PC에 설치된 로컬 Hermes 또는 원격 Hermes Gateway에 연결해 사용합니다.
-- Android 폰과 Wear OS 워치를 연동할 때는 같은 릴리스의 두 APK를 설치합니다. 이전에 디버그 또는 내부 QA 서명 빌드를 설치한 기기에서는 서명 인증서가 다르므로 기존 앱을 먼저 삭제한 뒤 설치해야 합니다.
-- 모바일 앱과 워치 컴패니언의 기능·알림·연동 안내는 [`apps/mobile/README.md`](apps/mobile/README.md), 플랫폼별 태그와 버전 운영 기준은 [`docs/versioning.md`](docs/versioning.md)에서 확인할 수 있습니다.
+- 배포 파일에는 공식 Hermes 백엔드가 포함되어 있지 않습니다. PC에 설치한 로컬 Hermes 또는 원격 Hermes Gateway에 연결해 사용합니다.
+- Android 폰과 Wear OS 워치를 함께 사용할 때는 같은 릴리스의 두 APK를 설치합니다.
+- 모바일 앱과 워치 컴패니언의 기능, 알림, 연동 안내는 [`apps/mobile/README.md`](apps/mobile/README.md)에서 확인할 수 있습니다.
 
 ## 두 가지 사용 모드
 
@@ -114,7 +114,7 @@ npm start
 
 </details>
 
-**Windows 데스크톱**
+### Windows 데스크톱
 
 1. 연결 설정에서 로컬 또는 원격 Hermes를 선택하고 `저장하고 연결`을 누릅니다.
 2. 새 대화를 시작하거나 세션 목록에서 이전 대화를 선택합니다.
@@ -122,7 +122,7 @@ npm start
 
 창을 닫아도 작업을 이어가려면 설정의 `창 닫기`에서 `트레이에서 계속 실행`을 선택하세요. 트레이에서 창을 다시 열거나 앱을 종료할 수 있습니다.
 
-**Android 및 Wear OS**
+### Android 및 Wear OS
 
 1. 폰 앱의 설정 화면에서 Hermes 서버 주소를 입력하고 `로그인`을 누릅니다.
 2. 페어링된 워치까지 함께 사용할 때는 워치 APK를 설치한 뒤 폰 설정에서 `워치 연결 켜기`를 누릅니다.
@@ -142,8 +142,8 @@ npm start
 
 Kawaii Agent는 소프트웨어와 시각 에셋에 서로 다른 라이선스를 적용합니다.
 
-- **소프트웨어**: 소스 코드, 문서, 빌드 스크립트 및 설정 파일에는 [MIT License](LICENSE)([한국어 참고 번역](docs/LICENSE.ko.md))가 적용됩니다.
-- **캐릭터 아트워크 및 브랜드 에셋**: `src/renderer/assets/char/` 경로의 캐릭터 일러스트·표정 이미지와 이를 바탕으로 제작한 앱 아이콘 자산(`assets/icon.*`, `src/main/app-icon.ts`, `apps/mobile/assets/`)에는 별도의 [에셋 라이선스](ASSET_LICENSE.md)가 적용되며 MIT 라이선스의 적용 대상이 아닙니다. 로컬 수정 빌드, 기여 테스트 및 비상업적 팬아트·2차 창작은 허용하지만, 제3자의 상업적 무단 이용과 원본 에셋 파일의 타 프로젝트 전용은 금지되며 에셋이 포함된 비공식 빌드의 외부 배포에는 별도 허가가 필요합니다.
-- **서드파티 구성 요소**: [`vendor/hermes-shared/`](vendor/hermes-shared/LICENSE) 등 외부 소프트웨어와 에셋에는 각각의 라이선스가 적용됩니다.
+- 소프트웨어 소스 코드, 문서, 빌드 스크립트, 설정 파일에는 [MIT License](LICENSE)([한국어 참고 번역](docs/LICENSE.ko.md))가 적용됩니다.
+- 캐릭터 아트워크와 브랜드 에셋(`src/renderer/assets/char/`의 캐릭터 일러스트·표정 이미지와 이를 바탕으로 제작한 `assets/icon.*`, `src/main/app-icon.ts`, `apps/mobile/assets/`의 앱 아이콘 자산)에는 별도 [에셋 라이선스](ASSET_LICENSE.md)가 적용되며 MIT 라이선스 적용 대상이 아닙니다. 로컬 수정 빌드, 기여 테스트, 비상업적 팬아트와 2차 창작은 허용하지만 제3자의 상업적 무단 이용과 원본 에셋 파일의 타 프로젝트 전용은 금지하며, 에셋이 포함된 비공식 빌드를 외부에 배포하려면 별도 허가가 필요합니다.
+- [`vendor/hermes-shared/`](vendor/hermes-shared/LICENSE) 등 서드파티 구성 요소와 에셋에는 각각의 라이선스가 적용됩니다.
 
 해당 라이선스 조건을 준수하는 한(외부 배포 포크에서는 `src/renderer/assets/char/` 에셋 및 파생 앱 아이콘 자산을 제거하거나 자체 에셋으로 교체), MIT 라이선스가 적용된 소프트웨어를 상업적 목적으로도 자유롭게 사용, 수정 및 재배포할 수 있습니다.
