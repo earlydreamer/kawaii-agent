@@ -1315,7 +1315,7 @@ beforeEach(() => {
   mocks.listSessionsRest.mockRejectedValue(new GatewayAuthError(404));
 });
 
-it.each(["remote", "local-attach"] as const)("A07: normalizes file attachments for the actual %s connection", async (mode) => {
+it.each(["remote", "local-attach"] as const)("normalizes file attachments for the actual %s connection", async (mode) => {
   const baseUrl = mode === "remote" ? "https://remote.example" : "http://127.0.0.1:32123";
   mocks.load.mockResolvedValue({ ...structuredClone(defaultSettings), connection: {
     mode, routing: "pinned", transport: "gateway", baseUrl, profileId: "charlotte",
@@ -1492,7 +1492,7 @@ it("saves only current assistant file references to a user-picked path and maps 
 });
 
 it.each(["stream failure", "stream abort", "connection change", "success"])(
-  "A01: preserves the destination until a completed download can replace it (%s)", async (outcome) => {
+  "preserves the destination until a completed download can replace it (%s)", async (outcome) => {
     const { mkdtemp, writeFile, readFile, readdir, rm, rmdir } = await import("node:fs/promises");
     const { join } = await import("node:path");
     const { tmpdir } = await import("node:os");
@@ -1697,7 +1697,7 @@ function h22ModelGateway(caps: Record<string, unknown> = { reasoning: true, fast
   return { values };
 }
 
-it("H22-06 returns official undo prefill and submits only retry's returned input once", async () => {
+it("returns official undo prefill and submits only retry's returned input once", async () => {
   h22RewriteGateway(); const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const base = mocks.request.getMockImplementation()!;
   mocks.request.mockImplementation(async (method, params) => method === "slash.exec"
@@ -1714,7 +1714,7 @@ it("H22-06 returns official undo prefill and submits only retry's returned input
   await controller.disconnect();
 });
 
-it("H22-06 lets the server resolve fast toggle/aliases, preserves bounded settings and separates runtime reports", async () => {
+it("lets the server resolve fast toggle/aliases, preserves bounded settings and separates runtime reports", async () => {
   const { values } = h22ModelGateway(); const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const base = mocks.request.getMockImplementation()!, target = controller.getConnectionSummary();
   mocks.request.mockImplementation(async (method, params) => {
@@ -1741,7 +1741,7 @@ it("H22-06 lets the server resolve fast toggle/aliases, preserves bounded settin
   await controller.disconnect();
 });
 
-it("H22-06 rejects stale targets, global/display words and unknown commands before any command RPC", async () => {
+it("rejects stale targets, global/display words and unknown commands before any command RPC", async () => {
   h22ModelGateway(); const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary(); mocks.request.mockClear();
   for (const command of ["/model x", "/reasoning hide", "/fast --global", "/undo 2 --global"]) await expect(controller.executeSessionCommand(command, target)).rejects.toThrow();
@@ -1750,7 +1750,7 @@ it("H22-06 rejects stale targets, global/display words and unknown commands befo
   expect(mocks.request).not.toHaveBeenCalled(); await controller.disconnect();
 });
 
-it.each(["undo", "retry"])("H22-06 returns confirmed %s before a slow unrelated session list", async name => {
+it.each(["undo", "retry"])("returns confirmed %s before a slow unrelated session list", async name => {
   h22RewriteGateway(); const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const base = mocks.request.getMockImplementation()!; let release!: (value: unknown) => void;
   const listing = new Promise(done => { release = done; });
@@ -1769,7 +1769,7 @@ it.each(["undo", "retry"])("H22-06 returns confirmed %s before a slow unrelated 
   expect(mocks.request.mock.calls.filter(([method]) => method === "slash.exec")).toHaveLength(1);
 });
 
-it("H22-06 returns the acknowledged toggle when settings readback fails without asking to toggle again", async () => {
+it("returns the acknowledged toggle when settings readback fails without asking to toggle again", async () => {
   h22ModelGateway(); const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const base = mocks.request.getMockImplementation()!;
   mocks.request.mockImplementation(async (method, params) => {
@@ -1784,7 +1784,7 @@ it("H22-06 returns the acknowledged toggle when settings readback fails without 
   await controller.disconnect();
 });
 
-it("H22-06 returns an accepted toggle before a stalled settings readback and releases the mutation lock", async () => {
+it("returns an accepted toggle before a stalled settings readback and releases the mutation lock", async () => {
   h22ModelGateway(); const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const base = mocks.request.getMockImplementation()!; let release!: (value: unknown) => void;
   const reading = new Promise(done => { release = done; });
@@ -1799,7 +1799,7 @@ it("H22-06 returns an accepted toggle before a stalled settings readback and rel
   expect(mocks.request.mock.calls.filter(([method]) => method === "config.set")).toHaveLength(1);
 });
 
-it("H22-06 returns confirmed compression before a stalled session-list refresh", async () => {
+it("returns confirmed compression before a stalled session-list refresh", async () => {
   h22RewriteGateway(); const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const base = mocks.request.getMockImplementation()!; let release!: (value: unknown) => void;
   const listing = new Promise(done => { release = done; }); mocks.listSessionsRest.mockImplementation(() => listing);
@@ -1811,7 +1811,7 @@ it("H22-06 returns confirmed compression before a stalled session-list refresh",
   expect(mocks.request.mock.calls.filter(([method]) => method === "session.compress")).toHaveLength(1);
 });
 
-it("H22-03 separates global notices, selected session progress and the next connection generation", async () => {
+it("separates global notices, selected session progress and the next connection generation", async () => {
   h22ModelGateway();
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   mocks.event({ type: "notification.show", payload: { key: "global", kind: "sticky", level: "warn", text: "global first" } });
@@ -1832,7 +1832,7 @@ it("H22-03 separates global notices, selected session progress and the next conn
   await controller.disconnect();
 });
 
-it("H22-03 refreshes only the exact selected live session without creating a new one", async () => {
+it("refreshes only the exact selected live session without creating a new one", async () => {
   h22ModelGateway();
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary(), base = mocks.request.getMockImplementation()!;
@@ -1856,7 +1856,7 @@ function h22RewriteGateway() {
   return state;
 }
 
-it.each([false, true])("H22-04 requires explicit regenerate confirmation (%s)", async accepted => {
+it.each([false, true])("requires explicit regenerate confirmation (%s)", async accepted => {
   h22RewriteGateway();
   const confirm = vi.fn(async () => accepted);
   const controller = new AgentController(vi.fn(), undefined, undefined, confirm); await controller.initialize(); await controller.connect();
@@ -1869,7 +1869,7 @@ it.each([false, true])("H22-04 requires explicit regenerate confirmation (%s)", 
   await controller.disconnect();
 });
 
-it("H22-04 fences the native confirmation and serializes history mutation without crossing sessions", async () => {
+it("fences the native confirmation and serializes history mutation without crossing sessions", async () => {
   h22RewriteGateway();
   let confirm!: (value: boolean) => void;
   const controller = new AgentController(vi.fn(), undefined, undefined, () => new Promise(done => { confirm = done; }));
@@ -1883,7 +1883,7 @@ it("H22-04 fences the native confirmation and serializes history mutation withou
   expect(mocks.request.mock.calls.some(([method]) => method === "prompt.submit" || method === "session.undo")).toBe(false);
 });
 
-it("H22-04 resyncs only a definite stale refusal and does not automatically resubmit", async () => {
+it("resyncs only a definite stale refusal and does not automatically resubmit", async () => {
   const state = h22RewriteGateway();
   const controller = new AgentController(vi.fn(), undefined, undefined, async () => true); await controller.initialize(); await controller.connect();
   const base = mocks.request.getMockImplementation()!;
@@ -1897,7 +1897,7 @@ it("H22-04 resyncs only a definite stale refusal and does not automatically resu
   await controller.disconnect();
 });
 
-it("H22-04 rejects a stale target before undo and reads only the selected live history", async () => {
+it("rejects a stale target before undo and reads only the selected live history", async () => {
   h22RewriteGateway();
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary(); mocks.request.mockClear();
@@ -1909,7 +1909,7 @@ it("H22-04 rejects a stale target before undo and reads only the selected live h
   await controller.disconnect();
 });
 
-it("H22-05 scopes compression to the current live identity and preserves its returned stored target", async () => {
+it("scopes compression to the current live identity and preserves its returned stored target", async () => {
   h22RewriteGateway();
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   await controller.sendMessage("retain the current conversation");
@@ -1929,7 +1929,7 @@ it("H22-05 scopes compression to the current live identity and preserves its ret
   await controller.disconnect();
 });
 
-it("H22-05 preserves a pending compression when switching A/B and reopening its owned conversation", async () => {
+it("preserves a pending compression when switching A/B and reopening its owned conversation", async () => {
   h22RewriteGateway();
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary(), base = mocks.request.getMockImplementation()!;
@@ -1951,7 +1951,7 @@ it("H22-05 preserves a pending compression when switching A/B and reopening its 
   await controller.disconnect();
 });
 
-it.each([false, true])("H22-05 carries pending compression through replacement conversations on socket reconnect (background=%s)", async background => {
+it.each([false, true])("carries pending compression through replacement conversations on socket reconnect (background=%s)", async background => {
   h22RewriteGateway();
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   await controller.sendMessage("retain compression target");
@@ -1975,7 +1975,7 @@ it.each([false, true])("H22-05 carries pending compression through replacement c
   await controller.disconnect();
 });
 
-it("H22-05 counts requesting/unknown compression for quit without fabricating a run", async () => {
+it("counts requesting/unknown compression for quit without fabricating a run", async () => {
   h22RewriteGateway(); const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const base = mocks.request.getMockImplementation()!; let reject!: (error: Error) => void;
   mocks.request.mockImplementation(async (method, params) => method === "session.compress" ? new Promise((_resolve, fail) => { reject = fail; }) : base(method, params));
@@ -1990,7 +1990,7 @@ it("H22-05 counts requesting/unknown compression for quit without fabricating a 
   await controller.disconnect();
 });
 
-it.each([false, true])("H22-05 keeps the owned connection when an external active-profile change occurs during compression (disconnected=%s)", async disconnected => {
+it.each([false, true])("keeps the owned connection when an external active-profile change occurs during compression (disconnected=%s)", async disconnected => {
   h22RewriteGateway(); const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const base = mocks.request.getMockImplementation()!;
   mocks.request.mockImplementation(async (method, params) => method === "session.compress" ? { status: "pending" } : base(method, params));
@@ -2006,7 +2006,7 @@ it.each([false, true])("H22-05 keeps the owned connection when an external activ
   } finally { mocks.profile.mockReturnValue({ name: "charlotte", source: "active-profile" }); await controller.disconnect(); }
 });
 
-it("H22-05 counts restored compression while resume waits or rejects and reuses it on explicit reopen", async () => {
+it("counts restored compression while resume waits or rejects and reuses it on explicit reopen", async () => {
   h22RewriteGateway(); const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   await controller.sendMessage("retain target");
   mocks.event({ type: "message.complete", session_id: "live-1", payload: { status: "complete", text: "answer" } });
@@ -2027,7 +2027,7 @@ it("H22-05 counts restored compression while resume waits or rejects and reuses 
   await controller.disconnect();
 });
 
-it("H22-02 separates configured defaults, runtime effort, wire effort and pending pins", async () => {
+it("separates configured defaults, runtime effort, wire effort and pending pins", async () => {
   h22ModelGateway();
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary();
@@ -2056,7 +2056,7 @@ it("H22-02 separates configured defaults, runtime effort, wire effort and pendin
   expect(controller.getConnectionSummary().modelSettings).toBeUndefined();
 });
 
-it("H22-02 hides old speed reports until the requested tier and eligibility are confirmed", async () => {
+it("hides old speed reports until the requested tier and eligibility are confirmed", async () => {
   h22ModelGateway();
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary();
@@ -2091,7 +2091,7 @@ it("H22-02 hides old speed reports until the requested tier and eligibility are 
   await controller.disconnect();
 });
 
-it.each(["reasoning", "fast"] as const)("H22-02 does not restore %s pending after the other option is rejected", async confirmedKey => {
+it.each(["reasoning", "fast"] as const)("does not restore %s pending after the other option is rejected", async confirmedKey => {
   h22ModelGateway();
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary();
@@ -2112,7 +2112,7 @@ it.each(["reasoning", "fast"] as const)("H22-02 does not restore %s pending afte
   await controller.disconnect();
 });
 
-it.each(["reasoning", "fast"] as const)("H22-02 reconciles a previous %s confirmation during a rejected replacement", async key => {
+it.each(["reasoning", "fast"] as const)("reconciles a previous %s confirmation during a rejected replacement", async key => {
   for (const report of ["matching", "other-key", "wrong-value"] as const) {
     h22ModelGateway();
     const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
@@ -2138,7 +2138,7 @@ it.each(["reasoning", "fast"] as const)("H22-02 reconciles a previous %s confirm
   }
 });
 
-it.each(["reasoning", "fast"] as const)("H22-02 preserves %s boundaries for rejection, timeout and failed readback", async key => {
+it.each(["reasoning", "fast"] as const)("preserves %s boundaries for rejection, timeout and failed readback", async key => {
   for (const failure of ["rejected", "timeout", "readback"] as const) {
     h22ModelGateway();
     const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
@@ -2166,7 +2166,7 @@ it.each(["reasoning", "fast"] as const)("H22-02 preserves %s boundaries for reje
   }
 });
 
-it("H22-02 requires official capabilities, allowlisted session words and a current generation", async () => {
+it("requires official capabilities, allowlisted session words and a current generation", async () => {
   h22ModelGateway({ reasoning: true, fast: false, ultrafast: false, can_disable_reasoning: false });
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary(); mocks.request.mockClear();
@@ -2202,7 +2202,7 @@ it("v1.0.6 accepts persistent reasoning and enforces declared reasoning_efforts 
   await controller.disconnect();
 });
 
-it("H22-02 drops stale option reads and never retries an uncertain session mutation", async () => {
+it("drops stale option reads and never retries an uncertain session mutation", async () => {
   h22ModelGateway();
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary(), base = mocks.request.getMockImplementation()!;
@@ -2220,7 +2220,7 @@ it("H22-02 drops stale option reads and never retries an uncertain session mutat
   await controller.disconnect();
 });
 
-it.each(["cancel", "accept", "repeated", "stale"])("H22-02 uses one explicit expensive-model confirmation (%s)", async mode => {
+it.each(["cancel", "accept", "repeated", "stale"])("uses one explicit expensive-model confirmation (%s)", async mode => {
   h22ModelGateway();
   let confirm!: (value: boolean) => void;
   const ask = vi.fn(() => mode === "stale" ? new Promise<boolean>(done => { confirm = done; }) : Promise.resolve(mode !== "cancel"));
@@ -2244,7 +2244,7 @@ it.each(["cancel", "accept", "repeated", "stale"])("H22-02 uses one explicit exp
   await controller.disconnect();
 });
 
-it("H22-02 keeps deferred model selection pending until a matching official turn starts", async () => {
+it("keeps deferred model selection pending until a matching official turn starts", async () => {
   h22ModelGateway();
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   mocks.request.mockResolvedValueOnce({ scope: "session", value: "b", deferred: true });
@@ -3590,7 +3590,7 @@ function h22CronSchema() {
   mocks.getApiSchema.mockResolvedValue({ components: { schemas: { CronJobCreate: { properties: Object.fromEntries(
     ["model", "provider", "skills", "workdir", "repeat", "paused", "context_from", "enabled_toolsets"].map(key => [key, {}])) } } } });
 }
-it("H22-07 creates skills-only with finite repeat paused and activates only after canonical readback", async () => {
+it("creates skills-only with finite repeat paused and activates only after canonical readback", async () => {
   h22CronSchema(); const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary();
   const saved = { id: "finite", name: "finite", prompt: "", skills: ["skill"], model: "m", provider: "p", workdir: "/server/work",
@@ -3603,7 +3603,7 @@ it("H22-07 creates skills-only with finite repeat paused and activates only afte
   expect(mocks.resumeCronJob).toHaveBeenCalledWith("finite", target.profileId);
   await controller.disconnect();
 });
-it("H22-07 does not activate or recreate a finite job whose stored repeat differs", async () => {
+it("does not activate or recreate a finite job whose stored repeat differs", async () => {
   h22CronSchema(); const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary(), saved = { id: "mismatch", enabled: false, profile: target.profileId, repeat: { times: null, completed: 0 } };
   mocks.createCronJob.mockResolvedValueOnce(saved); mocks.listCronJobs.mockResolvedValueOnce([saved]);
@@ -3611,7 +3611,7 @@ it("H22-07 does not activate or recreate a finite job whose stored repeat differ
   expect(mocks.createCronJob).toHaveBeenCalledOnce(); expect(mocks.resumeCronJob).not.toHaveBeenCalled();
   await controller.disconnect();
 });
-it("H22-07 keeps a lost finite-create response indeterminate without resuming or recreating", async () => {
+it("keeps a lost finite-create response indeterminate without resuming or recreating", async () => {
   h22CronSchema(); const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   mocks.createCronJob.mockRejectedValueOnce(new Error("response lost after persistence"));
   expect(await controller.cron.createCronJob({ schedule: "every 1h", prompt: "p", repeat: 2 }, controller.getConnectionSummary()))
@@ -3619,7 +3619,7 @@ it("H22-07 keeps a lost finite-create response indeterminate without resuming or
   expect(mocks.createCronJob).toHaveBeenCalledOnce(); expect(mocks.resumeCronJob).not.toHaveBeenCalled();
   await controller.disconnect();
 });
-it("H22-07 retains the saved finite job ID when the connection changes before its acknowledgement", async () => {
+it("retains the saved finite job ID when the connection changes before its acknowledgement", async () => {
   h22CronSchema(); const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary(); let finish!: (value: unknown) => void;
   mocks.createCronJob.mockImplementationOnce(() => new Promise(done => { finish = done; }));
@@ -3629,7 +3629,7 @@ it("H22-07 retains the saved finite job ID when the connection changes before it
   expect(await pending).toMatchObject({ ok: false, jobSaved: true, jobId: "saved-before-disconnect" });
   expect(mocks.resumeCronJob).not.toHaveBeenCalled();
 });
-it("H22-07 preserves advanced fields and completed count in a partial repeat edit", async () => {
+it("preserves advanced fields and completed count in a partial repeat edit", async () => {
   h22CronSchema(); const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary(), row = { id: "edited", enabled: true, profile: target.profileId, prompt: "", skills: ["old"], script: "old.py",
     model: "old-model", provider: "old-provider", workdir: "/old", repeat: { times: 4, completed: 1 }, enabled_toolsets: [], context_from: ["self"], private_unknown: "kept by server" };
@@ -3638,7 +3638,7 @@ it("H22-07 preserves advanced fields and completed count in a partial repeat edi
   expect(mocks.updateCronJob).toHaveBeenCalledWith("edited", { repeat: 4 }, target.profileId);
   await controller.disconnect();
 });
-it("H22-07 refuses unsupported fields and empty tool allowlists before a mutation", async () => {
+it("refuses unsupported fields and empty tool allowlists before a mutation", async () => {
   h22CronSchema(); const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary();
   await expect(controller.cron.createCronJob({ prompt: "p", schedule: "every 1h", enabledToolsets: [] }, target)).rejects.toThrow("빈 도구");
@@ -3646,7 +3646,7 @@ it("H22-07 refuses unsupported fields and empty tool allowlists before a mutatio
   await expect(controller.cron.createCronJob({ prompt: "p", schedule: "every 1h", repeat: 2 }, target)).rejects.toThrow("지원");
   expect(mocks.createCronJob).not.toHaveBeenCalled(); await controller.disconnect();
 });
-it("H22-07 rejects a capability response after its connection changed", async () => {
+it("rejects a capability response after its connection changed", async () => {
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   let release!: (value: unknown) => void; mocks.getApiSchema.mockImplementationOnce(() => new Promise(done => { release = done; }));
   const pending = controller.cron.getEditorOptions(controller.getConnectionSummary()), rejected = expect(pending).rejects.toThrow("연결이 바뀌었어");
@@ -3947,7 +3947,7 @@ it("lists cron delivery targets with local-first normalization", async () => {
   await expect(controller.cron.getCronDeliveryTargets({ ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
 });
 
-// --- B02: 세션 레지스트리 · 백그라운드 실행 · 세션별 이벤트 라우팅 ---
+// --- 세션 레지스트리 · 백그라운드 실행 · 세션별 이벤트 라우팅 ---
 
 it("keeps a background run alive across session switches and routes its completion to the owning session", async () => {
   const emit = vi.fn();
@@ -3975,7 +3975,7 @@ it("keeps a background run alive across session switches and routes its completi
   expect(controller.getActiveRuns()).toEqual([{ runId: receipt!.runId, sessionId: "stored-new" }]);
   expect(controller.getConnectionSummary().runningCount).toBe(1);
 
-  // 다른 세션 실행 중에도 대상 세션이 idle이면 제출할 수 있다 (B03).
+  // 다른 세션 실행 중에도 대상 세션이 idle이면 제출할 수 있다.
   mocks.request.mockResolvedValueOnce({ status: "streaming" });
   const second = await controller.sendMessage("두 번째 작업");
   await vi.waitFor(() => expect(mocks.request).toHaveBeenCalledWith("prompt.submit",
@@ -4004,7 +4004,7 @@ it("surfaces the server's 4090 concurrency-cap message as the session's run fail
   await vi.waitFor(() => expect(mocks.request).toHaveBeenCalledWith("prompt.submit",
     expect.objectContaining({ session_id: "live-new" })));
 
-  // 같은 세션의 중복 제출은 여전히 차단된다 (B03 기본값 — queued는 capability 게이트).
+  // 같은 세션의 중복 제출은 여전히 차단된다 (기본값 — queued는 capability 게이트).
   await expect(controller.sendMessage("같은 세션에 한 번 더")).rejects.toThrow("실행 상태를 확인한 뒤");
 
   mocks.request.mockImplementation(async (method: string, params?: { session_id?: string }) => {
@@ -4197,7 +4197,7 @@ it("returns the validated manifest and maps failures to undefined for the render
   await expect(controller.getAvatarManifest("broken")).resolves.toBeUndefined();
 });
 
-it("A04: delivers the same server-reported profile in the getter and connection event without changing auth scope", async () => {
+it("delivers the same server-reported profile in the getter and connection event without changing auth scope", async () => {
   // 0.18.x isolated serve reports its real profile in info.profile_name while the
   // configured label stays a client-side routing name (e.g. pinned "alice").
   mocks.request.mockImplementation(async (method: string) => method === "session.create"
@@ -4410,7 +4410,7 @@ it.each([
   expect(mocks.request.mock.calls.some(([name]) => name === "session.status")).toBe(false);
 });
 
-it.each(["before", "after", "saving"] as const)("A02 completes a running resume %s the response without a stuck run or badge", async (timing) => {
+it.each(["before", "after", "saving"] as const)("completes a running resume %s the response without a stuck run or badge", async (timing) => {
   mocks.load.mockResolvedValue({ ...structuredClone(defaultSettings), connection: {
     ...defaultSettings.connection, sessionId: "old-stored", sessionProfileId: "charlotte", sessionTargetId: fixtureLocalTarget().targetId,
   } });
@@ -4455,7 +4455,7 @@ it("cleans an unopened owner on failure and excludes detached opening replies an
   expect(controller.getSurfaceState()).toMatchObject({ pendingActions: [], activeRuns: [], connection: { state: "disconnected" } });
 });
 
-it("A05 keeps all observed requests across same-live resume, other-session resolution, duplicates and 230 later events", async () => {
+it("keeps all observed requests across same-live resume, other-session resolution, duplicates and 230 later events", async () => {
   const events: SurfaceEvent[] = [];
   let stream!: SurfaceEvents;
   const controller = new AgentController((event) => events.push(stream.publish(event)));
@@ -4918,7 +4918,7 @@ it.each(["cron", "history"])("rejects late %s reads if the reported session prof
   await controller.disconnect();
 });
 
-it.each(["pin", "legacy-pin", "selected", "reconnect"])("H22-01 preserves opaque cron provenance through %s restoration", async (mode) => {
+it.each(["pin", "legacy-pin", "selected", "reconnect"])("preserves opaque cron provenance through %s restoration", async (mode) => {
   h22ResumeRequests();
   mocks.listSessionsRest.mockResolvedValue({ sessions: [], total: 0, errors: [] });
   const first = new AgentController(vi.fn()); await first.initialize(); await first.connect();
@@ -4951,7 +4951,7 @@ it.each(["pin", "legacy-pin", "selected", "reconnect"])("H22-01 preserves opaque
   await restored.disconnect();
 });
 
-it.each(["unreadable", "ownership-lost"])("H22-01 retains unseen opaque cron provenance and refuses %s detail", async (verdict) => {
+it.each(["unreadable", "ownership-lost"])("retains unseen opaque cron provenance and refuses %s detail", async (verdict) => {
   h22ResumeRequests();
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary(), id = "opaque-compaction-successor";
@@ -4972,7 +4972,7 @@ it.each(["unreadable", "ownership-lost"])("H22-01 retains unseen opaque cron pro
   await controller.disconnect();
 });
 
-it.each(["image", "file", "skill"])("H22-01 rechecks ownership after delayed %s preparation and never submits an orphan", async (kind) => {
+it.each(["image", "file", "skill"])("rechecks ownership after delayed %s preparation and never submits an orphan", async (kind) => {
   h22ResumeRequests();
   const emit = vi.fn(), controller = new AgentController(emit); await controller.initialize(); await controller.connect();
   const id = "cron_j_20261019_120000";
@@ -5005,7 +5005,7 @@ it.each(["image", "file", "skill"])("H22-01 rechecks ownership after delayed %s 
   await controller.disconnect();
 });
 
-it.each(["resume", "info", "restored"])("H22-01 retains cron provenance when %s rotates the stored ID", async (rotation) => {
+it.each(["resume", "info", "restored"])("retains cron provenance when %s rotates the stored ID", async (rotation) => {
   h22ResumeRequests();
   const id = "cron_j_20261019_120000", successor = "compacted-successor";
   if (rotation === "restored") {
@@ -5038,7 +5038,7 @@ it.each(["resume", "info", "restored"])("H22-01 retains cron provenance when %s 
   await controller.disconnect();
 });
 
-it("H22-01 discards an authority response started before stored-ID rotation", async () => {
+it("discards an authority response started before stored-ID rotation", async () => {
   h22ResumeRequests();
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const id = "cron_j_20261019_120000";
@@ -5055,7 +5055,7 @@ it("H22-01 discards an authority response started before stored-ID rotation", as
   await controller.disconnect();
 });
 
-it("H22-01 preserves output provenance and scheduler ownership without inventing liveness", async () => {
+it("preserves output provenance and scheduler ownership without inventing liveness", async () => {
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary();
   mocks.getCronJobRuns.mockResolvedValueOnce({ runs: [
@@ -5070,7 +5070,7 @@ it("H22-01 preserves output provenance and scheduler ownership without inventing
   await expect(controller.cron.getCronJobRuns("j", target)).rejects.toThrow("다른 프로필");
 });
 
-it("H22-01 rejects synthetic records before resume, pin or transcript requests", async () => {
+it("rejects synthetic records before resume, pin or transcript requests", async () => {
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary(), id = "cron_output:j:latest";
   mocks.request.mockClear(); mocks.getSessionTimeline.mockClear(); mocks.getSessionMessages.mockClear(); mocks.getSessionMessagesAround.mockClear();
@@ -5083,7 +5083,7 @@ it("H22-01 rejects synthetic records before resume, pin or transcript requests",
   expect(mocks.getSessionTimeline).not.toHaveBeenCalled(); expect(mocks.getSessionMessages).not.toHaveBeenCalled(); expect(mocks.getSessionMessagesAround).not.toHaveBeenCalled();
 });
 
-it("H22-01 refreshes cron ownership before every open, submission and steering", async () => {
+it("refreshes cron ownership before every open, submission and steering", async () => {
   h22ResumeRequests();
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const target = controller.getConnectionSummary(), id = "cron_j_20261019_120000";
@@ -5105,7 +5105,7 @@ it("H22-01 refreshes cron ownership before every open, submission and steering",
   await vi.waitFor(() => expect(mocks.request).toHaveBeenCalledWith("prompt.submit", expect.anything()));
 });
 
-it("H22-01 rechecks restored cron sessions and does not carry writable verdicts across connections", async () => {
+it("rechecks restored cron sessions and does not carry writable verdicts across connections", async () => {
   h22ResumeRequests();
   const first = new AgentController(vi.fn()); await first.initialize(); await first.connect();
   const id = "cron_j_20261019_120000";
@@ -5122,7 +5122,7 @@ it("H22-01 rechecks restored cron sessions and does not carry writable verdicts 
   expect(mocks.request).not.toHaveBeenCalled();
 });
 
-it("H22-01 rejects stale or wrong-profile authority and keeps explicit auth failures", async () => {
+it("rejects stale or wrong-profile authority and keeps explicit auth failures", async () => {
   h22ResumeRequests();
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const id = "cron_j_20261019_120000", target = controller.getConnectionSummary();
@@ -5141,7 +5141,7 @@ it("H22-01 rejects stale or wrong-profile authority and keeps explicit auth fail
   await controller.disconnect(); resolve({ id, source: "cron", ended_at: 100 }); await rejected;
 });
 
-it("H22-01 reconciles a known cron verdict from a fresh runs response before a failed detail read", async () => {
+it("reconciles a known cron verdict from a fresh runs response before a failed detail read", async () => {
   h22ResumeRequests();
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const id = "cron_j_20261019_120000", target = controller.getConnectionSummary();
@@ -5154,7 +5154,7 @@ it("H22-01 reconciles a known cron verdict from a fresh runs response before a f
   expect(mocks.request).not.toHaveBeenCalled();
 });
 
-it("H22-01 never selects a late cron row over a newer conversation choice", async () => {
+it("never selects a late cron row over a newer conversation choice", async () => {
   h22ResumeRequests();
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const id = "cron_j_20261019_120000", target = controller.getConnectionSummary();
@@ -5168,7 +5168,7 @@ it("H22-01 never selects a late cron row over a newer conversation choice", asyn
   expect(controller.getConnectionSummary().sessionId).toBe("newer");
 });
 
-it("H22-01 refuses a delayed writable detail after a newer runs verdict", async () => {
+it("refuses a delayed writable detail after a newer runs verdict", async () => {
   h22ResumeRequests();
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const id = "cron_j_20261019_120000", target = controller.getConnectionSummary();
@@ -5187,7 +5187,7 @@ it("H22-01 refuses a delayed writable detail after a newer runs verdict", async 
   expect(mocks.request).not.toHaveBeenCalled();
 });
 
-it("H22-01 ignores an older runs completion after a newer detail verdict", async () => {
+it("ignores an older runs completion after a newer detail verdict", async () => {
   h22ResumeRequests();
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const id = "cron_j_20261019_120000", target = controller.getConnectionSummary();
@@ -5206,7 +5206,7 @@ it("H22-01 ignores an older runs completion after a newer detail verdict", async
   expect(mocks.request).not.toHaveBeenCalled();
 });
 
-it("H22-01 only accepts the latest overlapping detail and preserves its read-only verdict", async () => {
+it("only accepts the latest overlapping detail and preserves its read-only verdict", async () => {
   h22ResumeRequests();
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
   const id = "cron_j_20261019_120000", target = controller.getConnectionSummary();

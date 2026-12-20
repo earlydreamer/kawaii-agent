@@ -3,7 +3,7 @@
 Hermes 에이전트를 위한 캐릭터형 데스크톱 표면의 디자인 정본.
 코드와 이 문서가 충돌하면 실행 동작을 먼저 확인하고, 코드가 의도의 올바른 진화라면 이 문서를 갱신한다.
 
-문서 버전: **v4**. v3 색·타이포·히어로·크롬 토큰은 유지한다. v4는 UX 재설계(#301)의 구현 PR이 자기 범위의 절을 하나씩 갱신한다.
+문서 버전: **v4**. v3 색·타이포·히어로·크롬 토큰은 유지한다. v4는 UX 재설계(legacy#301)의 구현 PR이 자기 범위의 절을 하나씩 갱신한다.
 
 ## 0. 제품 정의
 
@@ -160,11 +160,11 @@ html, body: height:100%; overflow:hidden   ← 페이지 스크롤 절대 금지
 - 모션: transform/opacity만, 루프는 `prefers-reduced-motion` 게이트, duration <300ms(UI), 커스텀 ease-out(`cubic-bezier(0.23,1,0.32,1)`).
 - 히트 영역 ≥36px, `:focus-visible` 액센트 링, 상태(호버/누름/비활성/포커스/빈/에러) 누락 금지.
 - 검증: `npm run typecheck`, `npm test`, `npm run build:renderer`, 실행 스크린샷(라이트+다크) 확인.
-- UX·디자인 리뷰 절차와 도메인별 기준은 [`.claude/skills/design-review`](.claude/skills/design-review/SKILL.md)를 따른다.
+- UX·디자인 리뷰는 이 문서의 토큰과 절별 기준으로 확인한다.
 
-### 문구 — 캐릭터·조치 창 목소리 (v3.1 / #305)
+### 문구 — 캐릭터·조치 창 목소리 (v3.1 / legacy#305)
 
-- 캐릭터 창과 조치 창의 사용자 문구는 컴패니언의 반말로 통일한다. 존댓말(`~요`, `~습니다`)을 섞지 않는다. 활동·관리 창 문구는 각 창의 이슈(#307, #308)가 소유한다.
+- 캐릭터 창과 조치 창의 사용자 문구는 컴패니언의 반말로 통일한다. 존댓말(`~요`, `~습니다`)을 섞지 않는다. 활동·관리 창 문구는 각 창의 이슈(legacy#307, legacy#308)가 소유한다.
 - 전송 상태는 `보내는 중…` / `전달됨` / `전달 실패` / `전달 여부 확인 필요` 네 값만 쓰고, 말풍선 밖 작은 캡션(`.message-delivery`, 11px, `--ink-3`)으로 둔다. `failed`·`uncertain`은 `--error` 색이며 `failed`에는 `입력 복원` 행동을 붙인다.
 - 내부 용어를 기본 표시에 노출하지 않는다: raw bytes는 `formatAttachmentSize`(KB/MB), 서버 주소는 연결 메타가 아니라 메타 툴팁과 연결 설정에, 모델 카탈로그에 표시 이름 필드가 없으므로 provider slug는 숨기고 id만 표시한다.
 - 이름 경계: 프로필 ID가 곧 컴패니언 표시 이름이다(`profileDisplayName`이 profileId → model → "Hermes" 순으로 결정). 서버가 실제 적용한 프로필이 다르면 ` → <실제>` 접미사만 붙인다.
@@ -172,7 +172,7 @@ html, body: height:100%; overflow:hidden   ← 페이지 스크롤 절대 금지
 
 ## 7. v3.1 확장 표면 — 토큰과 스펙
 
-이 절은 이후 기능 Issue(#12 세션 필, #10 사용량 미터, #18 스킬 패널, #19 첨부)가 따를 시각·접근성 계약이다.
+이 절은 이후 기능 Issue(legacy#12 세션 필, legacy#10 사용량 미터, legacy#18 스킬 패널, legacy#19 첨부)가 따를 시각·접근성 계약이다.
 **이 절만으로 React 컴포넌트를 구현하지 않는다.** 구현 PR은 각자 이 스펙을 소비한다.
 
 공통 규칙:
@@ -195,7 +195,7 @@ html, body: height:100%; overflow:hidden   ← 페이지 스크롤 절대 금지
 --preview-thumb: 56px;
 ```
 
-### 7.1 헤더 세션 필 (F7 / #12)
+### 7.1 헤더 세션 필 (F7 / legacy#12)
 
 위치: `.surface-header`의 `.header-actions` **왼쪽**. 헤더에 영문 eyebrow·제목 텍스트를 두지 않으므로 필이 헤더의 유일한 타이틀 역할이다. 시트가 `full`일 때 미니 아바타(20px, `Avatar size="mini"`)가 필 왼쪽에 붙어 캐릭터 존재감을 유지한다. **유일한 drag-region은 헤더 스트립**이므로 필과 메뉴는 `.no-drag`.
 
@@ -213,10 +213,10 @@ html, body: height:100%; overflow:hidden   ← 페이지 스크롤 절대 금지
 
 - 트리거 `button` + `aria-haspopup="listbox"` + `aria-expanded`. 메뉴 `role="listbox"`.
 - `ArrowDown/Up` 이동, `Enter`/`Space` 선택, `Escape` 닫고 트리거로 복귀, `Tab`은 헤더 액션으로 나간다.
-- 활성 세션 하나만 보여 준다. 모아보기(E3) 타임라인을 여기 넣지 않는다.
+- 활성 세션 하나만 보여 준다. 모아보기 타임라인을 여기 넣지 않는다.
 - 삭제·이름 변경 컨트롤을 필에 넣지 않는다.
 
-### 7.2 컨텍스트 사용량 칩과 미터 (F2 / #10)
+### 7.2 컨텍스트 사용량 칩과 미터 (F2 / legacy#10)
 
 위치: 헤더 액션의 **사용량 칩** — `.session-pill`과 같은 언어의 버튼에 14px 링 미터와 현재 퍼센트(11px, tabular-nums)를 담고, 누르면 아래로 팝오버가 열린다. 640px+ 와이드에서는 왼쪽 캐릭터 컬럼(`.backstage-extra`)에 같은 규격의 미터가 다시 나타난다. 캐릭터 PNG·상태 필을 가리거나 설정 모달로 올리지 않는다. 프로바이더 잔여량(F3)과 혼용하지 않는다 — `accountUsage`는 팝오버 안에서 별도 행으로만 보인다.
 
@@ -233,7 +233,7 @@ html, body: height:100%; overflow:hidden   ← 페이지 스크롤 절대 금지
 - 세션 전환 시 칩·미터·캡션이 그 세션 값으로 바뀐다. 값을 모르면 칩을 렌더하지 않는다.
 - 임계 알림·자동 요약 트리거를 넣지 않는다.
 
-### 7.3 /skill 패널과 + 메뉴 (F10 / #18)
+### 7.3 /skill 패널과 + 메뉴 (F10 / legacy#18)
 
 위치: 컴포저 카드의 **`+` 메뉴**. `/` 토큰 자동완성은 기존처럼 컴포저 위 listbox로 열리고, 명시적 스킬 탐색은 `+` 버튼의 메뉴에서 검색 입력+목록으로 한다. 메뉴는 컴포저 위로 열리며 `.composer-bar` 높이를 상시 늘리지 않는다. 파일 첨부 항목도 같은 `+` 메뉴 첫 행에 둔다.
 
@@ -242,20 +242,20 @@ html, body: height:100%; overflow:hidden   ← 페이지 스크롤 절대 금지
 - `+` 메뉴는 `.surface-menu` 패턴(`--surface-3`, `--hairline`, `radius-md`, `--shadow-panel`), 최대 높이는 카드를 넘지 않게 하고 목록만 내부 스크롤. 검색 입력은 메뉴 최상단의 고정 칸이다.
 - 목록 행 ≥36px, 이름 13/600 `--ink-1`, 한 줄 설명 11 `--ink-3` ellipsis.
 - 활성/키보드 포커스 행: `--accent-tint` 배경, 왼쪽 2px `--accent` 바.
-- [REVISE] 기존 merged 요구사항은 미리보기 스트립을 목록 아래 `--surface-1` 띠로 두고, 캡션 11/500 `--ink-2`로 스킬 이름, 인자 12 `--font-mono` `--ink-3`를 표시하며 인자가 없으면 “인자 없음”을 보여주는 것이다.
+- 정정: 이전 요구사항은 미리보기 스트립을 목록 아래 `--surface-1` 띠로 두고, 캡션 11/500 `--ink-2`로 스킬 이름, 인자 12 `--font-mono` `--ink-3`를 표시하며 인자가 없으면 “인자 없음”을 보여주는 것이다.
 - 현재 자동완성은 `/` 토큰에 일치하는 skill name과 한 줄 description을 검색·선택한다. `+` 메뉴의 스킬 목록은 name/description의 `menuitem`이며 선택하면 `/{skill.name} `를 입력에 삽입한다. 두 surface 모두 arguments metadata를 표시하거나 slash command를 해석하지 않는다.
 - 미지원(capability 꺼짐): `+` 메뉴를 열지 않는다. 트리거가 보이면 `disabled` + 툴팁 “이 Hermes 버전 미지원”.
 
 동작·접근성:
 
-- [REVISE] 기존 merged 요구사항은 `role="combobox"` + `aria-expanded`를 요구했지만, 현재 consumer는 multiline textbox + listbox 패턴으로 native `<textarea>`의 textbox semantics를 유지하며 `aria-autocomplete="list"` + `aria-haspopup="listbox"`를 사용한다. `role="combobox"`/`aria-expanded`는 붙이지 않는다. 팝업이 열릴 때 `aria-controls`, 활성 행이 있을 때 `aria-activedescendant`를 조건부로 붙이고, 목록은 `role="listbox"`, 행은 `role="option"` + `aria-selected`다.
-- [REVISE] 기존 merged 계약은 `Enter` 선택과 `Tab` 전송 버튼 이동이었지만, 현재 #55 acceptance/consumer는 일치 항목에서 `Tab`도 선택한다. `Enter` 선택은 `Shift`·`Ctrl`이 모두 없을 때만이며, `Ctrl+Enter`는 자동완성을 건너뛰어 일반 전송, 실행 중에는 조향으로 간다. `Shift+Enter`는 줄바꿈이다.
+- 정정: 이전 요구사항은 `role="combobox"` + `aria-expanded`를 요구했지만, 현재 구현은 multiline textbox + listbox 패턴으로 native `<textarea>`의 textbox semantics를 유지하며 `aria-autocomplete="list"` + `aria-haspopup="listbox"`를 사용한다. `role="combobox"`/`aria-expanded`는 붙이지 않는다. 팝업이 열릴 때 `aria-controls`, 활성 행이 있을 때 `aria-activedescendant`를 조건부로 붙이고, 목록은 `role="listbox"`, 행은 `role="option"` + `aria-selected`다.
+- 정정: 이전 계약은 `Enter` 선택과 `Tab` 전송 버튼 이동이었지만, 현재 legacy#55의 인수 기준과 구현은 일치 항목에서 `Tab`도 선택한다. `Enter` 선택은 `Shift`·`Ctrl`이 모두 없을 때만이며, `Ctrl+Enter`는 자동완성을 건너뛰어 일반 전송, 실행 중에는 조향으로 간다. `Shift+Enter`는 줄바꿈이다.
 - **일반 한글 전송 인수 기준(2026-10-17 사용자 결정):** 스킬 자동완성 선택·변환 후보 선택 상황이 아닌 일반 한글 입력은 `Enter` 한 번으로 마지막 글자를 포함한 원문 전체를 누락·중복 없이 정확히 한 번 전송한다. 마지막 음절이 조합 상태로 표시된다는 이유만으로 첫 Enter를 반드시 무시해야 한다는 제품 사양으로 해석하지 않는다.
-- **IME 변환 확정 인수 기준:** 일본어 IME의 변환 후보를 확정하는 `Enter`는 변환만 확정하고 메시지를 전송하지 않는다. 일반 한글 전송과 별도 시험한다. 현재 consumer의 native `isComposing`·composition ref 가드는 유지하며, 합성 이벤트 테스트 통과와 실제 Windows IME 인수는 구분한다. [REVISE] 새 인수 기준의 실제 입력 통과 여부는 #122에서 대상 패키지와 함께 확인한다.
-- [REVISE] 기존 merged 요구사항은 preview 영역에 `aria-live="polite"`를 두고 제출 전 이름·인자를 보여주는 것이다. 현재 공식 `GET /v1/skills` 응답과 `HermesSkill`은 name/description/category만 제공하고, `run:send` → `AgentController.sendMessage` consumer는 text와 optional image만 전달하므로 arguments schema/command contract와 불일치한 상태가 unresolved다. 실제 skill 이름·arguments preview는 해당 schema와 command contract가 정해진 별도 Issue에서 정의한다.
+- **IME 변환 확정 인수 기준:** 일본어 IME의 변환 후보를 확정하는 `Enter`는 변환만 확정하고 메시지를 전송하지 않는다. 일반 한글 전송과 별도 시험한다. 현재 구현의 native `isComposing`·composition ref 가드는 유지하며, 합성 이벤트 테스트 통과와 실제 Windows IME 인수는 구분한다. 정정: 새 인수 기준의 실제 입력 통과 여부는 legacy#122에서 대상 패키지와 함께 확인한다.
+- 정정: 이전 요구사항은 preview 영역에 `aria-live="polite"`를 두고 제출 전 이름·인자를 보여주는 것이다. 현재 공식 `GET /v1/skills` 응답과 `HermesSkill`은 name/description/category만 제공하고, `run:send` → `AgentController.sendMessage` 구현는 text와 optional image만 전달하므로 arguments schema/command contract와 불일치한 상태가 unresolved다. 실제 skill 이름·arguments preview는 해당 schema와 command contract가 정해진 별도 Issue에서 정의한다.
 - 스킬 설치/삭제 UI를 넣지 않는다.
 
-### 7.4 첨부 칩과 파일 선택 (F9 / #19)
+### 7.4 첨부 칩과 파일 선택 (F9 / legacy#19)
 
 위치: **컴포저 카드 안**의 입력 위 칩 스트립(`.attach-chips`). 대화 버블 안에 미리 넣지 않고, 첨부가 있을 때만 공간을 쓴다. 이미지와 일반 파일이 같은 칩 언어를 쓴다.
 
@@ -274,10 +274,10 @@ html, body: height:100%; overflow:hidden   ← 페이지 스크롤 절대 금지
 진입점·키보드:
 
 - 첨부 진입은 `+` 메뉴의 `파일 첨부` 항목(숨은 `<input type="file">`, `aria-label="파일 첨부"`)이다. 포커스 가능한 버튼 경로이므로 키보드만으로 전체 흐름이 가능하다.
-- [REVISE] merged spec의 드롭존(카드 전체 드래그 오버 링)은 어느 consumer에도 아직 구현되지 않았다. 드롭존을 도입할 때 2px dashed `--accent` 링 + `--accent-soft` 면, 본문 카피 불변, `Escape` 해제 규칙을 따른다.
+- 정정: 이전 명세의 드롭존(카드 전체 드래그 오버 링)은 어느 화면에도 아직 구현되지 않았다. 드롭존을 도입할 때 2px dashed `--accent` 링 + `--accent-soft` 면, 본문 카피 불변, `Escape` 해제 규칙을 따른다.
 - 실패는 칩 스트립의 `role="alert"`로 알린다. 카메라 등 다른 소스를 이 표면에 두지 않는다.
 
-### 7.5 승인·질문 조치 창 (F6 / #303)
+### 7.5 승인·질문 조치 창 (F6 / legacy#303)
 
 헤더:
 
@@ -297,7 +297,7 @@ html, body: height:100%; overflow:hidden   ← 페이지 스크롤 절대 금지
 - 창 기본 440×440, 최소 320×360. 좁은 폭(≤360px)에서는 `다른 선택` 라벨을 숨기고 아이콘만 남겨 버튼이 넘치지 않는다.
 - 메뉴는 `Escape`로 닫고 트리거로 포커스를 돌린다. `ArrowDown/Up`·`Home`·`End`로 항목을 이동한다.
 
-### 7.6 실행 요약과 도킹 승인·질문 카드 (v4 / #306)
+### 7.6 실행 요약과 도킹 승인·질문 카드 (v4 / legacy#306)
 
 실행 요약(`.run-steps`):
 
@@ -315,7 +315,7 @@ html, body: height:100%; overflow:hidden   ← 페이지 스크롤 절대 금지
 - 명령 원문은 `pre` 최대 5줄 내부 스크롤. 카드 컨테이너 쿼리 ≤330px에서 `다른 선택` 라벨을 숨긴다.
 - 캐릭터 창이 보이고 클릭 가능한 동안 현재 세션 요청은 도킹 카드만 뜨고 조치 창을 자동으로 열지 않는다. 창이 숨겨졌거나 click-through로 포인터를 무시하거나 다른 세션 요청이면 조치 창을 띄운다. 세션을 전환해 이전 세션의 도킹 카드가 사라질 때도 남은 요청을 조치 창으로 다시 보낸다. 트레이의 "대기 중인 조치 열기"는 항상 유지한다.
 
-### 7.7 활동 창 — 실행 묶음과 필터 칩 (v4 / #307)
+### 7.7 활동 창 — 실행 묶음과 필터 칩 (v4 / legacy#307)
 
 헤더와 필터:
 
@@ -331,7 +331,7 @@ html, body: height:100%; overflow:hidden   ← 페이지 스크롤 절대 금지
 - 상태 글리프(✓·✕·●)를 쓰지 않는다. 진행 중은 스피너, 완료는 체크, 실패는 × 모두 SVG다.
 - 행을 누르면 하단 상세 패널(`활동 상세`)에 인자·결과와 `결과 복사` 버튼을 연다. 저장 기록의 연결 표시(범위 있으면 기록된 연결, 없으면 `이전 기록(연결 미분류)`)과 저장 한계·손상 줄·저장 실패 안내는 그대로 유지한다.
 
-### 7.8 관리 창 — 목록 · 상세 탐색 (v4 / #308)
+### 7.8 관리 창 — 목록 · 상세 탐색 (v4 / legacy#308)
 
 탐색 구조:
 
@@ -347,13 +347,13 @@ html, body: height:100%; overflow:hidden   ← 페이지 스크롤 절대 금지
 - 프로필이 없는 대상에서는 `예약 작업` 영역이 자동 조회를 건너뛴다(기존 `disabled` 계약 유지). 서버에 연결되지 않은 영역은 패널 대신 연결 안내 문구를 보인다.
 - 패널 API·busy·disabled·확인 흐름은 바꾸지 않는다. 실행 중에는 목록 조회는 계속되고 변경 동작만 잠긴다.
 
-### 7.9 내장 캐릭터 에셋 — 이모트 재분할 (v4 / #309)
+### 7.9 내장 캐릭터 에셋 — 이모트 재분할 (v4 / legacy#309)
 
 - 내장 폴백 에셋은 `src/renderer/assets/char/`의 PNG 11종이다. 모두 같은 321×291 RGBA 캔버스에 발끝(콘텐츠 하단)·가로 중앙이 정렬돼 있어 상태 전환 시 캐릭터가 흔들리지 않는다.
 - 원본은 Hermes 프로필의 `source-spritesheet.png`(4×5) 하나뿐이며 수정하지 않는다. 재분할은 `scripts/split-emotes.py`가 수행한다 — 테두리 flood fill로 근백색 배경만 지우고(외곽선에 둘러싸인 흰 내부 보존), 전경을 8-연결 덩어리로 나눈 뒤 각 덩어리를 중심이 속한 셀에 배정한다. 말풍선·하트·`!?`·이펙트처럼 셀 경계를 넘는 부속 요소가 원래 캐릭터에 붙은 채 유지된다.
-- 상태 키와 파일 대응은 `src/renderer/assets/char/README.md` 표가 기준이다. `Avatar`는 알 수 없는 상태 키에 `idle`을 쓰는 폴백 계약을 유지하고, `tool-error`·`done`·`ok`·`greeting`·`sleepy` 5종은 UX8 반응 상태를 위해 미리 매핑돼 있다.
+- 상태 키와 파일 대응은 `src/renderer/assets/char/README.md` 표가 기준이다. `Avatar`는 알 수 없는 상태 키에 `idle`을 쓰는 폴백 계약을 유지하고, `tool-error`·`done`·`ok`·`greeting`·`sleepy` 5종은 캐릭터 반응 상태를 위해 미리 매핑돼 있다.
 
-### 7.10 캐릭터 반응 (v4 / #310)
+### 7.10 캐릭터 반응 (v4 / legacy#310)
 
 - 이벤트 → 표정·몸 움직임 매핑은 `useAgentEvents`가 만든다: 실행 시작 `thinking`+hop, 스트리밍 `speaking`, 도구 시작 `working`+tilt, 도구 실패 `tool-error`+shake(0.75초 뒤 복귀), 도구 성공 nod, 허용 요청 `awaiting-action`+lean, 질문 tilt, 허용 처리 `ok`+hop(0.7초), 실행 완료 `celebrating`+jump(0.9초), 실행 실패 `error`+droop, 연결됨 `greeting`+wave(1.8초).
 - 연결 오류(`connection.state === "error"`)는 `connection-error` 상태로 구분하고 라벨은 `연결 확인 필요` — 실행 실패(`error`, `실행이 실패했어`)와 얼굴·라벨이 다르다.
@@ -362,7 +362,7 @@ html, body: height:100%; overflow:hidden   ← 페이지 스크롤 절대 금지
 - 몸 움직임은 `reaction`(이름+seq) prop으로 `Avatar`에 내려 CSS keyframe을 한 번 재생한다 — transform만 쓰고, `data-paused`는 `document.hidden`에 따라 모든 애니메이션을 멈춘다. `prefers-reduced-motion`에서는 표정 교체만 남는다.
 - 아바타 팩 v1은 새 상태 키를 별칭(`tool-error`·`connection-error`→`error`, `celebrating`→`done`, `ok`·`greeting`·`sleepy`→`idle`)으로 해석한다. 별칭·idle 모두 없으면 내장 PNG로 폴백한다.
 
-### 7.11 컴패니언 분리 (v4 / #311)
+### 7.11 컴패니언 분리 (v4 / legacy#311)
 
 창 구조:
 

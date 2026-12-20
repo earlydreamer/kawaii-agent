@@ -1,4 +1,5 @@
-// Commit message check. Used by the commit-msg hook and by CI for pull request ranges.
+// Commit message safety check. Used by the commit-msg hook and by CI for pull request ranges.
+// Blocks leaked values, local-only references and agent signatures/trailers without enforcing style.
 // Usage: node scripts/check-commit-msg.mjs <message-file>
 //        node scripts/check-commit-msg.mjs --range <base>..<head>
 import { execFileSync } from 'node:child_process';
@@ -7,17 +8,12 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { contentIssues } from './check-repo.mjs';
 
-const TYPES = ['기능', '수정', '리팩터링', '테스트', '문서', '설정', '빌드', '구조'];
-const SUBJECT = new RegExp(`^(?:${TYPES.join('|')})(?:\\([^)]+\\))?: \\S.*$`);
 const AUTO_GENERATED = /^(?:Merge |Revert |fixup! |squash! )/;
-const MAX_SUBJECT = 72;
-const MAX_BODY_LINES = 8;
-const MAX_LINE = 200;
-const AGENT_TRAILER = /^Co-authored-by:.*(?:claude|anthropic|codex|openai|chatgpt|gemini|copilot|devin|opencode|cursor|\bai\b)/im;
+const AGENT_TRAILER = /^(?:#[ \t]*)?Co-authored-by:.*(?:claude|anthropic|codex|openai|chatgpt|gemini|copilot|devin|opencode|cursor|\bai\b)/im;
 const AGENT_SIGNATURE = /Generated with|🤖/;
 
 // Only the hook sees editor comment lines. Committed messages keep every line, so a "#" line
-// cannot hide a leaked value from the range check.
+// cannot hide a leaked value or trailer from the range check.
 export function commitMessageIssues(message, { stripComments = false } = {}) {
   const all = message.split(/\r?\n/);
   const lines = stripComments ? all.filter((line) => !line.startsWith('#')) : all;
@@ -27,20 +23,12 @@ export function commitMessageIssues(message, { stripComments = false } = {}) {
   if (AUTO_GENERATED.test(subject)) return [];
 
   const issues = [];
-  if (!SUBJECT.test(subject)) issues.push('subject-format');
-  if (Array.from(subject).length > MAX_SUBJECT) issues.push('subject-too-long');
-  if (lines.length > 1 && lines[1].trim() !== '') issues.push('missing-blank-line');
-
-  const body = lines.slice(1);
-  const bodyText = body.join('\n').trim();
-  const bodyLines = body.filter((line) => line.trim() !== '');
-  if (bodyLines.length > MAX_BODY_LINES) issues.push('body-too-long');
-  if (bodyLines.some((line) => Array.from(line).length > MAX_LINE)) issues.push('line-too-long');
-  if (AGENT_TRAILER.test(message)) issues.push('agent-trailer');
-  if (AGENT_SIGNATURE.test(message)) issues.push('agent-signature');
-  // Reuse the repository leak rules so a body cannot carry what a file may not.
+  const effectiveText = lines.join('\n');
+  if (AGENT_TRAILER.test(effectiveText)) issues.push('agent-trailer');
+  if (AGENT_SIGNATURE.test(effectiveText)) issues.push('agent-signature');
+  // Reuse the repository leak rules across both subject and body so nothing can slip through the title.
   // Signatures and trailers are already reported above, so that rule is skipped here.
-  for (const rule of contentIssues('commit-message.md', Buffer.from(bodyText, 'utf8'))) {
+  for (const rule of contentIssues('commit-message.md', Buffer.from(effectiveText, 'utf8'))) {
     if (rule !== 'agent-signature' && !issues.includes(rule)) issues.push(rule);
   }
   return issues;

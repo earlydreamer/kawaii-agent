@@ -37,7 +37,7 @@ function client(connection: ConnectionSummary = { state: "connected", sessionId:
 const pending: PendingAction = { generation: 1, sessionId: "stored-1",
   runId: "display-2", actionId: "current", kind: "approval", choices: ["deny"] };
 
-it("H22-03 uses main's selected progress snapshot and clears it across connection generations", async () => {
+it("uses main's selected progress snapshot and clears it across connection generations", async () => {
   const { emit, send } = client();
   const { result } = renderHook(() => useAgentEvents("character")); await act(async () => undefined);
   let old!: SurfaceEvent;
@@ -107,7 +107,7 @@ it("keeps interim text, correlates action resolution, and clears live state on s
 });
 
 it.each(["character", "activity", "action", "history", "management"] as const)(
-  "A08: replaces the complete local/remote summary and clears previous target values in the %s window", async (role) => {
+  "replaces the complete local/remote summary and clears previous target values in the %s window", async (role) => {
   const local: ConnectionSummary = {
     state: "connected", mode: "local-attach", baseUrl: "http://127.0.0.1:32123", routing: "follow-active",
     profileId: "local", profileSource: "active-profile", serverProfile: "local", executionHost: "local-host",
@@ -160,7 +160,7 @@ it("refreshes settings when a settings.changed event arrives without a session",
 });
 
 
-it("A06: buffers before a delayed snapshot, applies only newer revisions once and drops old generations", async () => {
+it("buffers before a delayed snapshot, applies only newer revisions once and drops old generations", async () => {
   let finish!: (snapshot: SurfaceSnapshot) => void;
   const initial: SurfaceSnapshot = { revision: 3, generation: 1,
     connection: { state: "connected", mode: "remote", sessionId: "one" },
@@ -203,7 +203,7 @@ it("keeps a newer connected event after an older disconnected snapshot and ignor
   expect(next.result.current.connection.sessionId).toBe("new");
 });
 
-it("A05: derives the visible request from all sessions and keeps A after background B resolves or fails", async () => {
+it("derives the visible request from all sessions and keeps A after background B resolves or fails", async () => {
   const a = { ...pending, sessionId: "one" };
   const b: PendingAction = { ...pending, sessionId: "two", kind: "clarify", questions: [] };
   const { emit } = client();

@@ -7,6 +7,14 @@
   "author": "earlydreamer",
   "license": "MIT",
   "private": true,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/earlydreamer/kawaii-agent.git"
+  },
+  "homepage": "https://github.com/earlydreamer/kawaii-agent#readme",
+  "bugs": {
+    "url": "https://github.com/earlydreamer/kawaii-agent/issues"
+  },
   "scripts": {
     "start": "electron-forge start",
     "package": "electron-forge package",

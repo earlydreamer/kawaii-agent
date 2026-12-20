@@ -441,7 +441,7 @@ describe("ManagementSurface toolset detail settings", () => {
     await screen.findByText("fal");
   }
 
-  it("shows provider rows, env is_set only, T02 secret notice, and the model catalog", async () => {
+  it("shows provider rows, env is_set only, secret notice, and the model catalog", async () => {
     const api = mockApi();
     await openDetail();
     expect(api.getToolsetConfig).toHaveBeenCalledWith("image_gen", connection);

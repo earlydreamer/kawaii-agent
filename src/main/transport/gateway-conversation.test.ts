@@ -61,7 +61,7 @@ function rewriteSetup(beforeSubmit?: () => Promise<void>) {
   return { ...fixture, state };
 }
 
-it("H22-04 sends one official truncating replay and keeps pre-reply output with remapped IDs", async () => {
+it("sends one official truncating replay and keeps pre-reply output with remapped IDs", async () => {
   const { conversation, request, state } = rewriteSetup(); await conversation.open(); await conversation.refreshHistory();
   const prepared = await conversation.prepareLastReply(20), base = request.getMockImplementation()!;
   request.mockImplementation(async (method, params) => {
@@ -84,7 +84,7 @@ it("H22-04 sends one official truncating replay and keeps pre-reply output with 
   expect(conversation.getDisplay()?.messages.some(message => message.text === "old answer")).toBe(false);
 });
 
-it("H22-04 hydrates the new canonical history when regeneration finishes before its submit receipt", async () => {
+it("hydrates the new canonical history when regeneration finishes before its submit receipt", async () => {
   const { conversation, request, state } = rewriteSetup(); await conversation.open(); await conversation.refreshHistory();
   const prepared = await conversation.prepareLastReply(20), base = request.getMockImplementation()!;
   request.mockImplementation(async (method, params) => {
@@ -100,7 +100,7 @@ it("H22-04 hydrates the new canonical history when regeneration finishes before 
   expect(conversation.getDisplay()?.messages.some(message => message.text === "old answer")).toBe(false);
 });
 
-it("H22-04 keeps original history when confirmation became stale or authority refuses submission", async () => {
+it("keeps original history when confirmation became stale or authority refuses submission", async () => {
   const { conversation, request, state } = rewriteSetup(); await conversation.open(); await conversation.refreshHistory();
   const prepared = await conversation.prepareLastReply(20);
   state.history = state.history.map(row => row.row_id === 21 ? { ...row, text: "changed answer" } : row);
@@ -114,7 +114,7 @@ it("H22-04 keeps original history when confirmation became stale or authority re
   expect(refused.conversation.getDisplay()?.messages.at(-1)?.text).toBe("old answer");
 });
 
-it("H22-04 never retries an uncertain rewrite and blocks another send until reconciliation", async () => {
+it("never retries an uncertain rewrite and blocks another send until reconciliation", async () => {
   const { conversation, request } = rewriteSetup(); await conversation.open(); await conversation.refreshHistory();
   const prepared = await conversation.prepareLastReply(20), base = request.getMockImplementation()!;
   request.mockImplementation(async (method, params) => { if (method === "prompt.submit") throw new Error("response lost"); return base(method, params); });
@@ -125,7 +125,7 @@ it("H22-04 never retries an uncertain rewrite and blocks another send until reco
   expect(conversation.getDisplay()?.messages.some(message => message.text === "old answer")).toBe(true);
 });
 
-it("H22-04 preserves an independently started turn when the truncation is definitely refused", async () => {
+it("preserves an independently started turn when the truncation is definitely refused", async () => {
   const { conversation, request, events } = rewriteSetup(); await conversation.open();
   const prepared = await conversation.prepareLastReply(20), base = request.getMockImplementation()!;
   request.mockImplementation(async (method, params) => {
@@ -137,7 +137,7 @@ it("H22-04 preserves an independently started turn when the truncation is defini
   expect(events.some(event => event.type === "run.failed")).toBe(false);
 });
 
-it("H22-04 uses session.undo and refreshes authoritative history after its acknowledged result", async () => {
+it("uses session.undo and refreshes authoritative history after its acknowledged result", async () => {
   const { conversation, request, state } = rewriteSetup(); await conversation.open(); await conversation.refreshHistory();
   const base = request.getMockImplementation()!;
   request.mockImplementation(async (method, params) => {
@@ -150,7 +150,7 @@ it("H22-04 uses session.undo and refreshes authoritative history after its ackno
   expect(request.mock.calls.some(([method]) => method === "prompt.submit")).toBe(false);
 });
 
-it("H22-04 does not repeat an accepted undo when its history readback fails", async () => {
+it("does not repeat an accepted undo when its history readback fails", async () => {
   const { conversation, request } = rewriteSetup(); await conversation.open(); await conversation.refreshHistory();
   request.mockResolvedValueOnce({ removed: 2 }).mockRejectedValueOnce(new GatewayRpcError(4002));
   await expect(conversation.undoLastTurn()).rejects.toThrow("서버가 되돌리기를 접수했지만");
@@ -160,7 +160,7 @@ it("H22-04 does not repeat an accepted undo when its history readback fails", as
   expect(conversation.getDisplay()?.messages.some(message => message.text === "old answer")).toBe(true);
 });
 
-it("H22-04 fences a pre-undo history reply even after the undo readback has finished", async () => {
+it("fences a pre-undo history reply even after the undo readback has finished", async () => {
   const { conversation, request, state } = rewriteSetup(); await conversation.open(); await conversation.refreshHistory();
   const previous = [...state.history], base = request.getMockImplementation()!;
   let resolve!: (value: Record<string, unknown>) => void;
@@ -175,7 +175,7 @@ it("H22-04 fences a pre-undo history reply even after the undo readback has fini
   expect(conversation.getDisplay()?.messages.map(message => message.text)).toEqual(["first", "first answer"]);
 });
 
-it("H22-04 does not equate a non-truncating queued receipt with a confirmed stable rewind", async () => {
+it("does not equate a non-truncating queued receipt with a confirmed stable rewind", async () => {
   const { conversation, request } = rewriteSetup(); await conversation.open(); await conversation.refreshHistory();
   const prepared = await conversation.prepareLastReply(20), base = request.getMockImplementation()!;
   request.mockImplementation(async (method, params) => method === "prompt.submit" ? { status: "queued" } : base(method, params));
@@ -185,7 +185,7 @@ it("H22-04 does not equate a non-truncating queued receipt with a confirmed stab
   expect(conversation.getDisplay()?.messages.some(message => message.text === "old answer")).toBe(true);
 });
 
-it("H22-04 does not discard a durable history reply after a title-only frame", async () => {
+it("does not discard a durable history reply after a title-only frame", async () => {
   const { conversation, request } = setup(); await conversation.open();
   let resolve!: (value: Record<string, unknown>) => void;
   request.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
@@ -196,7 +196,7 @@ it("H22-04 does not discard a durable history reply after a title-only frame", a
   expect(conversation.getDisplay()?.messages).toMatchObject([{ rowId: 10 }, { rowId: 11 }]);
 });
 
-it("H22-04 detaches replay images on a definite preparation refusal and never truncates", async () => {
+it("detaches replay images on a definite preparation refusal and never truncates", async () => {
   const { conversation, request, state } = rewriteSetup();
   state.history[2].text = '@image:"/server/a.png"\n@image:"/server/b.png"\nquestion';
   await conversation.open(); await conversation.refreshHistory();
@@ -212,7 +212,7 @@ it("H22-04 detaches replay images on a definite preparation refusal and never tr
   expect(conversation.getDisplay()?.messages.some(message => message.text === "old answer")).toBe(true);
 });
 
-it("H22-04 blocks replay and subsequent sends when image staging is uncertain", async () => {
+it("blocks replay and subsequent sends when image staging is uncertain", async () => {
   const { conversation, request } = rewriteSetup(); await conversation.open();
   const prepared = await conversation.prepareLastReply(20), base = request.getMockImplementation()!;
   request.mockImplementation(async (method, params) => { if (method === "image.attach") throw new Error("timeout"); return base(method, params); });
@@ -222,7 +222,7 @@ it("H22-04 blocks replay and subsequent sends when image staging is uncertain", 
   expect(() => conversation.startSubmission("another prompt")).toThrow("불확실");
 });
 
-it("H22-03 projects scoped reasoning and idle compression without spinner transcript", async () => {
+it("projects scoped reasoning and idle compression without spinner transcript", async () => {
   const { conversation, events } = setup(); await conversation.open();
   const frame = (type: string, payload: Record<string, unknown>, session_id = "live-1") => conversation.event({ type, payload, session_id });
   for (const [start, end] of [["compacting", "compacted"], ["compressing", "ready"]]) {
@@ -252,7 +252,7 @@ it("H22-03 projects scoped reasoning and idle compression without spinner transc
   expect(events.filter(event => event.type === "conversation.reasoning")).toHaveLength(2);
 });
 
-it("H22-03 keeps children independent of parent terminal and accepts late child completion", async () => {
+it("keeps children independent of parent terminal and accepts late child completion", async () => {
   const { conversation, request } = setup(); await conversation.open(); await conversation.submit("delegate");
   request.mockImplementationOnce(() => new Promise(() => {}));
   const frame = (type: string, payload: Record<string, unknown>) => conversation.event({ type, payload, session_id: "live-1" });
@@ -267,7 +267,7 @@ it("H22-03 keeps children independent of parent terminal and accepts late child 
   expect(conversation.getProgress().subagents).toEqual([expect.objectContaining({ terminal: true, status: "completed" })]);
 });
 
-it("H22-03 reconciles the roster without replacing frames received while it was requested", async () => {
+it("reconciles the roster without replacing frames received while it was requested", async () => {
   const { conversation, request } = setup(); await conversation.open();
   conversation.event({ type: "subagent.start", session_id: "live-1", payload: { subagent_id: "one", goal: "first" } });
   let resolve!: (value: Record<string, unknown>) => void;
@@ -884,7 +884,7 @@ it("does not retry or detach after a rejected prompt following a staged file", a
   await expect(conversation.submit("look", undefined, undefined, localFile)).rejects.toThrow();
   expect(conversation.uncertain).toBe(false);
   expect(conversation.busy).toBe(false);
-  // file.detach는 없다 — 스테이징된 파일은 서버 attachments/에 남는다(F01 §2.4).
+  // file.detach는 없다 — 스테이징된 파일은 서버 attachments/에 남는다.
   expect(request.mock.calls.some(([method]) => /detach/.test(method))).toBe(false);
 });
 

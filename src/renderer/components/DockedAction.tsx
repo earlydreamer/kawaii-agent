@@ -6,7 +6,7 @@ import { approvalCopy } from "../lib/format";
 
 /**
  * 현재 세션의 승인·질문을 컴포저 위에 고정하는 도킹 카드.
- * 선택 위계와 응답 경로는 조치 창과 같다(#303 계약).
+ * 선택 위계와 응답 경로는 조치 창과 같다(legacy#303 계약).
  */
 export function DockedAction({
   action,

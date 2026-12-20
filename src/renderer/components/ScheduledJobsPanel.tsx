@@ -58,7 +58,7 @@ function isTerminal(job: CronJobSummary): boolean {
 
 function targetLabel(t: CronDeliveryTarget): string {
   const base = t.id === "local" ? "local — 서버 파일로만 저장" : (t.name ?? t.id);
-  // C01: `local`·`bot-chat:<프로필>`만 1차 검증 대상 — 그 외 대상은 미검증으로 표기한다.
+  // `local`·`bot-chat:<프로필>`만 1차 검증 대상 — 그 외 대상은 미검증으로 표기한다.
   const verified = t.id === "local" || t.id.startsWith("bot-chat:");
   const suffix = t.homeTargetSet === false ? " · 홈 채널 미설정" : verified ? "" : " · 미검증";
   return `${base}${suffix}`;
@@ -66,8 +66,8 @@ function targetLabel(t: CronDeliveryTarget): string {
 
 /**
  * 예약 작업 목록·실행 이력·생성·편집·일시정지·재개·삭제 표면.
- * 실행 주체는 서버 측 스케줄러다(C01 계약): 보기·편집만으로는 잡이 실행되지 않고,
- * 수동 실행은 C04 범위라 이 패널에 없다. mutation 성공 뒤에는 항상 목록을
+ * 실행 주체는 서버 측 스케줄러다: 보기·편집만으로는 잡이 실행되지 않고,
+ * 수동 실행은 별도 범위라 이 패널에 없다. mutation 성공 뒤에는 항상 목록을
  * 서버에서 다시 불러와 표시를 맞춘다. `completed`/`error`는 끝난 잡이라
  * 재개·일시정지를 보내지 않는다.
  */

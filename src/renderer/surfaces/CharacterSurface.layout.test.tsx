@@ -326,7 +326,7 @@ describe("CharacterSurface composer card", () => {
   });
 });
 
-describe("CharacterSurface UX3 문구", () => {
+describe("CharacterSurface 문구", () => {
   it("shows delivery states as a caption outside the bubble", () => {
     const view = renderSurface({
       messages: [

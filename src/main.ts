@@ -24,10 +24,10 @@ import { WindowManager } from "./main/windows";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-// stdio 파이프 사망 시 console.*의 EPIPE가 uncaught까지 가는 것을 막는다(#250).
+// stdio 파이프 사망 시 console.*의 EPIPE가 uncaught까지 가는 것을 막는다(legacy#250).
 installStdioGuard();
 
-// avatar:// — renderer가 <img>로 팩 레이어를 읽는 전용 scheme(A02).
+// avatar:// — renderer가 <img>로 팩 레이어를 읽는 전용 scheme.
 // 매니페스트는 IPC로 읽으므로 fetch 권한은 주지 않는다. app ready 전에 privileged 등록이 필요하다.
 protocol.registerSchemesAsPrivileged([
   { scheme: "avatar", privileges: { standard: true, secure: true, stream: true } },

@@ -672,7 +672,7 @@ export interface SkillHubScan {
 /**
  * `cron/executions.db`의 한 실행 행 — 잡 목록의 `latest_execution`으로 딸려 온다.
  * `claimed`/`running`만 "지금 실행 중"으로 볼 수 있다. `unknown`은 owner 프로세스가
- * 죽어 결과를 확인할 수 없는 중단 실행이며 자동 재시도되지 않는다(C01 계약).
+ * 죽어 결과를 확인할 수 없는 중단 실행이며 자동 재시도되지 않는다.
  */
 export interface CronJobExecution {
   id: string;
@@ -786,7 +786,7 @@ export interface CronJobMutationResult {
   jobId?: string;
   /** 409 — claim 또는 실행 조건 충돌. 실행 중이라는 증거는 아니다. */
   conflict?: boolean;
-  /** 응답을 받지 못함 — 서버 측 실행은 계속됐을 수 있으니 재조회로 회수해야 한다(C01 §7·C04). */
+  /** 응답을 받지 못함 — 서버 측 실행은 계속됐을 수 있으니 재조회로 회수해야 한다. */
   outcomeUnknown?: boolean;
   error?: string;
 }

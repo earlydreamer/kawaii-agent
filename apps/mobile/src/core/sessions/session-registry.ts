@@ -586,7 +586,7 @@ export class SessionRegistry {
 
   cancelLogin() { this.auth?.cancelLogin(); }
 
-  /** Verification builds only: drive the real refresh paths for acceptance C04 and C05. */
+  /** Verification builds only: drive the real refresh paths for manual refresh verification. */
   async debugAuth(action: 'refresh' | 'corrupt'): Promise<void> {
     if (!this.auth) return;
     if (action === 'refresh') {

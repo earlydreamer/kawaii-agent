@@ -15,6 +15,8 @@ const tailnetHost = ['device', 'ts', 'net'].join('.');
 const docRef = ['docs', 'workflow.md'].join('/');
 const credentialUrl = ['https://admin', 'hunter2x@example.test'].join(':');
 const winPath = ['C:', 'Users', 'someone'].join('\\');
+const plansDoc = ['docs', 'plans', 'a.md'].join('/');
+const writingScript = ['scripts', 'github-writing.py'].join('/');
 
 test('path rules block local-only files and keep examples', () => {
   assert.deepEqual(pathIssues('.env.example'), []);
@@ -105,6 +107,45 @@ test('staged mode scans only files changed in the index', () => {
     put('notes/new.md', `host ${tailnetHost}\n`);
     git('add', 'notes/new.md');
     assert.deepEqual(scanRepository(root, 'staged'), [{ path: 'notes/new.md', rule: 'internal-host' }]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('path rules and reference rules cover all ignored local directories and artifacts', () => {
+  for (const internal of [
+    plansDoc,
+    ['docs', 'validation', 'a.md'].join('/'),
+    ['docs', 'purupuru-integration-research.md'].join('/'),
+  ]) {
+    assert.deepEqual(pathIssues(internal), ['internal-document'], internal);
+  }
+  for (const forbidden of [
+    'user-data/settings.json',
+    'userData/settings.json',
+    'credentials.json',
+    'service-account-prod.json',
+    'foo.secret',
+    'app.asar',
+    'app.apk',
+    '.kawaii-apk-stage-1/a.txt',
+  ]) {
+    assert.ok(pathIssues(forbidden).length > 0, forbidden);
+  }
+  assert.deepEqual(contentIssues('README.md', bytes(`see ${plansDoc}`)), ['internal-doc-reference']);
+  assert.deepEqual(contentIssues('README.md', bytes(`run ${writingScript}`)), ['internal-doc-reference']);
+});
+
+test('staged mode blocks symlinks recorded in the index', () => {
+  const { root, git } = makeRepo();
+  try {
+    const oid = execFileSync('git', ['hash-object', '-w', '--stdin'], {
+      cwd: root,
+      input: 'target.txt',
+      encoding: 'utf8',
+    }).trim();
+    git('update-index', '--add', '--cacheinfo', `120000,${oid},link`);
+    assert.deepEqual(scanRepository(root, 'staged'), [{ path: 'link', rule: 'filesystem-link' }]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

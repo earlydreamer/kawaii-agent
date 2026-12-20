@@ -987,7 +987,7 @@ export class GatewayConversation {
         this.assertCurrent(epoch);
         const refText = string(result.ref_text);
         // file.detach는 없다 — 스테이징된 파일은 서버 attachments/에 남고,
-        // 제출되지 않은 ref는 아무 영향이 없다(F01 §2.4).
+        // 제출되지 않은 ref는 아무 영향이 없다.
         if (result.attached !== true || !refText) throw new Error("첨부 참조를 확인하지 못했어.");
         fileRefs.push(refText);
         prompt = [...fileRefs, originalPrompt].filter(Boolean).join("\n\n");

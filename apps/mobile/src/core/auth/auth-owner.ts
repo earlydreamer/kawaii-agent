@@ -53,7 +53,7 @@ export class AuthOwner {
   private readonly coordinator = createNativeAccessTokenCoordinator({
     normalizeBaseUrl: url => url,
     loadTokens: () => this.tokens,
-    // [REVISE] Desktop's store is synchronous. SecureStore is not, so every write is awaited
+    // Desktop's store is synchronous. SecureStore is not, so every write is awaited
     // before this in-memory swap: a failed write keeps the old credentials and surfaces the error.
     storeTokens: (_url, tokens) => { this.tokens = tokens; },
     clearTokens: () => {
@@ -235,12 +235,12 @@ export class AuthOwner {
 
   cancelLogin(): void { this.abortLogin?.(); }
 
-  /** Verification builds only (EXPO_PUBLIC_DEBUG_AUTH=1): run the real refresh path now (acceptance C04). */
+  /** Verification builds only (EXPO_PUBLIC_DEBUG_AUTH=1): run the real refresh path now. */
   async debugForceRefresh(): Promise<void> {
     await this.accessToken({ forceRefresh: true });
   }
 
-  /** Verification builds only: keep an invalid refresh token so the next refresh gets the server's 401 (C05). */
+  /** Verification builds only: keep an invalid refresh token so the next refresh gets the server's 401. */
   async debugCorruptRefreshToken(): Promise<void> {
     if (!this.tokens) throw this.reauthRequired();
     await this.replaceTokens({ ...this.tokens, refreshToken: 'invalid-refresh-token', expiresAt: 0 });

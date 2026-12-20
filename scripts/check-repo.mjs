@@ -9,14 +9,14 @@ import { fileURLToPath } from 'node:url';
 const MAX_BYTES = 5 * 1024 * 1024;
 
 // Binary assets are accepted by extension; everything else must decode as UTF-8 text.
-const BINARY_FILE = /\.(?:png|jpe?g|gif|webp|ico|icns|woff2?|ttf|otf|zip|asar|webm|mp4|mp3|wav|ogg)$/i;
+const BINARY_FILE = /\.(?:png|jpe?g|gif|webp|ico|icns|woff2?|ttf|otf|zip|webm|mp4|mp3|wav|ogg)$/i;
 // Upstream bytes and generated lockfiles are not authored here, so their content is not scanned.
 const CONTENT_EXEMPT = /^(?:vendor\/|package-lock\.json$|apps\/mobile\/package-lock\.json$)/;
 
-const FORBIDDEN_DIR = /^(?:\.(?:agents|codex|claude|cursor|gstack|omo|opencode|worktrees|workflow|superpowers|local-work-records)|vault|obsidian-vault|secrets|credentials|certs)$/i;
-const FORBIDDEN_FILE = /(?:^|\/)(?:\.env(?:\.(?!example$).+)?|\.npmrc|id_(?:rsa|ed25519)|AGENTS(?:\.local)?\.md|CLAUDE(?:\.local)?\.md|HANDOFF(?:\.[\w-]+)?\.md|TODOS\.md|[^/]*\.local\.md)$|\.(?:pem|key|p8|p12|pfx|jks|keystore|crt|cer|mobileprovision|bak|orig|swp|log|sqlite3?|db)$/i;
+const FORBIDDEN_DIR = /^(?:\.(?:agents|codex|claude|cursor|gstack|omo|opencode|worktrees|workflow|superpowers|local-work-records)|\.kawaii-apk-(?:stage|lock)-[^/]+|user-data|userData|vault|obsidian-vault|secrets|credentials|certs)$/i;
+const FORBIDDEN_FILE = /(?:^|\/)(?:\.env(?:\.(?!example$).+)?|\.npmrc|id_(?:rsa|ed25519)|credentials\.json|service-account[^/]*\.json|local\.properties|AGENTS(?:\.local)?\.md|CLAUDE(?:\.local)?\.md|HANDOFF(?:\.[\w-]+)?\.md|TODOS\.md|[^/]*\.local\.md)$|\.(?:pem|key|p8|p12|pfx|jks|keystore|crt|cer|mobileprovision|secrets?|asar|apk|aab|ipa|bak|orig|swp|log|sqlite3?|db)$/i;
 // Local-only guides that must stay ignored. Tracking one of them is a leak.
-const INTERNAL_PATH = /^(?:docs\/(?:workflow|versioning|github-writing)\.md|scripts\/github-writing\.py)$/;
+const INTERNAL_PATH = /^(?:docs\/(?:workflow|versioning|github-writing|purupuru-integration-research)\.md|docs\/(?:adr|design|handoffs|history|plans|research|reviews|validation)\/.*|scripts\/github-writing\.py)$/;
 
 // High-signal rules apply to every text file.
 const ALL_TEXT_RULES = [
@@ -39,7 +39,7 @@ const DOC_RULES = [
 
 // Markdown and workflow files must not point readers at local-only documents.
 const INTERNAL_REFERENCE_RULES = [
-  ['internal-doc-reference', /(?:^|[\s`(/])(?:AGENTS\.md|CLAUDE\.md|HANDOFF(?:\.[\w-]+)?\.md|TODOS\.md|docs\/(?:workflow|versioning|github-writing)\.md)\b/m],
+  ['internal-doc-reference', new RegExp(['(?:^|[\\s`(/])(?:AGENTS\\.md|CLAUDE\\.md|HANDOFF(?:\\.[\\w-]+)?\\.md|TODOS\\.md|scripts/', 'github-writing\\.py|docs/(?:workflow|versioning|github-writing|purupuru-integration-research)\\.md|docs/(?:adr|design|handoffs|history|plans|research|reviews|validation)/)'].join(''), 'm')],
 ];
 
 const DOC_FILE = /\.(?:md|ya?ml|json|txt)$|(?:^|\/)\.env\.example$/i;
@@ -95,6 +95,7 @@ export function scanRepository(root, mode = 'worktree') {
     report(name, pathIssues(name));
     if (info.stage && info.stage !== '0') { report(name, ['unmerged-index']); continue; }
     if (info.fileMode === '160000') { report(name, ['git-link']); continue; }
+    if (info.fileMode === '120000') { report(name, ['filesystem-link']); continue; }
     let bytes;
     try {
       if (staged && info.oid) {
