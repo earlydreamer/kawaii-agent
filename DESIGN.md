@@ -160,7 +160,7 @@ html, body: height:100%; overflow:hidden   ← 페이지 스크롤 절대 금지
 - 모션: transform/opacity만, 루프는 `prefers-reduced-motion` 게이트, duration <300ms(UI), 커스텀 ease-out(`cubic-bezier(0.23,1,0.32,1)`).
 - 히트 영역 ≥36px, `:focus-visible` 액센트 링, 상태(호버/누름/비활성/포커스/빈/에러) 누락 금지.
 - 검증: `npm run typecheck`, `npm test`, `npm run build:renderer`, 실행 스크린샷(라이트+다크) 확인.
-- UX·디자인 리뷰 절차와 도메인별 기준은 [`.claude/skills/design-review`](.claude/skills/design-review/SKILL.md)를 따른다.
+- UX·디자인 리뷰는 이 문서의 토큰과 절별 기준으로 확인한다.
 
 ### 문구 — 캐릭터·조치 창 목소리 (v3.1 / legacy#305)
 
@@ -248,11 +248,11 @@ html, body: height:100%; overflow:hidden   ← 페이지 스크롤 절대 금지
 
 동작·접근성:
 
-- 정정: 이전 요구사항은 `role="combobox"` + `aria-expanded`를 요구했지만, 현재 consumer는 multiline textbox + listbox 패턴으로 native `<textarea>`의 textbox semantics를 유지하며 `aria-autocomplete="list"` + `aria-haspopup="listbox"`를 사용한다. `role="combobox"`/`aria-expanded`는 붙이지 않는다. 팝업이 열릴 때 `aria-controls`, 활성 행이 있을 때 `aria-activedescendant`를 조건부로 붙이고, 목록은 `role="listbox"`, 행은 `role="option"` + `aria-selected`다.
-- 정정: 이전 계약은 `Enter` 선택과 `Tab` 전송 버튼 이동이었지만, 현재 legacy#55 acceptance/consumer는 일치 항목에서 `Tab`도 선택한다. `Enter` 선택은 `Shift`·`Ctrl`이 모두 없을 때만이며, `Ctrl+Enter`는 자동완성을 건너뛰어 일반 전송, 실행 중에는 조향으로 간다. `Shift+Enter`는 줄바꿈이다.
+- 정정: 이전 요구사항은 `role="combobox"` + `aria-expanded`를 요구했지만, 현재 구현은 multiline textbox + listbox 패턴으로 native `<textarea>`의 textbox semantics를 유지하며 `aria-autocomplete="list"` + `aria-haspopup="listbox"`를 사용한다. `role="combobox"`/`aria-expanded`는 붙이지 않는다. 팝업이 열릴 때 `aria-controls`, 활성 행이 있을 때 `aria-activedescendant`를 조건부로 붙이고, 목록은 `role="listbox"`, 행은 `role="option"` + `aria-selected`다.
+- 정정: 이전 계약은 `Enter` 선택과 `Tab` 전송 버튼 이동이었지만, 현재 legacy#55의 인수 기준과 구현은 일치 항목에서 `Tab`도 선택한다. `Enter` 선택은 `Shift`·`Ctrl`이 모두 없을 때만이며, `Ctrl+Enter`는 자동완성을 건너뛰어 일반 전송, 실행 중에는 조향으로 간다. `Shift+Enter`는 줄바꿈이다.
 - **일반 한글 전송 인수 기준(2026-10-17 사용자 결정):** 스킬 자동완성 선택·변환 후보 선택 상황이 아닌 일반 한글 입력은 `Enter` 한 번으로 마지막 글자를 포함한 원문 전체를 누락·중복 없이 정확히 한 번 전송한다. 마지막 음절이 조합 상태로 표시된다는 이유만으로 첫 Enter를 반드시 무시해야 한다는 제품 사양으로 해석하지 않는다.
-- **IME 변환 확정 인수 기준:** 일본어 IME의 변환 후보를 확정하는 `Enter`는 변환만 확정하고 메시지를 전송하지 않는다. 일반 한글 전송과 별도 시험한다. 현재 consumer의 native `isComposing`·composition ref 가드는 유지하며, 합성 이벤트 테스트 통과와 실제 Windows IME 인수는 구분한다. 정정: 새 인수 기준의 실제 입력 통과 여부는 legacy#122에서 대상 패키지와 함께 확인한다.
-- 정정: 이전 요구사항은 preview 영역에 `aria-live="polite"`를 두고 제출 전 이름·인자를 보여주는 것이다. 현재 공식 `GET /v1/skills` 응답과 `HermesSkill`은 name/description/category만 제공하고, `run:send` → `AgentController.sendMessage` consumer는 text와 optional image만 전달하므로 arguments schema/command contract와 불일치한 상태가 unresolved다. 실제 skill 이름·arguments preview는 해당 schema와 command contract가 정해진 별도 Issue에서 정의한다.
+- **IME 변환 확정 인수 기준:** 일본어 IME의 변환 후보를 확정하는 `Enter`는 변환만 확정하고 메시지를 전송하지 않는다. 일반 한글 전송과 별도 시험한다. 현재 구현의 native `isComposing`·composition ref 가드는 유지하며, 합성 이벤트 테스트 통과와 실제 Windows IME 인수는 구분한다. 정정: 새 인수 기준의 실제 입력 통과 여부는 legacy#122에서 대상 패키지와 함께 확인한다.
+- 정정: 이전 요구사항은 preview 영역에 `aria-live="polite"`를 두고 제출 전 이름·인자를 보여주는 것이다. 현재 공식 `GET /v1/skills` 응답과 `HermesSkill`은 name/description/category만 제공하고, `run:send` → `AgentController.sendMessage` 구현는 text와 optional image만 전달하므로 arguments schema/command contract와 불일치한 상태가 unresolved다. 실제 skill 이름·arguments preview는 해당 schema와 command contract가 정해진 별도 Issue에서 정의한다.
 - 스킬 설치/삭제 UI를 넣지 않는다.
 
 ### 7.4 첨부 칩과 파일 선택 (F9 / legacy#19)
@@ -274,7 +274,7 @@ html, body: height:100%; overflow:hidden   ← 페이지 스크롤 절대 금지
 진입점·키보드:
 
 - 첨부 진입은 `+` 메뉴의 `파일 첨부` 항목(숨은 `<input type="file">`, `aria-label="파일 첨부"`)이다. 포커스 가능한 버튼 경로이므로 키보드만으로 전체 흐름이 가능하다.
-- 정정: 이전 명세의 드롭존(카드 전체 드래그 오버 링)은 어느 consumer에도 아직 구현되지 않았다. 드롭존을 도입할 때 2px dashed `--accent` 링 + `--accent-soft` 면, 본문 카피 불변, `Escape` 해제 규칙을 따른다.
+- 정정: 이전 명세의 드롭존(카드 전체 드래그 오버 링)은 어느 화면에도 아직 구현되지 않았다. 드롭존을 도입할 때 2px dashed `--accent` 링 + `--accent-soft` 면, 본문 카피 불변, `Escape` 해제 규칙을 따른다.
 - 실패는 칩 스트립의 `role="alert"`로 알린다. 카메라 등 다른 소스를 이 표면에 두지 않는다.
 
 ### 7.5 승인·질문 조치 창 (F6 / legacy#303)
