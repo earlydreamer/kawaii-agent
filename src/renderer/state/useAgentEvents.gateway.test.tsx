@@ -37,7 +37,7 @@ function client(connection: ConnectionSummary = { state: "connected", sessionId:
 const pending: PendingAction = { generation: 1, sessionId: "stored-1",
   runId: "display-2", actionId: "current", kind: "approval", choices: ["deny"] };
 
-it("H22-03 uses main's selected progress snapshot and clears it across connection generations", async () => {
+it("uses main's selected progress snapshot and clears it across connection generations", async () => {
   const { emit, send } = client();
   const { result } = renderHook(() => useAgentEvents("character")); await act(async () => undefined);
   let old!: SurfaceEvent;

@@ -496,7 +496,7 @@ export class AgentController {
     } catch (error) {
       // 자동 재연결 중엔 시도 실패를 error 상태로 노출하지 않는다.
       // 렌더러가 마지막 error 메시지를 끈적하게 보관하므로, reconnecting
-      // 표시 옆에 지난 실패 문구가 계속 남는 것을 막는다(#251).
+      // 표시 옆에 지난 실패 문구가 계속 남는 것을 막는다(legacy#251).
       if (generation === this.connectionGeneration && !this.quitting && !this.reconnectDeadline) {
         this.setSummary(withConnectionCapabilities({
           ...this.buildSummary("error", resolved), message: toUserError(error),
@@ -547,7 +547,7 @@ export class AgentController {
   }
 
   /**
-   * 예기치 않은 소켓 단절 — 백오프로 자동 재연결을 시도한다(#251).
+   * 예기치 않은 소켓 단절 — 백오프로 자동 재연결을 시도한다(legacy#251).
    * 진행 중 요청은 재전송하지 않고, 성공 시 openGateway가 세션 재개까지 처리한다.
    * 수동 disconnect·설정 변경·종료가 중단한다.
    */
@@ -1470,7 +1470,7 @@ export class AgentController {
     }
     if (name === "reasoning" || name === "fast") {
       if (name === "fast" && arg === "status") {
-        // [REVISE] v0.22.2 config.get fast는 auto/cold를 normal로 매핑한다.
+        // v0.22.2 config.get fast는 auto/cold를 normal로 매핑한다.
         // 공식 _set_fast의 status 분기는 파일·세션 변경 없이 실제 tier를 읽는다.
         const result = await capture.gateway.request<{ key?: string; value?: string }>("config.set", {
           session_id: identity.liveId, key: "fast", value: "status", scope: "session",

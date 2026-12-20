@@ -18,7 +18,7 @@ export async function gatewaySkills(request: GatewayRequest, remoteProfile?: str
   const catalog = await request<Row>("commands.catalog");
   if (!catalog.skills || !Array.isArray(catalog.pairs)) throw new Error("서버의 스킬 목록 형식을 확인하지 못했어.");
   const skills = row(catalog.skills);
-  // warning은 권고 메모까지 담는다 — 목록이 비어 있을 때만 실패로 본다(#294).
+  // warning은 권고 메모까지 담는다 — 목록이 비어 있을 때만 실패로 본다(legacy#294).
   if (catalog.warning && !Object.keys(skills).length) throw new Error("서버가 스킬 목록을 완전히 불러오지 못했어. 잠시 뒤 다시 시도해줘.");
   const commands = row(catalog.canon);
   const descriptions = new Map(catalog.pairs.filter(Array.isArray).map((pair) => [pair[0], pair[1]]));

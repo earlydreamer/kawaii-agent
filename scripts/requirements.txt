@@ -1,3 +1,3 @@
-# scripts/split-emotes.py 의 이미지 처리 의존성 (#309)
+# scripts/split-emotes.py 의 이미지 처리 의존성 (legacy#309)
 pillow>=10
 numpy>=1.26

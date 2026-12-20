@@ -14,7 +14,7 @@ export type SessionArea = "conversation" | "telegram" | "messaging" | "cron" | "
  * `gui`는 공식 백엔드가 desktop과 같은 표면으로 묶고(gateway/session_policy.py SURFACES·SURFACE_GROUPS),
  * 공식 Desktop도 session.create를 source 'gui'로 보내지만(apps/desktop canonical-protocol.ts),
  * 공식 Desktop 목록의 LOCAL_SESSION_SOURCE_IDS에는 없다.
- * 이 앱(모바일 포함)이 만든 세션이 gui로 돌아오므로 내 대화로 둔다. [REVISE] docs/hermes-api-contract.md 참고.
+ * 이 앱(모바일 포함)이 만든 세션이 gui로 돌아오므로 내 대화로 둔다. docs/hermes-api-contract.md 참고.
  */
 export const LOCAL_SESSION_SOURCES = ["cli", "codex", "desktop", "gateway", "gui", "local", "tui"] as const;
 const LOCAL_SOURCES = new Set<string>(LOCAL_SESSION_SOURCES);

@@ -24,7 +24,7 @@ import { WindowManager } from "./main/windows";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-// stdio 파이프 사망 시 console.*의 EPIPE가 uncaught까지 가는 것을 막는다(#250).
+// stdio 파이프 사망 시 console.*의 EPIPE가 uncaught까지 가는 것을 막는다(legacy#250).
 installStdioGuard();
 
 // avatar:// — renderer가 <img>로 팩 레이어를 읽는 전용 scheme(A02).

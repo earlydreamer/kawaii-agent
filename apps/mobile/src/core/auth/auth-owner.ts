@@ -53,7 +53,7 @@ export class AuthOwner {
   private readonly coordinator = createNativeAccessTokenCoordinator({
     normalizeBaseUrl: url => url,
     loadTokens: () => this.tokens,
-    // [REVISE] Desktop's store is synchronous. SecureStore is not, so every write is awaited
+    // Desktop's store is synchronous. SecureStore is not, so every write is awaited
     // before this in-memory swap: a failed write keeps the old credentials and surfaces the error.
     storeTokens: (_url, tokens) => { this.tokens = tokens; },
     clearTokens: () => {
