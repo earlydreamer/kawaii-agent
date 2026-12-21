@@ -145,6 +145,6 @@ Kawaii Agent는 소프트웨어와 시각 에셋에 서로 다른 라이선스�
 
 - 소프트웨어 소스 코드, 문서, 빌드 스크립트, 설정 파일에는 [MIT License](LICENSE)([한국어 참고 번역](docs/LICENSE.ko.md))가 적용됩니다.
 - 캐릭터 아트워크와 브랜드 에셋(`src/renderer/assets/char/`의 캐릭터 일러스트·표정 이미지와 이를 바탕으로 제작한 `assets/icon.*`, `src/main/app-icon.ts`, `apps/mobile/assets/`의 앱 아이콘 자산)에는 별도 [에셋 라이선스](ASSET_LICENSE.md)가 적용되며 MIT 라이선스 적용 대상이 아닙니다. 로컬 수정 빌드, 기여 테스트, 비상업적 팬아트와 2차 창작은 허용하지만 제3자의 상업적 무단 이용과 원본 에셋 파일의 타 프로젝트 전용은 금지하며, 에셋이 포함된 비공식 빌드를 외부에 배포하려면 별도 허가가 필요합니다.
-- [`vendor/hermes-shared/`](vendor/hermes-shared/LICENSE) 등 서드파티 구성 요소와 에셋에는 각각의 라이선스가 적용됩니다.
+- [`vendor/hermes-shared/`](vendor/hermes-shared/LICENSE) 등 서드파티 구성 요소와 에셋에는 각각의 라이선스가 적용되며, 배포 번들에 포함된 서드파티 고지는 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)에서 확인할 수 있습니다.
 
 해당 라이선스 조건을 준수하는 한(외부 배포 포크에서는 `src/renderer/assets/char/` 에셋 및 파생 앱 아이콘 자산을 제거하거나 자체 에셋으로 교체), MIT 라이선스가 적용된 소프트웨어를 상업적 목적으로도 자유롭게 사용, 수정 및 재배포할 수 있습니다.

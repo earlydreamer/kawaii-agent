@@ -52,7 +52,7 @@ Windows에서 native 빌드를 하려면 긴 경로 허용과 Android SDK CMake 
 
 - CMake 3.31.6은 `sdkmanager --install cmake/3.31.6`으로 설치합니다. `react-native-safe-area-context` codegen 경로가 260자를 넘어 ninja 1.12 이상이 필요하기 때문이며, 앱 설정의 `plugins/with-android-cmake-version.js`가 3.31.6으로 고정합니다.
 
-Windows 작업 경로가 길어 Ninja 디렉터리 생성이나 CMake manifest 재생성이 실패하면 선택한 커밋의 `apps/mobile`, `vendor/hermes-shared`, `src/shared`, `src/renderer/assets/char`, `src/renderer.css`를 `git archive`로 짧은 실제 경로에 추출해 빌드합니다.
+Windows 작업 경로가 길어 Ninja 디렉터리 생성이나 CMake manifest 재생성이 실패하면 선택한 커밋의 `apps/mobile`, `vendor/hermes-shared`, `src/shared`, `src/renderer/assets/char`, `src/renderer.css`, `LICENSE`, `ASSET_LICENSE.md`, `THIRD_PARTY_NOTICES.md`를 `git archive`로 짧은 실제 경로에 추출해 빌드합니다.
 
 서버 주소는 앱에서 입력하거나 Git에서 무시하는 `.env.local`의 `EXPO_PUBLIC_GATEWAY_URL`로 지정합니다. 이 변수는 앱 번들에 포함되므로 비밀값이나 자격 정보를 넣지 않습니다. 비밀번호는 공식 브라우저 로그인 화면에서만 입력하고 bearer와 refresh 자격은 `expo-secure-store`에 보관합니다.
 
@@ -60,4 +60,4 @@ Windows 작업 경로가 길어 Ninja 디렉터리 생성이나 CMake manifest �
 
 ## 라이선스
 
-모바일 앱 소프트웨어는 루트의 [`LICENSE`](../../LICENSE)(MIT)를 따릅니다. 데스크톱 앱과 공유하는 `src/renderer/assets/char/` 캐릭터 에셋과 `apps/mobile/assets/`의 파생 앱 아이콘 자산은 [`ASSET_LICENSE.md`](../../ASSET_LICENSE.md), 공식 공유 클라이언트 모듈(`vendor/hermes-shared/`)은 [`vendor/hermes-shared/LICENSE`](../../vendor/hermes-shared/LICENSE)를 따릅니다.
+모바일 앱 소프트웨어는 루트의 [`LICENSE`](../../LICENSE)(MIT)를 따릅니다. 데스크톱 앱과 공유하는 `src/renderer/assets/char/` 캐릭터 에셋과 `apps/mobile/assets/`의 파생 앱 아이콘 자산은 [`ASSET_LICENSE.md`](../../ASSET_LICENSE.md), 공식 공유 클라이언트 모듈(`vendor/hermes-shared/`)은 [`vendor/hermes-shared/LICENSE`](../../vendor/hermes-shared/LICENSE), 배포 번들에 포함된 서드파티 고지는 [`THIRD_PARTY_NOTICES.md`](../../THIRD_PARTY_NOTICES.md)를 따릅니다.

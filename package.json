@@ -21,6 +21,8 @@
     "make": "electron-forge make",
     "typecheck": "tsc --noEmit",
     "check:repo": "node scripts/check-repo.mjs",
+    "notices:generate": "node scripts/generate-third-party-notices.mjs",
+    "notices:check": "node scripts/generate-third-party-notices.mjs --check",
     "test:scripts": "node --test \"scripts/*.test.mjs\"",
     "test": "vitest run",
     "test:watch": "vitest",
