@@ -31,8 +31,11 @@ npm test
 ```powershell
 git config core.hooksPath .githooks
 npm run check:repo
+npm run notices:check
 npm run test:scripts
 ```
+
+의존성이나 `vendor/hermes-shared/`를 변경하면 `npm run notices:generate`로 `THIRD_PARTY_NOTICES.md`를 함께 갱신합니다.
 
 모바일 앱의 실행과 빌드는 [`apps/mobile/README.md`](apps/mobile/README.md)를 참고해 주세요. `vendor/hermes-shared/`는 공식 Hermes 원본을 그대로 보관하는 폴더라 수정하지 않습니다.
 
