@@ -7,7 +7,7 @@
 <p align="center">에이전트를 바탕화면의 캐릭터로.</p>
 
 <p align="center">
-  <a href="https://github.com/earlydreamer/kawaii-agent/releases/tag/pc/v0.2.1"><img src="https://img.shields.io/badge/Desktop_(Windows_x64)-pc%2Fv0.2.1-0078D4?style=flat-square" alt="Windows x64 릴리스 pc/v0.2.1" /></a>
+  <a href="https://github.com/earlydreamer/kawaii-agent/releases/tag/pc/v0.2.2"><img src="https://img.shields.io/badge/Desktop_(Windows_x64)-pc%2Fv0.2.2-0078D4?style=flat-square" alt="Windows x64 릴리스 pc/v0.2.2" /></a>
   <a href="https://github.com/earlydreamer/kawaii-agent/releases/tag/android/v0.1.1"><img src="https://img.shields.io/badge/Android-android%2Fv0.1.1-0F9D58?style=flat-square" alt="Android 릴리스 android/v0.1.1" /></a>
   <a href="https://github.com/earlydreamer/kawaii-agent/releases/tag/android/v0.1.1"><img src="https://img.shields.io/badge/Wear_OS-android%2Fv0.1.1-4285F4?style=flat-square" alt="Wear OS 릴리스 android/v0.1.1" /></a>
 </p>
@@ -35,7 +35,7 @@ Kawaii Agent는 [Hermes](https://hermes-agent.nousresearch.com/docs/)를 캐릭�
 
 | 플랫폼 | 릴리스 | 설치 파일 바로 받기 | 체크섬 |
 | --- | --- | --- | --- |
-| Desktop (Windows x64) | [`pc/v0.2.1`](https://github.com/earlydreamer/kawaii-agent/releases/tag/pc/v0.2.1) | [`Setup.exe`](https://github.com/earlydreamer/kawaii-agent/releases/download/pc/v0.2.1/Kawaii-Agent-0.2.1-win-x64-Setup.exe) (설치형) · [`portable.zip`](https://github.com/earlydreamer/kawaii-agent/releases/download/pc/v0.2.1/Kawaii-Agent-0.2.1-win-x64-portable.zip) (무설치) | [`SHA256SUMS.txt`](https://github.com/earlydreamer/kawaii-agent/releases/download/pc/v0.2.1/SHA256SUMS.txt) |
+| Desktop (Windows x64) | [`pc/v0.2.2`](https://github.com/earlydreamer/kawaii-agent/releases/tag/pc/v0.2.2) | [`Setup.exe`](https://github.com/earlydreamer/kawaii-agent/releases/download/pc/v0.2.2/Kawaii-Agent-0.2.2-win-x64-Setup.exe) (설치형) · [`portable.zip`](https://github.com/earlydreamer/kawaii-agent/releases/download/pc/v0.2.2/Kawaii-Agent-0.2.2-win-x64-portable.zip) (무설치) | [`SHA256SUMS.txt`](https://github.com/earlydreamer/kawaii-agent/releases/download/pc/v0.2.2/SHA256SUMS.txt) |
 | Android (스마트폰·에뮬레이터) | [`android/v0.1.1`](https://github.com/earlydreamer/kawaii-agent/releases/tag/android/v0.1.1) | [`kawaii-hermes-phone.apk`](https://github.com/earlydreamer/kawaii-agent/releases/download/android/v0.1.1/kawaii-hermes-phone.apk) (`arm64-v8a`, `x86_64`) | [`SHA256SUMS.txt`](https://github.com/earlydreamer/kawaii-agent/releases/download/android/v0.1.1/SHA256SUMS.txt) |
 | Wear OS (워치 컴패니언) | [`android/v0.1.1`](https://github.com/earlydreamer/kawaii-agent/releases/tag/android/v0.1.1) | [`kawaii-hermes-watch.apk`](https://github.com/earlydreamer/kawaii-agent/releases/download/android/v0.1.1/kawaii-hermes-watch.apk) (Wear OS, `minSdk 30`) | [`SHA256SUMS.txt`](https://github.com/earlydreamer/kawaii-agent/releases/download/android/v0.1.1/SHA256SUMS.txt) |
 
