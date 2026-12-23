@@ -34,6 +34,10 @@ export interface ParsedRequest {
   source?: 'server-request' | 'canonical-prompt';
   promptId?: string;
   executionGeneration?: number;
+  createdAt?: number;
+  deadlineAt?: number;
+  remainingS?: number;
+  restored?: boolean;
 }
 
 const APPROVAL_CHOICES: readonly ApprovalChoice[] = ['once', 'session', 'always', 'deny'];
@@ -148,6 +152,10 @@ export function parsedRequestFromCanonicalPrompt(prompt: CanonicalPrompt): Parse
     source: 'canonical-prompt',
     promptId: prompt.prompt_id,
     executionGeneration: prompt.execution_generation,
+    ...(prompt.createdAt !== undefined ? { createdAt: prompt.createdAt } : {}),
+    ...(prompt.deadlineAt !== undefined ? { deadlineAt: prompt.deadlineAt } : {}),
+    ...(prompt.remainingS !== undefined ? { remainingS: prompt.remainingS } : {}),
+    ...(prompt.restored !== undefined ? { restored: prompt.restored } : {}),
   };
 }
 

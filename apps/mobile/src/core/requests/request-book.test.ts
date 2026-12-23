@@ -405,6 +405,13 @@ describe('RequestBook canonical prompts', () => {
     })).rejects.toThrow('이 요청은 이미 만료됐어요. 다시 연결해 상태를 확인해주세요.');
     expect(book.list()).toHaveLength(0);
 
+    const pEpoch = makeCanonicalApproval('rt-1', 'ap-epoch');
+    book.addPrompt(pEpoch, 1);
+    await expect(book.respond(pEpoch.wireId, {}, 1, true, async () => {
+      throw new JsonRpcGatewayError('stale epoch', { code: 4001, data: { reason: 'stale_epoch' } });
+    })).rejects.toThrow('이 요청은 이미 만료됐어요. 다시 연결해 상태를 확인해주세요.');
+    expect(book.list()).toHaveLength(0);
+
     const p3 = makeCanonicalApproval('rt-1', 'ap-3');
     book.addPrompt(p3, 1);
     await expect(book.respond(p3.wireId, {}, 1, true, async () => {

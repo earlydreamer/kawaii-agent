@@ -1463,6 +1463,17 @@ describe("canonical conversation wire", () => {
     expect(f.fences.get("profile", "s1")).toMatchObject({ revision: 8, executionGeneration: 5 });
   });
 
+  it("drops a canonical approval card on stale_epoch refusal with restart message", async () => {
+    const f = canonicalSetup();
+    f.request.mockResolvedValueOnce({ session_id: "s1", messages: [], execution_generation: 4, prompts: [
+      { kind: "approval", prompt_id: "a", execution_generation: 4, command: "ls", choices: ["once"] }] });
+    await f.conversation.open();
+    f.request.mockRejectedValueOnce(new GatewayRpcError(4001, "refused", undefined, { reason: "stale_epoch" }));
+    await expect(f.conversation.respondApproval("a", "once")).rejects.toThrow("서버가 다시 시작되어 이전 승인 요청이 만료됐어요. 현재 세션 상태를 확인해주세요.");
+    expect(f.conversation.getPendingActions()).toEqual([]);
+    expect(f.events.some((event) => event.type === "action.resolved" && event.actionId === "a" && event.kind === "approval")).toBe(true);
+  });
+
   it("does not resend an uncertain canonical response", async () => {
     const f = canonicalSetup();
     f.request.mockResolvedValueOnce({ session_id: "s1", messages: [], execution_generation: 4, prompts: [

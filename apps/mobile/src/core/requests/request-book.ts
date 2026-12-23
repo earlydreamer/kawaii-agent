@@ -34,7 +34,7 @@ const LINK_CLOSED = '연결이 바뀌어 답을 보내지 못했어요. 다시 �
 const SENDING = '응답을 보내는 중이에요.';
 const ALREADY_HANDLED = '이미 처리된 요청이에요.';
 const STALE_PROMPT = '이 요청은 이미 만료됐어요. 다시 연결해 상태를 확인해주세요.';
-const EXPIRED_PROMPT_REASONS = new Set(['approval_not_pending', 'stale_generation', 'unknown_execution', 'not_found']);
+const EXPIRED_PROMPT_REASONS = new Set(['approval_not_pending', 'stale_generation', 'stale_epoch', 'unknown_execution', 'not_found']);
 
 export class RequestBook {
   private readonly items = new Map<string, Stored>();

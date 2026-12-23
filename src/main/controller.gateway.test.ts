@@ -3031,6 +3031,25 @@ it("sends a canonical model confirmation once and clears it when disconnected", 
   expect(controller["modelConfirmations"].consume("charlotte", "stored-1")).toBeUndefined();
 });
 
+it.each([
+  ["provider_reauth_required", "anthropic", "선택한 제공자의 인증이 만료됐어요. 계정·인증 설정에서 다시 로그인한 뒤 모델을 선택해주세요."],
+  ["model_resolution_failed", "model", "선택한 모델을 지금 연결에서 사용할 수 없어요. 모델 목록을 새로고침한 뒤 다시 선택해주세요."],
+] as const)("maps canonical %s model refusal to actionable Korean message and clears modelChanging", async (reason, field, expected) => {
+  h22ModelGateway();
+  const controller = new AgentController(vi.fn());
+  await controller.initialize(); await controller.connect();
+  mocks.wireMode = "canonical";
+  controller["canonicalFences"].adopt("charlotte", "stored-1", { revision: 4, executionGeneration: 2 });
+  const base = mocks.request.getMockImplementation()!;
+  mocks.request.mockImplementation(async (method, params) => {
+    if (method === "session.mutate") throw new GatewayRpcError(4001, "refused", undefined, { reason, field, detail: "upstream detail" } as unknown as NonNullable<ConstructorParameters<typeof GatewayRpcError>[3]>);
+    return base(method, params);
+  });
+  await expect(controller.selectModel("p::b", controller.getConnectionSummary())).rejects.toThrow(expected);
+  expect(controller["modelChanging"]).toBe(false);
+  await controller.disconnect();
+});
+
 it("retries canonical reasoning once after a revision refusal", async () => {
   h22ModelGateway();
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();

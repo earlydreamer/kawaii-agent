@@ -1,4 +1,4 @@
-import { CanonicalFenceStore } from "../shared/canonical-protocol";
+import { CanonicalFenceStore, parseCanonicalRefusal } from "../shared/canonical-protocol";
 import type { ActionReference, PendingAction, SurfaceRuntime, SurfaceSnapshot } from "../shared/surface-state";
 import type { HarnessEvent } from "../shared/events";
 import type { SteerResult } from "../shared/ipc";
@@ -1701,7 +1701,14 @@ export class AgentController {
         try {
           res = await canonicalMutate(this.canonicalContext(gateway), gateway.request.bind(gateway), { profile: this.summary.profileId, sessionId: storedId, operation: "model", payload: { model: choice.id, provider: choice.provider, ...(confirm ? { confirm } : {}) }, withGeneration: true, retryOnFence: true });
         } catch (error) {
-          if (!(error instanceof GatewayRpcError && error.code === 4001 && error.data && typeof error.data === "object" && (error.data as Record<string, unknown>).reason === "confirmation_required")) throw error;
+          const refusal = error instanceof GatewayRpcError ? parseCanonicalRefusal(error.code, error.data) : undefined;
+          if (refusal?.reason === "provider_reauth_required") {
+            throw new Error("선택한 제공자의 인증이 만료됐어요. 계정·인증 설정에서 다시 로그인한 뒤 모델을 선택해주세요.");
+          }
+          if (refusal?.reason === "model_resolution_failed") {
+            throw new Error("선택한 모델을 지금 연결에서 사용할 수 없어요. 모델 목록을 새로고침한 뒤 다시 선택해주세요.");
+          }
+          if (!(error instanceof GatewayRpcError) || refusal?.reason !== "confirmation_required") throw error;
           res = { ...(error.data as Record<string, unknown>), status: "confirmation_required" };
         }
         if (res.status === "confirmation_required") {

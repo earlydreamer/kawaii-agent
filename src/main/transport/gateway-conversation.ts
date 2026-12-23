@@ -1195,7 +1195,7 @@ export class GatewayConversation {
     } catch (error) {
       const refusal = action.source === "canonical-prompt" && error instanceof GatewayRpcError
         ? parseCanonicalRefusal(error.code, error.data) : undefined;
-      if (refusal && ["approval_not_pending", "stale_generation", "unknown_execution", "not_found"].includes(refusal.reason)
+      if (refusal && ["approval_not_pending", "stale_generation", "stale_epoch", "unknown_execution", "not_found"].includes(refusal.reason)
         && this.actions.get(key) === action) {
         this.actions.delete(key);
         this.resolvedActions.add(key);
@@ -1205,6 +1205,9 @@ export class GatewayConversation {
         && this.runId === runId && this.actions.get(key) === action) {
         action.submission = error instanceof GatewayRpcError ? undefined : "uncertain";
         this.emitAction(key);
+      }
+      if (refusal?.reason === "stale_epoch") {
+        throw new Error("서버가 다시 시작되어 이전 승인 요청이 만료됐어요. 현재 세션 상태를 확인해주세요.");
       }
       if (refusal) throw new Error(`요청 응답을 처리하지 못했어요 (${refusal.reason}). 현재 세션 상태를 확인해주세요.`);
       throw error;
