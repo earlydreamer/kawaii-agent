@@ -29,14 +29,14 @@ export class AvatarPackStore {
       if (!entry.isDirectory() || !sanitizePackName(entry.name)) continue;
       try {
         const manifest = await this.manifest(entry.name);
-        if (!manifest) throw new Error("avatar.json을 읽지 못했어.");
+        if (!manifest) throw new Error("avatar.json을 읽지 못했어요.");
         packs.push({ name: entry.name, displayName: manifest.name, valid: true });
       } catch (error) {
         packs.push({
           name: entry.name,
           displayName: entry.name,
           valid: false,
-          error: error instanceof Error ? error.message : "avatar.json이 올바르지 않아.",
+          error: error instanceof Error ? error.message : "avatar.json 형식이 올바르지 않아요.",
         });
       }
     }
@@ -59,7 +59,7 @@ export class AvatarPackStore {
     for (const rel of manifest.backLayers ?? []) referenced.add(rel);
     for (const rel of manifest.frontLayers ?? []) referenced.add(rel);
     for (const rel of referenced) {
-      if (!(await this.resolveAsset(name, rel))) throw new Error(`레이어 파일이 없거나 읽을 수 없어: ${rel}`);
+      if (!(await this.resolveAsset(name, rel))) throw new Error(`레이어 파일이 없거나 읽을 수 없어요: ${rel}`);
     }
     return manifest;
   }

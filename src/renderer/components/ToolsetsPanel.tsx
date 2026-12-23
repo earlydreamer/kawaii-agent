@@ -147,7 +147,7 @@ export function ToolsetsPanel({ target, disabled }: {
       const result = await window.agentClient.selectToolsetProvider(toolset, sel.provider, sel.capability, target);
       if (!(mounted.current && requestEpoch === epoch.current)) return;
       setNotice(result.needsNousAuth
-        ? `'${sel.provider}'를 기록했지만 활성화에는 Nous Portal 로그인이 필요해요. 인증 설정에서 로그인한 뒤 다시 확인해 주세요.`
+        ? `'${sel.provider}'를 기록했지만 활성화에는 Nous Portal 로그인이 필요해요. 인증 설정에서 로그인한 뒤 다시 확인해주세요.`
         : `'${sel.provider}'${sel.capability ? ` (${sel.capability})` : ""} provider로 기록했어요.`);
       await loadDetail(toolset);
     } catch (reason) {
@@ -209,15 +209,15 @@ export function ToolsetsPanel({ target, disabled }: {
           if (status.running) { pollPostSetup(requestEpoch, toolset); return; }
           setPostSetup({ running: false, done: status.exitCode ?? undefined });
           setNotice(status.exitCode === 0
-            ? "설치 후처리가 끝났어요(종료 코드 0). 설정을 다시 조회할게요 — 종료 코드 0이 설치 성공을 뜻하지는 않아요."
+            ? "설치 후처리가 끝났어요(종료 코드 0). 설정을 다시 조회할게요. 종료 코드 0이 설치 성공을 뜻하지는 않아요."
             : status.exitCode === null || status.exitCode === undefined
-              ? "설치 후처리 종료를 서버가 아직 기록하지 않았어요. 도구 설정을 다시 조회해 확인해 주세요."
-              : `설치 후처리가 실패로 끝났어요(종료 코드 ${status.exitCode}). 도구 설정을 다시 조회해 주세요.`);
+              ? "설치 후처리 종료를 서버가 아직 기록하지 않았어요. 도구 설정을 다시 조회해 확인해주세요."
+              : `설치 후처리가 실패했어요(종료 코드 ${status.exitCode}). 도구 설정을 다시 조회해주세요.`);
           await loadDetail(toolset);
         } catch {
           if (!(mounted.current && requestEpoch === epoch.current)) return;
           setPostSetup({ running: false });
-          setConfigError("설치 후처리 상태를 확인하지 못했어요. 도구 설정을 다시 조회해 주세요.");
+          setConfigError("설치 후처리 상태를 확인하지 못했어요. 도구 설정을 다시 조회해주세요.");
         }
       })();
     }, 1500);
@@ -333,7 +333,7 @@ export function ToolsetsPanel({ target, disabled }: {
           모델{catalogData.provider ? ` (${catalogData.provider})` : ""}
           <select aria-label={`${toolset.name} 모델`} value={catalogData.current ?? ""}
             disabled={busy} onChange={(event) => void selectModel(toolset.name, catalogData.provider, event.target.value)}>
-            {catalogData.current ? null : <option value="">모델을 선택해 주세요</option>}
+            {catalogData.current ? null : <option value="">모델을 선택해주세요</option>}
             {catalogData.models.map((m) => <option key={m.id} value={m.id}>
               {m.display}{m.id === catalogData.current ? " · 현재" : ""}{m.id === catalogData.default ? " · 기본" : ""}
               {m.speed ? ` · ${m.speed}` : ""}{m.price ? ` · ${m.price}` : ""}

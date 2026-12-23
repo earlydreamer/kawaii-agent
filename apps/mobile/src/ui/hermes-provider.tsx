@@ -214,10 +214,10 @@ export function HermesProvider({ children }: { children: ReactNode }) {
   const switchProfile = useCallback((profile: string) => run(async () => {
     const previous = scopeRef.current;
     const owner = current.credentialOwner;
-    if (!previous || !owner) throw new Error('서버 연결을 확인한 뒤 다시 시도해줘.');
+    if (!previous || !owner) throw new Error('서버 연결을 확인한 뒤 다시 시도해주세요.');
     const next: Scope = { baseUrl: previous.baseUrl, profile: profile.trim() };
     await current.switchProfile(next.profile, () => {
-      if (scopeRef.current !== previous || current.credentialOwner !== owner) throw new Error('연결이 바뀌었어. 다시 시도해줘.');
+      if (scopeRef.current !== previous || current.credentialOwner !== owner) throw new Error('연결이 바뀌었어요. 다시 시도해주세요.');
       // watch는 새 범위가 공개되기 전에 중지한다. 기존 서버 세션에는 중단을 보내지 않는다.
       void appRuntime.changeNotificationScope(null).catch(() => undefined);
       appRuntime.loginScope = next;
@@ -285,7 +285,7 @@ export function HermesProvider({ children }: { children: ReactNode }) {
           // 서버·프로필이 바뀌었으면 이전 스코프 키에 새 서버의 조회 결과를 쓰지 않는다.
           if (mine !== listEpoch.current) return;
           const updates = await hydratePins(pinsBefore, listedIds, id => {
-            if (mine !== listEpoch.current) return Promise.reject(new Error('스코프가 바뀌었어.'));
+            if (mine !== listEpoch.current) return Promise.reject(new Error('스코프가 바뀌었어요.'));
             return current.rest(`/api/sessions/${enc(id)}?profile=${enc(profile)}`);
           }, profile);
           if (mine !== listEpoch.current) return;
@@ -400,7 +400,7 @@ export function HermesProvider({ children }: { children: ReactNode }) {
       cronEpoch.current++;
       setCron({ ...emptyCron, error: failed
         ? `현재 프로필 확인 실패: ${toUserMessage(failure)}`
-        : '서버가 현재 프로필 이름을 알려주지 않았어.' });
+        : '서버가 현재 프로필 이름을 알려주지 않았어요.' });
       await refreshList();
     }
   }, [current, refreshList, refreshCron]);
@@ -487,6 +487,6 @@ export function HermesProvider({ children }: { children: ReactNode }) {
 
 export function useHermes(): HermesApi {
   const value = useContext(HermesContext);
-  if (!value) throw new Error('useHermes는 HermesProvider 안에서만 쓸 수 있어.');
+  if (!value) throw new Error('useHermes는 HermesProvider 안에서만 쓸 수 있어요.');
   return value;
 }

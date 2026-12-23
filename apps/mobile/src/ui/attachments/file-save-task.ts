@@ -34,13 +34,13 @@ export class FileSaveTask {
     this.set({ phase: 'saving', message: '' });
     try {
       const result = await this.save(controller.signal);
-      if (this.mounted) this.set({ phase: 'saving', message: result === 'saved' ? '파일을 저장했어.'
-        : this.abortReason === 'invalidated' ? '대화나 연결이 바뀌어 저장을 중단했어.' : '저장을 취소했어. 파일은 만들지 않았어.' });
+      if (this.mounted) this.set({ phase: 'saving', message: result === 'saved' ? '파일을 저장했어요.'
+        : this.abortReason === 'invalidated' ? '대화나 연결이 바뀌어 저장을 중단했어요.' : '저장을 취소했어요. 파일은 만들지 않았어요.' });
     } catch (error) {
       if (error instanceof SaveCleanupError && !this.mounted) this.cleanupFailedAfterClose(error.message);
       else if (this.mounted) this.set({ phase: 'saving', message: error instanceof SaveCleanupError ? error.message
-        : this.abortReason === 'invalidated' ? '대화나 연결이 바뀌어 저장을 중단했어.'
-          : controller.signal.aborted ? '저장을 취소했어.' : '파일을 저장하지 못했어. 다시 시도해줘.' });
+        : this.abortReason === 'invalidated' ? '대화나 연결이 바뀌어 저장을 중단했어요.'
+          : controller.signal.aborted ? '저장을 취소했어요.' : '파일을 저장하지 못했어요. 다시 시도해주세요.' });
     } finally {
       if (this.controller === controller) this.controller = undefined;
       if (this.mounted) this.set({ ...this.value, phase: 'idle' });

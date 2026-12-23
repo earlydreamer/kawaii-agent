@@ -153,6 +153,6 @@ describe("droppedFilesToAttachments", () => {
 
   it("reports when nothing attachable was dropped", async () => {
     const result = await droppedFilesToAttachments([], false);
-    expect(result.error).toBe("첨부할 수 있는 파일이 없어.");
+    expect(result.error).toBe("첨부할 수 있는 파일이 없어요.");
   });
 });

@@ -42,7 +42,7 @@ it("names the folder or site a sandbox asks for instead of an empty command", as
     command: "", choices: ["once", "always", "deny"] as Array<"once" | "always" | "deny"> };
   const view = render(<ActionSurface action={{ ...base, target: { kind: "access", path: "/srv/data", access: "read", risk: "Reads your notes" } }}
     onResolve={resolve} onClarify={vi.fn()} />);
-  expect(screen.getByRole("heading", { name: "폴더 접근을 허용할까?" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "폴더 접근을 허용할까요?" })).toBeTruthy();
   expect(screen.getByText("/srv/data")).toBeTruthy();
   expect(screen.getByText("읽기 전용")).toBeTruthy();
   expect(screen.getByText("Reads your notes")).toBeTruthy();
@@ -52,7 +52,7 @@ it("names the folder or site a sandbox asks for instead of an empty command", as
 
   view.rerender(<ActionSurface action={{ ...base, actionId: "site", target: { kind: "network", host: "api.example.com", label: "Web search" } }}
     onResolve={resolve} onClarify={vi.fn()} />);
-  expect(screen.getByRole("heading", { name: "사이트 접속을 허용할까?" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "사이트 접속을 허용할까요?" })).toBeTruthy();
   expect(screen.getByText("api.example.com")).toBeTruthy();
 });
 
@@ -115,8 +115,8 @@ it("resolves session/always choices from the menu with their descriptions", asyn
     onResolve={resolve} onClarify={vi.fn()} />);
   fireEvent.click(screen.getByRole("button", { name: "다른 선택" }));
   const session = screen.getByRole("menuitem", { name: /이 세션 동안 허용/ });
-  expect(session.textContent).toContain("이 세션에서 다시 묻지 않아");
-  expect(screen.getByRole("menuitem", { name: /항상 허용/ }).textContent).toContain("재시작 뒤에도 유지돼");
+  expect(session.textContent).toContain("이 세션에서 다시 묻지 않아요");
+  expect(screen.getByRole("menuitem", { name: /항상 허용/ }).textContent).toContain("재시작 뒤에도 유지해요");
   fireEvent.click(session);
   await waitFor(() => expect(resolve).toHaveBeenCalledWith("session", expect.objectContaining({ actionId: "a" })));
 });

@@ -19,9 +19,9 @@ import {
  * 선택기가 주는 값은 구조적으로 필요한 필드만 선언해 단위 테스트에서 그대로 만든다.
  */
 
-export const CAMERA_DENIED_MESSAGE = '카메라 권한이 없어. 설정에서 허용해줘.';
-export const READ_FAILED_MESSAGE = '파일을 읽지 못했어. 다시 선택해줘.';
-export const COUNT_CAP_MESSAGE = `첨부는 최대 ${MAX_ATTACHMENTS}개까지 붙일 수 있어.`;
+export const CAMERA_DENIED_MESSAGE = '카메라 권한이 없어요. 설정에서 허용해주세요.';
+export const READ_FAILED_MESSAGE = '파일을 읽지 못했어요. 다시 선택해주세요.';
+export const COUNT_CAP_MESSAGE = `첨부는 최대 ${MAX_ATTACHMENTS}개까지 붙일 수 있어요.`;
 
 /** `expo-image-picker`의 `ImagePickerAsset` 중 쓰는 필드. */
 export interface PickedImageAsset {

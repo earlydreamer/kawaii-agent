@@ -170,7 +170,7 @@ describe('clarifyResult', () => {
   });
 
   it('하나라도 답이 비면 거절한다', () => {
-    const message = '각 질문의 답을 입력해줘.';
+    const message = '각 질문의 답을 입력해주세요.';
     expect(() => clarifyResult([single], { a: '' })).toThrow(message);
     expect(() => clarifyResult([single], { a: '   ' })).toThrow(message);
     expect(() => clarifyResult([single], {})).toThrow(message);
@@ -237,6 +237,6 @@ describe('canonical prompt 변환', () => {
     expect(canonicalClarifyAnswer([single], { q1: '답변' })).toBe('답변');
     expect(canonicalClarifyAnswer([multi], { q2: 'a\n\nb' })).toBe('["a","b"]');
     expect(() => canonicalClarifyAnswer([single, multi], { q1: 'a', q2: 'b' }))
-      .toThrow('이 질문 형식은 응답할 수 없어. 다시 연결해 확인해줘.');
+      .toThrow('이 질문 형식은 응답할 수 없어요. 다시 연결해 확인해주세요.');
   });
 });

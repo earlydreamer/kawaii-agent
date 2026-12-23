@@ -31,9 +31,9 @@ export async function runMcpOAuthFlow({
   sleep = defaultSleep, maxPollFailures = 3,
 }: McpOAuthDriverDeps): Promise<McpOAuthFlowSummary> {
   const started = await start();
-  if (started.status === "error") throw new Error(started.error || "OAuth 인증을 시작하지 못했어.");
-  if (started.status === "expired") throw new Error(started.error || "OAuth 인증 흐름이 만료됐어.");
-  if (!started.authorizationUrl) throw new Error("서버가 인증 주소를 돌려주지 않았어.");
+  if (started.status === "error") throw new Error(started.error || "OAuth 인증을 시작하지 못했어요.");
+  if (started.status === "expired") throw new Error(started.error || "OAuth 인증 흐름이 만료됐어요.");
+  if (!started.authorizationUrl) throw new Error("서버가 인증 주소를 돌려주지 않았어요.");
   await openExternal(started.authorizationUrl);
 
   let pollFailures = 0;
@@ -53,8 +53,8 @@ export async function runMcpOAuthFlow({
       continue;
     }
     if (current.status === "approved") return current;
-    if (current.status === "error") throw new Error(current.error || "OAuth 인증이 완료되지 않았어.");
-    if (current.status === "expired") throw new Error(current.error || "OAuth 인증 흐름이 만료됐어. 다시 시도해줘.");
+    if (current.status === "error") throw new Error(current.error || "OAuth 인증이 완료되지 않았어요.");
+    if (current.status === "expired") throw new Error(current.error || "OAuth 인증 흐름이 만료됐어요. 다시 시도해주세요.");
     await sleep(1000);
   }
 }

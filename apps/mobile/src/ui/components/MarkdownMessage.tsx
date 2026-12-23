@@ -12,7 +12,7 @@ export function MarkdownMessage({ text }: { text: string }) {
     if (part.kind === 'text') return part.text;
     if (part.kind === 'link') return <Text key={index} accessibilityRole="link"
       style={{ color: palette.accentText, textDecorationLine: 'underline' }}
-      onPress={() => { void Linking.openURL(part.href).catch(() => Alert.alert('링크를 열지 못했어.')); }}>{part.text}</Text>;
+      onPress={() => { void Linking.openURL(part.href).catch(() => Alert.alert('링크를 열지 못했어요.')); }}>{part.text}</Text>;
     return <Text key={index} style={part.kind === 'strong' ? styles.strong : part.kind === 'emphasis' ? styles.emphasis
       : [styles.code, { backgroundColor: palette.surface1 }]}>{part.text}</Text>;
   });

@@ -6,13 +6,13 @@ import { approvalLabel } from "../lib/format";
 import type { ApprovalTarget } from "../../shared/approval-target";
 
 const DEFERRED_CHOICES: ReadonlyArray<{ choice: ApprovalChoice; description: string }> = [
-  { choice: "session", description: "같은 종류 명령은 이 세션에서 다시 묻지 않아" },
-  { choice: "always", description: "프로필 설정에 저장돼 재시작 뒤에도 유지돼" },
+  { choice: "session", description: "같은 종류 명령은 이 세션에서 다시 묻지 않아요" },
+  { choice: "always", description: "프로필 설정에 저장해 재시작 뒤에도 유지해요" },
 ];
 // 폴더·사이트 카드에서 once는 샌드박스를 끌 때까지, always는 규칙 저장이다(공식 v0.23.4 계약).
 const TARGET_DEFERRED_CHOICES: ReadonlyArray<{ choice: ApprovalChoice; description: string }> = [
-  { choice: "session", description: "이 세션에서는 다시 묻지 않아" },
-  { choice: "always", description: "규칙으로 저장돼 샌드박스를 다시 켜도 유지돼" },
+  { choice: "session", description: "이 세션에서는 다시 묻지 않아요" },
+  { choice: "always", description: "규칙으로 저장해 샌드박스를 다시 켜도 유지해요" },
 ];
 
 /**
@@ -142,7 +142,7 @@ export function ActionCard({
   return (
     <>
       {error && <p className="error-banner" role="alert">{error}</p>}
-      {action?.submission === "uncertain" && <p className="muted" role="status">응답 접수 여부가 불확실해. 다시 연결해서 현재 요청을 확인해줘. 자동으로 재전송하지 않았어.</p>}
+      {action?.submission === "uncertain" && <p className="muted" role="status">응답 접수 여부를 확인하지 못했어요. 다시 연결해서 현재 요청을 확인해주세요. 자동으로 재전송하지 않았어요.</p>}
       {isClarify ? <form className="clarify-form" onSubmit={(event) => {
         event.preventDefault();
         if (action) void respond(() => onClarify(action, Object.fromEntries(Object.entries(answers)
@@ -168,7 +168,7 @@ export function ActionCard({
         <button className="primary-button" type="submit" disabled={disabled}>답변 보내기</button>
       </form> : <>
       {action?.target ? <ApprovalTargetView target={action.target} />
-        : <pre>{action?.command || "세부 명령은 Hermes가 제공하지 않았어."}</pre>}
+        : <pre>{action?.command || "세부 명령은 Hermes가 제공하지 않았어요."}</pre>}
       <div className="action-buttons">
         {action?.choices.includes("deny") ? (
           <button
@@ -237,7 +237,7 @@ export function ActionCard({
             className="primary-button"
             disabled={disabled || !action}
             onClick={() => action && void respond(() => onResolve("once", action))}
-            title={action?.target ? "샌드박스를 끌 때까지 허용해" : undefined}
+            title={action?.target ? "샌드박스를 끌 때까지 허용해요" : undefined}
           >
             {action?.target ? "허용" : approvalLabel("once")}
           </button>

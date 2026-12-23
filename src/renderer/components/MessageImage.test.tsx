@@ -12,7 +12,7 @@ it("loads on demand, preserves an unavailable placeholder and releases the origi
   expect(read).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "a.png 원본 보기" }));
   await screen.findByText("이미지 원본이 없거나 만료됐어.");
-  expect(screen.getByText("이미지 · 원본을 아직 불러오지 않았어")).toBeTruthy();
+  expect(screen.getByText("이미지 · 원본을 아직 불러오지 않았어요")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "a.png 원본 보기" }));
   await screen.findByAltText("a.png 원본");
   // 이미지는 effect의 showModal() 전에 렌더된다. 닫힌 dialog 안의 버튼은 접근성 트리에 없으니 열릴 때까지 기다린다.

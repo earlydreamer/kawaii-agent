@@ -105,7 +105,7 @@ export function ProfileSkillsPanel({ target, disabled }: {
     if (actionError) {
       setError(`${actionError}${reloadError ? ` 서버 상태도 다시 조회하지 못했어요. ${reloadError}` : ""}`);
     } else if (!reloadError) {
-      setNotice(`스킬 ${enabled ? "켜기" : "끄기"} 요청이 저장됐고 같은 프로필을 다시 조회했어요. 표시된 상태는 Gateway가 보고한 값이에요. 에이전트의 실제 적용 여부는 확인하지 않았어요.`);
+      setNotice(`스킬 ${enabled ? "켜기" : "끄기"} 요청을 저장하고 같은 프로필을 다시 조회했어요. 표시된 상태는 Gateway가 보고한 값이에요. 에이전트의 실제 적용 여부는 확인하지 않았어요.`);
     }
     if (activeToggleId.current === id) activeToggleId.current = undefined;
     if (mounted.current && requestEpoch === epoch.current) setTogglingName(undefined);
@@ -255,7 +255,7 @@ export function ProfileSkillsPanel({ target, disabled }: {
     if (actionError) {
       setError(`${actionError}${reloadError ? ` 서버 상태도 다시 조회하지 못했어요. ${reloadError}` : ""}`);
     } else {
-      setNotice(`${resultMessage ?? "스킬을 삭제했어요."} 영구 삭제가 아니라 아카이브돼요.${reloadError ? ` 목록을 다시 조회하지 못했어요. ${reloadError}` : " 같은 프로필을 다시 조회했어요."}`);
+      setNotice(`${resultMessage ?? "스킬을 삭제했어요."} 영구 삭제가 아니라 아카이브예요.${reloadError ? ` 목록을 다시 조회하지 못했어요. ${reloadError}` : " 같은 프로필을 다시 조회했어요."}`);
     }
     if (activeWriteId.current === id) activeWriteId.current = undefined;
   }

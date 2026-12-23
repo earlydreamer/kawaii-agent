@@ -36,7 +36,7 @@ async function read(key: string): Promise<ImageMarker[]> {
   const data: unknown = JSON.parse(raw);
   if (!Array.isArray(data) || data.some(item => !item || typeof item !== 'object'
     || typeof item.runtimeId !== 'string' || !item.runtimeId || typeof item.token !== 'string' || !item.token)) {
-    throw new Error('이미지 전송 상태를 읽지 못했어.');
+    throw new Error('이미지 전송 상태를 읽지 못했어요.');
   }
   return data as ImageMarker[];
 }
@@ -51,7 +51,7 @@ export const imageJournal: ImageJournal = {
     const key = await keyFor(scope, storedId);
     return serialize(key, async () => {
       const items = await read(key);
-      if (items.some(item => item.runtimeId === marker.runtimeId)) throw new Error('확인되지 않은 이미지가 있어.');
+      if (items.some(item => item.runtimeId === marker.runtimeId)) throw new Error('확인되지 않은 이미지가 있어요.');
       await SecureStore.setItemAsync(key, JSON.stringify([...items, marker]), storeOptions);
     });
   },

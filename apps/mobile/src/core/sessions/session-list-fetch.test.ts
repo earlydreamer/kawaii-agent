@@ -109,7 +109,7 @@ describe('fetchSessionList REST 경로', () => {
     });
 
     await expect(fetchSessionList(deps, { profile: 'p1', limit: 200, restUnavailable: false }))
-      .rejects.toThrow('세션 목록의 일부를 읽지 못했어.');
+      .rejects.toThrow('세션 목록의 일부를 읽지 못했어요.');
     expect(ws).not.toHaveBeenCalled();
   });
 });

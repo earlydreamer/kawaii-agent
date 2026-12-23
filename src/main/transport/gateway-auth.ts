@@ -5,15 +5,15 @@ import { join } from "node:path";
 
 export function gatewayBaseUrl(raw: string): string {
   let url: URL;
-  try { url = new URL(raw.trim()); } catch { throw new Error("Gateway URL이 올바르지 않아."); }
+  try { url = new URL(raw.trim()); } catch { throw new Error("Gateway URL이 올바르지 않아요."); }
   if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
-    throw new Error("Gateway 주소에는 http(s) URL만 입력해. 인증값·query·fragment는 넣지 마.");
+    throw new Error("Gateway 주소에는 http(s) URL만 입력할 수 있어요. 인증값·query·fragment는 빼주세요.");
   }
   return url.toString().replace(/\/+$/, "");
 }
 
 export function gatewaySocketUrl(baseUrl: string, kind: "token" | "ticket", secret: string): string {
-  if (!secret) throw new Error("Gateway 인증이 필요해.");
+  if (!secret) throw new Error("Gateway 인증이 필요해요.");
   const url = new URL(`${gatewayBaseUrl(baseUrl)}/api/ws`);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   url.searchParams.set(kind, secret);
@@ -23,7 +23,7 @@ export function gatewaySocketUrl(baseUrl: string, kind: "token" | "ticket", secr
 export class GatewayAuthError extends Error {
   /** 서버 오류 본문의 detail/message — 클라이언트 안내용으로만 쓰고 로그·영속에는 남기지 않는다. */
   constructor(readonly status: number, readonly detail?: string, readonly body?: Record<string, unknown>) {
-    super(status === 401 || status === 403 ? "Hermes Gateway 로그인이 필요해." : `Gateway 연결 확인 실패 (${status}).`);
+    super(status === 401 || status === 403 ? "Hermes Gateway 로그인이 필요해요." : `Gateway 연결 확인 실패 (${status}).`);
   }
 }
 
@@ -72,7 +72,7 @@ export class GatewayAuth {
 
   async setToken(token: string): Promise<void> {
     await this.initialize();
-    if (!token.trim()) throw new Error("Gateway 세션 토큰이 비어 있어.");
+    if (!token.trim()) throw new Error("Gateway 세션 토큰이 비어 있어요.");
     const previous = this.token;
     this.token = token.trim();
     try { await this.persist(); } catch (error) { this.token = previous; throw error; }
@@ -80,7 +80,7 @@ export class GatewayAuth {
 
   private async persist(): Promise<void> {
     if (!safeStorage.isEncryptionAvailable() || safeStorage.getSelectedStorageBackend?.() === "basic_text") {
-      throw new Error("운영체제 보안 저장소를 사용할 수 없어 Gateway 인증을 저장하지 않았어.");
+      throw new Error("운영체제 보안 저장소를 사용할 수 없어 Gateway 인증을 저장하지 않았어요.");
     }
     const cookies = (await this.partition.cookies.get({ url: `${this.baseUrl}/api/auth/ws-ticket` }))
       .filter((cookie) => SESSION_COOKIE.test(cookie.name));
@@ -92,7 +92,7 @@ export class GatewayAuth {
   async requestJson<T>(path: string, method = "GET", useToken = false, body?: unknown,
     timeoutMs = 10_000): Promise<T> {
     await this.initialize();
-    if (!path.startsWith("/api/") && !(path === "/openapi.json" && method === "GET")) throw new Error("지원하지 않는 Gateway 경로야.");
+    if (!path.startsWith("/api/") && !(path === "/openapi.json" && method === "GET")) throw new Error("지원하지 않는 Gateway 경로예요.");
     let response: Response;
     try {
       const headers: Record<string, string> = {};
@@ -106,7 +106,7 @@ export class GatewayAuth {
       }
       if (Object.keys(headers).length > 0) options.headers = headers;
       response = await this.partition.fetch(`${this.baseUrl}${path}`, options);
-    } catch { throw new Error("Gateway에 연결하지 못했어. 주소와 네트워크를 확인해."); }
+    } catch { throw new Error("Gateway에 연결하지 못했어요. 주소와 네트워크를 확인해주세요."); }
     if (!response.ok) {
       let detail: string | undefined;
       let body: Record<string, unknown> | undefined;
@@ -123,19 +123,19 @@ export class GatewayAuth {
       } catch { /* 본문이 JSON이 아니면 상태만으로 처리한다. */ }
       throw new GatewayAuthError(response.status, detail, body);
     }
-    try { return await response.json() as T; } catch { throw new Error("Gateway 응답 형식이 올바르지 않아."); }
+    try { return await response.json() as T; } catch { throw new Error("Gateway 응답 형식이 올바르지 않아요."); }
   }
 
   /** 파일 다운로드처럼 본문을 JSON으로 읽지 않는 요청. 호출자가 response.body를 소비한다. */
   async requestFile(path: string, timeoutMs = 120_000): Promise<Response> {
     await this.initialize();
-    if (!path.startsWith("/api/")) throw new Error("지원하지 않는 Gateway 경로야.");
+    if (!path.startsWith("/api/")) throw new Error("지원하지 않는 Gateway 경로예요.");
     let response: Response;
     try {
       const options: RequestInit = { method: "GET", redirect: "error", signal: AbortSignal.timeout(timeoutMs) };
       if (this.token) options.headers = { "X-Hermes-Session-Token": this.token };
       response = await this.partition.fetch(`${this.baseUrl}${path}`, options);
-    } catch { throw new Error("Gateway에 연결하지 못했어. 주소와 네트워크를 확인해."); }
+    } catch { throw new Error("Gateway에 연결하지 못했어요. 주소와 네트워크를 확인해주세요."); }
     if (!response.ok) {
       let detail: string | undefined;
       try {
@@ -155,11 +155,11 @@ export class GatewayAuth {
     const status = await this.requestJson<{ auth_required?: boolean }>("/api/status");
     if (status.auth_required === true) {
       const result = await this.requestJson<{ ticket?: unknown }>("/api/auth/ws-ticket", "POST");
-      if (typeof result.ticket !== "string" || !result.ticket) throw new Error("Gateway WS ticket을 받지 못했어.");
+      if (typeof result.ticket !== "string" || !result.ticket) throw new Error("Gateway WS ticket을 받지 못했어요.");
       await this.persist();
       return gatewaySocketUrl(this.baseUrl, "ticket", result.ticket);
     }
-    if (status.auth_required !== false) throw new Error("Gateway 인증 방식을 확인하지 못했어.");
+    if (status.auth_required !== false) throw new Error("Gateway 인증 방식을 확인하지 못했어요.");
     if (!this.token) throw new GatewayAuthError(401);
     return gatewaySocketUrl(this.baseUrl, "token", this.token);
   }
@@ -194,16 +194,16 @@ export class GatewayAuth {
           finish();
         } catch (error) {
           if (!(error instanceof GatewayAuthError && (error.status === 401 || error.status === 403))) {
-            finish(new GatewayLoginError("Gateway 로그인 확인에 실패했어. 다시 연결해."));
+            finish(new GatewayLoginError("Gateway 로그인 확인에 실패했어요. 다시 연결해주세요."));
           }
         } finally { checking = false; }
       };
-      const timer = setTimeout(() => finish(new GatewayLoginError("Gateway 로그인 시간이 초과됐어.")), 5 * 60_000);
+      const timer = setTimeout(() => finish(new GatewayLoginError("Gateway 로그인 시간이 초과됐어요.")), 5 * 60_000);
       this.partition.cookies.on("changed", check);
-      window.on("closed", () => finish(new GatewayLoginError("Gateway 로그인을 취소했어.")));
+      window.on("closed", () => finish(new GatewayLoginError("Gateway 로그인을 취소했어요.")));
       window.webContents.on("did-navigate", check);
       window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-      void window.loadURL(`${this.baseUrl}/login`).catch(() => finish(new GatewayLoginError("Gateway 로그인 페이지를 열지 못했어.")));
+      void window.loadURL(`${this.baseUrl}/login`).catch(() => finish(new GatewayLoginError("Gateway 로그인 페이지를 열지 못했어요.")));
     }).finally(() => { this.loginWindow = undefined; this.loginPending = undefined; });
     return this.loginPending;
   }

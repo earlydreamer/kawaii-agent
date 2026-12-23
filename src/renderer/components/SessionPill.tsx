@@ -71,7 +71,7 @@ export function SessionPill({ connection, busy = false }: { connection: Connecti
       await action();
       if (scopeRef.current === scope && close) { setOpen(false); triggerRef.current?.focus(); }
     } catch (reason) {
-      if (errorFollowsScope ? scopeRef.current === scope : selectionRef.current === selection) setError(reason instanceof Error ? reason.message : "세션 요청을 처리하지 못했어.");
+      if (errorFollowsScope ? scopeRef.current === scope : selectionRef.current === selection) setError(reason instanceof Error ? reason.message : "세션 요청을 처리하지 못했어요.");
     } finally { setSwitching(false); }
   }
 
@@ -109,10 +109,10 @@ export function SessionPill({ connection, busy = false }: { connection: Connecti
         <label className="session-pill-check"><input type="checkbox" checked={connection.sessionListIncludesHidden ?? false}
           disabled={switching || connection.sessionListLoading}
           onChange={(event) => { const checked = event.target.checked; void act(() => window.agentClient.refreshSessions(checked)); }} />숨긴 세션 포함</label>
-        {connection.sessionListIncludesHidden ? <p>숨긴 세션도 함께 보여. 선택한 뒤 목록에 복원할 수 있어.</p> : null}
+        {connection.sessionListIncludesHidden ? <p>숨긴 세션도 함께 보여요. 선택한 뒤 목록에 복원할 수 있어요.</p> : null}
         {connection.sessionListLoading ? <p role="status">세션 목록을 불러오는 중…</p> : null}
         {!sessions.length && !connection.sessionListLoading && !connection.sessionListError
-          ? <p>저장된 대화가 없어. 메시지를 보내면 목록에 나타나.</p> : null}
+          ? <p>저장된 대화가 없어요. 메시지를 보내면 목록에 나타나요.</p> : null}
         <ul role="listbox" aria-label="세션">
           {ordered.map((row, index) => <li key={row.id}>
             {pinCount > 0 && index === 0 ? <p className="session-group-label">고정한 대화</p> : null}
@@ -151,16 +151,16 @@ export function SessionPill({ connection, busy = false }: { connection: Connecti
         {/* REST 경로의 sessionListLimit은 출처 슬라이스별 한도라 병합 목록의 총량이 아니다.
             표시 개수는 실제 행 수로, 상한 문구는 슬라이스별 한도임을 밝힌다. */}
         {connection.sessionListMayHaveMore ? connection.sessionListServerCapped
-          ? <p>{`이 서버는 출처별로 최근 활동순 최대 ${connection.sessionListLimit}개씩까지만 보여줘. 그보다 오래된 세션이 있어도 이 목록에서는 열 수 없어.`}</p>
+          ? <p>{`이 서버는 출처별로 최근 활동순 최대 ${connection.sessionListLimit}개씩까지만 보여줘요. 그보다 오래된 세션이 있어도 이 목록에서는 열 수 없어요.`}</p>
           : (connection.sessionListLimit ?? 0) < SESSION_LIST_MAX ? <>
-            <p>{`최근 활동순 ${sessions.length}개를 보여주고 있어.`}</p>
+            <p>{`최근 활동순 ${sessions.length}개를 보여주고 있어요.`}</p>
             <button type="button" disabled={switching || connection.sessionListLoading}
               onClick={() => void act(() => window.agentClient.loadMoreSessions(connection))}>더 불러오기</button>
-          </> : <p>{`최근 활동순으로 최대 ${connection.sessionListLimit}개까지만 보여줘. 그보다 오래된 세션이 있어도 이 목록에서는 열 수 없어.`}</p>
+          </> : <p>{`최근 활동순으로 최대 ${connection.sessionListLimit}개까지만 보여줘요. 그보다 오래된 세션이 있어도 이 목록에서는 열 수 없어요.`}</p>
           : (connection.sessionListLimit ?? 0) > SESSION_LIST_STEP
-            ? <p>{`서버가 돌려준 세션 ${sessions.length}개를 모두 보여주고 있어.`}</p> : null}
+            ? <p>{`서버가 돌려준 세션 ${sessions.length}개를 모두 보여주고 있어요.`}</p> : null}
         {connection.activeSessionsUnsupported
-          ? <p>이 서버에서는 다른 활성 세션을 확인할 수 없어.</p> : null}
+          ? <p>이 서버에서는 다른 활성 세션을 확인할 수 없어요.</p> : null}
         <button type="button" disabled={switching} onClick={() => {
           setOpen(false);
           void window.agentClient.showHistoryWindow();
@@ -195,7 +195,7 @@ export function SessionPill({ connection, busy = false }: { connection: Connecti
         {connection.sessionListIncludesHidden ? <button type="button" disabled={switching || connection.sessionReadOnly || !current}
           onClick={() => void act(() => window.agentClient.setSessionHidden(false, connection))}>목록에 복원</button> : null}
         {confirmingDelete ? <div className="session-pill-delete-confirm" role="alertdialog" aria-label="세션 영구 삭제 확인">
-          <p>“{current?.title?.trim() || current?.preview?.trim() || current?.id}” 세션을 영구 삭제할까? 대화 기록과 관련 파일은 Hermes가 삭제하며 되돌릴 수 없어.</p>
+          <p>“{current?.title?.trim() || current?.preview?.trim() || current?.id}” 세션을 영구 삭제할까요? 대화 기록과 관련 파일은 Hermes가 삭제하며 되돌릴 수 없어요.</p>
           <div className="button-row">
             <button type="button" className="quiet-button danger" disabled={switching || busy || connection.sessionReadOnly || !current} onClick={() => void act(async () => {
               await window.agentClient.deleteSession(connection); setConfirmingDelete(false);
@@ -205,7 +205,7 @@ export function SessionPill({ connection, busy = false }: { connection: Connecti
         </div> : <button type="button" disabled={switching || busy || connection.sessionReadOnly || !current} onClick={() => {
           setEditing(false); setError(undefined); setConfirmingDelete(true);
         }}>현재 세션 영구 삭제</button>}
-        {busy ? <p>실행이 끝난 뒤 세션을 삭제할 수 있어.</p> : null}
+        {busy ? <p>실행이 끝난 뒤 세션을 삭제할 수 있어요.</p> : null}
         {error || connection.sessionListError ? <p className="session-pill-error" role="alert">{error || connection.sessionListError}</p> : null}
       </div> : null}
     </div>

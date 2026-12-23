@@ -28,9 +28,9 @@ export interface CronRunRow {
   readOnly: boolean;
 }
 
-const JOB_ERROR = '자동 실행 목록을 확인하지 못했어.';
-const RUN_ERROR = '실행 이력 응답 형식을 확인하지 못했어.';
-const PROFILE_ERROR = '다른 프로필의 실행 이력이 반환됐어. 다시 불러와줘.';
+const JOB_ERROR = '자동 실행 목록을 확인하지 못했어요.';
+const RUN_ERROR = '실행 이력 응답 형식을 확인하지 못했어요.';
+const PROFILE_ERROR = '다른 프로필의 실행 이력이 반환됐어요. 다시 불러와주세요.';
 
 /** 데스크톱 optStr과 같다. 공백만 있는 문자열은 없는 값으로 본다. */
 const optStr = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v : undefined);

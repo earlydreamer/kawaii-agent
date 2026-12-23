@@ -25,13 +25,13 @@ const native = Platform.OS === 'android' ? requireOptionalNativeModule<NativeSer
 const unavailable: ServiceStatus = { running: false, headless: false, error: 'unavailable' };
 export const service = {
   available: !!native,
-  start: () => native ? native.start() : Promise.reject(new Error('이 기기에서는 상시 알림을 지원하지 않아.')),
+  start: () => native ? native.start() : Promise.reject(new Error('이 기기에서는 상시 알림을 지원하지 않아요.')),
   stop: () => native?.stop() ?? Promise.resolve(),
   status: () => native?.status() ?? unavailable,
   headlessReady: () => native?.headlessReady(),
   batteryExempt: () => native?.batteryExempt() ?? false,
   openBatterySettings: () => native?.openBatterySettings() ?? Promise.resolve(),
-  connectedWearNodes: () => native?.connectedWearNodes?.() ?? Promise.reject(new Error('Wear OS 연결 상태를 확인할 수 없어.')),
+  connectedWearNodes: () => native?.connectedWearNodes?.() ?? Promise.reject(new Error('Wear OS 연결 상태를 확인할 수 없어요.')),
   setSystemBars: (dark: boolean, color: string) => native?.setSystemBars(dark, color),
   listen: (listener: (state: ServiceStatus) => void) => native?.addListener('onStateChanged', listener),
   listenWatch: (listener: (event: { origin: string; json: string }) => void) => native?.addListener('onWatchCommand', listener),

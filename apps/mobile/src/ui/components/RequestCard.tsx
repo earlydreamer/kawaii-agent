@@ -8,16 +8,16 @@ import { accentForeground, typography } from '../theme';
 import { useAppTheme } from '../theme-context';
 import { ThemedInput } from './ThemedInput';
 
-const NO_COMMAND = '세부 명령은 Hermes가 제공하지 않았어.';
-const STALE_TEXT = '다시 확인 중이야.';
+const NO_COMMAND = '세부 명령은 Hermes가 제공하지 않았어요.';
+const STALE_TEXT = '다시 확인 중이에요.';
 const MORE_DESCRIPTION: Partial<Record<ApprovalChoice, string>> = {
-  session: '같은 종류 명령은 이 세션에서 다시 묻지 않아',
-  always: '프로필 설정에 저장돼 재시작 뒤에도 유지돼',
+  session: '같은 종류 명령은 이 세션에서 다시 묻지 않아요',
+  always: '프로필 설정에 저장돼 재시작 뒤에도 유지돼요',
 };
 // 폴더·사이트 카드에서 once는 샌드박스를 끌 때까지, always는 규칙 저장이다(공식 v0.23.4 계약, 데스크톱 카드와 같은 문구).
 const TARGET_MORE_DESCRIPTION: Partial<Record<ApprovalChoice, string>> = {
-  session: '이 세션에서는 다시 묻지 않아',
-  always: '규칙으로 저장돼 샌드박스를 다시 켜도 유지돼',
+  session: '이 세션에서는 다시 묻지 않아요',
+  always: '규칙으로 저장돼 샌드박스를 다시 켜도 유지돼요',
 };
 
 // 첫 탭 직후 다음 요청이 같은 자리에 그려질 수 있어, 새로 나타난 카드는 잠깐 눌림을 무시해 연속 탭이 다음 요청에 닿지 않게 한다.
@@ -101,7 +101,7 @@ export function RequestCard({ request, sessionName, respondApproval, respondClar
 
   const head = <>
     {!!error && <Text accessibilityRole="alert" style={[typography.secondary, { color: palette.error }]}>{error}</Text>}
-    <Text style={[typography.body, { color: palette.ink1 }]}>{isApproval ? copy.title : '질문에 답해줄래?'}</Text>
+    <Text style={[typography.body, { color: palette.ink1 }]}>{isApproval ? copy.title : '질문에 답해주세요'}</Text>
     <Text style={[typography.caption, { color: palette.ink3 }]}>{`'${sessionName}' 세션의 ${isApproval ? copy.subject : '질문'}`}</Text>
     {request.stale && <Text accessibilityRole="alert" style={[typography.secondary, { color: palette.warn }]}>{STALE_TEXT}</Text>}
   </>;

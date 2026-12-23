@@ -193,7 +193,7 @@ describe("CharacterSurface empty stage", () => {
 
     expect(view.getAttribute("data-snap")).toBe("peek");
     expect(screen.queryByRole("log")).toBeNull();
-    expect(screen.getByText("오늘은 뭐부터 할까?")).toBeTruthy();
+    expect(screen.getByText("오늘은 무엇부터 시작할까요?")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: /어제 작업 이어가기/ }));
     await waitFor(() => expect(agentClient.switchSession).toHaveBeenCalledWith("recent", connection));
@@ -362,7 +362,7 @@ describe("CharacterSurface 문구", () => {
   it("points to connection before drafting while disconnected", () => {
     renderSurface({ connection: { state: "disconnected" } });
 
-    expect(screen.getByPlaceholderText("연결하면 메시지를 보낼 수 있어")).toBeTruthy();
+    expect(screen.getByPlaceholderText("연결하면 메시지를 보낼 수 있어요")).toBeTruthy();
   });
 
   it("hides the provider slug in the model picker rows", () => {

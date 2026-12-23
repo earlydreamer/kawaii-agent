@@ -107,7 +107,7 @@ export class HermesProfileResolver {
       : registryHome ? inferRuntimeRoot(registryHome) : undefined;
     if (requested) {
       if (!isHermesRuntimeRoot(requested)) {
-        throw new Error(`지정한 Hermes 홈을 사용할 수 없어: ${requested}. 경로와 설치 상태를 확인해줘.`);
+        throw new Error(`지정한 Hermes 홈을 사용할 수 없어요: ${requested}. 경로와 설치 상태를 확인해주세요.`);
       }
       return requested;
     }
@@ -119,7 +119,7 @@ export class HermesProfileResolver {
     const root = candidates.find((candidate) => isHermesRuntimeRoot(candidate));
     if (!root) {
       throw new Error(
-        "Hermes runtime root를 찾지 못했어. HERMES_RUNTIME_ROOT를 설정하거나 Hermes runtime을 설치해줘.",
+        "Hermes runtime root를 찾지 못했어요. HERMES_RUNTIME_ROOT를 설정하거나 Hermes runtime을 설치해주세요.",
       );
     }
     return root;
@@ -150,7 +150,7 @@ function readWindowsHermesHome(): string | undefined {
 export function resolveHermesPath(value: string): string {
   const path = value.trim();
   if (!isAbsolute(path) || (process.platform === "win32" && !/^(?:[a-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+)/i.test(path))) {
-    throw new Error("Hermes 경로에는 현재 운영체제의 절대 경로를 지정해줘.");
+    throw new Error("Hermes 경로에는 현재 운영체제의 절대 경로를 지정해주세요.");
   }
   return resolve(path);
 }
@@ -158,7 +158,7 @@ export function resolveHermesPath(value: string): string {
 function requireProfileName(value: string | undefined): string {
   const name = value?.trim();
   if (!name || !PROFILE_NAME_RE.test(name)) {
-    throw new Error("고정 연결을 사용하려면 유효한 Hermes profile ID가 필요해.");
+    throw new Error("고정 연결을 사용하려면 유효한 Hermes profile ID가 필요해요.");
   }
   return name;
 }
@@ -169,7 +169,7 @@ function readJsonProfile(path: string): { profile: string | null } | undefined {
     contents = readFileSync(path, "utf8");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw new Error(`Hermes Desktop 프로필 선택 파일을 읽지 못했어: ${path}`);
+    throw new Error(`Hermes Desktop 프로필 선택 파일을 읽지 못했어요: ${path}`);
   }
   try {
     const parsed = JSON.parse(contents) as unknown;
@@ -182,7 +182,7 @@ function readJsonProfile(path: string): { profile: string | null } | undefined {
     if (!profile) throw new Error();
     return { profile };
   } catch {
-    throw new Error(`Hermes Desktop 프로필 선택 파일을 읽지 못했어: ${path}`);
+    throw new Error(`Hermes Desktop 프로필 선택 파일을 읽지 못했어요: ${path}`);
   }
 }
 
@@ -222,7 +222,7 @@ function validateProfilesDirectory(runtimeRoot: string): void {
     readdirSync(join(runtimeRoot, "profiles"));
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ENOTDIR") throw new Error(`Hermes profiles 경로를 디렉터리로 읽을 수 없어: ${join(runtimeRoot, "profiles")}`);
+    if (code === "ENOTDIR") throw new Error(`Hermes profiles 경로를 디렉터리로 읽을 수 없어요: ${join(runtimeRoot, "profiles")}`);
   }
 }
 

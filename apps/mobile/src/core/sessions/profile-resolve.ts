@@ -19,7 +19,7 @@ const asRecord = (value: unknown): Record<string, unknown> =>
 export function parseProfileNames(payload: unknown): string[] {
   const profiles = asRecord(payload).profiles;
   if (!Array.isArray(profiles) || profiles.some(item => typeof asRecord(item).name !== 'string' || !(asRecord(item).name as string).trim())) {
-    throw new Error('프로필 목록 응답 형식을 확인하지 못했어.');
+    throw new Error('프로필 목록 응답 형식을 확인하지 못했어요.');
   }
   return [...new Set(profiles.map(item => asRecord(item).name as string))];
 }

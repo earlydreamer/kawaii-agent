@@ -120,7 +120,7 @@ export function ConversationLog({
                       </svg>
                     </summary>
                     <div className="history-action-list">
-                      <p>대화 기록만 바뀌며 실행된 외부 작업은 되돌리지 않아.</p>
+                      <p>대화 기록만 바뀌며 실행된 외부 작업은 되돌리지 않아요.</p>
                       {onUndo ? <button type="button" className="quiet-button" disabled={busy || historyPending || lastUser?.rowId === undefined}
                         onClick={() => void onUndo()}>마지막 턴 되돌리기</button> : null}
                       {onRegenerate ? <button type="button" className="quiet-button" disabled={busy || historyPending || !canRegenerate}

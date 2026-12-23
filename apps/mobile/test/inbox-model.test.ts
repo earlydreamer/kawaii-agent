@@ -210,7 +210,7 @@ describe('buildInbox 자동 실행', () => {
 
   it('프로필이 없으면 안내 한 줄을 두고 cron 세션은 최근 실행 세션에 둔다', () => {
     const sections = buildInbox([row('x1', { source: 'cron' })], null, [], {}, 'cron', { profile: '' });
-    expect(find(sections, '자동 실행').data).toEqual([{ kind: 'notice', key: 'cron-profile', text: '현재 프로필을 확인하지 못했어. 다시 확인하거나 설정에서 프로필을 직접 입력해줘.', depth: 0 }]);
+    expect(find(sections, '자동 실행').data).toEqual([{ kind: 'notice', key: 'cron-profile', text: '현재 프로필을 확인하지 못했어요. 다시 확인하거나 설정에서 프로필을 직접 입력해주세요.', depth: 0 }]);
     expect(sessionIds(find(sections, '최근 실행 세션'))).toEqual(['x1']);
   });
 
@@ -373,7 +373,7 @@ describe('pickHomeCards 허용 대기 카드', () => {
 
   it('명령이 없는 승인은 명령 실행 허용이 필요해를, 긴 명령은 앞 80자를 보인다', () => {
     const [none] = pickHomeCards([row('c1', { source: 'cli' })], [request('r1', { storedId: 'c1' })]);
-    expect(none.preview).toBe('명령 실행 허용이 필요해');
+    expect(none.preview).toBe('명령 실행 허용이 필요해요');
     const [long] = pickHomeCards([row('c1', { source: 'cli' })], [request('r1', { storedId: 'c1', command: 'x'.repeat(100) })]);
     expect(long.preview).toBe('x'.repeat(80));
   });

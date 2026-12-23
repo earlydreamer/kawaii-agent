@@ -27,13 +27,13 @@ export class SessionHistoryManagement {
 
   private requireSessionRecord(id: string): void {
     if (isSyntheticCronOutput(id, this.ctx.summary.sessions?.find(session => session.id === id)?.source)) {
-      throw new Error("이 항목은 예약 실행 출력이야. 실행 이력의 미리보기에서 확인해줘.");
+      throw new Error("이 항목은 예약 실행 출력이에요. 실행 이력의 미리보기에서 확인해주세요.");
     }
   }
 
   private requireProfile(): string {
     const profile = this.ctx.summary.profileId ?? this.ctx.summary.serverProfile;
-    if (!profile) throw new Error("연결된 서버와 프로필을 확인한 뒤 작업 이력을 다시 불러와줘.");
+    if (!profile) throw new Error("연결된 서버와 프로필을 확인한 뒤 작업 이력을 다시 불러와주세요.");
     return profile;
   }
 
@@ -54,13 +54,13 @@ export class SessionHistoryManagement {
     target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
   ): Promise<SessionTimelinePage> {
     const profileId = this.requireProfile();
-    if (typeof sessionId !== "string" || !sessionId.trim()) throw new Error("대화를 확인해줘.");
+    if (typeof sessionId !== "string" || !sessionId.trim()) throw new Error("대화를 확인해주세요.");
     this.requireSessionRecord(sessionId);
     if (afterRowId !== undefined && (!Number.isFinite(afterRowId) || afterRowId <= 0)) {
-      throw new Error("목차 위치를 확인하지 못했어.");
+      throw new Error("목차 위치를 확인하지 못했어요.");
     }
     const { gateway, current } = this.capture(target, profileId);
-    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 작업 이력을 다시 불러와줘.");
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 작업 이력을 다시 불러와주세요.");
     let value: unknown;
     try {
       value = await gateway!.getSessionTimeline(sessionId.trim(), profileId, {
@@ -72,12 +72,12 @@ export class SessionHistoryManagement {
         if (error.status === 405 || (error.status === 404 && this.isRouteMissing(error))) {
           return { sessionId: sessionId.trim(), supported: false, entries: [], hasMore: false };
         }
-        if (error.status === 404) throw new Error("대화를 서버에서 찾지 못했어. 목록을 다시 불러와줘.");
-        if (error.status === 401 || error.status === 403) throw new Error("작업 이력을 읽을 권한이 없어. Gateway 로그인을 확인해줘.");
+        if (error.status === 404) throw new Error("대화를 서버에서 찾지 못했어요. 목록을 다시 불러와주세요.");
+        if (error.status === 401 || error.status === 403) throw new Error("작업 이력을 읽을 권한이 없어요. Gateway 로그인을 확인해주세요.");
       }
-      throw new Error("서버에서 작업 이력을 불러오지 못했어. 다시 시도해줘.");
+      throw new Error("서버에서 작업 이력을 불러오지 못했어요. 다시 시도해주세요.");
     }
-    if (!current()) throw new Error("작업 이력을 불러오는 동안 연결이 바뀌었어. 다시 불러와줘.");
+    if (!current()) throw new Error("작업 이력을 불러오는 동안 연결이 바뀌었어요. 다시 불러와주세요.");
     return parseTimelineResponse(value, sessionId.trim());
   }
 
@@ -93,14 +93,14 @@ export class SessionHistoryManagement {
     target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
   ): Promise<SessionRequestDetail> {
     const profileId = this.requireProfile();
-    if (typeof sessionId !== "string" || !sessionId.trim()) throw new Error("대화를 확인해줘.");
+    if (typeof sessionId !== "string" || !sessionId.trim()) throw new Error("대화를 확인해주세요.");
     this.requireSessionRecord(sessionId);
-    if (!Number.isFinite(rowId) || rowId <= 0) throw new Error("요청 위치를 확인하지 못했어.");
+    if (!Number.isFinite(rowId) || rowId <= 0) throw new Error("요청 위치를 확인하지 못했어요.");
     const next = nextRowId !== undefined && Number.isFinite(nextRowId) && nextRowId > rowId
       ? nextRowId
       : undefined;
     const { gateway, current } = this.capture(target, profileId);
-    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 요청 내용을 다시 불러와줘.");
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 요청 내용을 다시 불러와주세요.");
     let value: unknown;
     try {
       value = await gateway!.getSessionMessagesAround(sessionId.trim(), profileId, rowId, {
@@ -110,14 +110,14 @@ export class SessionHistoryManagement {
       if (error instanceof GatewayAuthError) {
         if (error.status === 404 || error.status === 405) {
           throw new Error(this.isRouteMissing(error)
-            ? "이 서버는 요청별 내용 조회를 지원하지 않아."
-            : "요청 위치를 서버에서 찾지 못했어. 목록을 다시 불러와줘.");
+            ? "이 서버는 요청별 내용 조회를 지원하지 않아요."
+            : "요청 위치를 서버에서 찾지 못했어요. 목록을 다시 불러와주세요.");
         }
-        if (error.status === 401 || error.status === 403) throw new Error("요청 내용을 읽을 권한이 없어. Gateway 로그인을 확인해줘.");
+        if (error.status === 401 || error.status === 403) throw new Error("요청 내용을 읽을 권한이 없어요. Gateway 로그인을 확인해주세요.");
       }
-      throw new Error("서버에서 요청 내용을 불러오지 못했어. 다시 시도해줘.");
+      throw new Error("서버에서 요청 내용을 불러오지 못했어요. 다시 시도해주세요.");
     }
-    if (!current()) throw new Error("요청 내용을 불러오는 동안 연결이 바뀌었어. 다시 불러와줘.");
+    if (!current()) throw new Error("요청 내용을 불러오는 동안 연결이 바뀌었어요. 다시 불러와주세요.");
     const page = parseMessagesAround(value, sessionId.trim());
     return buildRequestDetail({
       sessionId: page.sessionId,
@@ -137,10 +137,10 @@ export class SessionHistoryManagement {
     target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
   ): Promise<SessionMessagePage> {
     const profileId = this.requireProfile();
-    if (typeof sessionId !== "string" || !sessionId.trim()) throw new Error("대화를 확인해줘.");
+    if (typeof sessionId !== "string" || !sessionId.trim()) throw new Error("대화를 확인해주세요.");
     this.requireSessionRecord(sessionId);
     const { gateway, current } = this.capture(target, profileId);
-    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 대화 내용을 다시 불러와줘.");
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 대화 내용을 다시 불러와주세요.");
     let value: unknown;
     try {
       value = await gateway!.getSessionMessages(sessionId.trim(), profileId, {
@@ -149,13 +149,13 @@ export class SessionHistoryManagement {
       });
     } catch (error) {
       if (error instanceof GatewayAuthError) {
-        if (error.status === 404) throw new Error("대화를 서버에서 찾지 못했어. 목록을 다시 불러와줘.");
-        if (error.status === 405) throw new Error("이 서버는 대화 내용 조회를 지원하지 않아.");
-        if (error.status === 401 || error.status === 403) throw new Error("대화 내용을 읽을 권한이 없어. Gateway 로그인을 확인해줘.");
+        if (error.status === 404) throw new Error("대화를 서버에서 찾지 못했어요. 목록을 다시 불러와주세요.");
+        if (error.status === 405) throw new Error("이 서버는 대화 내용 조회를 지원하지 않아요.");
+        if (error.status === 401 || error.status === 403) throw new Error("대화 내용을 읽을 권한이 없어요. Gateway 로그인을 확인해주세요.");
       }
-      throw new Error("서버에서 대화 내용을 불러오지 못했어. 다시 시도해줘.");
+      throw new Error("서버에서 대화 내용을 불러오지 못했어요. 다시 시도해주세요.");
     }
-    if (!current()) throw new Error("대화 내용을 불러오는 동안 연결이 바뀌었어. 다시 불러와줘.");
+    if (!current()) throw new Error("대화 내용을 불러오는 동안 연결이 바뀌었어요. 다시 불러와주세요.");
     return parseSessionMessagesPage(value, sessionId.trim());
   }
 

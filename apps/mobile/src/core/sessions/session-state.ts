@@ -61,19 +61,19 @@ export interface PendingImages { storedId: string; paths: string[] | null; submi
 
 /** Desktop PROMPT_SUBMIT_REQUEST_TIMEOUT_MS: the ACK of a long turn can take minutes. */
 export const promptSubmitTimeoutMs = 1_800_000;
-export const CRON_OUTPUT_NOTICE = '이 항목은 대화 세션이 아닌 예약 실행 출력이야. 실행 이력의 미리보기에서 확인해줘.';
-const RESTORE_FAILED_NOTICE = '복원하지 못했어. 다시 연결해줘. 메시지는 자동 재전송하지 않아.';
-const HISTORY_FAILED_NOTICE = '대화 이력을 확인하지 못했어. 다시 불러와줘.';
-const COMPLETED_HISTORY_FAILED_NOTICE = '완료 이벤트 이후 이력을 확인하지 못했어. 다시 불러와줘.';
-const SENT_HISTORY_FAILED_NOTICE = '전송은 됐지만 이력을 다시 읽지 못했어. 다시 불러와줘.';
-const SUBMIT_REJECTED_NOTICE = '서버가 메시지를 받지 않았어. 입력을 확인하고 다시 시도해줘.';
-const OWNER_UNCONFIRMED_NOTICE = '소유자가 메시지 접수를 확인하지 못했어. 이미 큐에 들어갔을 수 있으니 대화 기록을 먼저 확인해. 자동으로 재전송하지 않았어.';
-const CAP_NOTICE = '동시에 실행할 수 있는 세션 수를 채웠어. 다른 세션의 실행이 끝난 뒤 다시 시도해.';
-const DETACH_UNCERTAIN_NOTICE = '전송 실패 후 이미지 첨부 해제를 확인하지 못했어. 다시 연결해줘.';
-const SUBMIT_UNCERTAIN_NOTICE = '전송 결과를 확인하지 못했어. 자동 재전송하지 않으니 복원 후 이력을 확인해줘.';
-const PENDING_IMAGE_NOTICE = '이전 이미지 첨부 상태가 확인되지 않아 이 대화에 보낼 수 없어. 서버의 이전 실행과 승인 요청을 확인하고 이전 런타임이 종료된 뒤 대화를 다시 열어줘. 새 대화에서도 이어갈 수 있어.';
-const IMAGE_STORE_NOTICE = '이전 이미지 전송 상태를 확인하지 못했어. 기기 저장소를 확인하고 대화를 다시 열어줘.';
-const UNSAVED_TURN_NOTICE = '이번 답변이 서버 대화 기록에 저장되지 않았어. 다시 연결하거나 대화를 다시 열면 남지 않을 수 있어.';
+export const CRON_OUTPUT_NOTICE = '이 항목은 대화 세션이 아닌 예약 실행 출력이에요. 실행 이력의 미리보기에서 확인해주세요.';
+const RESTORE_FAILED_NOTICE = '복원하지 못했어요. 다시 연결해주세요. 메시지는 자동 재전송하지 않아요.';
+const HISTORY_FAILED_NOTICE = '대화 이력을 확인하지 못했어요. 다시 불러와주세요.';
+const COMPLETED_HISTORY_FAILED_NOTICE = '완료 이벤트 이후 이력을 확인하지 못했어요. 다시 불러와주세요.';
+const SENT_HISTORY_FAILED_NOTICE = '전송은 됐지만 이력을 다시 읽지 못했어요. 다시 불러와주세요.';
+const SUBMIT_REJECTED_NOTICE = '서버가 메시지를 받지 않았어요. 입력을 확인하고 다시 시도해주세요.';
+const OWNER_UNCONFIRMED_NOTICE = '소유자가 메시지 접수를 확인하지 못했어요. 이미 큐에 들어갔을 수 있으니 대화 기록을 먼저 확인해주세요. 자동으로 재전송하지 않았어요.';
+const CAP_NOTICE = '동시에 실행할 수 있는 세션 수를 채웠어요. 다른 세션의 실행이 끝난 뒤 다시 시도해주세요.';
+const DETACH_UNCERTAIN_NOTICE = '전송 실패 후 이미지 첨부 해제를 확인하지 못했어요. 다시 연결해주세요.';
+const SUBMIT_UNCERTAIN_NOTICE = '전송 결과를 확인하지 못했어요. 자동 재전송하지 않으니 복원 후 이력을 확인해주세요.';
+const PENDING_IMAGE_NOTICE = '이전 이미지 첨부 상태가 확인되지 않아 이 대화에 보낼 수 없어요. 서버의 이전 실행과 승인 요청을 확인하고 이전 런타임이 종료된 뒤 대화를 다시 열어주세요. 새 대화에서도 이어갈 수 있어요.';
+const IMAGE_STORE_NOTICE = '이전 이미지 전송 상태를 확인하지 못했어요. 기기 저장소를 확인하고 대화를 다시 열어주세요.';
+const UNSAVED_TURN_NOTICE = '이번 답변이 서버 대화 기록에 저장되지 않았어요. 다시 연결하거나 대화를 다시 열면 남지 않을 수 있어요.';
 const SUBMIT_PRE_ADMISSION_ERRORS = new Set([-32601, -32602, 4000, 4001, 4002, 4004, 4007, 4009, 4090, 5035]);
 
 /** 레지스트리가 세션에 빌려주는 연결·인증 접근. */
@@ -292,7 +292,7 @@ export class SessionState {
         await this.openReadOnly(generation, current);
       } else {
         // 판정 불가(권한·형식·연결 세대 변경)는 열지 않고 안내만 보인다.
-        this.set({ notice: error instanceof Error ? error.message : '예약 실행 상태를 확인하지 못했어.', historyState: 'failed' });
+        this.set({ notice: error instanceof Error ? error.message : '예약 실행 상태를 확인하지 못했어요.', historyState: 'failed' });
       }
       return;
     }
@@ -316,7 +316,7 @@ export class SessionState {
     this.set({ historyState: 'loading' });
     const profile = this.host.transcriptProfile();
     if (!profile) {
-      this.set({ readOnly: true, runtimeId: undefined, running: false, streaming: '', notice: '현재 프로필을 확인하지 못했어. 대화함에서 다시 확인하거나 설정에서 직접 입력해줘.', historyState: 'failed' });
+      this.set({ readOnly: true, runtimeId: undefined, running: false, streaming: '', notice: '현재 프로필을 확인하지 못했어요. 대화함에서 다시 확인하거나 설정에서 직접 입력해주세요.', historyState: 'failed' });
       return;
     }
     try {
@@ -325,11 +325,11 @@ export class SessionState {
       const body = record(value);
       const pagination = record(body.pagination);
       if ((body.session_id != null && body.session_id !== this.storedId) || (body.profile != null && body.profile !== profile)
-        || (pagination.order != null && pagination.order !== 'latest')) throw new Error('메시지 응답의 대상이 달라.');
+        || (pagination.order != null && pagination.order !== 'latest')) throw new Error('메시지 응답의 대상이 달라요.');
       this.set({ readOnly: true, runtimeId: undefined, running: false, streaming: '', messages: restTranscript(value), notice: '', historyState: 'ready' });
     } catch {
       if (current() && generation === this.host.generation() && profile === this.host.transcriptProfile()) {
-        this.set({ readOnly: true, notice: '예약 실행 이력을 읽지 못했어.', historyState: 'failed' });
+        this.set({ readOnly: true, notice: '예약 실행 이력을 읽지 못했어요.', historyState: 'failed' });
       }
     }
   }
@@ -690,7 +690,7 @@ export class SessionState {
       } else finish();
     } else if (event.type === 'error') {
       this.turnNotice = 'none';
-      this.set({ notice: '서버 오류 이벤트를 받았어. 상태를 확인해줘.', noticeTone: undefined });
+      this.set({ notice: '서버 오류 이벤트를 받았어요. 상태를 확인해주세요.', noticeTone: undefined });
     }
   }
 
@@ -752,11 +752,11 @@ export class SessionState {
     // 조용히 버리면 화면이 입력을 지운 채 메시지가 사라진다. 거절을 알리고 prompt.submit은 보내지 않는다.
     if (this.refused && !this.snap.readOnly) return 'not-sent';
     if (this.snap.readOnly) {
-      this.set({ notice: '자동 실행 결과는 읽기만 할 수 있어.' });
+      this.set({ notice: '자동 실행 결과는 읽기만 할 수 있어요.' });
       throw new SendFailure('rejected', '읽기 전용 세션');
     }
     if (!client || !runtimeId || !this.ready) {
-      this.set({ notice: '아직 대화를 여는 중이야. 잠시 뒤 다시 보내줘.' });
+      this.set({ notice: '아직 대화를 여는 중이에요. 잠시 뒤 다시 보내주세요.' });
       throw new SendFailure('rejected', '세션 준비 전');
     }
     const generation = this.host.generation();
@@ -776,9 +776,9 @@ export class SessionState {
     } catch (error) {
       if (!stillCurrent()) return 'not-sent';
       this.blockRuntime();
-      this.set({ notice: error instanceof Error ? error.message : '이 세션에는 보낼 수 없어.',
+      this.set({ notice: error instanceof Error ? error.message : '이 세션에는 보낼 수 없어요.',
         ...(error instanceof ReadOnlyCronError ? { readOnly: true } : {}) });
-      throw new SendFailure('rejected', error instanceof Error ? error.message : '이 세션에는 보낼 수 없어.');
+      throw new SendFailure('rejected', error instanceof Error ? error.message : '이 세션에는 보낼 수 없어요.');
     }
     if (!isCanonical && !await this.loadImageMarkers(stillCurrent)) {
       if (!stillCurrent()) return 'not-sent';
@@ -830,7 +830,7 @@ export class SessionState {
         stillCurrent,
         imageStarted: isCanonical ? undefined : async () => {
           const existing = pendingImages.get(runtimeId);
-          if (existing && existing.token !== imageToken) throw new Error('확인되지 않은 이미지가 있어.');
+          if (existing && existing.token !== imageToken) throw new Error('확인되지 않은 이미지가 있어요.');
           recordImages(null);
           if (!markerAttempted) {
             markerAttempted = true;
@@ -850,7 +850,7 @@ export class SessionState {
       prompt = outcome.prompt;
       this.set({ uploading: false });
       if (!stillCurrent()) {
-        const notice = '첨부 업로드 중 연결이 바뀌었어. 서버 기록을 확인해줘.';
+        const notice = '첨부 업로드 중 연결이 바뀌었어요. 서버 기록을 확인해주세요.';
         this.set({ running: false, uncertain: true, notice });
         throw new SendFailure('uncertain', notice);
       }
@@ -874,10 +874,10 @@ export class SessionState {
           throw new SendFailure('rejected', '전송 종료');
         }
         if (admission === 'unknown') {
-          throw new Error('전송 접수 응답을 확인하지 못했어.');
+          throw new Error('전송 접수 응답을 확인하지 못했어요.');
         }
       } else if (receipt.status !== 'streaming' && receipt.status !== 'queued' && receipt.status !== 'steered' && receipt.status !== 'redirected') {
-        throw new Error('전송 접수 응답을 확인하지 못했어.');
+        throw new Error('전송 접수 응답을 확인하지 못했어요.');
       }
     } catch (error) {
       if (error instanceof SendFailure) throw error;
@@ -953,7 +953,7 @@ export class SessionState {
     const runtimeId = this.snap.runtimeId;
     if (!client || !runtimeId || this.refused || this.snap.readOnly) return;
     if (this.snap.uploading) {
-      this.set({ notice: '첨부 업로드가 끝난 뒤 중단해줘.' });
+      this.set({ notice: '첨부 업로드가 끝난 뒤 중단해주세요.' });
       return;
     }
     try {
@@ -966,7 +966,7 @@ export class SessionState {
         ...(executionGeneration !== undefined ? { execution_generation: executionGeneration } : {}),
       });
     } catch {
-      this.set({ notice: '중단 요청을 보내지 못했어. 상태를 확인해줘.' });
+      this.set({ notice: '중단 요청을 보내지 못했어요. 상태를 확인해주세요.' });
     }
   }
 

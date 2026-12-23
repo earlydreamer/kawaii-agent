@@ -407,7 +407,7 @@ it("treats an owner-unconfirmed 4090 as uncertain delivery and never resends or 
   request.mockImplementationOnce(async () => { throw new GatewayRpcError(4090, undefined, "SESSION_OWNER_UNCONFIRMED"); });
   const receipt = conversation.startSubmission("hello");
   await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ type: "run.connection-gap", runId: receipt.runId,
-    message: "소유자가 메시지 접수를 확인하지 못했어. 이미 큐에 들어갔을 수 있으니 대화 기록을 먼저 확인해. 자동으로 재전송하지 않았어." }));
+    message: "소유자가 메시지 접수를 확인하지 못했어요. 이미 큐에 들어갔을 수 있으니 대화 기록을 먼저 확인해주세요. 자동으로 재전송하지 않았어요." }));
   expect(events).toContainEqual(expect.objectContaining({ type: "conversation.delivery", status: "uncertain" }));
   expect(events.some((event) => event.type === "conversation.delivery" && event.status === "failed")).toBe(false);
   expect(conversation.uncertain).toBe(true);
@@ -992,7 +992,7 @@ it.each(["approval", "clarify"] as const)("reconciles earlier %s requests agains
   conversation.event({ type: `${kind}.request`, session_id: "live-1", payload: payload("z-old") });
   expect(events).toHaveLength(afterResume);
   expect(conversation.getPendingActions()).toEqual(pending);
-  await expect(respond("z-old")).rejects.toThrow("대기 요청이 아니야");
+  await expect(respond("z-old")).rejects.toThrow("대기 요청이 아니에요");
   request.mockResolvedValueOnce(responseResult);
   await respond("a-oldest");
   expect(request).toHaveBeenLastCalledWith(`${kind}.respond`, expect.objectContaining({ session_id: "live-1", request_id: "a-oldest" }));
@@ -1223,11 +1223,11 @@ it("v1.0.6 uses a default unsaved warning when warning text is absent", async ()
   });
   expect(events).toContainEqual({
     type: "diagnostic",
-    message: "이 답변이 서버 세션 저장소에 저장되지 않았어. 다시 연결하거나 대화를 다시 열면 남지 않을 수 있어.",
+    message: "이 답변이 서버 세션 저장소에 저장되지 않았어요. 다시 연결하거나 대화를 다시 열면 남지 않을 수 있어요.",
   });
   expect(conversation.getProgress().notices).toContainEqual({
     id: "turn-unsaved",
-    text: "이 답변이 서버 세션 저장소에 저장되지 않았어. 다시 연결하거나 대화를 다시 열면 남지 않을 수 있어.",
+    text: "이 답변이 서버 세션 저장소에 저장되지 않았어요. 다시 연결하거나 대화를 다시 열면 남지 않을 수 있어요.",
     level: "warn",
   });
   expect(request.mock.calls.filter(([method]) => method === "session.history")).toHaveLength(initialHistoryCalls);

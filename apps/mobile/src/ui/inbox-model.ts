@@ -32,7 +32,7 @@ export const inboxSorts: { value: InboxSort; label: string }[] = [
   { value: 'title', label: '이름순' },
 ];
 
-export const CRON_PROFILE_NOTICE = '현재 프로필을 확인하지 못했어. 다시 확인하거나 설정에서 프로필을 직접 입력해줘.';
+export const CRON_PROFILE_NOTICE = '현재 프로필을 확인하지 못했어요. 다시 확인하거나 설정에서 프로필을 직접 입력해주세요.';
 const UNTITLED = '제목 없는 대화';
 const UNKNOWN_SESSION = '알 수 없는 세션';
 
@@ -317,7 +317,7 @@ export interface HomeCard {
 function requestCard(request: RequestView, list: readonly SessionListItem[]): HomeCard {
   const text = request.kind === 'approval'
     ? (request.target ? approvalCopy(request.target).detail : request.command || approvalCopy().pending)
-    : request.questions[0]?.question || '질문에 답해줘';
+    : request.questions[0]?.question || '질문에 답해주세요';
   return {
     kind: 'request', heading: '허용 대기', id: request.storedId ?? '', wireId: request.wireId,
     title: sessionDisplayName(request.storedId, request.title, list),

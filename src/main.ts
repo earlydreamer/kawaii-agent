@@ -63,12 +63,12 @@ void app.whenReady().then(async () => {
       : await dialog.showSaveDialog(options);
     return result.canceled || !result.filePath ? undefined : result.filePath;
   }, async (message, model) => {
-    const result = await dialog.showMessageBox({ type: "warning", title: "모델 변경 확인", message: `${model} 모델로 바꿀까?`, detail: message,
+    const result = await dialog.showMessageBox({ type: "warning", title: "모델 변경 확인", message: `${model} 모델로 바꿀까요?`, detail: message,
       buttons: ["현재 모델 유지", "모델 변경"], defaultId: 0, cancelId: 0, noLink: true });
     return result.response === 1;
   }, async () => {
-    const result = await dialog.showMessageBox({ type: "warning", title: "마지막 답변 재생성 확인", message: "마지막 질문의 답변을 다시 생성할까?",
-      detail: "마지막 질문부터 이어지는 대화 기록을 교체해. 첫 질문이면 기록을 비운 뒤 같은 질문과 첨부 참조를 다시 보내. 이미 실행한 외부 작업은 되돌리지 않아.",
+    const result = await dialog.showMessageBox({ type: "warning", title: "마지막 답변 재생성 확인", message: "마지막 질문의 답변을 다시 만들까요?",
+      detail: "마지막 질문부터 이어지는 대화 기록을 바꿔요. 첫 질문이면 기록을 비운 뒤 같은 질문과 첨부 참조를 다시 보내요. 이미 실행한 외부 작업은 되돌리지 않아요.",
       buttons: ["원본 유지", "다시 생성"], defaultId: 0, cancelId: 0, noLink: true });
     return result.response === 1;
   });
@@ -132,7 +132,7 @@ app.on("before-quit", (event) => {
     quitFlushPending = false;
     void dialog.showMessageBox({
       type: "error", title: "Hermes 종료 확인 실패",
-      message: "앱 전용 Hermes 종료 또는 설정 저장을 확인하지 못했어. 다시 종료해 줘.",
+      message: "앱 전용 Hermes 종료 또는 설정 저장을 확인하지 못했어요. 다시 종료해주세요.",
     });
   });
 });
@@ -292,7 +292,7 @@ function registerIpcHandlers(): void {
     controller.resolveClarify(payload.action, payload.answers));
   ipcMain.handle("external:open", async (_event, url: string) => {
     if (!isAllowedExternalUrl(url)) {
-      throw new Error("허용되지 않는 외부 URL입니다.");
+      throw new Error("열 수 없는 외부 주소예요.");
     }
     await shell.openExternal(url);
   });
@@ -328,7 +328,7 @@ function registerIpcHandlers(): void {
     const current = controller.getConnectionSummary();
     if (current.sessionReadOnly || current.sessionId !== attachment.sessionId
       || current.generation !== attachment.generation) {
-      throw new Error("대화가 바뀌었거나 읽기 전용이야. 첨부를 다시 확인해줘.");
+      throw new Error("대화가 바뀌었거나 읽기 전용이에요. 첨부를 다시 확인해주세요.");
     }
     const window = windows.getCharacterWindow();
     if (!window || window.isDestroyed()) return;
@@ -388,10 +388,10 @@ async function requestQuitFromCharacterWindow(): Promise<void> {
       summary.sessions?.find((session) => session.id === sessionId)?.title?.trim() || sessionId);
     const { response } = await dialog.showMessageBox({
       type: "warning",
-      title: "실행 중인 작업이 있어",
-      message: `앱을 완전히 종료할까? 진행 중이거나 결과 확인이 필요한 세션 ${activeSessions.length}개`,
-      detail: `세션: ${titles.join(", ")}\n\n대화 실행·압축·결과 확인이 끝나지 않았어. 종료하면 앱의 연결이 끊기고 앱 소유 로컬 Hermes도 종료돼. 서버는 잠시 뒤 실행 중인 세션을 중단할 수 있어.`,
-      buttons: ["취소", "앱 종료"],
+      title: "실행 중인 작업이 있어요",
+      message: `앱을 완전히 종료할까요? 진행 중이거나 결과 확인이 필요한 세션 ${activeSessions.length}개`,
+      detail: `세션: ${titles.join(", ")}\n\n대화 실행·압축·결과 확인이 끝나지 않았어요. 종료하면 앱의 연결이 끊기고 앱 소유 로컬 Hermes도 종료돼요. 서버는 잠시 뒤 실행 중인 세션을 중단할 수 있어요.`,
+      buttons: ["닫기", "앱 종료"],
       defaultId: 0,
       cancelId: 0,
       noLink: true,

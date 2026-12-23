@@ -35,8 +35,8 @@ function probeLabel(outcome: McpProbeResult | string | undefined, auth?: string)
   if (outcome === undefined) return null;
   if (typeof outcome === "string") return <p className="error-text" role="alert">{outcome}</p>;
   if (!outcome.ok) {
-    return <p className="error-text" role="alert">연결 테스트가 성공으로 확인되지 않았어요. MCP 서버 설정을 확인해 주세요.
-      {auth === "oauth" ? " OAuth 인증이 필요하거나 만료됐을 수 있어요. 인증 상태도 확인해 주세요." : ""}</p>;
+    return <p className="error-text" role="alert">연결 테스트가 성공으로 확인되지 않았어요. MCP 서버 설정을 확인해주세요.
+      {auth === "oauth" ? " OAuth 인증이 필요하거나 만료됐을 수 있어요. 인증 상태도 확인해주세요." : ""}</p>;
   }
   const extra = [outcome.prompts > 0 ? `프롬프트 ${outcome.prompts}개` : undefined,
     outcome.resources > 0 ? `리소스 ${outcome.resources}개` : undefined].filter(Boolean).join(" · ");
@@ -203,7 +203,7 @@ export function McpServersPanel({ target, disabled }: {
     if (actionError) {
       setError(`${actionError}${reloadError ? ` 서버 상태도 다시 조회하지 못했어요. ${reloadError}` : ""}`);
     } else if (!reloadError) {
-      setNotice(`MCP 서버 ${enabled ? "켜기" : "끄기"} 요청이 저장됐고 같은 프로필을 다시 조회했어요. 표시된 상태는 Gateway가 보고한 값이에요. 에이전트의 실제 적용 여부는 확인하지 않았어요.`);
+      setNotice(`MCP 서버 ${enabled ? "켜기" : "끄기"} 요청을 저장하고 같은 프로필을 다시 조회했어요. 표시된 상태는 Gateway가 보고한 값이에요. 에이전트의 실제 적용 여부는 확인하지 않았어요.`);
     }
     if (activeToggleId.current === id) activeToggleId.current = undefined;
     if (mounted.current && requestEpoch === epoch.current) setTogglingName(undefined);
@@ -248,7 +248,7 @@ export function McpServersPanel({ target, disabled }: {
       const args = form.args.split("\n").map((line) => line.trim()).filter(Boolean);
       if (args.length > 0) input.args = args;
       const env = parseEnvLines(form.env);
-      if (env === undefined) throw new Error("환경변수는 줄마다 KEY=VALUE 형식이어야 해요.");
+      if (env === undefined) throw new Error("환경변수는 줄마다 KEY=VALUE 형식으로 입력해주세요.");
       if (Object.keys(env).length > 0) input.env = env;
     }
     return input;
@@ -282,7 +282,7 @@ export function McpServersPanel({ target, disabled }: {
     } else {
       setForm(EMPTY_FORM);
       setFormOpen(false);
-      setNotice(`MCP 서버 추가가 저장됐고 같은 프로필을 다시 조회했어요.${reloadError ? ` 다만 목록 재조회에 실패했어요. ${reloadError}` : ""} 저장 성공과 서버 연결·도구 등록 성공은 다른 단계예요. 연결 테스트로 실제 연결을 확인해 주세요.`);
+      setNotice(`MCP 서버 추가를 저장하고 같은 프로필을 다시 조회했어요.${reloadError ? ` 다만 목록 재조회에 실패했어요. ${reloadError}` : ""} 저장 성공과 서버 연결·도구 등록 성공은 다른 단계예요. 연결 테스트로 실제 연결을 확인해주세요.`);
     }
     if (activeMutateId.current === id) activeMutateId.current = undefined;
     if (mounted.current && requestEpoch === epoch.current) setMutating(undefined);
@@ -310,9 +310,9 @@ export function McpServersPanel({ target, disabled }: {
     if (actionError) {
       setError(`${actionError}${reloadError ? ` 서버 상태도 다시 조회하지 못했어요. ${reloadError}` : ""}`);
     } else if (!reloadError) {
-      setNotice("MCP 서버 삭제가 저장됐고 같은 프로필을 다시 조회했어요. 표시된 목록은 Gateway가 보고한 값이에요.");
+      setNotice("MCP 서버 삭제를 저장하고 같은 프로필을 다시 조회했어요. 표시된 목록은 Gateway가 보고한 값이에요.");
     } else {
-      setNotice(`MCP 서버 삭제가 저장됐어요. 다만 목록 재조회에 실패했어요. ${reloadError}`);
+      setNotice(`MCP 서버 삭제를 저장했어요. 다만 목록 재조회에 실패했어요. ${reloadError}`);
     }
     if (activeMutateId.current === id) activeMutateId.current = undefined;
     if (mounted.current && requestEpoch === epoch.current) setMutating(undefined);
@@ -349,7 +349,7 @@ export function McpServersPanel({ target, disabled }: {
       const toolCount = flow.tools?.length ?? 0;
       const reloadError = await load({ clear: false });
       if (!(mounted.current && requestEpoch === epoch.current)) return;
-      setNotice(`${server.name} OAuth 인증이 완료됐어요. 서버가 확인한 도구 ${toolCount}개${reloadError ? ` · 다만 목록 재조회에 실패했어요. ${reloadError}` : " · 같은 프로필을 다시 조회했어요"}. 표시된 상태는 Gateway가 보고한 값이에요.`);
+      setNotice(`${server.name} OAuth 인증을 완료했어요. 서버가 확인한 도구 ${toolCount}개${reloadError ? ` · 다만 목록 재조회에 실패했어요. ${reloadError}` : " · 같은 프로필을 다시 조회했어요"}. 표시된 상태는 Gateway가 보고한 값이에요.`);
     } catch (reason) {
       if (!(mounted.current && requestEpoch === epoch.current)) return;
       if (reason instanceof McpOAuthCancelled) {
@@ -405,7 +405,7 @@ export function McpServersPanel({ target, disabled }: {
     const missing = entry.requiredEnv.filter((item) => item.required
       && !(installForm?.name === entry.name && installForm.env[item.name]?.trim()));
     if (missing.length > 0) {
-      setError(`필수 입력 ${missing.length}개를 채워 주세요: ${missing.map((item) => item.name).join(", ")}`);
+      setError(`필수 입력 ${missing.length}개를 채워주세요: ${missing.map((item) => item.name).join(", ")}`);
       return;
     }
     const id = ++requestId.current;
@@ -433,11 +433,11 @@ export function McpServersPanel({ target, disabled }: {
         const reload = catalogError || listError
           ? ` 다만 목록 재조회에 실패했어요. ${catalogError ?? listError}` : " 카탈로그와 서버 목록을 다시 조회했어요.";
         if (status.exitCode === 0) {
-          setNotice(`${entry.name} 백그라운드 설치가 종료됐어요(종료 코드 0).${reload} 표시된 설치·사용 상태는 Gateway가 보고한 값이에요.`);
+          setNotice(`${entry.name} 백그라운드 설치가 끝났어요(종료 코드 0).${reload} 표시된 설치·사용 상태는 Gateway가 보고한 값이에요.`);
         } else if (status.exitCode === null) {
           setError(`${entry.name} 설치 작업의 종료 상태를 확인하지 못했어요(작업이 사라졌거나 결과가 없어요).${reload}`);
         } else {
-          setError(`${entry.name} 백그라운드 설치가 실패로 끝났어요(종료 코드 ${status.exitCode}).${reload} 서버 로그에서 실패 원인을 확인해 주세요.`);
+          setError(`${entry.name} 백그라운드 설치가 실패했어요(종료 코드 ${status.exitCode}).${reload} 서버 로그에서 실패 원인을 확인해주세요.`);
         }
       } else {
         const catalogError = await fetchCatalog(requestEpoch);
@@ -445,7 +445,7 @@ export function McpServersPanel({ target, disabled }: {
         if (!(mounted.current && requestEpoch === epoch.current)) return;
         const reload = catalogError || listError
           ? ` 다만 목록 재조회에 실패했어요. ${catalogError ?? listError}` : " 카탈로그와 서버 목록을 다시 조회했어요.";
-        setNotice(`${entry.name} 카탈로그 설치가 저장됐어요.${reload} 설치 성공과 서버 연결·도구 등록 성공은 다른 단계예요. 연결 테스트로 실제 연결을 확인해 주세요.`);
+        setNotice(`${entry.name} 카탈로그 설치를 저장했어요.${reload} 설치 성공과 서버 연결·도구 등록 성공은 다른 단계예요. 연결 테스트로 실제 연결을 확인해주세요.`);
       }
       setInstallForm(undefined);
     } catch (reason) {
@@ -455,7 +455,7 @@ export function McpServersPanel({ target, disabled }: {
       const listError = await load({ clear: false });
       if (!(mounted.current && requestEpoch === epoch.current)) return;
       const reload = catalogError || listError
-        ? ` 상태 재조회도 실패했어요. ${catalogError ?? listError}` : " 설치됨 여부는 재조회한 목록으로 확인해 주세요.";
+        ? ` 상태 재조회도 실패했어요. ${catalogError ?? listError}` : " 설치됨 여부는 재조회한 목록으로 확인해주세요.";
       setError(`${toErrorMessage(reason)}${reload}`);
     } finally {
       if (activeInstallId.current === id) activeInstallId.current = undefined;
@@ -584,7 +584,7 @@ export function McpServersPanel({ target, disabled }: {
             </button>
           </div>
           {authing === server.name ? <p className="muted" role="status">
-            OAuth 인증이 진행 중이에요. 열린 브라우저에서 인증을 완료하면 상태가 자동으로 갱신돼요. 이 창을 닫거나 프로필을 바꾸면 흐름을 정리해요.
+            OAuth 인증을 진행하고 있어요. 열린 브라우저에서 인증을 완료하면 상태가 자동으로 갱신돼요. 이 창을 닫거나 프로필을 바꾸면 흐름을 정리해요.
           </p> : null}
           {confirmDelete === server.name ? <div className="mcp-confirm-delete" role="alert">
             <p className="error-text">{server.name} 서버를 이 프로필 설정에서 삭제할까요? 등록된 연결 설정이 제거돼요.</p>
@@ -621,7 +621,7 @@ export function McpServersPanel({ target, disabled }: {
       {catalogOpen && catalog ? <>
         <p className="muted" role="status">카탈로그 항목 {catalog.entries.length}개 · 설치됨 {catalog.entries.filter((entry) => entry.installed).length}개
           {catalog.skipped > 0 ? ` · 읽지 못한 항목 ${catalog.skipped}개는 건너뛰었어요.` : ""}</p>
-        {catalog.entries.length === 0 && catalog.skipped === 0 ? <p className="muted">서버에서 제공하는 카탈로그 항목이 없어요. Hermes v1.0 이상에서는 내장 MCP 카탈로그가 제거돼 위 &apos;MCP 서버 추가&apos;로 직접 등록해야 해요.</p> : null}
+        {catalog.entries.length === 0 && catalog.skipped === 0 ? <p className="muted">서버에서 제공하는 카탈로그 항목이 없어요. Hermes v1.0 이상에서는 내장 MCP 카탈로그가 없어 위 &apos;MCP 서버 추가&apos;로 직접 등록해주세요.</p> : null}
         <div className="mcp-servers-list">
           {catalog.entries.map((entry) => <div key={entry.name} className="mcp-server-row">
             <div className="mcp-server-head">
@@ -661,7 +661,7 @@ export function McpServersPanel({ target, disabled }: {
                   </button>
                 </div>}
             {installing === entry.name ? <p className="muted" role="status">
-              설치를 진행 중이에요{entry.needsInstall ? " — 백그라운드 작업이 끝나면 상태가 갱신돼요" : ""}.
+              설치를 진행하고 있어요{entry.needsInstall ? " — 백그라운드 작업이 끝나면 상태가 갱신돼요" : ""}.
             </p> : null}
             {entry.postInstall ? <p className="muted">설치 후 안내: {entry.postInstall}</p> : null}
           </div>)}

@@ -20,7 +20,7 @@ it("loads only on click, renders HTML as text, marks truncation and releases on 
   fireEvent.click(screen.getByRole("button", { name: "보고서 텍스트 미리보기" }));
   await screen.findByRole("alert");
   fireEvent.click(screen.getByRole("button", { name: "보고서 텍스트 미리보기" }));
-  await screen.findByText("큰 파일이라 앞부분만 표시했어.");
+  await screen.findByText("큰 파일이라 앞부분만 표시했어요.");
   expect(document.querySelector("pre")?.textContent).toBe("<script>window.unsafe=true</script>");
   expect(document.querySelector("script")).toBeNull();
   // 본문은 effect의 showModal() 전에 렌더된다. 닫힌 dialog 안의 버튼은 접근성 트리에 없으니 열릴 때까지 기다린다.
@@ -33,7 +33,7 @@ it("shows a save-only notice for binary previews instead of decoded text", async
   Object.defineProperty(window, "agentClient", { configurable: true, value: { readSessionFile: read } });
   render(<MessageFile file={file} target={target} busy={false} />);
   fireEvent.click(screen.getByRole("button", { name: "보고서 텍스트 미리보기" }));
-  await screen.findByText(/바이너리 파일이야/);
+  await screen.findByText(/바이너리 파일이에요/);
   expect(document.querySelector("pre")).toBeNull();
 });
 
@@ -50,7 +50,7 @@ it("saves to a user-picked path only after the OS dialog resolves and reports ca
   await vi.waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
   expect(screen.queryByRole("status")).toBeNull();
   fireEvent.click(button);
-  await screen.findByText("저장했어: C:/Users/me/Downloads/report.html");
+  await screen.findByText("저장했어요: C:/Users/me/Downloads/report.html");
   fireEvent.click(button);
   await screen.findByRole("alert");
 });

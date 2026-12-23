@@ -59,7 +59,7 @@ export function WatchSettings() {
     const before = key;
     setBusy(true); setMessage(''); setMessageError(false);
     try { await action(); }
-    catch (error) { if (before === keyRef.current) { setMessageError(true); setMessage(error instanceof Error ? error.message : '워치 설정을 처리하지 못했어.'); } }
+    catch (error) { if (before === keyRef.current) { setMessageError(true); setMessage(error instanceof Error ? error.message : '워치 설정을 처리하지 못했어요.'); } }
     finally { if (before === keyRef.current) setBusy(false); }
   };
   const button = (label: string, onPress: () => void, disabled = false) => <Pressable accessibilityRole="button" accessibilityLabel={label}
@@ -73,23 +73,23 @@ export function WatchSettings() {
     {mode.watch && <>
       <Text style={[typography.caption, { color: palette.ink3 }]}>
         {snap.connection === 'open' && settings.sessionId && appRuntime.registry.watchReady(settings.sessionId)
-          ? '폰의 워치 대화가 서버에 연결됐어.' : '폰의 워치 대화 연결을 확인 중이야.'}
+          ? '폰의 워치 대화가 서버에 연결됐어요.' : '폰의 워치 대화 연결을 확인 중이에요.'}
       </Text>
       <Text style={[typography.secondary, { color: palette.ink2 }]}>
-        {nodesLoading ? 'Wear OS 기기 연결을 확인 중이야.' : nodesError ? 'Wear OS 기기 연결을 확인하지 못했어.'
-          : nodes === 0 ? '마지막 확인에서 연결된 Wear OS 기기가 없었어.'
-            : nodes !== null ? `마지막 확인에서 Wear OS 기기 ${nodes}개가 연결돼 있었어.` : 'Wear OS 기기 연결은 아직 확인하지 못했어.'}
+        {nodesLoading ? 'Wear OS 기기 연결을 확인 중이에요.' : nodesError ? 'Wear OS 기기 연결을 확인하지 못했어요.'
+          : nodes === 0 ? '마지막 확인에서 연결된 Wear OS 기기가 없었어요.'
+            : nodes !== null ? `마지막 확인에서 Wear OS 기기 ${nodes}개가 연결돼 있었어요.` : 'Wear OS 기기 연결은 아직 확인하지 못했어요.'}
       </Text>
-      <Text style={[typography.caption, { color: palette.ink3 }]}>기기 연결만 확인해. 워치 앱의 수신이나 실행은 확인하지 못해.</Text>
+      <Text style={[typography.caption, { color: palette.ink3 }]}>기기 연결만 확인해요. 워치 앱의 수신이나 실행은 확인하지 못해요.</Text>
       {button('워치 기기 연결 다시 확인', () => setNodesRetry(value => value + 1), nodesLoading)}
     </>}
-    {!key && <Text style={[typography.secondary, { color: palette.ink3 }]}>서버에 로그인하고 프로필을 확인하면 설정할 수 있어.</Text>}
-    {!!key && !matches && <Text style={[typography.secondary, { color: palette.ink3 }]}>워치 설정을 불러오는 중이거나 읽지 못했어.</Text>}
+    {!key && <Text style={[typography.secondary, { color: palette.ink3 }]}>서버에 로그인하고 프로필을 확인하면 설정할 수 있어요.</Text>}
+    {!!key && !matches && <Text style={[typography.secondary, { color: palette.ink3 }]}>워치 설정을 불러오는 중이거나 읽지 못했어요.</Text>}
     {!!key && !matches && button('워치 설정 다시 불러오기', () => {
       const before = key;
       setBusy(true); setMessage(''); setMessageError(false);
       void appRuntime.retryWatchSettings().catch(error => {
-        if (before === keyRef.current) { setMessageError(true); setMessage(error instanceof Error ? error.message : '워치 설정을 읽지 못했어.'); }
+        if (before === keyRef.current) { setMessageError(true); setMessage(error instanceof Error ? error.message : '워치 설정을 읽지 못했어요.'); }
       }).finally(() => { if (before === keyRef.current) setBusy(false); });
     }, busy)}
     {mode.watch
@@ -103,13 +103,13 @@ export function WatchSettings() {
       style={[styles.input, { color: palette.ink1, borderColor: palette.surface2, backgroundColor: palette.surface3 }]} />
     {button('음성 설정 저장', () => void run(async () => {
       const selected = appRuntime.getScope();
-      if (!selected || selected.baseUrl !== scope?.baseUrl || selected.profile !== profile || selected.owner !== owner) throw new Error('연결 범위가 바뀌었어.');
+      if (!selected || selected.baseUrl !== scope?.baseUrl || selected.profile !== profile || selected.owner !== owner) throw new Error('연결 범위가 바뀌었어요.');
       await appRuntime.watch.saveSpeech(selected, hints, dictionary.split(/\r?\n/));
-      if (keyRef.current === key) setMessage('음성 설정을 폰에 저장했어.');
+      if (keyRef.current === key) setMessage('음성 설정을 폰에 저장했어요.');
     }), !matches)}
-    <Text style={[typography.caption, { color: palette.ink3 }]}>힌트와 사전만 워치로 보내. 음성 서비스 키는 워치에서 관리해.</Text>
+    <Text style={[typography.caption, { color: palette.ink3 }]}>힌트와 사전만 워치로 보내요. 음성 서비스 키는 워치에서 관리해요.</Text>
     {mode.watch && <Text style={[typography.caption, { color: delivery === 'failed' ? palette.error : palette.ink3 }]}>
-      {delivery === 'failed' ? '폰에 저장했지만 워치 설정 전송 요청에 실패했어.' : delivery === 'accepted' ? '폰에서 전송을 요청했어. 워치 수신은 아직 확인하지 못했어.' : '워치 설정 전송을 요청하는 중이야.'}
+      {delivery === 'failed' ? '폰에 저장했지만 워치 설정 전송 요청에 실패했어요.' : delivery === 'accepted' ? '폰에서 전송을 요청했어요. 워치 수신은 아직 확인하지 못했어요.' : '워치 설정 전송을 요청하는 중이에요.'}
     </Text>}
     {!!message && <Text accessibilityRole={messageError ? 'alert' : 'text'} style={[typography.secondary, { color: messageError ? palette.error : palette.ink2 }]}>{message}</Text>}
   </View>;

@@ -139,7 +139,7 @@ describe("PetSurface status bubbles", () => {
         settings={settings}
       />,
     );
-    expect(screen.getByRole("alert").textContent).toContain("끝났어!");
+    expect(screen.getByRole("alert").textContent).toContain("완료했어요!");
   });
 });
 
@@ -149,7 +149,7 @@ describe("PetSurface file drop", () => {
     const surface = container.querySelector(".pet-surface")!;
 
     fireEvent.dragOver(surface);
-    expect(screen.getByText("여기 놓으면 첨부할게")).toBeTruthy();
+    expect(screen.getByText("여기에 놓으면 첨부해요")).toBeTruthy();
 
     const file = new File([new Uint8Array(12)], "note.txt", { type: "text/plain" });
     fireEvent.drop(surface, { dataTransfer: { files: [file] } });

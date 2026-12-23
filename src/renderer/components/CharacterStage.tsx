@@ -46,7 +46,7 @@ export function CharacterStage({
       </div>
       {hasConversation ? null : connected ? (
         <>
-          <p className="stage-greet">오늘은 뭐부터 할까?</p>
+          <p className="stage-greet">오늘은 무엇부터 시작할까요?</p>
           <div className="stage-chips">
             {recentSession ? (
               <button
@@ -84,7 +84,7 @@ export function CharacterStage({
       ) : (
         <>
           <p className="stage-greet">
-            {connecting ? `${companionName}에 연결 중…` : "Hermes에 연결하면 바로 이야기할 수 있어."}
+            {connecting ? `${companionName}에 연결 중…` : "Hermes에 연결하면 바로 대화할 수 있어요."}
           </p>
           {!connected && !connecting ? (
             <div className="stage-chips">

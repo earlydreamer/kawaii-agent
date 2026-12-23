@@ -52,7 +52,7 @@ export function ProfilePicker({ target, value, disabled, onSelect, selectionNote
   async function create() {
     if (disabled || creatingRef.current) return;
     const name = newName.trim();
-    if (!name) { setCreateError("프로필 이름을 입력해 주세요."); return; }
+    if (!name) { setCreateError("프로필 이름을 입력해주세요."); return; }
     creatingRef.current = true;
     setCreating(true);
     setCreateError(undefined);
@@ -82,7 +82,7 @@ export function ProfilePicker({ target, value, disabled, onSelect, selectionNote
   async function rename() {
     if (disabled || !renaming || mutatingRef.current) return;
     const draft = renaming.draft.trim();
-    if (!draft) { setMutateError("새 이름을 입력해 주세요."); return; }
+    if (!draft) { setMutateError("새 이름을 입력해주세요."); return; }
     mutatingRef.current = true;
     setMutating(true);
     setMutateError(undefined);
@@ -138,7 +138,7 @@ export function ProfilePicker({ target, value, disabled, onSelect, selectionNote
       연결된 서버의 프로필
       <select aria-label="서버 프로필 선택" value={profiles.includes(value) ? value : ""}
         disabled={busy} onChange={(event) => { if (event.target.value) onSelect(event.target.value); }}>
-        <option value="">프로필을 선택해 주세요</option>
+        <option value="">프로필을 선택해주세요</option>
         {profiles.map((name) => <option key={name} value={name}>{name}</option>)}
       </select>
     </label> : null}

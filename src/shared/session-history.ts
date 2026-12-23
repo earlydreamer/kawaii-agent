@@ -230,9 +230,9 @@ function normalizeMessage(row: unknown): SessionHistoryMessage | undefined {
 }
 
 function parseMessageRows(value: unknown): SessionHistoryMessage[] {
-  if (!value || typeof value !== "object") throw new Error("메시지 응답 형식을 확인하지 못했어.");
+  if (!value || typeof value !== "object") throw new Error("메시지 응답 형식을 확인하지 못했어요.");
   const body = value as Record<string, unknown>;
-  if (!Array.isArray(body.messages)) throw new Error("메시지 응답 형식을 확인하지 못했어.");
+  if (!Array.isArray(body.messages)) throw new Error("메시지 응답 형식을 확인하지 못했어요.");
   return (body.messages as unknown[]).flatMap((row) => {
     const parsed = normalizeMessage(row);
     return parsed ? [parsed] : [];
@@ -242,7 +242,7 @@ function parseMessageRows(value: unknown): SessionHistoryMessage[] {
 /** 전체 대화 이력용이다. 관리 화면의 300자 미리보기와 달리 표시 본문을 자르지 않는다. */
 export function parseSessionTranscriptRows(value: unknown): SessionHistoryMessage[] {
   if (!value || typeof value !== "object" || !Array.isArray((value as Record<string, unknown>).messages)) {
-    throw new Error("메시지 응답 형식을 확인하지 못했어.");
+    throw new Error("메시지 응답 형식을 확인하지 못했어요.");
   }
   const rows = (value as { messages: unknown[] }).messages;
   const seen = new Set<number>();
@@ -250,7 +250,7 @@ export function parseSessionTranscriptRows(value: unknown): SessionHistoryMessag
   for (const raw of rows) {
     const message = normalizeMessage(raw);
     if (!message || !Number.isSafeInteger(message.id) || message.id <= 0 || seen.has(message.id)) {
-      throw new Error("메시지 행의 식별자를 확인하지 못했어.");
+      throw new Error("메시지 행의 식별자를 확인하지 못했어요.");
     }
     seen.add(message.id);
     const row = raw as Record<string, unknown>;
@@ -269,9 +269,9 @@ export function parseSessionTranscriptRows(value: unknown): SessionHistoryMessag
 
 /** `GET /api/sessions/{id}/timeline` 응답을 정규화한다. 형식이 다르면 throw. */
 export function parseTimelineResponse(value: unknown, sessionId: string): SessionTimelinePage {
-  if (!value || typeof value !== "object") throw new Error("요청 목차 응답 형식을 확인하지 못했어.");
+  if (!value || typeof value !== "object") throw new Error("요청 목차 응답 형식을 확인하지 못했어요.");
   const body = value as Record<string, unknown>;
-  if (!Array.isArray(body.entries)) throw new Error("요청 목차 응답 형식을 확인하지 못했어.");
+  if (!Array.isArray(body.entries)) throw new Error("요청 목차 응답 형식을 확인하지 못했어요.");
   const pagination = body.pagination && typeof body.pagination === "object"
     ? body.pagination as Record<string, unknown>
     : {};

@@ -40,7 +40,7 @@ export class ThemePreferenceOwner {
     if (this.loading) return this.loading;
     this.loading = (async () => {
       try { this.set({ choice: parseThemeChoice(await this.storage.load()), ready: true, error: '' }); }
-      catch { this.set({ choice: 'system', ready: true, error: '화면 설정을 불러오지 못했어. 다시 선택해줘.' }); }
+      catch { this.set({ choice: 'system', ready: true, error: '화면 설정을 불러오지 못했어요. 다시 선택해주세요.' }); }
     })();
     return this.loading;
   }
@@ -48,7 +48,7 @@ export class ThemePreferenceOwner {
     if (!this.value.ready || this.value.saving || (choice === this.value.choice && !this.value.error)) return;
     this.set({ saving: true, error: '' });
     try { await this.storage.save(choice); this.set({ choice }); }
-    catch { this.set({ error: '화면 설정을 저장하지 못했어. 다시 시도해줘.' }); }
+    catch { this.set({ error: '화면 설정을 저장하지 못했어요. 다시 시도해주세요.' }); }
     finally { this.set({ saving: false }); }
   }
 }

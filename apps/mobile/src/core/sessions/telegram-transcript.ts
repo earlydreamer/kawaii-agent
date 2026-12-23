@@ -24,14 +24,14 @@ export function telegramTranscript(value: unknown, storedId: string, profile: st
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('메시지 응답 형식 오류');
   const body = value as Record<string, unknown>;
   if (body.session_id !== storedId || (body.profile != null && body.profile !== profile) || !Array.isArray(body.messages)) {
-    throw new Error('메시지 응답의 대상이 달라.');
+    throw new Error('메시지 응답의 대상이 달라요.');
   }
   if (!body.pagination || typeof body.pagination !== 'object' || Array.isArray(body.pagination)) throw new Error('메시지 페이지 형식 오류');
   const page = body.pagination as Record<string, unknown>;
   if ((page.limit !== undefined && page.limit !== TELEGRAM_TAIL_LIMIT)
     || (page.offset !== undefined && page.offset !== 0) || page.order !== 'latest'
     || (page.returned !== undefined && page.returned !== body.messages.length)
-    || body.messages.length > TELEGRAM_TAIL_LIMIT) throw new Error('메시지 페이지가 요청과 달라.');
+    || body.messages.length > TELEGRAM_TAIL_LIMIT) throw new Error('메시지 페이지가 요청과 달라요.');
   return restTranscript(value);
 }
 

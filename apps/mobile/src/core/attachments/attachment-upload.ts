@@ -40,14 +40,14 @@ export type UploadOutcome =
 
 export type DetachDeps = Pick<UploadDeps, 'client' | 'runtimeId' | 'scope' | 'wireMode'> & { stillCurrent?: () => boolean; onDetached?: (path: string) => void };
 
-const STALE_IMAGE = '이미지 업로드 중 연결이 바뀌었어. 서버 기록을 확인해줘.';
-const STALE_FILE = '파일 업로드 중 연결이 바뀌었어. 서버 기록을 확인해줘.';
-const UNSUPPORTED_IMAGE = '이 서버는 이미지 업로드를 지원하지 않아.';
-const UNSUPPORTED_FILE = '이 서버는 파일 첨부를 지원하지 않아.';
-const REJECTED_IMAGE = 'Hermes가 이미지 업로드를 거부했어. 이미지와 서버 상태를 확인해줘.';
-const REJECTED_FILE = 'Hermes가 파일 첨부를 거부했어. 파일과 서버 상태를 확인해줘.';
-const UNCERTAIN_IMAGE = '이미지 첨부 여부가 불확실해. 다시 연결해서 서버 상태를 확인해. 자동으로 재전송하지 않았어.';
-const UNCERTAIN_FILE = '파일 첨부 여부가 불확실해. 다시 연결해서 서버 상태를 확인해. 자동으로 재전송하지 않았어.';
+const STALE_IMAGE = '이미지 업로드 중 연결이 바뀌었어요. 서버 기록을 확인해주세요.';
+const STALE_FILE = '파일 업로드 중 연결이 바뀌었어요. 서버 기록을 확인해주세요.';
+const UNSUPPORTED_IMAGE = '이 서버는 이미지 업로드를 지원하지 않아요.';
+const UNSUPPORTED_FILE = '이 서버는 파일 첨부를 지원하지 않아요.';
+const REJECTED_IMAGE = 'Hermes가 이미지 업로드를 거절했어요. 이미지와 서버 상태를 확인해주세요.';
+const REJECTED_FILE = 'Hermes가 파일 첨부를 거절했어요. 파일과 서버 상태를 확인해주세요.';
+const UNCERTAIN_IMAGE = '이미지 첨부 여부가 불확실해요. 다시 연결해서 서버 상태를 확인해주세요. 자동으로 재전송하지 않았어요.';
+const UNCERTAIN_FILE = '파일 첨부 여부가 불확실해요. 다시 연결해서 서버 상태를 확인해주세요. 자동으로 재전송하지 않았어요.';
 /** JSON-RPC "method not found". */
 const METHOD_NOT_FOUND = -32601;
 /** 해제 대상이 이미 서버에 없다. */
@@ -98,7 +98,7 @@ export async function uploadAttachments(deps: UploadDeps, originalText: string, 
       if (!deps.stillCurrent()) return stale(false);
       const raw = error instanceof Error ? error.message : '';
       const message = !raw || raw.startsWith('ERR_GATEWAY_')
-        ? '첨부 파일 전송 중 연결이 바뀌었어. 다시 연결해서 시도해줘.'
+        ? '첨부 파일 전송 중 연결이 바뀌었어요. 다시 연결해서 시도해주세요.'
         : raw;
       return {
         ok: false,
@@ -112,7 +112,7 @@ export async function uploadAttachments(deps: UploadDeps, originalText: string, 
   for (const image of images) {
     if (!deps.stillCurrent()) return stale(false);
     try { await deps.imageStarted?.([...stagedImagePaths]); }
-    catch { return { ok: false, kind: 'rejected', message: '이미지 전송 상태를 저장하지 못했어. 다시 시도해줘.', stagedImagePaths }; }
+    catch { return { ok: false, kind: 'rejected', message: '이미지 전송 상태를 저장하지 못했어요. 다시 시도해주세요.', stagedImagePaths }; }
     if (!deps.stillCurrent()) return stale(false);
     try {
       const result = record(await deps.client.request('image.attach_bytes', {
@@ -121,7 +121,7 @@ export async function uploadAttachments(deps: UploadDeps, originalText: string, 
       if (!deps.stillCurrent()) return stale(false);
       const path = str(result.path);
       // 형식이 어긋난 응답은 접수 여부를 알 수 없다(데스크톱도 일반 Error로 불확실 처리).
-      if (result.attached !== true || !path) throw new Error('첨부 접수 상태를 확인하지 못했어.');
+      if (result.attached !== true || !path) throw new Error('첨부 접수 상태를 확인하지 못했어요.');
       stagedImagePaths.push(path);
       if (isCanonical) deps.onCanonicalImage?.({ path, mime: str(result.mime) || image.mimeType });
       deps.imageConfirmed?.([...stagedImagePaths]);
@@ -140,7 +140,7 @@ export async function uploadAttachments(deps: UploadDeps, originalText: string, 
       if (!deps.stillCurrent()) return stale(true);
       const refText = str(result.ref_text);
       // file.detach는 없다. 제출되지 않은 ref는 서버에 남아도 영향이 없다.
-      if (result.attached !== true || !refText) throw new Error('첨부 참조를 확인하지 못했어.');
+      if (result.attached !== true || !refText) throw new Error('첨부 참조를 확인하지 못했어요.');
       refTexts.push(refText);
     } catch (error) {
       return deps.stillCurrent() ? failed(error, true) : stale(true);

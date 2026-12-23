@@ -500,7 +500,7 @@ describe("ManagementSurface toolset detail settings", () => {
     fireEvent.click(screen.getByRole("button", { name: "설치 후처리 실행" }));
     await screen.findByText(/설치 후처리\(fal-install\)를 시작했어요/);
     expect(api.runToolsetPostSetup).toHaveBeenCalledWith("image_gen", "fal-install", connection);
-    await screen.findByText(/실패로 끝났어요\(종료 코드 1\)/, undefined, { timeout: 8000 });
+    await screen.findByText(/실패했어요\(종료 코드 1\)/, undefined, { timeout: 8000 });
     expect(api.getToolsetActionStatus).toHaveBeenCalled();
   }, 15000);
 });
@@ -547,7 +547,7 @@ describe("ManagementSurface profile skills", () => {
     finish({ ok: true, name: "web-search", enabled: false });
 
     await waitFor(() => expect(getProfileSkills).toHaveBeenCalledTimes(2));
-    await screen.findByText(/스킬 끄기 요청이 저장됐고 같은 프로필을 다시 조회했어요\. 표시된 상태는 Gateway가 보고한 값이에요\. 에이전트의 실제 적용 여부는 확인하지 않았어요\./);
+    await screen.findByText(/스킬 끄기 요청을 저장하고 같은 프로필을 다시 조회했어요\. 표시된 상태는 Gateway가 보고한 값이에요\. 에이전트의 실제 적용 여부는 확인하지 않았어요\./);
     expect(toggle).toHaveProperty("checked", false);
     expect(setProfileSkillEnabled).toHaveBeenCalledWith("web-search", false, connection);
   });
@@ -705,7 +705,7 @@ describe("ManagementSurface profile skills", () => {
     expect(deleteProfileSkill).not.toHaveBeenCalled();
     expect(screen.getByText(/아카이브돼요/)).toBeTruthy();
     fireEvent.click(within(skillsRegion).getByRole("button", { name: "삭제 확인" }));
-    await screen.findByText(/영구 삭제가 아니라 아카이브돼요/);
+    await screen.findByText(/영구 삭제가 아니라 아카이브예요/);
     expect(deleteProfileSkill).toHaveBeenCalledWith("my-skill", connection);
     await waitFor(() => expect(getProfileSkills).toHaveBeenCalledTimes(2));
   });
@@ -878,7 +878,7 @@ describe("ManagementSurface skills hub", () => {
     expect(installSkillHub).toHaveBeenCalledWith("official:pdf", connection);
     await waitFor(() => expect(getSkillHubActionStatus).toHaveBeenCalledTimes(2), { timeout: 5000 });
     expect(getSkillHubActionStatus).toHaveBeenCalledWith("skills-install-pdf-abcd1234", connection);
-    await screen.findByText(/pdf 설치 작업이 종료됐어요\(종료 코드 0\)/);
+    await screen.findByText(/pdf 설치 작업이 끝났어요\(종료 코드 0\)/);
     await screen.findByText("pdf · 설치됨");
     expect(listSkillHubSources).toHaveBeenCalledTimes(2);
   });
@@ -906,7 +906,7 @@ describe("ManagementSurface skills hub", () => {
     fireEvent.click(screen.getByRole("button", { name: "제거" }));
     fireEvent.click(screen.getByRole("button", { name: "제거 확인" }));
     await waitFor(() => expect(uninstallSkillHub).toHaveBeenCalledWith("pdf", connection));
-    await waitFor(() => expect(screen.getByText(/제거 작업이 실패로 끝났어요\(종료 코드 1\)/)).toBeTruthy(), { timeout: 5000 });
+    await waitFor(() => expect(screen.getByText(/제거 작업이 실패했어요\(종료 코드 1\)/)).toBeTruthy(), { timeout: 5000 });
   });
 
   it("updates installed hub skills via the shared skills-update action", async () => {
@@ -925,7 +925,7 @@ describe("ManagementSurface skills hub", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "설치된 Hub 스킬 업데이트" }));
     await waitFor(() => expect(updateSkillsHub).toHaveBeenCalledWith(connection));
-    await waitFor(() => expect(screen.getByText(/업데이트 작업이 종료됐어요\(종료 코드 0\)/)).toBeTruthy(), { timeout: 5000 });
+    await waitFor(() => expect(screen.getByText(/업데이트 작업이 끝났어요\(종료 코드 0\)/)).toBeTruthy(), { timeout: 5000 });
     expect(getSkillHubActionStatus).toHaveBeenCalledWith("skills-update", connection);
   });
 });
@@ -973,7 +973,7 @@ describe("ManagementSurface MCP servers", () => {
     finish({ ok: true, name: "files", enabled: false });
 
     await waitFor(() => expect(getMcpServers).toHaveBeenCalledTimes(2));
-    await screen.findByText(/MCP 서버 끄기 요청이 저장됐고 같은 프로필을 다시 조회했어요\. 표시된 상태는 Gateway가 보고한 값이에요\. 에이전트의 실제 적용 여부는 확인하지 않았어요\./);
+    await screen.findByText(/MCP 서버 끄기 요청을 저장하고 같은 프로필을 다시 조회했어요\. 표시된 상태는 Gateway가 보고한 값이에요\. 에이전트의 실제 적용 여부는 확인하지 않았어요\./);
     expect(toggle).toHaveProperty("checked", false);
     expect(setMcpServerEnabled).toHaveBeenCalledWith("files", false, connection);
   });
@@ -1033,7 +1033,7 @@ describe("ManagementSurface MCP servers", () => {
       { name: "notes", transport: "stdio", command: "npx", args: ["-y", "notes-server"], env: { API_KEY: "abc", EMPTY: "" } },
       connection,
     ));
-    await screen.findByText(/MCP 서버 추가가 저장됐고 같은 프로필을 다시 조회했어요/);
+    await screen.findByText(/MCP 서버 추가를 저장하고 같은 프로필을 다시 조회했어요/);
     expect(screen.queryByLabelText("실행 명령")).toBeNull();
     expect(getMcpServers).toHaveBeenCalledTimes(2);
   });
@@ -1057,7 +1057,7 @@ describe("ManagementSurface MCP servers", () => {
       { name: "remote", transport: "http", url: "https://mcp.example", auth: "header", bearerToken: "secret-token" },
       connection,
     ));
-    await screen.findByText(/MCP 서버 추가가 저장됐고/);
+    await screen.findByText(/MCP 서버 추가를 저장하고/);
     expect(screen.queryByDisplayValue("secret-token")).toBeNull();
   });
 
@@ -1095,7 +1095,7 @@ describe("ManagementSurface MCP servers", () => {
     fireEvent.click(screen.getByRole("button", { name: "삭제" }));
     fireEvent.click(screen.getByRole("button", { name: "삭제 확인" }));
     await waitFor(() => expect(removeMcpServer).toHaveBeenCalledWith("files", connection));
-    await screen.findByText(/MCP 서버 삭제가 저장됐고 같은 프로필을 다시 조회했어/);
+    await screen.findByText(/MCP 서버 삭제를 저장하고 같은 프로필을 다시 조회했어요/);
     expect(getMcpServers).toHaveBeenCalledTimes(2);
   });
 
@@ -1145,7 +1145,7 @@ describe("ManagementSurface MCP catalog", () => {
     fireEvent.click(screen.getByRole("button", { name: "설치" }));
     await waitFor(() => expect(installMcpCatalogEntry)
       .toHaveBeenCalledWith({ name: "files", env: { ROOT_DIR: "/srv" }, enable: true }, connection));
-    await screen.findByText(/카탈로그 설치가 저장됐어요/);
+    await screen.findByText(/카탈로그 설치를 저장했어요/);
     await waitFor(() => expect(listMcpCatalog).toHaveBeenCalledTimes(2));
     // 자동 조회 1회 + 설치 후 재조회 1회
     await waitFor(() => expect(getMcpServers).toHaveBeenCalledTimes(2));
@@ -1170,7 +1170,7 @@ describe("ManagementSurface MCP catalog", () => {
     fireEvent.click(screen.getByRole("button", { name: "설치" }));
     // 첫 폴링은 1.5초 뒤에 발생하므로 waitFor 기본 타임아웃(1초)보다 길게 잡는다.
     await waitFor(() => expect(getMcpActionStatus).toHaveBeenCalledWith("mcp-install-big-abcd1234", connection), { timeout: 4000 });
-    await screen.findByText(/백그라운드 설치가 종료됐어요\(종료 코드 0\)/, undefined, { timeout: 4000 });
+    await screen.findByText(/백그라운드 설치가 끝났어요\(종료 코드 0\)/, undefined, { timeout: 4000 });
     await waitFor(() => expect(listMcpCatalog).toHaveBeenCalledTimes(2));
   });
 
@@ -1190,7 +1190,7 @@ describe("ManagementSurface MCP catalog", () => {
     fireEvent.click(screen.getByRole("button", { name: "카탈로그 불러오기" }));
     await screen.findByRole("button", { name: "설치" });
     fireEvent.click(screen.getByRole("button", { name: "설치" }));
-    await screen.findByText(/백그라운드 설치가 실패로 끝났어요\(종료 코드 1\)/, undefined, { timeout: 4000 });
+    await screen.findByText(/백그라운드 설치가 실패했어요\(종료 코드 1\)/, undefined, { timeout: 4000 });
     expect(screen.getByRole("button", { name: "설치" })).toBeTruthy();
   });
 
@@ -1215,7 +1215,7 @@ describe("ManagementSurface MCP catalog", () => {
     selectArea("MCP 서버");
     await screen.findByText("등록된 MCP 서버가 없어요.");
     fireEvent.click(screen.getByRole("button", { name: "카탈로그 불러오기" }));
-    await screen.findByText(/내장 MCP 카탈로그가 제거돼/);
+    await screen.findByText(/내장 MCP 카탈로그가 없어/);
   });
 });
 
@@ -1257,7 +1257,7 @@ describe("ManagementSurface MCP OAuth", () => {
     await waitFor(() => expect(startMcpOauth).toHaveBeenCalledWith("remote", connection));
     await waitFor(() => expect(openExternal).toHaveBeenCalledWith("https://provider.example/auth?state=s"));
     await waitFor(() => expect(getMcpOauthFlow).toHaveBeenCalledWith("f1", connection));
-    await screen.findByText(/remote OAuth 인증이 완료됐어요\. 서버가 확인한 도구 2개/);
+    await screen.findByText(/remote OAuth 인증을 완료했어요\. 서버가 확인한 도구 2개/);
     expect(getMcpServers).toHaveBeenCalledTimes(2);
   });
 

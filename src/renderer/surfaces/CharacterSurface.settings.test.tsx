@@ -85,7 +85,7 @@ describe("CharacterSurface settings button", () => {
     fireEvent.click(opener);
     expect(document.activeElement).toBe(screen.getByLabelText("Hermes 주소"));
 
-    fireEvent.click(screen.getByRole("button", { name: "취소" }));
+    fireEvent.click(screen.getByRole("button", { name: "닫기" }));
 
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.activeElement).toBe(opener);

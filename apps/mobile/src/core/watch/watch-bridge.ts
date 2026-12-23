@@ -64,7 +64,7 @@ export class WatchBridge {
       if ((parsed.sessionId !== undefined && (typeof parsed.sessionId !== 'string' || !parsed.sessionId || parsed.sessionId.length > 512))
         || (parsed.hints !== undefined && typeof parsed.hints !== 'string')
         || (parsed.dictionary !== undefined && (!Array.isArray(parsed.dictionary) || !parsed.dictionary.every(row => typeof row === 'string')))) throw new Error();
-    } catch { throw new Error('저장된 워치 설정을 읽지 못했어.'); }
+    } catch { throw new Error('저장된 워치 설정을 읽지 못했어요.'); }
     this.scopeHash = hash;
     this.settingsValue = {
       ...(typeof parsed.sessionId === 'string' && parsed.sessionId ? { sessionId: parsed.sessionId } : {}),
@@ -78,10 +78,10 @@ export class WatchBridge {
   private write(scope: NotificationScope, patch: Partial<WatchSettings>): Promise<void> {
     const run = this.scopeRun;
     const operation = this.writeQueue.then(async () => {
-      if (run !== this.scopeRun || !same(scope, this.scope) || !this.scopeHash) throw new Error('연결 범위가 바뀌었어.');
+      if (run !== this.scopeRun || !same(scope, this.scope) || !this.scopeHash) throw new Error('연결 범위가 바뀌었어요.');
       const next = { ...this.settingsValue, ...patch };
       await saveWatchSettings(scope.owner, this.scopeHash, next);
-      if (run !== this.scopeRun || !same(scope, this.scope)) throw new Error('연결 범위가 바뀌었어.');
+      if (run !== this.scopeRun || !same(scope, this.scope)) throw new Error('연결 범위가 바뀌었어요.');
       this.settingsValue = next;
       this.sessionPersisted = !!next.sessionId;
       this.changed();
@@ -91,10 +91,10 @@ export class WatchBridge {
   }
 
   async saveSpeech(scope: NotificationScope, hints: string, dictionary: string[]) {
-    if (hints.length > 4000 || dictionary.length > 300 || dictionary.some(word => word.length > 200)) throw new Error('음성 힌트나 사전이 너무 길어.');
+    if (hints.length > 4000 || dictionary.length > 300 || dictionary.some(word => word.length > 200)) throw new Error('음성 힌트나 사전이 너무 길어요.');
     const cleanHints = hints.trim();
     const cleanDictionary = dictionary.map(word => word.trim()).filter(Boolean);
-    if (!speechPayloadFits(cleanHints, cleanDictionary)) throw new Error('워치로 보낼 음성 설정이 너무 커.');
+    if (!speechPayloadFits(cleanHints, cleanDictionary)) throw new Error('워치로 보낼 음성 설정이 너무 커요.');
     await this.write(scope, { hints: cleanHints, dictionary: cleanDictionary });
     if (this.active) this.publishConfig();
   }
@@ -114,7 +114,7 @@ export class WatchBridge {
     const run = this.scopeRun;
     const current = () => run === this.scopeRun && same(scope, this.scope) && !!this.scopeHash
       && this.enabled() && this.registry.notificationOwner === scope.owner && this.snapshot().auth.authenticated;
-    if (!current() || this.snapshot().connection !== 'open') throw new Error('서버 연결을 확인한 뒤 다시 시도해줘.');
+    if (!current() || this.snapshot().connection !== 'open') throw new Error('서버 연결을 확인한 뒤 다시 시도해주세요.');
     let id = this.settingsValue.sessionId;
     if (!id) {
       id = await this.registry.createWatch();
@@ -124,13 +124,13 @@ export class WatchBridge {
         this.changed();
         await this.write(scope, { sessionId: id });
       }
-      if (!current()) { this.registry.releaseWatch(); throw new Error('워치 연결이 중지됐어.'); }
+      if (!current()) { this.registry.releaseWatch(); throw new Error('워치 연결이 중지됐어요.'); }
     } else {
       if (!this.sessionPersisted) await this.write(scope, { sessionId: id });
       await this.registry.retainWatch(id);
-      if (!current()) { this.registry.releaseWatch(); throw new Error('워치 연결이 중지됐어.'); }
+      if (!current()) { this.registry.releaseWatch(); throw new Error('워치 연결이 중지됐어요.'); }
     }
-    if (!this.registry.watchReady(id)) { this.registry.releaseWatch(); throw new Error('워치 대화를 복원하지 못했어. 다시 시도해줘.'); }
+    if (!this.registry.watchReady(id)) { this.registry.releaseWatch(); throw new Error('워치 대화를 복원하지 못했어요. 다시 시도해주세요.'); }
     this.active = true;
     this.generation = this.snapshot().generation;
     this.epoch = Crypto.randomUUID();

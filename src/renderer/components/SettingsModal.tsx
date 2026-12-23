@@ -49,9 +49,9 @@ function AvatarPackField({ selected }: { selected?: string }) {
         </select>
       </label>
       <p className="muted">
-        사용 권리가 있는 자산만 골라줘. <code>{directory}</code> 아래 폴더에 avatar.json과 PNG 레이어를 두면 목록에 나타나.
+        사용 권리가 있는 자산만 선택해주세요. <code>{directory}</code> 아래 폴더에 avatar.json과 PNG 레이어를 두면 목록에 나타나요.
       </p>
-      {error ? <p className="error-banner" role="alert">아바타 팩을 불러오지 못했어. {error}</p> : null}
+      {error ? <p className="error-banner" role="alert">아바타 팩을 불러오지 못했어요. {error}</p> : null}
     </>
   );
 }
@@ -156,14 +156,14 @@ export function SettingsModal({
       >
         <header className="settings-head">
           <h2>연결 설정</h2>
-          <p>Hermes 연결 대상과 방식을 정해.</p>
+          <p>Hermes 연결 대상과 방식을 설정해요.</p>
         </header>
         <label data-inactive={mode === "local-attach" ? "true" : undefined}>
           Hermes 주소
           <input name="baseUrl" value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} required={mode === "remote"} spellCheck={false} />
         </label>
         {unconfirmedRemote ? <p className="muted" role="status">
-          이전 원격 주소: {settings.connection.baseUrl}. Gateway 주소를 확인해서 입력해줘. 기존 API key는 사용하지 않고 연결할 때 서버 로그인으로 인증해.
+          이전 원격 주소: {settings.connection.baseUrl}. Gateway 주소를 확인해서 입력해주세요. 기존 API key는 사용하지 않고 연결할 때 서버 로그인으로 인증해요.
         </p> : null}
         <label>
           연결 모드
@@ -201,17 +201,17 @@ export function SettingsModal({
           >
             관리 창 열기
           </button>
-          <p className="muted">프로필·도구·스킬·MCP는 별도 관리 창에서 다뤄.</p>
+          <p className="muted">프로필·도구·스킬·MCP는 별도 관리 창에서 다뤄요.</p>
         </div>
         {mode === "local-attach" ? (
           <p className="muted" role="status">
-            선택된 Hermes profile로 앱 전용 서버를 자동 시작해.
-            로컬 연결에는 위 주소와 기존 API key를 사용하지 않아.
+            선택된 Hermes profile로 앱 전용 서버를 자동 시작해요.
+            로컬 연결에는 위 주소와 기존 API key를 사용하지 않아요.
           </p>
         ) : (
           <p className="muted" role="status">
-            실행 중인 Hermes 서버 주소를 입력해. 인증이 필요하면 연결할 때 서버 로그인 창이 열려.
-            기존 API 서버 주소와 API key는 Gateway 로그인에 사용할 수 없어.
+            실행 중인 Hermes 서버 주소를 입력해주세요. 인증이 필요하면 연결할 때 서버 로그인 창이 열려요.
+            기존 API 서버 주소와 API key는 Gateway 로그인에 사용할 수 없어요.
           </p>
         )}
         <label>
@@ -242,12 +242,12 @@ export function SettingsModal({
         </label>
         <p className="muted">
           {closeBehavior === "tray"
-            ? "확인 없이 창만 숨겨. 실행 중인 작업은 트레이에서 계속 확인할 수 있어."
-            : "앱과 모든 창을 완전히 종료해. 실행 중인 작업이 있으면 종료 전에 확인해."}
+            ? "확인 없이 창만 숨겨요. 실행 중인 작업은 트레이에서 계속 확인할 수 있어요."
+            : "앱과 모든 창을 완전히 종료해요. 실행 중인 작업이 있으면 종료 전에 확인해요."}
         </p>
         {saveError !== null ? (
           <p className="error-banner" role="alert">
-            설정 저장을 완료하지 못했어. {saveError}
+            설정 저장을 완료하지 못했어요. {saveError}
           </p>
         ) : null}
         <div className="button-row settings-foot">
@@ -255,7 +255,7 @@ export function SettingsModal({
             {isSaving ? "처리 중…" : "저장하고 연결"}
           </button>
           <button className="quiet-button" type="button" onClick={onClose}>
-            취소
+            닫기
           </button>
         </div>
       </form>

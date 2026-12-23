@@ -140,7 +140,7 @@ export function ScheduledJobsPanel({ target, disabled }: {
     if (options.status === "fulfilled") setAdvanced(options.value);
     if (skills.status === "fulfilled") setProfileSkills(skills.value.skills);
     if (tools.status === "fulfilled") setToolsets(tools.value);
-    setAdvancedError(results.some(result => result.status === "rejected") ? "일부 고급 입력 지원·선택지를 읽지 못했어요. 확인한 선택지와 기존 값을 유지해 주세요." : undefined);
+    setAdvancedError(results.some(result => result.status === "rejected") ? "일부 고급 입력 지원·선택지를 읽지 못했어요. 확인한 선택지와 기존 값을 유지해주세요." : undefined);
   }
 
   async function load() {
@@ -226,8 +226,8 @@ export function ScheduledJobsPanel({ target, disabled }: {
       if (!fresh(requestEpoch)) return;
       if (result.jobSaved || result.outcomeUnknown) {
         setNotice(result.outcomeUnknown
-          ? (result.error ?? "생성 접수 여부를 확인하지 못했어요. 재생성하지 말고 목록에서 확인해 주세요.")
-          : `잡은 저장됐지만 등록·설정 확인을 마치지 못했어요${result.error ? ` — ${result.error}` : ""}. 같은 잡을 다시 만들지 말고 목록에서 확인해 주세요.`);
+          ? (result.error ?? "생성 접수 여부를 확인하지 못했어요. 재생성하지 말고 목록에서 확인해주세요.")
+          : `작업을 저장했지만 등록·설정 확인을 마치지 못했어요${result.error ? ` — ${result.error}` : ""}. 같은 작업을 다시 만들지 말고 목록에서 확인해주세요.`);
         setCreateOpen(false);
         setDraft(EMPTY_DRAFT);
         await load();
@@ -313,7 +313,7 @@ export function ScheduledJobsPanel({ target, disabled }: {
         const status = result.job?.lastStatus ? (STATUS_LABEL[result.job.lastStatus] ?? result.job.lastStatus) : undefined;
         setNotice(status ? `'${job.name}' 실행이 끝났어요 — ${status}.` : `'${job.name}' 실행이 끝났어요.`);
       } else if (result.conflict) {
-        setRowError((prev) => ({ ...prev, [job.id]: result.error ?? "실행 요청이 충돌했어요. 목록과 이력을 다시 확인해 주세요." }));
+        setRowError((prev) => ({ ...prev, [job.id]: result.error ?? "실행 요청이 충돌했어요. 목록과 이력을 다시 확인해주세요." }));
       } else if (result.outcomeUnknown) {
         setRowError((prev) => ({ ...prev, [job.id]: result.error ?? "실행 결과를 확인하지 못했어요." }));
       } else {
@@ -408,7 +408,7 @@ export function ScheduledJobsPanel({ target, disabled }: {
             <option key={t.id} value={t.id}>{targetLabel(t)}</option>
           ))}
         </select>
-        {targetsError ? <span className="muted cron-hint">전달 대상을 불러오지 못했어요({targetsError}) — local로만 저장할 수 있어요.</span> : null}
+        {targetsError ? <span className="muted cron-hint">전달 대상을 불러오지 못했어요({targetsError}). local로만 저장할 수 있어요.</span> : null}
       </label>
       <details>
         <summary>고급 예약 설정</summary>
@@ -441,7 +441,7 @@ export function ScheduledJobsPanel({ target, disabled }: {
     <h3>예약 작업</h3>
     <p className="muted">
       {target.profileId ? `${target.profileId} 프로필` : "서버 기본 프로필"}에 저장된 예약 작업이에요.
-      최신 상태와 실행 결과는 목록을 다시 불러와 확인해 주세요.
+      최신 상태와 실행 결과는 목록을 다시 불러와 확인해주세요.
     </p>
     <div className="button-row">
       <button className="quiet-button" type="button" disabled={busy} onClick={() => void load()}>
@@ -489,7 +489,7 @@ export function ScheduledJobsPanel({ target, disabled }: {
           <p className="muted">
             {job.scheduleDisplay ?? job.scheduleKind ?? "일정 없음"}
             {job.nextRunAt ? ` · 저장된 예약 시각 ${formatIso(job.nextRunAt)}` : ""}
-            {overdue(job) ? " · 예정 시각이 지났어요 — 목록을 다시 불러와 실행 결과를 확인해 주세요" : ""}
+            {overdue(job) ? " · 예정 시각이 지났어요. 목록을 다시 불러와 실행 결과를 확인해주세요" : ""}
           </p>
           {job.lastRunAt ? <p className="muted">
             마지막 실행 {formatIso(job.lastRunAt)}
@@ -499,7 +499,7 @@ export function ScheduledJobsPanel({ target, disabled }: {
           {job.lastError ? <p className="error-banner" role="alert">{job.lastError}</p> : null}
           {job.lastDeliveryError ? <p className="muted">전달 실패: {job.lastDeliveryError}</p> : null}
           {job.latestExecution && !live && job.latestExecution.status === "unknown" ? (
-            <p className="muted">마지막 실행이 중단됐어요 — 실행 주체 프로세스가 종료돼 결과를 확인할 수 없어요.</p>
+            <p className="muted">마지막 실행이 중단됐어요. 실행 주체 프로세스가 종료돼 결과를 확인할 수 없어요.</p>
           ) : null}
           {job.deliver && job.deliver !== "local" ? <p className="muted">전달 대상: {job.deliver}</p> : null}
           {rowError[job.id] ? <p className="error-banner" role="alert">{rowError[job.id]}</p> : null}
@@ -528,7 +528,7 @@ export function ScheduledJobsPanel({ target, disabled }: {
               </button>
             ) : null}
             {terminal ? (
-              <span className="muted cron-hint">끝난 작업이에요 — 다시 예약하려면 새로 만들어 주세요.</span>
+              <span className="muted cron-hint">끝난 작업이에요. 다시 예약하려면 새로 만들어주세요.</span>
             ) : (<>
               <button className="quiet-button" type="button"
                 disabled={disabled || triggering[job.id] === true || live}

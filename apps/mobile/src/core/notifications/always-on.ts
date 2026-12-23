@@ -46,38 +46,38 @@ export class AlwaysOn {
   }
 
   async start(scope: NotificationScope, config?: NtfyConfig) {
-    if (!sameScope(scope, this.scope) || !scope.profile || !this.deps.foreground()) throw new Error('먼저 서버와 프로필을 확인해줘.');
+    if (!sameScope(scope, this.scope) || !scope.profile || !this.deps.foreground()) throw new Error('먼저 서버와 프로필을 확인해주세요.');
     if (this.value.mode === 'on') {
       if (config && !this.value.notifications) {
         const run = this.epoch;
         await this.deps.save(scope, config);
-        if (run !== this.epoch || !sameScope(scope, this.scope) || !this.deps.foreground() || this.value.mode !== 'on') throw new Error('연결 범위가 바뀌었어.');
+        if (run !== this.epoch || !sameScope(scope, this.scope) || !this.deps.foreground() || this.value.mode !== 'on') throw new Error('연결 범위가 바뀌었어요.');
         this.deps.startNtfy(config);
         this.set({ notifications: true });
       } else if (!config) this.set({ watch: true });
       return;
     }
-    if (this.requested || this.stopping) throw new Error('상시 연결을 이미 시작하거나 중지하고 있어.');
-    if (this.deps.service.status().running || this.deps.service.status().alive) throw new Error('이전 상시 연결 서비스가 아직 종료되지 않았어.');
+    if (this.requested || this.stopping) throw new Error('상시 연결을 이미 시작하거나 중지하고 있어요.');
+    if (this.deps.service.status().running || this.deps.service.status().alive) throw new Error('이전 상시 연결 서비스가 아직 종료되지 않았어요.');
     this.requested = true;
     this.seenRunning = false;
     const run = ++this.epoch;
     this.set({ mode: 'starting', ntfy: 'idle', message: '', permissionDenied: false });
     let permissionDenied = false;
     try {
-      if (!await this.deps.permission()) { permissionDenied = true; throw new Error('알림 권한이 없어. 일반 모드로 사용할게.'); }
-      if (run !== this.epoch || !sameScope(scope, this.scope) || !this.deps.foreground()) throw new Error('연결 범위가 바뀌었어.');
+      if (!await this.deps.permission()) { permissionDenied = true; throw new Error('알림 권한이 없어요. 일반 모드로 사용할게요.'); }
+      if (run !== this.epoch || !sameScope(scope, this.scope) || !this.deps.foreground()) throw new Error('연결 범위가 바뀌었어요.');
       if (config) await this.deps.save(scope, config);
-      if (run !== this.epoch || !sameScope(scope, this.scope) || !this.deps.foreground()) throw new Error('연결 범위가 바뀌었어.');
+      if (run !== this.epoch || !sameScope(scope, this.scope) || !this.deps.foreground()) throw new Error('연결 범위가 바뀌었어요.');
       // 늦은 native start가 스코프 전환이나 중지 뒤에 서비스를 되살리지 않도록 직렬화한다.
       await this.native(async () => {
-        if (run !== this.epoch || !sameScope(scope, this.scope) || !this.deps.foreground()) throw new Error('연결 범위가 바뀌었어.');
+        if (run !== this.epoch || !sameScope(scope, this.scope) || !this.deps.foreground()) throw new Error('연결 범위가 바뀌었어요.');
         await this.deps.service.start();
       });
       for (let i = 0; i < 100; i++) {
-        if (run !== this.epoch || !sameScope(scope, this.scope)) throw new Error('연결 범위가 바뀌었어.');
+        if (run !== this.epoch || !sameScope(scope, this.scope)) throw new Error('연결 범위가 바뀌었어요.');
         const status = this.deps.service.status();
-        if (status.error) throw new Error('상시 연결 서비스를 시작하지 못했어.');
+        if (status.error) throw new Error('상시 연결 서비스를 시작하지 못했어요.');
         if (status.running) this.seenRunning = true;
         if (status.running && status.headless) {
           if (config) this.deps.startNtfy(config);
@@ -87,11 +87,11 @@ export class AlwaysOn {
         }
         await this.deps.sleep(100);
       }
-      throw new Error('상시 연결 서비스의 실행 상태를 확인하지 못했어.');
+      throw new Error('상시 연결 서비스의 실행 상태를 확인하지 못했어요.');
     } catch (error) {
       if (run === this.epoch) {
         await this.stop();
-        this.set({ mode: 'error', message: error instanceof Error ? error.message : '상시 연결을 시작하지 못했어.', permissionDenied });
+        this.set({ mode: 'error', message: error instanceof Error ? error.message : '상시 연결을 시작하지 못했어요.', permissionDenied });
       }
       throw error;
     }
@@ -127,10 +127,10 @@ export class AlwaysOn {
         for (let i = 0; i < 50 && (this.deps.service.status().running || this.deps.service.status().alive); i++) {
           await this.deps.sleep(100);
         }
-        if (this.deps.service.status().running || this.deps.service.status().alive) throw new Error('상시 연결 서비스가 아직 실행 중이야.');
+        if (this.deps.service.status().running || this.deps.service.status().alive) throw new Error('상시 연결 서비스가 아직 실행 중이에요.');
         this.set({ mode: 'off', message: '' });
       } catch (error) {
-        this.set({ mode: 'error', message: '상시 연결 서비스를 중지하지 못했어.' });
+        this.set({ mode: 'error', message: '상시 연결 서비스를 중지하지 못했어요.' });
         throw error;
       } finally { if (!suspended && !this.deps.foreground()) this.deps.suspend(); }
     })();
@@ -145,7 +145,7 @@ export class AlwaysOn {
       const stoppedByUser = status.error === 'user-stopped';
       const stopping = this.epoch + 1;
       void this.stop().then(() => {
-        if (!stoppedByUser && this.epoch === stopping) this.set({ mode: 'error', message: '상시 연결 서비스가 중지됐어. 다시 켜줘.' });
+        if (!stoppedByUser && this.epoch === stopping) this.set({ mode: 'error', message: '상시 연결 서비스가 중지됐어요. 다시 켜주세요.' });
       }).catch(() => undefined);
     }
   }
@@ -156,7 +156,7 @@ export class AlwaysOn {
     if (!this.requested) return;
     const stopping = this.epoch + 1;
     await this.stop();
-    if (this.epoch === stopping) this.set({ mode: 'error', message: '알림 권한이 없어. 일반 모드로 사용할게.', permissionDenied: true });
+    if (this.epoch === stopping) this.set({ mode: 'error', message: '알림 권한이 없어요. 일반 모드로 사용할게요.', permissionDenied: true });
   }
 
   /** RN의 활성 headless task를 서비스와 같은 수명으로 유지한다. */

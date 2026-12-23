@@ -114,7 +114,7 @@ export function ModelChip({ connection, busy = false }: { connection: Connection
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-label={`실행 모델${model ? ` ${model}` : ""}`}
-        title={busy ? "실행이 끝난 뒤 모델을 바꿀 수 있어." : "이 세션의 모델"}
+        title={busy ? "실행이 끝난 뒤 모델을 바꿀 수 있어요." : "이 세션의 모델"}
         disabled={busy || saving}
         onClick={() => setOpen((value) => !value)}
       >
@@ -125,9 +125,9 @@ export function ModelChip({ connection, busy = false }: { connection: Connection
       </button>
       {open ? (
         <div ref={popoverRef} className="popover model-popover">
-          <p className="popover-sec">이 세션의 모델과 옵션이야.</p>
+          <p className="popover-sec">이 세션의 모델과 옵션이에요.</p>
           {items.length === 0 ? (
-            <p className="popover-note">{available ? "표시할 모델 후보가 없어." : "모델 목록을 쓸 수 없어."}</p>
+            <p className="popover-note">{available ? "표시할 모델 후보가 없어요." : "모델 목록을 쓸 수 없어요."}</p>
           ) : null}
           <div role="listbox" aria-label="실행 모델">
             {items.map((row, index) => {

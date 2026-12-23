@@ -17,7 +17,7 @@ export function HistoryImage({ path, loader }: { path: string; loader: HistoryIm
     onError={() => setLoaded(previous => previous?.path === path && previous.loader === loader
       ? { path, loader, result: { status: 'failed' } } : previous)} />;
   return <View style={[styles.image, styles.placeholder, { backgroundColor: palette.surface2 }]}>
-    <Text style={[typography.caption, { color: palette.ink3 }]}>{result?.status === 'failed' ? '이미지를 불러오지 못했어.' : '이미지 불러오는 중'}</Text>
+    <Text style={[typography.caption, { color: palette.ink3 }]}>{result?.status === 'failed' ? '이미지를 불러오지 못했어요.' : '이미지 불러오는 중'}</Text>
   </View>;
 }
 const styles = StyleSheet.create({

@@ -137,7 +137,7 @@ internal object WatchTransport {
     if (replyTo != null) lastReply = replyTo
     val enabled = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("enabled", false)
     val body = JSONObject().put("contractVersion", 1).put("bridgeEpoch", epoch).put("face", "SLEEPY")
-      .put("status", if (enabled) "폰에서 앱을 열어 주세요" else "폰에서 꺼져 있어요")
+      .put("status", if (enabled) "폰에서 앱을 열어주세요" else "폰에서 꺼져 있어요")
       .put("connected", false).put("fresh", lastReply.isNotEmpty())
     if (lastReply.isNotEmpty()) body.put("replyTo", lastReply)
     enqueue(context, STATE, body, epoch)
@@ -162,7 +162,7 @@ internal object WatchTransport {
     if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(NotificationChannel("hermes_watch_recovery", "워치 연결", NotificationManager.IMPORTANCE_DEFAULT))
     val notification = NotificationCompat.Builder(context, "hermes_watch_recovery")
       .setSmallIcon(android.R.drawable.stat_notify_sync).setContentTitle("Hermes 워치")
-      .setContentText("워치 연결을 다시 켜려면 누르세요").setContentIntent(open).setAutoCancel(true).setOnlyAlertOnce(true).build()
+      .setContentText("워치 연결을 다시 켜려면 눌러주세요").setContentIntent(open).setAutoCancel(true).setOnlyAlertOnce(true).build()
     try { manager.notify(17102, notification) } catch (_: SecurityException) { /* 알림 권한이 없으면 워치 안내만 남긴다. */ }
   }
 

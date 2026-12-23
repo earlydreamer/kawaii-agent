@@ -145,24 +145,24 @@ export function PetSurface({
     const files = [...event.dataTransfer.files];
     if (!files.length) return;
     if (connection.sessionReadOnly) {
-      flashNotice("읽기 전용 대화에는 첨부할 수 없어.");
+      flashNotice("읽기 전용 대화에는 첨부할 수 없어요.");
       return;
     }
     void droppedFilesToAttachments(files, connection.mode === "local-attach").then((result) => {
       if (!result.image && !result.file) {
-        flashNotice(result.error ?? "첨부할 수 있는 파일이 없어.");
+        flashNotice(result.error ?? "첨부할 수 있는 파일이 없어요.");
         return;
       }
       // 대화 창에도 제외 사유를 전달한다. 창이 열려 펫의 말풍선을 가려도 확인할 수 있다.
       if (result.error) flashNotice(result.error);
       void window.agentClient.attachPetFiles({
         ...result, sessionId: connection.sessionId, generation: connection.generation,
-      }).catch(() => flashNotice("첨부를 넘기지 못했어. 현재 대화를 확인하고 다시 놓아줘."));
+      }).catch(() => flashNotice("첨부를 전달하지 못했어요. 현재 대화를 확인하고 다시 놓아주세요."));
     });
   }
 
   const bubble = notice ? { kind: "drop" as const, text: notice }
-    : dropActive ? { kind: "drop" as const, text: "여기 놓으면 첨부할게" }
+    : dropActive ? { kind: "drop" as const, text: "여기에 놓으면 첨부해요" }
     : status.bubble;
 
   return (

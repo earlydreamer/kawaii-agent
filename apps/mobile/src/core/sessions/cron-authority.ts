@@ -8,11 +8,11 @@ import { HttpError } from '../auth/auth-owner';
 
 export type CronAuthorityError = 'auth' | 'invalid';
 
-const READ_ONLY_MESSAGE = '이 예약 실행은 읽기 전용이야. 스케줄러 소유나 정상 종료를 확인하지 못했어.';
-const AUTH_MESSAGE = '예약 실행 상태를 읽을 권한이 없어. 로그인을 확인해줘.';
-const INVALID_MESSAGE = '예약 실행 응답의 대상과 형식을 확인하지 못했어. 다시 불러와줘.';
-const CONNECTION_MESSAGE = '예약 실행 상태를 확인하는 동안 연결이 바뀌었어. 다시 확인해줘.';
-const SUPERSEDED_MESSAGE = '더 최근 예약 실행 상태가 확인됐어. 입력을 확인하고 다시 보내줘.';
+const READ_ONLY_MESSAGE = '이 예약 실행은 읽기 전용이에요. 스케줄러 소유나 정상 종료를 확인하지 못했어요.';
+const AUTH_MESSAGE = '예약 실행 상태를 읽을 권한이 없어요. 로그인을 확인해주세요.';
+const INVALID_MESSAGE = '예약 실행 응답의 대상과 형식을 확인하지 못했어요. 다시 불러와주세요.';
+const CONNECTION_MESSAGE = '예약 실행 상태를 확인하는 동안 연결이 바뀌었어요. 다시 확인해주세요.';
+const SUPERSEDED_MESSAGE = '더 최근 예약 실행 상태가 확인됐어요. 입력을 확인하고 다시 보내주세요.';
 
 /** 읽기 전용 cron 실행에 전송하려 할 때 던진다. */
 export class ReadOnlyCronError extends Error {

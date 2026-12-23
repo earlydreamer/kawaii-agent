@@ -49,7 +49,7 @@ it("keeps the preview on failure, blocks duplicate sends and renders current/his
     activities: [], connection: { state: "connected" as const, sessionId: "one" }, characterState: "idle", onSend: send, onStop: () => {}, onSteer: vi.fn() };
   const view = render(<CharacterSurface {...props} />);
   expect(screen.getByAltText("a.png")).toBeTruthy();
-  expect(screen.getByText("이미지 · 원본을 아직 불러오지 않았어")).toBeTruthy();
+  expect(screen.getByText("이미지 · 원본을 아직 불러오지 않았어요")).toBeTruthy();
   fireEvent.change(view.container.querySelector('input[type="file"]')!, { target: { files: [new File(["bytes"], "picked.png", { type: "image/png" })] } });
   await screen.findByAltText("picked.png");
   fireEvent.submit(view.container.querySelector("form")!);

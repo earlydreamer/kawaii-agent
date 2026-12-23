@@ -3,7 +3,7 @@ import { JsonRpcGatewayError } from '../../../../../vendor/hermes-shared/src/jso
 import type { FileAttachment, ImageAttachment } from './attachment';
 import { detachStagedImages, uploadAttachments, type UploadDeps } from './attachment-upload';
 
-const IMAGE_MESSAGE = '유효한 PNG, JPEG, WebP, GIF 이미지만 10MB까지 첨부할 수 있어.';
+const IMAGE_MESSAGE = '유효한 PNG, JPEG, WebP, GIF 이미지만 10MB까지 첨부할 수 있어요.';
 const PNG_HEAD = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
 /** 앞 8바이트가 PNG 서명이고 길이가 size인 base64. */
@@ -95,21 +95,21 @@ describe('uploadAttachments 거절', () => {
       },
     });
     const outcome = await uploadAttachments(deps, 'x', [image('a'), image('b'), file('f')]);
-    expect(outcome).toEqual({ ok: false, kind: 'rejected', message: 'Hermes가 이미지 업로드를 거부했어. 이미지와 서버 상태를 확인해줘.', stagedImagePaths: ['/srv/staged/first.png'] });
+    expect(outcome).toEqual({ ok: false, kind: 'rejected', message: 'Hermes가 이미지 업로드를 거절했어요. 이미지와 서버 상태를 확인해주세요.', stagedImagePaths: ['/srv/staged/first.png'] });
     expect(methods()).toEqual(['image.attach_bytes', 'image.attach_bytes']);
   });
 
   it('파일 거절은 이미지 경로를 돌려주고 파일 문구를 쓴다', async () => {
     const { deps } = setup({ 'file.attach': () => { throw rpcError(5000); } });
     const outcome = await uploadAttachments(deps, 'x', [image('a'), file('f')]);
-    expect(outcome).toEqual({ ok: false, kind: 'rejected', message: 'Hermes가 파일 첨부를 거부했어. 파일과 서버 상태를 확인해줘.', stagedImagePaths: ['/srv/staged/img-1.png'] });
+    expect(outcome).toEqual({ ok: false, kind: 'rejected', message: 'Hermes가 파일 첨부를 거절했어요. 파일과 서버 상태를 확인해주세요.', stagedImagePaths: ['/srv/staged/img-1.png'] });
   });
 
   it('-32601은 지원하지 않는 서버 문구다', async () => {
     const imageOut = await uploadAttachments(setup({ 'image.attach_bytes': () => { throw rpcError(-32601); } }).deps, '', [image('a')]);
-    expect(imageOut).toMatchObject({ ok: false, kind: 'rejected', message: '이 서버는 이미지 업로드를 지원하지 않아.' });
+    expect(imageOut).toMatchObject({ ok: false, kind: 'rejected', message: '이 서버는 이미지 업로드를 지원하지 않아요.' });
     const fileOut = await uploadAttachments(setup({ 'file.attach': () => { throw rpcError(-32601); } }).deps, '', [file('a')]);
-    expect(fileOut).toMatchObject({ ok: false, kind: 'rejected', message: '이 서버는 파일 첨부를 지원하지 않아.' });
+    expect(fileOut).toMatchObject({ ok: false, kind: 'rejected', message: '이 서버는 파일 첨부를 지원하지 않아요.' });
   });
 
   it('선언한 크기와 다른 이미지는 이미지 문구로 거절하고 어떤 요청도 보내지 않는다', async () => {
@@ -138,14 +138,14 @@ describe('uploadAttachments 불확실', () => {
   it('숫자 code가 없는 오류(timeout·단절)는 이미지 불확실 문구이고 해제할 경로는 이미 올린 것만 알린다', async () => {
     const { deps, methods } = setup({ 'image.attach_bytes': () => { throw new Error('timeout'); } });
     const outcome = await uploadAttachments(deps, 'x', [image('a'), file('f')]);
-    expect(outcome).toEqual({ ok: false, kind: 'uncertain', message: '이미지 첨부 여부가 불확실해. 다시 연결해서 서버 상태를 확인해. 자동으로 재전송하지 않았어.', stagedImagePaths: [] });
+    expect(outcome).toEqual({ ok: false, kind: 'uncertain', message: '이미지 첨부 여부가 불확실해요. 다시 연결해서 서버 상태를 확인해주세요. 자동으로 재전송하지 않았어요.', stagedImagePaths: [] });
     expect(methods()).toEqual(['image.attach_bytes']);
   });
 
   it('파일의 숫자 code 없는 오류는 파일 불확실 문구다', async () => {
     const { deps } = setup({ 'file.attach': () => { throw new Error('closed'); } });
     expect(await uploadAttachments(deps, 'x', [file('f')])).toMatchObject({
-      ok: false, kind: 'uncertain', message: '파일 첨부 여부가 불확실해. 다시 연결해서 서버 상태를 확인해. 자동으로 재전송하지 않았어.',
+      ok: false, kind: 'uncertain', message: '파일 첨부 여부가 불확실해요. 다시 연결해서 서버 상태를 확인해주세요. 자동으로 재전송하지 않았어요.',
     });
   });
 
@@ -173,7 +173,7 @@ describe('uploadAttachments 연결 세대', () => {
   it('시작 전에 이미 바뀌었으면 요청을 하나도 보내지 않는다', async () => {
     const { deps, calls } = setup({}, undefined, () => false);
     const outcome = await uploadAttachments(deps, 'x', [image('a')]);
-    expect(outcome).toEqual({ ok: false, kind: 'uncertain', message: '이미지 업로드 중 연결이 바뀌었어. 서버 기록을 확인해줘.', stagedImagePaths: [] });
+    expect(outcome).toEqual({ ok: false, kind: 'uncertain', message: '이미지 업로드 중 연결이 바뀌었어요. 서버 기록을 확인해주세요.', stagedImagePaths: [] });
     expect(calls).toEqual([]);
   });
 
@@ -181,21 +181,21 @@ describe('uploadAttachments 연결 세대', () => {
     let current = true;
     const { deps, methods } = setup({ 'image.attach_bytes': () => { current = false; return { attached: true, path: '/p1.png' }; } }, undefined, () => current);
     const outcome = await uploadAttachments(deps, 'x', [image('a'), image('b'), file('f')]);
-    expect(outcome).toMatchObject({ ok: false, kind: 'uncertain', message: '이미지 업로드 중 연결이 바뀌었어. 서버 기록을 확인해줘.' });
+    expect(outcome).toMatchObject({ ok: false, kind: 'uncertain', message: '이미지 업로드 중 연결이 바뀌었어요. 서버 기록을 확인해주세요.' });
     expect(methods()).toEqual(['image.attach_bytes']);
   });
 
   it('요청이 실패한 시점에 이미 바뀌어 있으면 거절이 아니라 연결이 바뀐 불확실로 본다', async () => {
     let current = true;
     const { deps } = setup({ 'image.attach_bytes': () => { current = false; throw rpcError(4001); } }, undefined, () => current);
-    expect(await uploadAttachments(deps, '', [image('a')])).toMatchObject({ ok: false, kind: 'uncertain', message: '이미지 업로드 중 연결이 바뀌었어. 서버 기록을 확인해줘.' });
+    expect(await uploadAttachments(deps, '', [image('a')])).toMatchObject({ ok: false, kind: 'uncertain', message: '이미지 업로드 중 연결이 바뀌었어요. 서버 기록을 확인해주세요.' });
   });
 
   it('파일 단계에서 바뀌면 파일 문구로 멈춘다', async () => {
     let current = true;
     const { deps, methods } = setup({ 'file.attach': () => { current = false; return { attached: true, ref_text: '@file:x' }; } }, undefined, () => current);
     const outcome = await uploadAttachments(deps, '', [file('a'), file('b')]);
-    expect(outcome).toMatchObject({ ok: false, kind: 'uncertain', message: '파일 업로드 중 연결이 바뀌었어. 서버 기록을 확인해줘.' });
+    expect(outcome).toMatchObject({ ok: false, kind: 'uncertain', message: '파일 업로드 중 연결이 바뀌었어요. 서버 기록을 확인해주세요.' });
     expect(methods()).toEqual(['file.attach']);
   });
 });
@@ -290,7 +290,7 @@ describe('uploadAttachments canonical 모드', () => {
     expect(outcome).toEqual({
       ok: false,
       kind: 'rejected',
-      message: '첨부 파일 전송 중 연결이 바뀌었어. 다시 연결해서 시도해줘.',
+      message: '첨부 파일 전송 중 연결이 바뀌었어요. 다시 연결해서 시도해주세요.',
       stagedImagePaths: [],
     });
     expect(calls).toEqual([]);

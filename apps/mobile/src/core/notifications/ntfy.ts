@@ -5,15 +5,15 @@ export interface NtfyMessage { id: string }
 /** 토픽은 ntfy의 경로 단위다. 서버 주소에 토픽·인증값·쿼리를 섞지 않는다. */
 export function normalizeNtfy(input: NtfyConfig): NtfyConfig {
   let server: URL;
-  try { server = new URL(input.server.trim()); } catch { throw new Error('ntfy 서버 주소를 확인해줘.'); }
+  try { server = new URL(input.server.trim()); } catch { throw new Error('ntfy 서버 주소를 확인해주세요.'); }
   if (!['https:', 'http:'].includes(server.protocol) || !server.hostname || server.username || server.password || server.search || server.hash) {
-    throw new Error('ntfy 서버 주소를 확인해줘.');
+    throw new Error('ntfy 서버 주소를 확인해주세요.');
   }
   const topic = input.topic.trim();
-  if (!/^[-_A-Za-z0-9]{1,64}$/.test(topic)) throw new Error('토픽은 영문·숫자·밑줄·하이픈으로 64자까지 입력해줘.');
+  if (!/^[-_A-Za-z0-9]{1,64}$/.test(topic)) throw new Error('토픽은 영문·숫자·밑줄·하이픈으로 64자까지 입력해주세요.');
   const token = input.token.trim();
-  if (/[\r\n]/.test(token)) throw new Error('ntfy 토큰을 확인해줘.');
-  if (server.protocol === 'http:' && token) throw new Error('토큰을 사용하려면 HTTPS ntfy 서버가 필요해.');
+  if (/[\r\n]/.test(token)) throw new Error('ntfy 토큰을 확인해주세요.');
+  if (server.protocol === 'http:' && token) throw new Error('토큰을 사용하려면 HTTPS ntfy 서버가 필요해요.');
   return { server: server.toString().replace(/\/+$/, ''), topic, token };
 }
 
@@ -23,7 +23,7 @@ export function selectNtfyConfig(input: NtfyConfig, saved: NtfyConfig | null, cl
   if (clearToken) return { ...next, token: '' };
   if (next.token) return next;
   if (saved?.token && normalizeNtfy(saved).server !== next.server) {
-    throw new Error('ntfy 서버를 바꾸려면 새 토큰을 입력하거나 저장된 토큰 지우기를 선택해줘.');
+    throw new Error('ntfy 서버를 바꾸려면 새 토큰을 입력하거나 저장된 토큰 지우기를 선택해주세요.');
   }
   return normalizeNtfy({ ...next, token: saved?.token ?? '' });
 }

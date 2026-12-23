@@ -45,7 +45,7 @@ export function GatewayProgress({ progress, notices = NO_NOTICES, onRefresh }: {
         <details><summary>{child.goal} · {child.status ? statusLabel[child.status] ?? child.status : child.terminal ? "종료 보고 · 결과 미확인" : "상태 미확인"}</summary>
           {child.parentId ? <p>부모: {child.parentId}</p> : null}
           {child.delegationId ? <p>위임: {child.delegationId}</p> : null}
-          {child.parentEnded && !child.terminal ? <p>부모 턴이 끝났어. 하위 작업의 마지막 보고이며 종료 여부는 별도로 확인해야 해.</p> : null}
+          {child.parentEnded && !child.terminal ? <p>부모 턴이 끝났어요. 하위 작업의 마지막 보고이며 종료 여부는 별도로 확인해야 해요.</p> : null}
           {child.tool ? <p>최근 도구: {child.tool}</p> : null}
           {child.toolCount !== undefined ? <p>보고된 도구 호출 {child.toolCount}개</p> : null}
           {child.duration !== undefined ? <p>보고된 소요 시간 {child.duration}초</p> : null}

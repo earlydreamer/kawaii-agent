@@ -36,7 +36,7 @@ export function applyDisplayEvent(messages: DisplayMessage[], event: HarnessEven
         ? { ...message, id: `interim-${event.runId}-${index}`, runId: undefined } : message);
     case "run.completed": return replaceAssistantFinal(messages, event.runId, event.output);
     case "run.failed": return uniqueMessages([...messages, { id: `error-${event.runId}`, role: "system", text: event.message, runId: event.runId }]);
-    case "run.cancelled": return uniqueMessages([...messages, { id: `cancelled-${event.runId}`, role: "system", text: "실행을 중단했어.", runId: event.runId }]);
+    case "run.cancelled": return uniqueMessages([...messages, { id: `cancelled-${event.runId}`, role: "system", text: "실행을 중단했어요.", runId: event.runId }]);
     default: return messages;
   }
 }
@@ -85,7 +85,7 @@ export function toChatMessages(messages: HermesMessage[], keyPrefix = "history")
         && isCompactedProcessNotice(content);
       // 공식 Desktop hydration과 같은 이전 버전의 heartbeat 표시 제외 규칙.
       if (message.role === "user" && /^\[Background process \S+ heartbeat #\d+ /.test(content.trim())) return undefined;
-      const notice = replayNotice ? "백그라운드 작업 알림을 이어서 확인하고 있어." : machineNoticeText(message, content);
+      const notice = replayNotice ? "백그라운드 작업 알림을 이어서 확인하고 있어요." : machineNoticeText(message, content);
       const text = notice ?? content;
       const reasoning = storedReasoningText(message);
       const role = notice !== undefined ? "system" : message.role === "user" || message.role === "assistant" ? message.role : undefined;
@@ -119,13 +119,13 @@ function machineNoticeText(message: HermesMessage, content: string): string | un
   const displayText = metadata && typeof metadata === "object" && "display_text" in metadata
     && typeof metadata.display_text === "string" && metadata.display_text.trim() ? metadata.display_text : undefined;
   switch (message.display_kind) {
-    case "process_complete": return displayText ?? "백그라운드 작업이 끝났어.";
-    case "async_delegation_complete": return displayText ?? "위임한 작업이 끝났어.";
-    case "model_switch": return "모델이 변경됐어.";
-    case "personality_switch": return "캐릭터 설정이 변경됐어.";
-    case "auto_continue": return "중단됐던 작업을 이어서 진행해.";
+    case "process_complete": return displayText ?? "백그라운드 작업이 끝났어요.";
+    case "async_delegation_complete": return displayText ?? "위임한 작업이 끝났어요.";
+    case "model_switch": return "모델을 바꿨어요.";
+    case "personality_switch": return "캐릭터 설정을 바꿨어요.";
+    case "auto_continue": return "중단됐던 작업을 이어서 진행해요.";
     case "failed_turn": return content;
-    case "internal_notification": return displayText ?? "내부 작업 알림이 도착했어.";
+    case "internal_notification": return displayText ?? "내부 작업 알림이 도착했어요.";
     default: return undefined;
   }
 }

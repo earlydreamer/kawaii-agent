@@ -46,7 +46,7 @@ export function ActionSurface({
     <main className="action-surface">
       <header className="action-header drag-region">
         <div className="action-header-text">
-          <h1>{isClarify ? "질문에 답해줄래?" : copy.title}</h1>
+          <h1>{isClarify ? "질문에 답해주세요" : copy.title}</h1>
           <p>{isClarify
             ? (actionSession ? `'${actionSession}' 세션의 질문` : "Hermes의 질문")
             : (actionSession ? `'${actionSession}' 세션의 ${copy.subject}` : `Hermes의 ${copy.subject}`)}</p>
@@ -75,7 +75,7 @@ export function ActionSurface({
           type="button"
           className="icon-button close-button no-drag"
           aria-label="나중에 보기"
-          title="창만 닫기(요청은 남아 있어)"
+          title="창만 닫아요(요청은 남아 있어요)"
           onClick={() => void window.agentClient.closeCurrentWindow()}
         >
           <svg width="13" height="13" viewBox="0 0 14 14" fill="none" aria-hidden="true">

@@ -28,9 +28,9 @@ import { deriveStage } from '../stage-status';
 import { accentForeground, typography } from '../theme';
 import { useAppTheme } from '../theme-context';
 
-const READ_ONLY_TEXT = '자동 실행 결과는 읽기만 할 수 있어.';
-const UNCERTAIN_TEXT = '전송 결과를 확인하지 못했어. 이미 접수됐을 수 있으니 대화 기록을 먼저 확인해줘. 자동으로 재전송하지 않아.';
-const FAILED_TEXT = '이번 응답은 오류로 끝났어.';
+const READ_ONLY_TEXT = '자동 실행 결과는 읽기만 할 수 있어요.';
+const UNCERTAIN_TEXT = '전송 결과를 확인하지 못했어요. 이미 접수됐을 수 있으니 대화 기록을 먼저 확인해주세요. 자동으로 재전송하지 않아요.';
+const FAILED_TEXT = '이번 응답은 오류로 끝났어요.';
 
 export function ConversationScreen() {
   const { palette, theme } = useAppTheme();
@@ -136,7 +136,7 @@ export function ConversationScreen() {
 
   if (!session) {
     return <View style={[styles.empty, { backgroundColor: palette.canvas }]}>
-      <Text style={[typography.secondary, { color: palette.ink3 }]}>이 대화를 찾을 수 없어.</Text>
+      <Text style={[typography.secondary, { color: palette.ink3 }]}>이 대화를 찾을 수 없어요.</Text>
     </View>;
   }
 
@@ -192,7 +192,7 @@ export function ConversationScreen() {
       Keyboard.dismiss();
       setFileError('');
       setActiveFile({ link, access: sessionFileAccess(storedId, link.path), scope, storedId });
-    } catch { setFileError('현재 대화의 파일을 열지 못했어.'); }
+    } catch { setFileError('현재 대화의 파일을 열지 못했어요.'); }
   };
   const bubble = (role: 'user' | 'assistant', body: string, images: string[] = [], files: SessionFileLink[] = [], key?: string) => <View key={key}
     style={[styles.bubble, role === 'user' ? styles.user : styles.assistant,
@@ -216,7 +216,7 @@ export function ConversationScreen() {
           <Text style={[typography.secondary, { color: palette.accentText }]}>대화 다시 불러오기</Text>
         </Pressable>}
         {session.telegramTailStale && <View style={styles.tailNotice}>
-          <Text accessibilityRole="alert" style={[typography.caption, { color: palette.warn, flex: 1 }]}>Telegram의 최신 이력을 확인하지 못했어. 이전에 불러온 내용을 보여주고 있어.</Text>
+          <Text accessibilityRole="alert" style={[typography.caption, { color: palette.warn, flex: 1 }]}>Telegram의 최신 이력을 확인하지 못했어요. 이전에 불러온 내용을 보여주고 있어요.</Text>
           <Pressable accessibilityRole="button" onPress={() => retryTelegramTail(storedId)} style={styles.retry}>
             <Text style={[typography.caption, { color: palette.accentText }]}>다시 확인</Text>
           </Pressable>
@@ -245,8 +245,8 @@ export function ConversationScreen() {
       }}
       ListFooterComponent={session.streaming ? bubble('assistant', session.streaming) : undefined}
       ListEmptyComponent={!session.streaming && session.historyState !== 'failed' ? <Text style={[typography.secondary, { color: palette.ink3 }]}>
-        {session.historyState === 'ready' ? '아직 표시할 메시지가 없어.'
-          : snap.connection === 'open' ? '대화를 불러오는 중이야.' : '서버 연결을 기다리는 중이야.'}
+        {session.historyState === 'ready' ? '아직 표시할 메시지가 없어요.'
+          : snap.connection === 'open' ? '대화를 불러오는 중이에요.' : '서버 연결을 기다리는 중이에요.'}
       </Text> : undefined}
       contentContainerStyle={styles.messages}
       onContentSizeChange={() => { if (nearBottom.current) listRef.current?.scrollToEnd({ animated: false }); }}
@@ -267,15 +267,15 @@ export function ConversationScreen() {
     </ScrollView>}
     <View style={[styles.composer, { borderTopColor: palette.surface2, backgroundColor: palette.surface3, paddingBottom: keyboardVisible ? 8 : Math.max(insets.bottom, 8) }]}>
       {session.readOnly
-        ? <Text style={[typography.secondary, { color: palette.ink3 }]}>{session.source === 'cron' ? READ_ONLY_TEXT : '이 대화는 지금 읽기만 가능해.'}</Text>
+        ? <Text style={[typography.secondary, { color: palette.ink3 }]}>{session.source === 'cron' ? READ_ONLY_TEXT : '이 대화는 지금 읽기만 가능해요.'}</Text>
         : <>
           {(session.uploading || !!pickNote.message || cameraDenied || tray.length > 0) &&
             <ScrollView nestedScrollEnabled persistentScrollbar keyboardShouldPersistTaps="handled"
               style={[styles.accessories, { maxHeight: composerAccessoryMaxHeight(contentHeight) }]}>
-              {session.uploading && <Text accessibilityLiveRegion="polite" style={[typography.secondary, styles.status, { color: palette.ink2 }]}>첨부를 올리는 중이야.</Text>}
+              {session.uploading && <Text accessibilityLiveRegion="polite" style={[typography.secondary, styles.status, { color: palette.ink2 }]}>첨부를 올리는 중이에요.</Text>}
               {!!pickNote.message && <Text accessibilityRole="alert" style={[typography.secondary, styles.status, { color: pickNote.error ? palette.error : palette.ink2 }]}>{pickNote.message}</Text>}
               {cameraDenied && <Pressable accessibilityRole="button" onPress={() => {
-                void Linking.openSettings().catch(() => setPickNote({ message: '설정을 열지 못했어. 기기 설정에서 카메라 권한을 확인해줘.', error: true }));
+                void Linking.openSettings().catch(() => setPickNote({ message: '설정을 열지 못했어요. 기기 설정에서 카메라 권한을 확인해주세요.', error: true }));
               }} style={styles.retry}>
                 <Text style={[typography.secondary, { color: palette.accentText }]}>앱 설정 열기</Text>
               </Pressable>}
@@ -289,7 +289,7 @@ export function ConversationScreen() {
               <Text style={[typography.body, { color: palette.ink1 }]}>+</Text>
             </Pressable>
             <ThemedInput accessibilityLabel="메시지 입력" value={text} onChangeText={setText} multiline
-              placeholder="메시지를 입력해"
+              placeholder="메시지를 입력해주세요"
               style={[styles.input, { color: palette.ink1, backgroundColor: palette.canvas, borderColor: palette.surface2,
                 maxHeight: composerInputMaxHeight(contentHeight) }]} />
             {session.running

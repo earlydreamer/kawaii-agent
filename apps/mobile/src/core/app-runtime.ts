@@ -116,25 +116,25 @@ class AppRuntime {
 
   async startNotifications(config: NtfyConfig) {
     const scope = this.noticeScope;
-    if (!scope || !this.snapshotValue.auth.authenticated || scope.owner !== this.registry.notificationOwner) throw new Error('먼저 서버와 프로필을 확인해줘.');
+    if (!scope || !this.snapshotValue.auth.authenticated || scope.owner !== this.registry.notificationOwner) throw new Error('먼저 서버와 프로필을 확인해주세요.');
     const key = await scopeKey(scope);
-    if (!same(scope, this.noticeScope)) throw new Error('연결 범위가 바뀌었어.');
+    if (!same(scope, this.noticeScope)) throw new Error('연결 범위가 바뀌었어요.');
     this.noticeScopeKey = key;
     await this.alwaysOn.start(scope, normalizeNtfy(config));
   }
   stopNotifications() { return this.alwaysOn.stopNotifications(); }
   async startWatch() {
     const scope = this.noticeScope;
-    if (!scope || !this.snapshotValue.auth.authenticated || scope.owner !== this.registry.notificationOwner || !this.foregroundValue) throw new Error('먼저 서버와 프로필을 확인해줘.');
+    if (!scope || !this.snapshotValue.auth.authenticated || scope.owner !== this.registry.notificationOwner || !this.foregroundValue) throw new Error('먼저 서버와 프로필을 확인해주세요.');
     await this.alwaysOn.start(scope);
     try { await this.watch.start(scope); }
     catch (error) { this.watch.stop(true); await this.alwaysOn.stopWatch(); throw error; }
   }
   async retryWatchSettings() {
     const scope = this.noticeScope;
-    if (!scope || !this.snapshotValue.auth.authenticated || scope.owner !== this.registry.notificationOwner) throw new Error('먼저 서버와 프로필을 확인해줘.');
+    if (!scope || !this.snapshotValue.auth.authenticated || scope.owner !== this.registry.notificationOwner) throw new Error('먼저 서버와 프로필을 확인해주세요.');
     await this.watch.setScope(scope);
-    if (!same(scope, this.noticeScope) || !this.watch.hasScope(scope)) throw new Error('연결 범위가 바뀌었어.');
+    if (!same(scope, this.noticeScope) || !this.watch.hasScope(scope)) throw new Error('연결 범위가 바뀌었어요.');
     await this.recoverWatch();
   }
   async stopWatch() { this.watch.stop(true); await this.alwaysOn.stopWatch(); }
@@ -175,9 +175,9 @@ class AppRuntime {
   private async post(target: AlertTarget) {
     if (Platform.OS !== 'android' || this.foregroundValue || this.alwaysOn.status.mode !== 'on' || !this.alwaysOn.status.notifications
       || !this.snapshotValue.auth.authenticated || !target.scope || target.scope !== this.noticeScopeKey) return;
-    const body = target.kind === 'ntfy' ? 'Hermes에서 새 소식이 왔어.'
-      : target.kind === 'request' ? '확인이 필요한 요청이 있어.'
-        : target.kind === 'error' ? '추적 중인 대화가 오류로 끝났어.' : '추적 중인 대화가 끝났어.';
+    const body = target.kind === 'ntfy' ? 'Hermes에서 새 소식이 왔어요.'
+      : target.kind === 'request' ? '확인이 필요한 요청이 있어요.'
+        : target.kind === 'error' ? '추적 중인 대화가 오류로 끝났어요.' : '추적 중인 대화가 끝났어요.';
     const id = await Notifications.scheduleNotificationAsync({ content: { title: 'Hermes', body, data: target }, trigger: { channelId: 'hermes_updates' } }).catch(() => undefined);
     if (id && (target.scope !== this.noticeScopeKey || this.alwaysOn.status.mode !== 'on' || !this.alwaysOn.status.notifications || !this.snapshotValue.auth.authenticated)) {
       await Notifications.dismissNotificationAsync(id).catch(() => undefined);

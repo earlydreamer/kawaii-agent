@@ -11,5 +11,5 @@ it("labels Nous balances and shows unavailable data without a fabricated zero", 
   expect(screen.getByText("구독 잔여 $2.00 · 추가 충전 미확인")).toBeTruthy();
   rerender(<AccountUsagePanel connection={{ state: "connected", accountUsage: { state: "unavailable" } }} />);
   expect(screen.queryByText(/\$2.00/)).toBeNull();
-  expect(screen.getByText("이 연결에서 확인할 수 있는 계정 잔여량이 없어.")).toBeTruthy();
+  expect(screen.getByText("이 연결에서 확인할 수 있는 계정 잔여량이 없어요.")).toBeTruthy();
 });

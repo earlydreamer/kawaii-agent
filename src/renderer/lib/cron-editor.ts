@@ -27,7 +27,7 @@ export function cronDraftInput(d: CronDraft, original?: CronJobSummary): CronJob
   }
   if (d.workdir !== base.workdir) input.workdir = d.workdir.trim() || null;
   if (d.repeat !== base.repeat) {
-    if (d.repeat.trim() && (!/^\d+$/.test(d.repeat.trim()) || !Number.isSafeInteger(Number(d.repeat)) || Number(d.repeat) < 1)) throw new Error("반복 횟수는 1 이상의 정수로 입력해줘.");
+    if (d.repeat.trim() && (!/^\d+$/.test(d.repeat.trim()) || !Number.isSafeInteger(Number(d.repeat)) || Number(d.repeat) < 1)) throw new Error("반복 횟수는 1 이상의 정수로 입력해주세요.");
     input.repeat = d.repeat.trim() ? Number(d.repeat) : null;
   }
   for (const key of ["skills", "enabledToolsets", "contextFrom"] as const) {

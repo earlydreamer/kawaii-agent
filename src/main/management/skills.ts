@@ -26,17 +26,17 @@ export class SkillManagement {
 
   async listProfileSkills(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<ProfileSkillList> {
     const { gateway, current } = this.ctx.capture(target);
-    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 스킬 설정을 다시 불러와줘.");
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 스킬 설정을 다시 불러와주세요.");
     let value: unknown;
     try { value = await gateway!.listProfileSkills(this.ctx.summary.profileId); } catch (error) {
       if (error instanceof GatewayAuthError) {
-        if (error.status === 404 || error.status === 405) throw new Error("이 서버는 스킬 설정 조회를 지원하지 않아.");
-        if (error.status === 401 || error.status === 403) throw new Error("스킬 설정을 읽을 권한이 없어. Gateway 로그인을 확인해줘.");
+        if (error.status === 404 || error.status === 405) throw new Error("이 서버는 스킬 설정 조회를 지원하지 않아요.");
+        if (error.status === 401 || error.status === 403) throw new Error("스킬 설정을 읽을 권한이 없어요. Gateway 로그인을 확인해주세요.");
       }
-      throw new Error("서버에서 스킬 설정을 불러오지 못했어. 다시 시도해줘.");
+      throw new Error("서버에서 스킬 설정을 불러오지 못했어요. 다시 시도해주세요.");
     }
-    if (!current()) throw new Error("스킬 설정을 불러오는 동안 연결이 바뀌었어. 다시 불러와줘.");
-    if (!Array.isArray(value)) throw new Error("스킬 설정 응답 형식을 확인하지 못했어.");
+    if (!current()) throw new Error("스킬 설정을 불러오는 동안 연결이 바뀌었어요. 다시 불러와주세요.");
+    if (!Array.isArray(value)) throw new Error("스킬 설정 응답 형식을 확인하지 못했어요.");
     // 이름·설명은 사용자와 Hub가 쓴 SKILL.md frontmatter에서 그대로 나온다. 항목 하나가
     // 어긋났다고 목록 전체를 버리면 정상 스킬의 켜기·끄기까지 막힌다. 이름이나 활성화 상태를
     // 읽지 못한 항목만 건너뛰고 그 수를 알린다. 설명이 문자열이 아니면 행은 남기고 설명만
@@ -63,26 +63,26 @@ export class SkillManagement {
     target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
   ): Promise<SkillToggleResult> {
     this.ctx.requireNoPendingChange();
-    if (typeof name !== "string" || !name.trim()) throw new Error("스킬 이름을 확인해줘.");
-    if (typeof enabled !== "boolean") throw new Error("스킬 활성화 상태를 확인해줘.");
+    if (typeof name !== "string" || !name.trim()) throw new Error("스킬 이름을 확인해주세요.");
+    if (typeof enabled !== "boolean") throw new Error("스킬 활성화 상태를 확인해주세요.");
     this.ctx.requireIdle();
     this.ctx.locks.profileSkillChanging = true; this.ctx.publish();
     try {
       const { gateway, current } = this.ctx.capture(target);
-      if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 스킬 설정을 다시 불러와줘.");
+      if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 스킬 설정을 다시 불러와주세요.");
       let value: unknown;
       try { value = await gateway!.setProfileSkillEnabled(name, enabled, target.profileId); } catch (error) {
         if (error instanceof GatewayAuthError) {
-          if (error.status === 404 || error.status === 405) throw new Error("이 서버는 스킬 설정 변경을 지원하지 않아.");
-          if (error.status === 401 || error.status === 403) throw new Error("스킬 설정을 변경할 권한이 없어. Gateway 로그인을 확인해줘.");
-          if (error.status === 400 || error.status === 422) throw new Error("스킬 이름이나 변경 형식을 서버가 거부했어. 현재 서버의 스킬 목록을 다시 확인해줘.");
+          if (error.status === 404 || error.status === 405) throw new Error("이 서버는 스킬 설정 변경을 지원하지 않아요.");
+          if (error.status === 401 || error.status === 403) throw new Error("스킬 설정을 변경할 권한이 없어요. Gateway 로그인을 확인해주세요.");
+          if (error.status === 400 || error.status === 422) throw new Error("스킬 이름이나 변경 형식을 서버가 거절했어요. 현재 서버의 스킬 목록을 다시 확인해주세요.");
         }
-        throw new Error("스킬 설정 변경 여부를 확인하지 못했어. 자동으로 다시 보내지 않았어. 스킬 설정 조회로 상태를 확인해줘.");
+        throw new Error("스킬 설정 변경 여부를 확인하지 못했어요. 자동으로 다시 보내지 않았어요. 스킬 설정 조회로 상태를 확인해주세요.");
       }
-      if (!current()) throw new Error("스킬 설정 변경 중 연결이 바뀌었어. 서버 상태를 다시 조회해줘.");
+      if (!current()) throw new Error("스킬 설정 변경 중 연결이 바뀌었어요. 서버 상태를 다시 조회해주세요.");
       const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
       if (item.ok !== true || item.name !== name || item.enabled !== enabled) {
-        throw new Error("스킬 설정 변경 응답 형식을 확인하지 못했어.");
+        throw new Error("스킬 설정 변경 응답 형식을 확인하지 못했어요.");
       }
       return { ok: true, name, enabled };
     } finally { this.ctx.locks.profileSkillChanging = false; this.ctx.publish(); }
@@ -96,23 +96,23 @@ export class SkillManagement {
     name: string,
     target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
   ): Promise<SkillContent> {
-    if (typeof name !== "string" || !name.trim()) throw new Error("스킬 이름을 확인해줘.");
+    if (typeof name !== "string" || !name.trim()) throw new Error("스킬 이름을 확인해주세요.");
     const { gateway, current } = this.ctx.capture(target);
-    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 스킬 본문을 다시 불러와줘.");
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 스킬 본문을 다시 불러와주세요.");
     let value: unknown;
     try { value = await gateway!.getSkillContent(name, target.profileId); } catch (error) {
       if (error instanceof GatewayAuthError) {
-        if (error.status === 404) throw new Error("이 스킬이나 SKILL.md 파일을 서버에서 찾지 못했어. 목록을 다시 불러와줘.");
-        if (error.status === 405) throw new Error("이 서버는 스킬 본문 조회를 지원하지 않아.");
-        if (error.status === 401 || error.status === 403) throw new Error("스킬 본문을 읽을 권한이 없어. Gateway 로그인을 확인해줘.");
-        if (error.status === 400 || error.status === 422) throw new Error("스킬 이름을 서버가 거부했어. 현재 목록의 이름을 다시 확인해줘.");
+        if (error.status === 404) throw new Error("이 스킬이나 SKILL.md 파일을 서버에서 찾지 못했어요. 목록을 다시 불러와주세요.");
+        if (error.status === 405) throw new Error("이 서버는 스킬 본문 조회를 지원하지 않아요.");
+        if (error.status === 401 || error.status === 403) throw new Error("스킬 본문을 읽을 권한이 없어요. Gateway 로그인을 확인해주세요.");
+        if (error.status === 400 || error.status === 422) throw new Error("스킬 이름을 서버가 거절했어요. 현재 목록의 이름을 다시 확인해주세요.");
       }
-      throw new Error("서버에서 스킬 본문을 불러오지 못했어. 다시 시도해줘.");
+      throw new Error("서버에서 스킬 본문을 불러오지 못했어요. 다시 시도해주세요.");
     }
-    if (!current()) throw new Error("스킬 본문을 불러오는 동안 연결이 바뀌었어. 다시 불러와줘.");
+    if (!current()) throw new Error("스킬 본문을 불러오는 동안 연결이 바뀌었어요. 다시 불러와주세요.");
     const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
     if (item.name !== name || typeof item.content !== "string") {
-      throw new Error("스킬 본문 응답 형식을 확인하지 못했어.");
+      throw new Error("스킬 본문 응답 형식을 확인하지 못했어요.");
     }
     return {
       name,
@@ -126,7 +126,7 @@ export class SkillManagement {
     this.ctx.requireNoPendingChange();
     this.ctx.requireIdle();
     const { gateway, current } = this.ctx.capture(target);
-    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 스킬을 다시 불러와줘.");
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 스킬을 다시 불러와주세요.");
     this.ctx.locks.profileSkillChanging = true; this.ctx.publish();
     return { gateway: gateway!, current };
   }
@@ -134,7 +134,7 @@ export class SkillManagement {
   private mapSkillWriteResult(value: unknown, name: string): SkillWriteResult {
     const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
     if (item.success !== true || typeof item.message !== "string") {
-      throw new Error("스킬 쓰기 응답 형식을 확인하지 못했어.");
+      throw new Error("스킬 쓰기 응답 형식을 확인하지 못했어요.");
     }
     const lintWarnings = Array.isArray(item.lint_warnings)
       ? item.lint_warnings
@@ -157,20 +157,20 @@ export class SkillManagement {
     name: string, content: string, category: string | undefined,
     target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
   ): Promise<SkillWriteResult> {
-    if (typeof name !== "string" || !name.trim()) throw new Error("스킬 이름을 확인해줘.");
-    if (typeof content !== "string" || !content.trim()) throw new Error("스킬 본문을 확인해줘.");
+    if (typeof name !== "string" || !name.trim()) throw new Error("스킬 이름을 확인해주세요.");
+    if (typeof content !== "string" || !content.trim()) throw new Error("스킬 본문을 확인해주세요.");
     const { gateway, current } = this.beginSkillWrite(target);
     try {
       let value: unknown;
       try { value = await gateway.createSkill(name, content, category, target.profileId); } catch (error) {
         if (error instanceof GatewayAuthError) {
-          if (error.status === 404 || error.status === 405) throw new Error("이 서버는 스킬 생성을 지원하지 않아.");
-          if (error.status === 401 || error.status === 403) throw new Error("스킬을 만들 권한이 없어. Gateway 로그인을 확인해줘.");
-          if (error.status === 400 || error.status === 422) throw new Error("서버가 스킬 생성을 거부했어. 이름·frontmatter·크기·보안 스캔 결과를 확인하고 다시 시도해줘.");
+          if (error.status === 404 || error.status === 405) throw new Error("이 서버는 스킬 생성을 지원하지 않아요.");
+          if (error.status === 401 || error.status === 403) throw new Error("스킬을 만들 권한이 없어요. Gateway 로그인을 확인해주세요.");
+          if (error.status === 400 || error.status === 422) throw new Error("서버가 스킬 생성을 거절했어요. 이름·frontmatter·크기·보안 스캔 결과를 확인하고 다시 시도해주세요.");
         }
-        throw new Error("스킬 생성 여부를 확인하지 못했어. 자동으로 다시 보내지 않았어. 스킬 목록을 다시 조회해 확인해줘.");
+        throw new Error("스킬 생성 여부를 확인하지 못했어요. 자동으로 다시 보내지 않았어요. 스킬 목록을 다시 조회해 확인해주세요.");
       }
-      if (!current()) throw new Error("스킬 생성 중 연결이 바뀌었어. 서버 상태를 다시 조회해줘.");
+      if (!current()) throw new Error("스킬 생성 중 연결이 바뀌었어요. 서버 상태를 다시 조회해주세요.");
       return this.mapSkillWriteResult(value, name);
     } finally { this.ctx.locks.profileSkillChanging = false; this.ctx.publish(); }
   }
@@ -184,21 +184,21 @@ export class SkillManagement {
     name: string, content: string,
     target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
   ): Promise<SkillWriteResult> {
-    if (typeof name !== "string" || !name.trim()) throw new Error("스킬 이름을 확인해줘.");
-    if (typeof content !== "string" || !content.trim()) throw new Error("스킬 본문을 확인해줘.");
+    if (typeof name !== "string" || !name.trim()) throw new Error("스킬 이름을 확인해주세요.");
+    if (typeof content !== "string" || !content.trim()) throw new Error("스킬 본문을 확인해주세요.");
     const { gateway, current } = this.beginSkillWrite(target);
     try {
       let value: unknown;
       try { value = await gateway.updateSkillContent(name, content, target.profileId); } catch (error) {
         if (error instanceof GatewayAuthError) {
-          if (error.status === 404) throw new Error("이 스킬을 서버에서 찾지 못했어. 목록을 다시 불러와줘.");
-          if (error.status === 405) throw new Error("이 서버는 스킬 편집을 지원하지 않아.");
-          if (error.status === 401 || error.status === 403) throw new Error("스킬을 편집할 권한이 없어. Gateway 로그인을 확인해줘.");
-          if (error.status === 400 || error.status === 422) throw new Error("서버가 스킬 편집을 거부했어. frontmatter·크기·보안 스캔 결과나 보호 대상 여부를 확인해줘.");
+          if (error.status === 404) throw new Error("이 스킬을 서버에서 찾지 못했어요. 목록을 다시 불러와주세요.");
+          if (error.status === 405) throw new Error("이 서버는 스킬 편집을 지원하지 않아요.");
+          if (error.status === 401 || error.status === 403) throw new Error("스킬을 편집할 권한이 없어요. Gateway 로그인을 확인해주세요.");
+          if (error.status === 400 || error.status === 422) throw new Error("서버가 스킬 편집을 거절했어요. frontmatter·크기·보안 스캔 결과나 보호 대상 여부를 확인해주세요.");
         }
-        throw new Error("스킬 편집 여부를 확인하지 못했어. 자동으로 다시 보내지 않았어. 스킬 본문을 다시 불러와 확인해줘.");
+        throw new Error("스킬 편집 여부를 확인하지 못했어요. 자동으로 다시 보내지 않았어요. 스킬 본문을 다시 불러와 확인해주세요.");
       }
-      if (!current()) throw new Error("스킬 편집 중 연결이 바뀌었어. 서버 상태를 다시 조회해줘.");
+      if (!current()) throw new Error("스킬 편집 중 연결이 바뀌었어요. 서버 상태를 다시 조회해주세요.");
       const result = this.mapSkillWriteResult(value, name);
       return result;
     } finally { this.ctx.locks.profileSkillChanging = false; this.ctx.publish(); }
@@ -213,23 +213,23 @@ export class SkillManagement {
     name: string,
     target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
   ): Promise<SkillDeleteResult> {
-    if (typeof name !== "string" || !name.trim()) throw new Error("스킬 이름을 확인해줘.");
+    if (typeof name !== "string" || !name.trim()) throw new Error("스킬 이름을 확인해주세요.");
     const { gateway, current } = this.beginSkillWrite(target);
     try {
       let value: unknown;
       try { value = await gateway.deleteSkillNode(name, target.profileId); } catch (error) {
         if (error instanceof GatewayAuthError) {
-          if (error.status === 404) throw new Error("이 스킬을 서버에서 찾지 못했어. 목록을 다시 불러와줘.");
-          if (error.status === 405) throw new Error("이 서버는 스킬 삭제를 지원하지 않아.");
-          if (error.status === 401 || error.status === 403) throw new Error("스킬을 삭제할 권한이 없어. Gateway 로그인을 확인해줘.");
-          if (error.status === 400 || error.status === 422) throw new Error("서버가 스킬 삭제를 거부했어. pinned·bundled·hub-installed·외부 경로 대상은 삭제할 수 없어.");
+          if (error.status === 404) throw new Error("이 스킬을 서버에서 찾지 못했어요. 목록을 다시 불러와주세요.");
+          if (error.status === 405) throw new Error("이 서버는 스킬 삭제를 지원하지 않아요.");
+          if (error.status === 401 || error.status === 403) throw new Error("스킬을 삭제할 권한이 없어요. Gateway 로그인을 확인해주세요.");
+          if (error.status === 400 || error.status === 422) throw new Error("서버가 스킬 삭제를 거절했어요. pinned·bundled·hub-installed·외부 경로 대상은 삭제할 수 없어요.");
         }
-        throw new Error("스킬 삭제 여부를 확인하지 못했어. 자동으로 다시 보내지 않았어. 스킬 목록을 다시 조회해 확인해줘.");
+        throw new Error("스킬 삭제 여부를 확인하지 못했어요. 자동으로 다시 보내지 않았어요. 스킬 목록을 다시 조회해 확인해주세요.");
       }
-      if (!current()) throw new Error("스킬 삭제 중 연결이 바뀌었어. 서버 상태를 다시 조회해줘.");
+      if (!current()) throw new Error("스킬 삭제 중 연결이 바뀌었어요. 서버 상태를 다시 조회해주세요.");
       const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
       if (item.ok !== true || typeof item.message !== "string") {
-        throw new Error("스킬 삭제 응답 형식을 확인하지 못했어.");
+        throw new Error("스킬 삭제 응답 형식을 확인하지 못했어요.");
       }
       return { ok: true, name, message: item.message };
     } finally { this.ctx.locks.profileSkillChanging = false; this.ctx.publish(); }
@@ -273,16 +273,16 @@ export class SkillManagement {
    */
   async listSkillHubSources(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<SkillHubSources> {
     const { gateway, current } = this.ctx.capture(target);
-    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 Skills Hub를 다시 불러와줘.");
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 Skills Hub를 다시 불러와주세요.");
     let value: unknown;
     try { value = await gateway!.listSkillHubSources(this.ctx.summary.profileId); } catch (error) {
       if (error instanceof GatewayAuthError) {
-        if (error.status === 404 || error.status === 405) throw new Error("이 서버는 Skills Hub 조회를 지원하지 않아.");
-        if (error.status === 401 || error.status === 403) throw new Error("Skills Hub를 읽을 권한이 없어. Gateway 로그인을 확인해줘.");
+        if (error.status === 404 || error.status === 405) throw new Error("이 서버는 Skills Hub 조회를 지원하지 않아요.");
+        if (error.status === 401 || error.status === 403) throw new Error("Skills Hub를 읽을 권한이 없어요. Gateway 로그인을 확인해주세요.");
       }
-      throw new Error("서버에서 Skills Hub 출처를 불러오지 못했어. 다시 시도해줘.");
+      throw new Error("서버에서 Skills Hub 출처를 불러오지 못했어요. 다시 시도해주세요.");
     }
-    if (!current()) throw new Error("Skills Hub를 불러오는 동안 연결이 바뀌었어. 다시 불러와줘.");
+    if (!current()) throw new Error("Skills Hub를 불러오는 동안 연결이 바뀌었어요. 다시 불러와주세요.");
     const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
     const sourceRows = Array.isArray(item.sources) ? item.sources : [];
     const sources: SkillHubSource[] = [];
@@ -320,18 +320,18 @@ export class SkillManagement {
     q: string,
     target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
   ): Promise<SkillHubSearchResult> {
-    if (typeof q !== "string" || !q.trim()) throw new Error("검색어를 입력해줘.");
+    if (typeof q !== "string" || !q.trim()) throw new Error("검색어를 입력해주세요.");
     const { gateway, current } = this.ctx.capture(target);
-    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 검색을 다시 해줘.");
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 다시 검색해주세요.");
     let value: unknown;
     try { value = await gateway!.searchSkillHub(q.trim(), this.ctx.summary.profileId); } catch (error) {
       if (error instanceof GatewayAuthError) {
-        if (error.status === 404 || error.status === 405) throw new Error("이 서버는 Skills Hub 검색을 지원하지 않아.");
-        if (error.status === 401 || error.status === 403) throw new Error("Skills Hub 검색 권한이 없어. Gateway 로그인을 확인해줘.");
+        if (error.status === 404 || error.status === 405) throw new Error("이 서버는 Skills Hub 검색을 지원하지 않아요.");
+        if (error.status === 401 || error.status === 403) throw new Error("Skills Hub 검색 권한이 없어요. Gateway 로그인을 확인해주세요.");
       }
-      throw new Error("Skills Hub 검색을 완료하지 못했어. 다시 시도해줘.");
+      throw new Error("Skills Hub 검색을 완료하지 못했어요. 다시 시도해주세요.");
     }
-    if (!current()) throw new Error("검색하는 동안 연결이 바뀌었어. 다시 검색해줘.");
+    if (!current()) throw new Error("검색하는 동안 연결이 바뀌었어요. 다시 검색해주세요.");
     const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
     const results: SkillHubItem[] = [];
     if (Array.isArray(item.results)) {
@@ -360,24 +360,24 @@ export class SkillManagement {
     identifier: string,
     target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
   ): Promise<SkillHubPreview> {
-    if (typeof identifier !== "string" || !identifier.trim()) throw new Error("스킬 식별자를 확인해줘.");
+    if (typeof identifier !== "string" || !identifier.trim()) throw new Error("스킬 식별자를 확인해주세요.");
     const { gateway, current } = this.ctx.capture(target);
-    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 미리보기를 다시 불러와줘.");
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 미리보기를 다시 불러와주세요.");
     let value: unknown;
     try { value = await gateway!.previewSkillHub(identifier, this.ctx.summary.profileId); } catch (error) {
       if (error instanceof GatewayAuthError) {
-        if (error.status === 404) throw new Error("Hub에서 이 스킬을 찾지 못했어. 식별자를 확인하고 다시 검색해줘.");
-        if (error.status === 405) throw new Error("이 서버는 Hub 미리보기를 지원하지 않아.");
-        if (error.status === 401 || error.status === 403) throw new Error("Hub 미리보기 권한이 없어. Gateway 로그인을 확인해줘.");
-        if (error.status === 400 || error.status === 422) throw new Error("스킬 식별자를 서버가 거부했어.");
+        if (error.status === 404) throw new Error("Hub에서 이 스킬을 찾지 못했어요. 식별자를 확인하고 다시 검색해주세요.");
+        if (error.status === 405) throw new Error("이 서버는 Hub 미리보기를 지원하지 않아요.");
+        if (error.status === 401 || error.status === 403) throw new Error("Hub 미리보기 권한이 없어요. Gateway 로그인을 확인해주세요.");
+        if (error.status === 400 || error.status === 422) throw new Error("스킬 식별자를 서버가 거절했어요.");
       }
-      throw new Error("Hub 미리보기를 불러오지 못했어. 다시 시도해줘.");
+      throw new Error("Hub 미리보기를 불러오지 못했어요. 다시 시도해주세요.");
     }
-    if (!current()) throw new Error("미리보기를 불러오는 동안 연결이 바뀌었어. 다시 불러와줘.");
+    if (!current()) throw new Error("미리보기를 불러오는 동안 연결이 바뀌었어요. 다시 불러와주세요.");
     const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
     if (typeof item.identifier !== "string" || item.identifier !== identifier
       || typeof item.skill_md !== "string") {
-      throw new Error("Hub 미리보기 응답 형식을 확인하지 못했어.");
+      throw new Error("Hub 미리보기 응답 형식을 확인하지 못했어요.");
     }
     return {
       name: typeof item.name === "string" && item.name.trim() ? item.name : identifier,
@@ -400,24 +400,24 @@ export class SkillManagement {
     identifier: string,
     target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
   ): Promise<SkillHubScan> {
-    if (typeof identifier !== "string" || !identifier.trim()) throw new Error("스킬 식별자를 확인해줘.");
+    if (typeof identifier !== "string" || !identifier.trim()) throw new Error("스킬 식별자를 확인해주세요.");
     const { gateway, current } = this.ctx.capture(target);
-    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 검사를 다시 해줘.");
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 다시 검사해주세요.");
     let value: unknown;
     try { value = await gateway!.scanSkillHub(identifier, this.ctx.summary.profileId); } catch (error) {
       if (error instanceof GatewayAuthError) {
-        if (error.status === 404) throw new Error("Hub에서 이 스킬을 찾지 못했어. 식별자를 확인하고 다시 검색해줘.");
-        if (error.status === 405) throw new Error("이 서버는 Hub 검사를 지원하지 않아.");
-        if (error.status === 401 || error.status === 403) throw new Error("Hub 검사 권한이 없어. Gateway 로그인을 확인해줘.");
-        if (error.status === 400 || error.status === 422) throw new Error("스킬 식별자를 서버가 거부했어.");
+        if (error.status === 404) throw new Error("Hub에서 이 스킬을 찾지 못했어요. 식별자를 확인하고 다시 검색해주세요.");
+        if (error.status === 405) throw new Error("이 서버는 Hub 검사를 지원하지 않아요.");
+        if (error.status === 401 || error.status === 403) throw new Error("Hub 검사 권한이 없어요. Gateway 로그인을 확인해주세요.");
+        if (error.status === 400 || error.status === 422) throw new Error("스킬 식별자를 서버가 거절했어요.");
       }
-      throw new Error("Hub 검사를 완료하지 못했어. 다시 시도해줘.");
+      throw new Error("Hub 검사를 완료하지 못했어요. 다시 시도해주세요.");
     }
-    if (!current()) throw new Error("검사하는 동안 연결이 바뀌었어. 다시 검사해줘.");
+    if (!current()) throw new Error("검사하는 동안 연결이 바뀌었어요. 다시 검사해주세요.");
     const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
     if (typeof item.identifier !== "string" || item.identifier !== identifier
       || typeof item.verdict !== "string" || typeof item.policy !== "string") {
-      throw new Error("Hub 검사 응답 형식을 확인하지 못했어.");
+      throw new Error("Hub 검사 응답 형식을 확인하지 못했어요.");
     }
     const findings: SkillHubScanFinding[] = [];
     if (Array.isArray(item.findings)) {
@@ -458,7 +458,7 @@ export class SkillManagement {
     const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
     if (item.ok !== true || typeof item.name !== "string"
       || !item.name.startsWith(prefix)) {
-      throw new Error("서버의 설치 작업 접수 응답 형식을 확인하지 못했어.");
+      throw new Error("서버의 설치 작업 접수 응답 형식을 확인하지 못했어요.");
     }
     return { action: item.name };
   }
@@ -472,7 +472,7 @@ export class SkillManagement {
     target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
   ): Promise<SkillHubAction> {
     this.ctx.requireIdle();
-    if (typeof identifier !== "string" || !identifier.trim()) throw new Error("스킬 식별자를 확인해줘.");
+    if (typeof identifier !== "string" || !identifier.trim()) throw new Error("스킬 식별자를 확인해주세요.");
     this.ctx.requireIdle();
     return this.ctx.track(() => this.installSkillHubRequest(identifier, target));
   }
@@ -482,17 +482,17 @@ export class SkillManagement {
     target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
   ): Promise<SkillHubAction> {
     const { gateway, current } = this.ctx.capture(target);
-    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 설치를 다시 요청해줘.");
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 설치를 다시 요청해주세요.");
     let value: unknown;
     try { value = await gateway!.installSkillHub(identifier, this.ctx.summary.profileId); } catch (error) {
       if (error instanceof GatewayAuthError) {
-        if (error.status === 404 || error.status === 405) throw new Error("이 서버는 Hub 스킬 설치를 지원하지 않아.");
-        if (error.status === 401 || error.status === 403) throw new Error("Hub 스킬 설치 권한이 없어. Gateway 로그인을 확인해줘.");
-        if (error.status === 400 || error.status === 422) throw new Error("스킬 식별자를 서버가 거부했어.");
+        if (error.status === 404 || error.status === 405) throw new Error("이 서버는 Hub 스킬 설치를 지원하지 않아요.");
+        if (error.status === 401 || error.status === 403) throw new Error("Hub 스킬 설치 권한이 없어요. Gateway 로그인을 확인해주세요.");
+        if (error.status === 400 || error.status === 422) throw new Error("스킬 식별자를 서버가 거절했어요.");
       }
-      throw new Error("Hub 스킬 설치를 접수하지 못했어. 다시 시도해줘.");
+      throw new Error("Hub 스킬 설치를 접수하지 못했어요. 다시 시도해주세요.");
     }
-    if (!current()) throw new Error("설치를 접수하는 동안 연결이 바뀌었어. 서버에서 작업 상태를 확인해줘.");
+    if (!current()) throw new Error("설치를 접수하는 동안 연결이 바뀌었어요. 서버에서 작업 상태를 확인해주세요.");
     return this.mapHubAction(value, "skills-install-");
   }
 
@@ -502,7 +502,7 @@ export class SkillManagement {
     target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
   ): Promise<SkillHubAction> {
     this.ctx.requireIdle();
-    if (typeof name !== "string" || !name.trim()) throw new Error("제거할 스킬 이름을 확인해줘.");
+    if (typeof name !== "string" || !name.trim()) throw new Error("제거할 스킬 이름을 확인해주세요.");
     this.ctx.requireIdle();
     return this.ctx.track(() => this.uninstallSkillHubRequest(name, target));
   }
@@ -512,17 +512,17 @@ export class SkillManagement {
     target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
   ): Promise<SkillHubAction> {
     const { gateway, current } = this.ctx.capture(target);
-    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 제거를 다시 요청해줘.");
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 제거를 다시 요청해주세요.");
     let value: unknown;
     try { value = await gateway!.uninstallSkillHub(name.trim(), this.ctx.summary.profileId); } catch (error) {
       if (error instanceof GatewayAuthError) {
-        if (error.status === 404 || error.status === 405) throw new Error("이 서버는 Hub 스킬 제거를 지원하지 않아.");
-        if (error.status === 401 || error.status === 403) throw new Error("Hub 스킬 제거 권한이 없어. Gateway 로그인을 확인해줘.");
-        if (error.status === 400 || error.status === 422) throw new Error("스킬 이름을 서버가 거부했어.");
+        if (error.status === 404 || error.status === 405) throw new Error("이 서버는 Hub 스킬 제거를 지원하지 않아요.");
+        if (error.status === 401 || error.status === 403) throw new Error("Hub 스킬 제거 권한이 없어요. Gateway 로그인을 확인해주세요.");
+        if (error.status === 400 || error.status === 422) throw new Error("스킬 이름을 서버가 거절했어요.");
       }
-      throw new Error("Hub 스킬 제거를 접수하지 못했어. 다시 시도해줘.");
+      throw new Error("Hub 스킬 제거를 접수하지 못했어요. 다시 시도해주세요.");
     }
-    if (!current()) throw new Error("제거를 접수하는 동안 연결이 바뀌었어. 서버에서 작업 상태를 확인해줘.");
+    if (!current()) throw new Error("제거를 접수하는 동안 연결이 바뀌었어요. 서버에서 작업 상태를 확인해주세요.");
     return this.mapHubAction(value, "skills-uninstall-");
   }
 
@@ -539,16 +539,16 @@ export class SkillManagement {
     target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
   ): Promise<SkillHubAction> {
     const { gateway, current } = this.ctx.capture(target);
-    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 업데이트를 다시 요청해줘.");
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 업데이트를 다시 요청해주세요.");
     let value: unknown;
     try { value = await gateway!.updateSkillsHub(this.ctx.summary.profileId); } catch (error) {
       if (error instanceof GatewayAuthError) {
-        if (error.status === 404 || error.status === 405) throw new Error("이 서버는 Hub 스킬 업데이트를 지원하지 않아.");
-        if (error.status === 401 || error.status === 403) throw new Error("Hub 스킬 업데이트 권한이 없어. Gateway 로그인을 확인해줘.");
+        if (error.status === 404 || error.status === 405) throw new Error("이 서버는 Hub 스킬 업데이트를 지원하지 않아요.");
+        if (error.status === 401 || error.status === 403) throw new Error("Hub 스킬 업데이트 권한이 없어요. Gateway 로그인을 확인해주세요.");
       }
-      throw new Error("Hub 스킬 업데이트를 접수하지 못했어. 다시 시도해줘.");
+      throw new Error("Hub 스킬 업데이트를 접수하지 못했어요. 다시 시도해주세요.");
     }
-    if (!current()) throw new Error("업데이트를 접수하는 동안 연결이 바뀌었어. 서버에서 작업 상태를 확인해줘.");
+    if (!current()) throw new Error("업데이트를 접수하는 동안 연결이 바뀌었어요. 서버에서 작업 상태를 확인해주세요.");
     return this.mapHubAction(value, "skills-update");
   }
 
@@ -558,23 +558,23 @@ export class SkillManagement {
     target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
   ): Promise<McpActionStatus> {
     if (typeof action !== "string" || !/^skills-(install|uninstall|update)(-[\w-]+)?$/.test(action)) {
-      throw new Error("Hub 작업 이름을 확인하지 못했어.");
+      throw new Error("Hub 작업 이름을 확인하지 못했어요.");
     }
     const { gateway, current } = this.ctx.capture(target);
-    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 작업 상태를 다시 조회해줘.");
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 작업 상태를 다시 조회해주세요.");
     let value: unknown;
     try { value = await gateway!.getActionStatus(action); } catch (error) {
       if (error instanceof GatewayAuthError) {
         if (error.status === 404) return { name: action, running: false, exitCode: null };
-        if (error.status === 405) throw new Error("이 서버는 작업 상태 조회를 지원하지 않아.");
-        if (error.status === 401 || error.status === 403) throw new Error("작업 상태를 읽을 권한이 없어. Gateway 로그인을 확인해줘.");
+        if (error.status === 405) throw new Error("이 서버는 작업 상태 조회를 지원하지 않아요.");
+        if (error.status === 401 || error.status === 403) throw new Error("작업 상태를 읽을 권한이 없어요. Gateway 로그인을 확인해주세요.");
       }
-      throw new Error("작업 상태를 확인하지 못했어. 다시 시도해줘.");
+      throw new Error("작업 상태를 확인하지 못했어요. 다시 시도해주세요.");
     }
-    if (!current()) throw new Error("작업 상태 조회 중 연결이 바뀌었어.");
+    if (!current()) throw new Error("작업 상태 조회 중 연결이 바뀌었어요.");
     const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
     if (item.name !== action || typeof item.running !== "boolean") {
-      throw new Error("작업 상태 응답 형식을 확인하지 못했어.");
+      throw new Error("작업 상태 응답 형식을 확인하지 못했어요.");
     }
     const exitCode = typeof item.exit_code === "number" && Number.isSafeInteger(item.exit_code)
       ? item.exit_code : null;

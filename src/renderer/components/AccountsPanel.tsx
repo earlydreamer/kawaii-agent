@@ -57,7 +57,7 @@ export function AccountsPanel({ target, disabled }: {
   // 창이 숨겨지면 폴링과 코드 입력만 멈춘다 — 서버 세션은 명시 취소가 아니면 그대로 둔다.
   useEffect(() => window.agentClient.onManagementWindowHidden?.(() => {
     if (pollTimer.current) { clearTimeout(pollTimer.current); pollTimer.current = undefined; }
-    setPending((p) => p ? { ...p, pkceCode: "", finished: p.finished ?? "창이 숨겨져 진행 확인을 멈췄어요. 세션은 서버에 남아 있어요 — 다시 시작하거나 목록을 새로고침해 주세요." } : p);
+    setPending((p) => p ? { ...p, pkceCode: "", finished: p.finished ?? "창이 숨겨져 진행 확인을 멈췄어요. 세션은 서버에 남아 있어요. 다시 시작하거나 목록을 새로고침해주세요." } : p);
   }), []);
 
   async function load() {
@@ -108,9 +108,9 @@ export function AccountsPanel({ target, disabled }: {
           const status = await window.agentClient.pollOAuthSession(providerId, sessionId, target);
           if (!(mounted.current && requestEpoch === epoch.current)) return;
           if (status.status === "pending") { poll(requestEpoch, providerId, sessionId, interval); return; }
-          const message = status.status === "approved" ? "로그인이 완료됐어요."
-            : status.status === "denied" ? "로그인이 거부됐어요."
-            : status.status === "expired" ? "로그인 세션이 만료됐어요. 다시 시작해 주세요."
+          const message = status.status === "approved" ? "로그인을 완료했어요."
+            : status.status === "denied" ? "로그인이 거절됐어요."
+            : status.status === "expired" ? "로그인 세션이 만료됐어요. 다시 시작해주세요."
             : status.errorMessage ?? `로그인이 '${status.status}' 상태로 끝났어요.`;
           setPending((p) => p && p.sessionId === sessionId ? { ...p, finished: message } : p);
           setNotice(`${providerId}: ${message}`);
@@ -134,12 +134,12 @@ export function AccountsPanel({ target, disabled }: {
         pending.providerId, pending.sessionId, pending.pkceCode.trim(), target);
       if (!(mounted.current && requestEpoch === epoch.current)) return;
       if (result.ok) {
-        setPending((p) => p ? { ...p, finished: "로그인이 완료됐어요." } : p);
-        setNotice(`${pending.providerId}: 로그인이 완료됐어요.`);
+        setPending((p) => p ? { ...p, finished: "로그인을 완료했어요." } : p);
+        setNotice(`${pending.providerId}: 로그인을 완료했어요.`);
         await load();
       } else {
         setPending((p) => p ? { ...p, pkceCode: "", finished: undefined } : p);
-        setError(result.message ?? `코드가 받아들여지지 않았어요(상태: ${result.status ?? "알 수 없음"}). 다시 입력하거나 로그인을 재시작해 주세요.`);
+        setError(result.message ?? `인증 코드를 확인하지 못했어요(상태: ${result.status ?? "알 수 없음"}). 다시 입력하거나 로그인을 처음부터 진행해주세요.`);
       }
     } catch (reason) {
       if (mounted.current && requestEpoch === epoch.current) setError(toErrorMessage(reason));
@@ -220,7 +220,7 @@ export function AccountsPanel({ target, disabled }: {
               <p className="muted">인증 페이지에서 코드를 입력하면 여기서 완료를 확인해요.</p>
             </> : null}
             {pending.flow === "pkce" ? <>
-              <p className="muted">브라우저에서 로그인한 뒤 표시되는 코드를 붙여 넣어 주세요.</p>
+              <p className="muted">브라우저에서 로그인한 뒤 표시되는 코드를 붙여 넣어주세요.</p>
               <div className="credential-input-row">
                 <input type="text" aria-label="인증 코드" placeholder="code#state"
                   value={pending.pkceCode} disabled={disabled}
@@ -245,7 +245,7 @@ export function AccountsPanel({ target, disabled }: {
         </div> : null}
         <div className="button-row">
           {p.flow === "external"
-            ? <span className="muted">앱에서 시작할 수 없어요 — <code>{p.cliCommand ?? "provider CLI"}</code>를 직접 실행해 로그인해 주세요.</span>
+            ? <span className="muted">앱에서 시작할 수 없어요. <code>{p.cliCommand ?? "provider CLI"}</code>를 직접 실행해 로그인해주세요.</span>
             : <button className="quiet-button" type="button" disabled={busy || pending !== undefined}
               onClick={() => void start(p)}>
               {p.status.loggedIn ? "다시 로그인" : "로그인"}

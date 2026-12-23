@@ -33,7 +33,7 @@ export function SessionModelOptions({ connection, disabled, onRefresh, onSet, on
           ? <option value={settings.configuredReasoning} disabled>현재 설정: {settings.configuredReasoning}</option> : null}
         {efforts.map(level => <option key={level} value={level}>{level === "none" ? "끔 (none)" : level}</option>)}
       </select>
-    </label> : <p className="popover-note">{caps?.reasoning === false ? "이 모델은 추론 옵션을 제공하지 않아." : "추론 지원 정보를 받지 못했어."}</p>}
+    </label> : <p className="popover-note">{caps?.reasoning === false ? "이 모델은 추론 옵션을 제공하지 않아요." : "추론 지원 정보를 받지 못했어요."}</p>}
     {caps?.fast === true || caps?.ultrafast === true || canResetSpeed ? <label className="popover-select-row"><span>속도</span>
       <select aria-label="세션 속도" disabled={blocked} value={settings?.configuredFast ?? ""}
         onChange={event => onSet("fast", event.currentTarget.value)}>

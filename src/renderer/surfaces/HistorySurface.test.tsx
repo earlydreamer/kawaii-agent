@@ -136,7 +136,7 @@ describe("session browser", () => {
     job.open = true;
     fireEvent(job, new Event("toggle"));
     await waitFor(() => expect(api.getCronJobRuns).toHaveBeenCalledWith("job-1", { baseUrl: "https://nas.example", profileId: "alice" }));
-    await screen.findByText("서버가 반환한 실행 이력이 없어.");
+    await screen.findByText("서버가 반환한 실행 이력이 없어요.");
   });
 
   it("keeps output previews out of session actions and leaves zombie transcripts readable", async () => {
@@ -277,7 +277,7 @@ describe("session browser", () => {
     fireEvent.click(screen.getByRole("button", { name: "주제 대화 작업 이력" }));
     fireEvent.click(await screen.findByRole("button", { name: "저장된 메시지 읽기" }));
     expect(await screen.findByRole("alert")).toHaveProperty("textContent", message);
-    expect(screen.getByText("이 서버는 요청 목차를 지원하지 않아. 저장된 대화 메시지를 대신 읽을 수 있어.")).toBeTruthy();
+    expect(screen.getByText("이 서버는 요청 목차를 지원하지 않아요. 저장된 대화 메시지를 대신 읽을 수 있어요.")).toBeTruthy();
     expect(screen.queryByText(/Error invoking remote method/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "저장된 메시지 읽기" }));
     await screen.findByText("저장된 요청");
@@ -296,7 +296,7 @@ describe("session browser", () => {
       messages: [{ id: 1, role: "user", text: "오래된 요청" }, { id: 2, role: "assistant", text: "오래된 답변" }],
     });
     fireEvent.click(screen.getByRole("button", { name: "주제 대화 작업 이력" }));
-    await screen.findByText("이 서버는 요청 목차를 지원하지 않아. 저장된 대화 메시지를 대신 읽을 수 있어.");
+    await screen.findByText("이 서버는 요청 목차를 지원하지 않아요. 저장된 대화 메시지를 대신 읽을 수 있어요.");
     expect(api.getSessionMessages).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "저장된 메시지 읽기" }));
     await waitFor(() => expect(api.getSessionMessages)
@@ -311,7 +311,7 @@ describe("session browser", () => {
     } as unknown as AgentClientApi;
     render(<HistorySurface connection={connection()} />);
     await screen.findByText("이전 기기 기록");
-    expect(screen.getByText("연결된 서버가 없어 서버 대화 목록은 표시하지 못해. 아래의 이전 기기 기록만 볼 수 있어.")).toBeTruthy();
+    expect(screen.getByText("연결된 서버가 없어 서버 대화 목록은 표시할 수 없어요. 아래의 이전 기기 기록만 볼 수 있어요.")).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "내 대화" })).toBeNull();
   });
 });
@@ -357,7 +357,7 @@ describe("session history", () => {
     expect((screen.getByRole("button", { name: "불러오는 중…" }) as HTMLButtonElement).disabled).toBe(true);
     await act(async () => complete(snapshot([{ id: "new", kind: "completed", tool: "new", sessionId: "new-session", recordedAt: 10 }])));
     expect((screen.getByRole("combobox") as HTMLSelectElement).value).toBe("old-session");
-    expect(screen.getByText("이 세션에 저장된 활동이 없어.")).toBeTruthy();
+    expect(screen.getByText("이 세션에 저장된 활동이 없어요.")).toBeTruthy();
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "" } });
     expect(screen.getByText("new")).toBeTruthy();
     expect(getActivityLog).toHaveBeenCalledTimes(2);
@@ -366,7 +366,7 @@ describe("session history", () => {
 
   it("handles empty records and permits retry after a failed refresh", async () => {
     const getActivityLog = setup([]);
-    await screen.findByText("아직 저장된 활동이 없어.");
+    await screen.findByText("아직 저장된 활동이 없어요.");
     getActivityLog.mockRejectedValueOnce(new Error("IPC unavailable"));
     fireEvent.click(screen.getByRole("button", { name: "새로고침" }));
     await screen.findByRole("alert");
@@ -381,8 +381,8 @@ describe("session history", () => {
     const getActivityLog = vi.fn().mockRejectedValue(new Error("Error invoking remote method 'activity:list'"));
     window.agentClient = { getActivityLog, closeCurrentWindow: vi.fn() } as unknown as AgentClientApi;
     render(<HistorySurface connection={connection()} />);
-    expect((await screen.findByRole("alert")).textContent).toBe("저장된 활동 기록을 읽지 못했어. 파일 권한이나 디스크 상태를 확인한 뒤 새로고침해 줘.");
-    expect(screen.queryByText("아직 저장된 활동이 없어.")).toBeNull();
+    expect((await screen.findByRole("alert")).textContent).toBe("저장된 활동 기록을 읽지 못했어요. 파일 권한이나 디스크 상태를 확인한 뒤 새로고침해주세요.");
+    expect(screen.queryByText("아직 저장된 활동이 없어요.")).toBeNull();
     expect(screen.queryByText("활동 이벤트 0개 · 호출 0건")).toBeNull();
   });
 
@@ -403,14 +403,14 @@ describe("session history", () => {
     const failedAt = new Date(2026, 8, 24, 9, 30).getTime();
     setup([{ id: "a", kind: "completed", tool: "a", recordedAt: 1000 }], { skippedLines: 2, truncated: true, lastWriteFailureAt: failedAt });
     await screen.findByText("활동 이벤트 1개 · 호출 1건");
-    expect(screen.getByText("손상된 기록 2줄은 건너뛰었어.")).toBeTruthy();
-    expect(screen.getByText("최근 기록만 불러왔어. 더 오래된 기록은 파일에 그대로 남아 있어.")).toBeTruthy();
-    expect(screen.getByText(`활동 기록 저장에 실패한 적이 있어(마지막 ${new Date(failedAt).toLocaleString("ko-KR")}). 일부 기록이 빠졌을 수 있어.`)).toBeTruthy();
+    expect(screen.getByText("손상된 기록 2줄은 건너뛰었어요.")).toBeTruthy();
+    expect(screen.getByText("최근 기록만 불러왔어요. 더 오래된 기록은 파일에 그대로 남아 있어요.")).toBeTruthy();
+    expect(screen.getByText(`활동 기록 저장에 실패한 적이 있어요(마지막 ${new Date(failedAt).toLocaleString("ko-KR")}). 일부 기록이 빠졌을 수 있어요.`)).toBeTruthy();
   });
 
   it("frames the records as app-collected activity rather than server history", async () => {
     setup([]);
-    await screen.findByText("아직 저장된 활동이 없어.");
-    expect(screen.getByText("이 앱이 연결 중에 받은 도구 활동만 모은 기록이야. 서버의 대화 이력이나 전체 실행 기록이 아니야.")).toBeTruthy();
+    await screen.findByText("아직 저장된 활동이 없어요.");
+    expect(screen.getByText("이 앱이 연결된 동안 받은 도구 활동만 모은 기록이에요. 서버의 대화 이력이나 전체 실행 기록은 아니에요.")).toBeTruthy();
   });
 });

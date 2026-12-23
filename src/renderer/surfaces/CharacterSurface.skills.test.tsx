@@ -272,7 +272,7 @@ describe("CharacterSurface skill autocomplete", () => {
     cleanup();
     const empty = renderSurface(async () => []);
     fireEvent.change(empty.textarea, { target: { value: "/missing" } });
-    await screen.findByText("일치하는 스킬이 없어.");
+    await screen.findByText("일치하는 스킬이 없어요.");
     fireEvent.click(screen.getByRole("button", { name: "보내기" }));
     await screen.findByRole("alert"); expect(empty.onSend).not.toHaveBeenCalled(); expect(empty.textarea.value).toBe("/missing");
     fireEvent.change(empty.textarea, { target: { value: "ordinary" } }); fireEvent.click(screen.getByRole("button", { name: "보내기" }));
@@ -551,7 +551,7 @@ describe("CharacterSurface skill autocomplete", () => {
     const { getSkills: requestSkills, rerender, textarea } = renderSurface(getSkills);
 
     fireEvent.change(textarea, { target: { value: "/tar" } });
-    await screen.findByText("일치하는 스킬이 없어.");
+    await screen.findByText("일치하는 스킬이 없어요.");
     expect(requestSkills).toHaveBeenCalledOnce();
 
     rerender(

@@ -124,7 +124,7 @@ export function CharacterSurface({
   const skillsEnabled = connected && isEnabled("skills_api");
 
   const connectionMeta = conversationUnavailable
-    ? connection.message ?? "Hermes에 연결됐어. 대화 기능은 아직 준비 중이야."
+    ? connection.message ?? "Hermes에 연결됐어요. 대화 기능은 아직 준비 중이에요."
     : connected
     ? `${companionName}${serverProfileSuffix(connection.profileId, connection.serverProfile)}`
     : connecting
@@ -262,7 +262,7 @@ export function CharacterSurface({
             type="button"
             className="sheet-handle"
             aria-label="대화 시트 높이 조절"
-            title="누르면 높이가 바뀌고, 방향키로 조절해"
+            title="누르면 높이가 바뀌고, 방향키로 조절할 수 있어요"
             onClick={() => setSheetSnap((snap) => cycleSheetSnap(snap))}
             onKeyDown={(event) => {
               if (event.key === "ArrowUp" || event.key === "ArrowRight") {
@@ -328,7 +328,7 @@ export function CharacterSurface({
             </div>
           ) : null}
           {connection.sessionReadOnly ? <p className="history-status" role="status">
-            읽기 전용 대화야. 기록은 볼 수 있지만 메시지 전송과 기록 변경은 할 수 없어.
+            읽기 전용 대화예요. 기록은 볼 수 있지만 메시지 전송과 기록 변경은 할 수 없어요.
           </p> : <ComposerCard
             connection={connection}
             connectionEpoch={connectionEpoch}

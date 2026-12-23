@@ -11,9 +11,9 @@ import {
   type ConvertDeps,
 } from './picker-convert';
 
-const IMAGE_MESSAGE = '유효한 PNG, JPEG, WebP, GIF 이미지만 10MB까지 첨부할 수 있어.';
-const FILE_MESSAGE = '유효한 파일만 첨부할 수 있어.';
-const MOBILE_MESSAGE = '폰에서는 20MB까지 첨부할 수 있어.';
+const IMAGE_MESSAGE = '유효한 PNG, JPEG, WebP, GIF 이미지만 10MB까지 첨부할 수 있어요.';
+const FILE_MESSAGE = '유효한 파일만 첨부할 수 있어요.';
+const MOBILE_MESSAGE = '폰에서는 20MB까지 첨부할 수 있어요.';
 
 const PNG_HEAD = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const bytesBase64 = (head: number[], total = head.length) => {
@@ -278,6 +278,6 @@ describe('collectConverted / convertSequentially', () => {
   });
 
   it('개수 상한 메시지는 공유 문구다', () => {
-    expect(COUNT_CAP_MESSAGE).toBe('첨부는 최대 10개까지 붙일 수 있어.');
+    expect(COUNT_CAP_MESSAGE).toBe('첨부는 최대 10개까지 붙일 수 있어요.');
   });
 });

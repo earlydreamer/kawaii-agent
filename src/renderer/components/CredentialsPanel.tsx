@@ -137,11 +137,11 @@ export function CredentialsPanel({ target, disabled }: {
       if (result.ok && result.reachable) {
         setRow(key, { validating: false, message: `키를 확인했어요.${result.models?.length ? ` 모델 ${result.models.length}개를 찾았어요.` : ""}`, messageKind: "ok" });
       } else if (result.ok && !result.reachable) {
-        setRow(key, { validating: false, message: "이 키는 서버가 검증할 방법이 없어요. 저장은 가능해요.", messageKind: "warn" });
+        setRow(key, { validating: false, message: "이 키는 서버에서 검증할 수 없어요. 저장은 가능해요.", messageKind: "warn" });
       } else if (!result.reachable) {
-        setRow(key, { validating: false, message: `${result.message || "provider에 닿지 못했어요."} 저장은 가능하지만 확인되지 않은 상태예요.`, messageKind: "warn" });
+        setRow(key, { validating: false, message: `${result.message || "provider에 연결하지 못했어요."} 저장은 가능하지만 확인되지 않은 상태예요.`, messageKind: "warn" });
       } else {
-        setRow(key, { validating: false, message: result.message || "키가 거부됐어요. 저장 전에 다시 확인해 주세요.", messageKind: "error" });
+        setRow(key, { validating: false, message: result.message || "키가 거절됐어요. 저장 전에 다시 확인해주세요.", messageKind: "error" });
       }
     } catch (reason) {
       if (mounted.current && requestEpoch === epoch.current) {

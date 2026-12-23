@@ -47,14 +47,14 @@ export function characterStateLabel(state: string): string {
       speaking: "응답 중",
       working: "작업 중",
       "awaiting-action": "확인 필요",
-      error: "실행이 실패했어",
+      error: "실행하지 못했어요",
       "connection-error": "연결 확인 필요",
-      "tool-error": "도구가 실패했어",
-      ok: "알겠어",
-      greeting: "연결됐어",
-      sleepy: "조용하네",
-      done: "완료했어",
-      celebrating: "완료했어",
+      "tool-error": "도구 실행에 실패했어요",
+      ok: "알겠어요",
+      greeting: "연결됐어요",
+      sleepy: "쉬고 있어요",
+      done: "완료했어요",
+      celebrating: "완료했어요",
     }[state] ?? state
   );
 }
@@ -73,12 +73,12 @@ export function connectionStateLabel(state: string): string {
 
 /** 승인 카드 종류별 문구. 대상이 없으면 명령 카드다. */
 export function approvalCopy(target?: ApprovalTarget) {
-  if (target?.kind === "access") return { title: "폴더 접근을 허용할까?", docked: "이 폴더 접근을 허용해도 될까?",
-    group: "폴더 접근 허용 요청", subject: "요청", pending: "폴더 접근 허용이 필요해" };
-  if (target?.kind === "network") return { title: "사이트 접속을 허용할까?", docked: "이 사이트 접속을 허용해도 될까?",
-    group: "사이트 접속 허용 요청", subject: "요청", pending: "사이트 접속 허용이 필요해" };
-  return { title: "명령 실행을 허용할까?", docked: "이 명령을 실행해도 될까?",
-    group: "명령 실행 허용 요청", subject: "명령", pending: "명령 실행 허용이 필요해" };
+  if (target?.kind === "access") return { title: "폴더 접근을 허용할까요?", docked: "이 폴더에 접근해도 될까요?",
+    group: "폴더 접근 허용 요청", subject: "요청", pending: "폴더 접근 허용이 필요해요" };
+  if (target?.kind === "network") return { title: "사이트 접속을 허용할까요?", docked: "이 사이트에 접속해도 될까요?",
+    group: "사이트 접속 허용 요청", subject: "요청", pending: "사이트 접속 허용이 필요해요" };
+  return { title: "명령 실행을 허용할까요?", docked: "이 명령을 실행할까요?",
+    group: "명령 실행 허용 요청", subject: "명령", pending: "명령 실행 허용이 필요해요" };
 }
 
 export function approvalLabel(choice: ApprovalChoice): string {

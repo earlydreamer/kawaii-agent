@@ -496,7 +496,7 @@ describe('ConnectionOwner', () => {
     const second = socket.sent.filter(frame => frame.method === 'runtime.describe')[1];
     expect(second).toBeDefined();
     socket.serverFrame({ jsonrpc: '2.0', id: second?.id, error: { code: -32000, message: 'boom-again' } });
-    await expect(retrying).rejects.toThrow('첨부 파일 전송을 위한 Gateway 협상에 실패했어.');
+    await expect(retrying).rejects.toThrow('첨부 파일 전송을 위한 Gateway 협상에 실패했어요.');
     owner.stop();
   });
 

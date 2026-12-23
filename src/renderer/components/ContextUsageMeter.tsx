@@ -17,7 +17,7 @@ export function ContextUsageMeter({ usage }: { usage?: SessionUsage }) {
           <span className="context-meter-fill" data-level={level} style={{ width: `${percent}%` }} />
         </div>
         <p className="context-meter-caption">컨텍스트 {formatTokenCount(usage.context.used)} / {formatTokenCount(usage.context.max)} ({Math.round(percent)}%)</p>
-      </> : <p className="context-meter-caption">컨텍스트 점유량을 확인하지 못했어</p>}
+      </> : <p className="context-meter-caption">컨텍스트 점유량을 확인하지 못했어요</p>}
       <p className="context-meter-caption">
         누적 {usage.total === undefined ? "미확인" : formatTokenCount(usage.total)} · 입력 {usage.input === undefined ? "미확인" : formatTokenCount(usage.input)} / 출력 {usage.output === undefined ? "미확인" : formatTokenCount(usage.output)}
       </p>

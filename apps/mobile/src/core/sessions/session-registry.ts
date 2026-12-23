@@ -100,7 +100,7 @@ const defaultDeps: RegistryDeps = {
 };
 
 const initialAuth = { phase: '대기', signingIn: false, authenticated: false, notice: '' };
-const notConnected = '연결이 열려 있지 않아.';
+const notConnected = '연결이 열려 있지 않아요.';
 const legacySelectionKey = 'kawaii-hermes-probe-session';
 
 export class SessionRegistry {
@@ -221,7 +221,7 @@ export class SessionRegistry {
 
   get rest(): (path: string) => Promise<unknown> {
     return path => {
-      if (!this.auth) return Promise.reject(new Error('로그인이 필요해.'));
+      if (!this.auth) return Promise.reject(new Error('로그인이 필요해요.'));
       return this.auth.request(path);
     };
   }
@@ -230,9 +230,9 @@ export class SessionRegistry {
   async messagingRequest(path: string, init?: RequestInit): Promise<unknown> {
     const auth = this.auth;
     const run = this.signInRun;
-    if (!auth || !this.authState.authenticated) throw new Error('로그인이 필요해.');
+    if (!auth || !this.authState.authenticated) throw new Error('로그인이 필요해요.');
     const result = await auth.request(path, init);
-    if (auth !== this.auth || run !== this.signInRun || !this.authState.authenticated) throw new Error('연결 범위가 바뀌었어.');
+    if (auth !== this.auth || run !== this.signInRun || !this.authState.authenticated) throw new Error('연결 범위가 바뀌었어요.');
     return result;
   }
 
@@ -439,7 +439,7 @@ export class SessionRegistry {
     this.detach.push(auth.onState(state => {
       if (state === 'reauth-required') {
         this.newGeneration(false);
-        this.authState = { ...this.authState, signingIn: false, phase: '다시 로그인 필요', authenticated: false, notice: '로그인이 만료됐어. 다시 로그인해줘.' };
+        this.authState = { ...this.authState, signingIn: false, phase: '다시 로그인 필요', authenticated: false, notice: '로그인이 만료됐어요. 다시 로그인해주세요.' };
         this.requests.newGeneration(this.generation);
         // REST 인증이 만료돼도 기존 WebSocket은 서버에서 자동으로 닫히지 않을 수 있다.
         this.link?.stop();
@@ -465,9 +465,9 @@ export class SessionRegistry {
     const generation = this.generation;
     const run = this.signInRun;
     const viewVersion = this.viewVersion;
-    if (!auth || !oldLink || !owner || !this.authState.authenticated || oldLink.state !== 'open' || !this.visible || !this.inForeground) throw new Error('앱을 열고 서버 연결을 확인한 뒤 다시 시도해줘.');
+    if (!auth || !oldLink || !owner || !this.authState.authenticated || oldLink.state !== 'open' || !this.visible || !this.inForeground) throw new Error('앱을 열고 서버 연결을 확인한 뒤 다시 시도해주세요.');
     if (next === this.profile) return;
-    if (this.switchingCandidate) throw new Error('프로필 연결을 이미 확인하고 있어.');
+    if (this.switchingCandidate) throw new Error('프로필 연결을 이미 확인하고 있어요.');
     const candidate = this.deps.link(auth);
     this.switchingCandidate = candidate;
     // 시험 연결은 아직 어느 세션도 소유하지 않는다. 후보 연결의 대기 요청에 기본 거절을 보내지 않는다.
@@ -478,11 +478,11 @@ export class SessionRegistry {
     let adopted = false;
     try {
       await candidate.start();
-      if (!valid() || candidate.state !== 'open') throw new Error('연결이 바뀌었어. 다시 시도해줘.');
+      if (!valid() || candidate.state !== 'open') throw new Error('연결이 바뀌었어요. 다시 시도해주세요.');
       await candidate.waitForReady();
-      if (!valid() || candidate.state !== 'open') throw new Error('연결이 바뀌었어. 다시 시도해줘.');
+      if (!valid() || candidate.state !== 'open') throw new Error('연결이 바뀌었어요. 다시 시도해주세요.');
       parseGatewaySessionList(await candidate.client.request('session.list', { ...(next ? { profile: next } : {}), limit: 1, include_hidden: false }));
-      if (!valid() || candidate.state !== 'open') throw new Error('연결이 바뀌었어. 다시 시도해줘.');
+      if (!valid() || candidate.state !== 'open') throw new Error('연결이 바뀌었어요. 다시 시도해주세요.');
       const oldRefs = this.tracked.map(id => {
         const source = this.states.get(id)?.snapshot.source;
         return source ? { id, source } : { id };
@@ -528,7 +528,7 @@ export class SessionRegistry {
   async signIn(baseUrl: string, profile: string, mode: SignInMode): Promise<void> {
     this.teardown();
     const run = this.signInRun;
-    const checkCurrent = () => { if (run !== this.signInRun) throw new Error('이전 로그인 진행은 폐기했어.'); };
+    const checkCurrent = () => { if (run !== this.signInRun) throw new Error('이전 로그인 진행은 폐기했어요.'); };
     this.profile = profile.trim();
     this.transcriptProfile = this.profile;
     const auth = this.deps.auth(baseUrl);
@@ -543,7 +543,7 @@ export class SessionRegistry {
     let needsBrowser = false;
     let notice = '';
     if (!await auth.loadSaved()) {
-      if (mode === 'saved') throw new Error('이 서버에 저장된 로그인이 없어. 먼저 로그인해줘.');
+      if (mode === 'saved') throw new Error('이 서버에 저장된 로그인이 없어요. 먼저 로그인해주세요.');
       needsBrowser = true;
     } else {
       checkCurrent();
@@ -553,7 +553,7 @@ export class SessionRegistry {
       } catch (error) {
         if (mode !== 'login' || !(error instanceof GatewayReauthRequiredError)) throw error;
         needsBrowser = true;
-        notice = '저장된 로그인이 만료돼서 다시 로그인할게.';
+        notice = '저장된 로그인이 만료돼서 다시 로그인할게요.';
       }
     }
     checkCurrent();
@@ -591,10 +591,10 @@ export class SessionRegistry {
     if (!this.auth) return;
     if (action === 'refresh') {
       await this.auth.debugForceRefresh();
-      this.setAuth({ notice: '[검증] 강제 refresh를 마쳤어.' });
+      this.setAuth({ notice: '[검증] 강제 refresh를 마쳤어요.' });
     } else {
       await this.auth.debugCorruptRefreshToken();
-      this.setAuth({ notice: '[검증] refresh token을 무효로 바꿨어. 다시 연결하면 재로그인이 필요해야 해.' });
+      this.setAuth({ notice: '[검증] refresh token을 무효로 바꿨어요. 다시 연결하면 재로그인이 필요해요.' });
     }
   }
 
@@ -613,7 +613,7 @@ export class SessionRegistry {
       this.changeEvents = false;
       this.newGeneration(false);
       this.warning = warning;
-      const startingNotice = this.link?.gatewayStarting ? 'Hermes 게이트웨이를 시작하는 중이야. 잠시만 기다려줘.' : '';
+      const startingNotice = this.link?.gatewayStarting ? 'Hermes 게이트웨이를 시작하는 중이에요. 잠시만 기다려주세요.' : '';
       this.setAuth({ phase: '다시 연결 중', ...(startingNotice ? { notice: startingNotice } : {}) });
     } else if (state === 'connecting') {
       this.setAuth({ phase: '연결·복원 중' });
@@ -775,7 +775,7 @@ export class SessionRegistry {
     await link.waitForReady();
     const client = this.host.client();
     if (!client || generation !== this.generation || this.link !== link) {
-      throw new Error('연결이 바뀌어 새 세션을 열지 못했어. 다시 시도해줘.');
+      throw new Error('연결이 바뀌어 새 세션을 열지 못했어요. 다시 시도해주세요.');
     }
     const params = link.wireMode === 'canonical'
       ? buildCanonicalCreateParams({ ...this.host.scope() })
@@ -784,7 +784,7 @@ export class SessionRegistry {
           idempotency_key: `kawaii-mobile-${Date.now()}-${Math.random().toString(16).slice(2)}`,
         };
     const result = await client.request<SessionCreateResult>('session.create', params);
-    if (generation !== this.generation) throw new Error('연결이 바뀌어 새 세션을 열지 못했어. 다시 시도해줘.');
+    if (generation !== this.generation) throw new Error('연결이 바뀌어 새 세션을 열지 못했어요. 다시 시도해주세요.');
     const state = new SessionState(result.stored_session_id, this.host);
     state.adoptCreated(result);
     this.states.set(result.stored_session_id, state);
@@ -834,10 +834,10 @@ export class SessionRegistry {
           : typeof message.content === 'string' ? message.content : '';
         return extractImageRefs(raw).paths.includes(path);
       });
-    if (!current()) throw new Error('현재 대화의 이미지가 아니야.');
+    if (!current()) throw new Error('현재 대화의 이미지가 아니에요.');
     const query = `path=${encodeURIComponent(path)}&session_id=${encodeURIComponent(storedId)}${profile ? `&profile=${encodeURIComponent(profile)}` : ''}`;
     const value = await auth!.request(`/api/fs/read-data-url?${query}`);
-    if (!current()) throw new Error('이미지를 읽는 동안 대화나 연결이 바뀌었어.');
+    if (!current()) throw new Error('이미지를 읽는 동안 대화나 연결이 바뀌었어요.');
     return value;
   }
 
@@ -858,7 +858,7 @@ export class SessionRegistry {
           : typeof message.content === 'string' ? message.content : '';
         return sessionFileLinks(raw).some(link => link.path === path);
       });
-    const requireCurrent = () => { if (!current()) throw new Error('현재 대화가 참조한 파일이 아니야.'); };
+    const requireCurrent = () => { if (!current()) throw new Error('현재 대화가 참조한 파일이 아니에요.'); };
     requireCurrent();
     const query = `path=${encodeURIComponent(path)}&session_id=${encodeURIComponent(storedId)}${profile ? `&profile=${encodeURIComponent(profile)}` : ''}`;
     return {
@@ -914,14 +914,14 @@ export class SessionRegistry {
   /** 허용·질문 요청에 답한다. 전송 전 검사와 거절 문구는 RequestBook이 정한다. */
   async respondApproval(wireId: string, choice: ApprovalChoice): Promise<void> {
     const entry = this.requests.list().find(candidate => candidate.wireId === wireId);
-    if (!entry || entry.kind !== 'approval') throw new Error('이미 처리된 요청이야.');
+    if (!entry || entry.kind !== 'approval') throw new Error('이미 처리된 요청이에요.');
     const linkOpen = this.authState.authenticated && this.link?.state === 'open';
     if (entry.source === 'canonical-prompt') {
       const client = this.host.client();
       const executionGeneration = entry.executionGeneration;
       const promptId = entry.promptId;
       await this.requests.respond(wireId, {}, this.generation, linkOpen, () => {
-        if (!client || executionGeneration === undefined || !promptId) return Promise.reject(new Error('이미 처리된 요청이야.'));
+        if (!client || executionGeneration === undefined || !promptId) return Promise.reject(new Error('이미 처리된 요청이에요.'));
         return client.request('approval.respond', {
           session_id: entry.runtimeSessionId,
           ...this.host.scope(),
@@ -939,7 +939,7 @@ export class SessionRegistry {
 
   async respondClarify(wireId: string, answers: Record<string, string>): Promise<void> {
     const entry = this.requests.list().find(candidate => candidate.wireId === wireId);
-    if (!entry || entry.kind !== 'clarify') throw new Error('이미 처리된 요청이야.');
+    if (!entry || entry.kind !== 'clarify') throw new Error('이미 처리된 요청이에요.');
     const linkOpen = this.authState.authenticated && this.link?.state === 'open';
     if (entry.source === 'canonical-prompt') {
       const answer = canonicalClarifyAnswer(entry.questions, answers);
@@ -947,7 +947,7 @@ export class SessionRegistry {
       const executionGeneration = entry.executionGeneration;
       const promptId = entry.promptId;
       await this.requests.respond(wireId, {}, this.generation, linkOpen, () => {
-        if (!client || executionGeneration === undefined || !promptId) return Promise.reject(new Error('이미 처리된 요청이야.'));
+        if (!client || executionGeneration === undefined || !promptId) return Promise.reject(new Error('이미 처리된 요청이에요.'));
         return client.request('clarify.respond', {
           session_id: entry.runtimeSessionId,
           ...this.host.scope(),
@@ -982,13 +982,13 @@ export class SessionRegistry {
       await this.store.clear();
     } catch (error) {
       this.connection = 'idle';
-      this.authState = { ...initialAuth, notice: '저장된 로그인을 지우지 못했어. 다음 실행 때 다시 불러올 수 있으니 로그아웃을 한 번 더 해줘.' };
+      this.authState = { ...initialAuth, notice: '저장된 로그인을 지우지 못했어요. 다음 실행 때 다시 불러올 수 있으니 로그아웃을 한 번 더 해주세요.' };
       this.publish();
       throw error;
     }
     this.connection = 'idle';
     this.warning = false;
-    this.authState = { ...initialAuth, notice: '이 앱의 로컬 로그인을 지웠어. 서버 자격 철회와는 별개야.' };
+    this.authState = { ...initialAuth, notice: '이 앱의 로컬 로그인을 지웠어요. 서버 자격 철회와는 별개예요.' };
     this.publish();
   }
 }

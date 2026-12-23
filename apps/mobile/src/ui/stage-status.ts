@@ -16,16 +16,16 @@ export function deriveStage(snap: RegistrySnapshot, nowMs: number): { face: Face
   if (pre) return { ...pre, runningCount, waitingCount };
 
   if (waiting.length === 1) {
-    const line = waiting[0].kind === 'approval' ? approvalCopy(waiting[0].target).pending : '질문에 답해줘';
+    const line = waiting[0].kind === 'approval' ? approvalCopy(waiting[0].target).pending : '질문에 답해주세요';
     return { face: 'awaiting', line, runningCount, waitingCount };
   }
   if (waiting.length >= 2) return { face: 'awaiting', line: `허용 대기 ${waitingCount}건`, runningCount, waitingCount };
 
-  if (sessions.some(s => s.failed)) return { face: 'error', line: '실패한 대화가 있어', runningCount, waitingCount };
+  if (sessions.some(s => s.failed)) return { face: 'error', line: '실패한 대화가 있어요', runningCount, waitingCount };
   if (runningCount === 1) return { face: 'working', line: '작업 중', runningCount, waitingCount };
   if (runningCount >= 2) return { face: 'working', line: `작업 중 · ${runningCount}개`, runningCount, waitingCount };
   if (sessions.some(s => s.lastDoneAt !== undefined && nowMs - s.lastDoneAt <= doneWindowMs)) {
-    return { face: 'done', line: '끝났어!', runningCount, waitingCount };
+    return { face: 'done', line: '완료했어요!', runningCount, waitingCount };
   }
   return { face: 'idle', line: '대기 중 · 연결됨', runningCount, waitingCount };
 }
@@ -36,7 +36,7 @@ function preConnected(snap: RegistrySnapshot): { face: Face; line: string } | un
   if (auth.phase === '다시 로그인 필요' || connection === 'reauth-required') return { face: 'error', line: '다시 로그인 필요' };
   if (!auth.authenticated) return { face: 'sleepy', line: '연결 필요' };
   if (connection === 'connecting' || connection === 'reconnecting') {
-    return { face: 'thinking', line: warning ? '연결이 오래 끊겨 있어' : '연결 중' };
+    return { face: 'thinking', line: warning ? '연결이 오래 끊겨 있어요' : '연결 중' };
   }
   if (connection !== 'open') return { face: 'sleepy', line: '연결 안 됨' };
   return undefined;

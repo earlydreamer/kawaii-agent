@@ -12,7 +12,7 @@ import { matchesNoticeRequest } from '../notification-routing';
 import { typography } from '../theme';
 import { useAppTheme } from '../theme-context';
 
-const ACTIVITY_NOTICE = '앱이 연결된 동안 받은 활동만 보여.';
+const ACTIVITY_NOTICE = '앱이 연결된 동안 받은 활동만 보여요.';
 const MAX_JOBS = 5;
 
 function kindLabel(entry: ActivityEntry): string {
@@ -72,7 +72,7 @@ export function ActivityScreen() {
   // 대화함처럼 연결을 먼저 안내한다. 로그인이 만료된 뒤 남은 요청·활동이 있으면 아래 목록을 그대로 보인다.
   if (!snap.auth.authenticated && requests.length === 0 && snap.activity.length === 0) {
     return <View style={[styles.empty, { backgroundColor: palette.canvas, paddingTop: insets.top }]}>
-      <Text style={[typography.secondary, { color: palette.ink3 }]}>서버에 연결하면 요청과 활동이 여기에 모여.</Text>
+      <Text style={[typography.secondary, { color: palette.ink3 }]}>서버에 연결하면 요청과 활동이 여기에 모여요.</Text>
       <Pressable accessibilityRole="button" accessibilityLabel="설정 열기" hitSlop={12} onPress={() => navigation.navigate('Settings')}>
         <Text style={[typography.secondary, { color: palette.accentText }]}>설정 열기</Text>
       </Pressable>
@@ -83,9 +83,9 @@ export function ActivityScreen() {
     contentContainerStyle={[styles.content, { paddingTop: insets.top + 16 }]} keyboardShouldPersistTaps="handled">
     <Text accessibilityRole="header" style={[typography.title, { color: palette.ink1 }]}>활동</Text>
     {heading('대기 중인 요청')}
-    {requested && !requests.some(matches) && <Text style={[typography.secondary, { color: palette.ink3 }]}>알림의 요청이 끝났거나 다시 확인 중이야.</Text>}
+    {requested && !requests.some(matches) && <Text style={[typography.secondary, { color: palette.ink3 }]}>알림의 요청이 끝났거나 다시 확인 중이에요.</Text>}
     {requests.length === 0
-      ? <Text style={[typography.secondary, { color: palette.ink3 }]}>{snap.connection === 'open' && snap.auth.phase === '준비' ? '대기 중인 요청이 없어.' : '연결과 요청을 확인한 뒤 보여줄게.'}</Text>
+      ? <Text style={[typography.secondary, { color: palette.ink3 }]}>{snap.connection === 'open' && snap.auth.phase === '준비' ? '대기 중인 요청이 없어요.' : '연결과 요청을 확인한 뒤 보여드릴게요.'}</Text>
       : requests.map(request => {
         const name = sessionDisplayName(request.storedId, request.title, list.sessions);
         return <View key={request.wireId} style={styles.request}>
@@ -120,11 +120,11 @@ export function ActivityScreen() {
           </Text>
         </View>;
       })}
-    {hasProfile && cron.jobs?.length === 0 && <Text style={[typography.secondary, { color: palette.ink3 }]}>등록된 자동 실행이 없어.</Text>}
+    {hasProfile && cron.jobs?.length === 0 && <Text style={[typography.secondary, { color: palette.ink3 }]}>등록된 자동 실행이 없어요.</Text>}
 
     {heading('최근 활동')}
     <Text style={[typography.caption, { color: palette.ink3 }]}>{ACTIVITY_NOTICE}</Text>
-    {snap.activity.length === 0 && <Text style={[typography.secondary, { color: palette.ink3 }]}>아직 기록된 활동이 없어.</Text>}
+    {snap.activity.length === 0 && <Text style={[typography.secondary, { color: palette.ink3 }]}>아직 기록된 활동이 없어요.</Text>}
     {snap.activity.map(entry => <View key={entry.key} style={[styles.row, { borderBottomColor: palette.surface2 }]}>
       <Text style={[typography.secondary, { color: entry.failed || entry.kind === 'error' ? palette.error : palette.ink1 }]}>
         {[kindLabel(entry), entry.tool].filter(Boolean).join(' · ')}

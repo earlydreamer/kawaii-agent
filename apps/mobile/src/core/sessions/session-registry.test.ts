@@ -673,7 +673,7 @@ describe('SessionRegistry 전송', () => {
     await registry.open('s1');
     await expect(registry.send('s1', 'hi')).rejects.toThrow('전송 결과 미확인');
     expect(session('s1')).toMatchObject({ running: false, uncertain: true,
-      notice: '소유자가 메시지 접수를 확인하지 못했어. 이미 큐에 들어갔을 수 있으니 대화 기록을 먼저 확인해. 자동으로 재전송하지 않았어.' });
+      notice: '소유자가 메시지 접수를 확인하지 못했어요. 이미 큐에 들어갔을 수 있으니 대화 기록을 먼저 확인해주세요. 자동으로 재전송하지 않았어요.' });
     expect(callsOf('prompt.submit')).toHaveLength(1);
   });
 
@@ -729,7 +729,7 @@ describe('SessionRegistry 전송', () => {
     void registry.open('s1');
     await vi.waitFor(() => expect(callsOf('session.resume')).toHaveLength(1));
     await expect(registry.send('s1', 'too early')).rejects.toThrow('세션 준비 전');
-    expect(session('s1').notice).toBe('아직 대화를 여는 중이야. 잠시 뒤 다시 보내줘.');
+    expect(session('s1').notice).toBe('아직 대화를 여는 중이에요. 잠시 뒤 다시 보내주세요.');
     expect(callsOf('prompt.submit')).toHaveLength(0);
   });
 
@@ -842,20 +842,20 @@ describe('SessionRegistry 첨부 전송', () => {
     const { registry, session } = await setup('prof');
     await registry.open('s1');
     await expect(registry.send('s1', 'x', [imageAttachment('a'), imageAttachment('b'), fileAttachment('f')]))
-      .rejects.toThrow('Hermes가 이미지 업로드를 거부했어. 이미지와 서버 상태를 확인해줘.');
+      .rejects.toThrow('Hermes가 이미지 업로드를 거절했어요. 이미지와 서버 상태를 확인해주세요.');
     expect(methods()).toEqual(['image.attach_bytes', 'image.attach_bytes', 'image.detach']);
     expect(callsOf('image.detach')[0].params).toEqual({ session_id: 'live-s1', profile: 'prof', path: '/srv/staged/first.png' });
     expect(session('s1')).toMatchObject({ uploading: false, running: false, uncertain: false,
-      notice: 'Hermes가 이미지 업로드를 거부했어. 이미지와 서버 상태를 확인해줘.' });
+      notice: 'Hermes가 이미지 업로드를 거절했어요. 이미지와 서버 상태를 확인해주세요.' });
   });
 
   it('파일이 거절되면 올린 이미지를 해제하고 -32601은 지원하지 않는 서버 문구를 보인다', async () => {
     FakeSocket.handlers['file.attach'] = () => { throw rpcFailure(-32601); };
     const { registry, session } = await setup();
     await registry.open('s1');
-    await expect(registry.send('s1', 'x', [imageAttachment('a'), fileAttachment('f')])).rejects.toThrow('이 서버는 파일 첨부를 지원하지 않아.');
+    await expect(registry.send('s1', 'x', [imageAttachment('a'), fileAttachment('f')])).rejects.toThrow('이 서버는 파일 첨부를 지원하지 않아요.');
     expect(methods()).toEqual(['image.attach_bytes', 'file.attach', 'image.detach']);
-    expect(session('s1')).toMatchObject({ uploading: false, running: false, uncertain: false, notice: '이 서버는 파일 첨부를 지원하지 않아.' });
+    expect(session('s1')).toMatchObject({ uploading: false, running: false, uncertain: false, notice: '이 서버는 파일 첨부를 지원하지 않아요.' });
   });
 
   it('해제가 4001이면 성공으로 보고 거절 notice만 남긴다', async () => {
@@ -864,7 +864,7 @@ describe('SessionRegistry 첨부 전송', () => {
     const { registry, session } = await setup();
     await registry.open('s1');
     await expect(registry.send('s1', 'x', [imageAttachment('a'), fileAttachment('f')]))
-      .rejects.toThrow('Hermes가 파일 첨부를 거부했어. 파일과 서버 상태를 확인해줘.');
+      .rejects.toThrow('Hermes가 파일 첨부를 거절했어요. 파일과 서버 상태를 확인해주세요.');
     expect(session('s1')).toMatchObject({ running: false, uncertain: false });
   });
 
@@ -874,9 +874,9 @@ describe('SessionRegistry 첨부 전송', () => {
     const { registry, session } = await setup();
     await registry.open('s1');
     await expect(registry.send('s1', 'x', [imageAttachment('a'), fileAttachment('f')]))
-      .rejects.toThrow('전송 실패 후 이미지 첨부 해제를 확인하지 못했어. 다시 연결해줘.');
+      .rejects.toThrow('전송 실패 후 이미지 첨부 해제를 확인하지 못했어요. 다시 연결해주세요.');
     expect(session('s1')).toMatchObject({ uploading: false, running: false, uncertain: true,
-      notice: '전송 실패 후 이미지 첨부 해제를 확인하지 못했어. 다시 연결해줘.' });
+      notice: '전송 실패 후 이미지 첨부 해제를 확인하지 못했어요. 다시 연결해주세요.' });
   });
 
   it('prompt.submit이 거절되면 스테이징한 이미지를 해제하고 기존 거절 문구를 쓴다', async () => {
@@ -886,7 +886,7 @@ describe('SessionRegistry 첨부 전송', () => {
     await expect(registry.send('s1', 'x', [imageAttachment('a'), imageAttachment('b')])).rejects.toThrow('전송 거절');
     expect(methods()).toEqual(['image.attach_bytes', 'image.attach_bytes', 'prompt.submit', 'image.detach', 'image.detach']);
     expect(session('s1')).toMatchObject({ uploading: false, running: false, uncertain: false,
-      notice: '서버가 메시지를 받지 않았어. 입력을 확인하고 다시 시도해줘.' });
+      notice: '서버가 메시지를 받지 않았어요. 입력을 확인하고 다시 시도해주세요.' });
   });
 
   it('prompt.submit 거절 뒤 해제가 불확실하면 uncertain과 해제 실패 문구다', async () => {
@@ -894,8 +894,8 @@ describe('SessionRegistry 첨부 전송', () => {
     FakeSocket.handlers['image.detach'] = () => { throw rpcFailure(5000); };
     const { registry, session } = await setup();
     await registry.open('s1');
-    await expect(registry.send('s1', 'x', [imageAttachment('a')])).rejects.toThrow('전송 실패 후 이미지 첨부 해제를 확인하지 못했어. 다시 연결해줘.');
-    expect(session('s1')).toMatchObject({ running: false, uncertain: true, notice: '전송 실패 후 이미지 첨부 해제를 확인하지 못했어. 다시 연결해줘.' });
+    await expect(registry.send('s1', 'x', [imageAttachment('a')])).rejects.toThrow('전송 실패 후 이미지 첨부 해제를 확인하지 못했어요. 다시 연결해주세요.');
+    expect(session('s1')).toMatchObject({ running: false, uncertain: true, notice: '전송 실패 후 이미지 첨부 해제를 확인하지 못했어요. 다시 연결해주세요.' });
   });
 
   it('prompt.submit이 불확실(4090 SESSION_OWNER_UNCONFIRMED)하면 이미지를 해제하지 않는다', async () => {
@@ -922,9 +922,9 @@ describe('SessionRegistry 첨부 전송', () => {
     const { registry, session } = await setup();
     await registry.open('s1');
     await expect(registry.send('s1', 'x', [imageAttachment('a'), fileAttachment('f')]))
-      .rejects.toThrow('이미지 업로드 중 연결이 바뀌었어. 서버 기록을 확인해줘.');
+      .rejects.toThrow('이미지 업로드 중 연결이 바뀌었어요. 서버 기록을 확인해주세요.');
     expect(session('s1')).toMatchObject({ uploading: false, running: false, uncertain: true,
-      notice: '이미지 업로드 중 연결이 바뀌었어. 서버 기록을 확인해줘.' });
+      notice: '이미지 업로드 중 연결이 바뀌었어요. 서버 기록을 확인해주세요.' });
     expect(methods()).toEqual(['image.attach_bytes']);
   });
 
@@ -934,9 +934,9 @@ describe('SessionRegistry 첨부 전송', () => {
     // 가짜 소켓은 던진 오류를 numeric code 응답으로 바꾸므로, 클라이언트가 직접 timeout 오류를 내게 한다.
     vi.mocked(JsonRpcGatewayClient.prototype.request).mockImplementationOnce(() => Promise.reject(new Error('timeout')));
     await expect(registry.send('s1', 'x', [imageAttachment('a')]))
-      .rejects.toThrow('이미지 첨부 여부가 불확실해. 다시 연결해서 서버 상태를 확인해. 자동으로 재전송하지 않았어.');
+      .rejects.toThrow('이미지 첨부 여부가 불확실해요. 다시 연결해서 서버 상태를 확인해주세요. 자동으로 재전송하지 않았어요.');
     expect(session('s1')).toMatchObject({ uploading: false, running: false, uncertain: true,
-      notice: '이미지 첨부 여부가 불확실해. 다시 연결해서 서버 상태를 확인해. 자동으로 재전송하지 않았어.' });
+      notice: '이미지 첨부 여부가 불확실해요. 다시 연결해서 서버 상태를 확인해주세요. 자동으로 재전송하지 않았어요.' });
     expect(callsOf('image.detach')).toHaveLength(0);
     expect(callsOf('prompt.submit')).toHaveLength(0);
   });
@@ -1168,7 +1168,7 @@ describe('SessionRegistry 첨부 전송', () => {
     const { registry, session } = await setup();
     await registry.open('s1');
     const bad: Attachment = { ...imageAttachment('bad'), size: 99 };
-    await expect(registry.send('s1', 'x', [bad])).rejects.toThrow('유효한 PNG, JPEG, WebP, GIF 이미지만 10MB까지 첨부할 수 있어.');
+    await expect(registry.send('s1', 'x', [bad])).rejects.toThrow('유효한 PNG, JPEG, WebP, GIF 이미지만 10MB까지 첨부할 수 있어요.');
     expect(methods()).toEqual([]);
     expect(session('s1')).toMatchObject({ uploading: false, running: false, uncertain: false });
   });
@@ -1258,7 +1258,7 @@ describe('SessionRegistry 첨부 전송', () => {
     await ctx.registry.open('s1');
     await ctx.registry.send('s1', 'x', [imageAttachment('a')]);
     expect(callsOf('session.interrupt')).toHaveLength(0);
-    expect(ctx.session('s1').notice).toBe('첨부 업로드가 끝난 뒤 중단해줘.');
+    expect(ctx.session('s1').notice).toBe('첨부 업로드가 끝난 뒤 중단해주세요.');
   });
 });
 
@@ -1770,7 +1770,7 @@ describe('SessionRegistry cron', () => {
       expect.objectContaining({ role: 'assistant', text: 'done', row_id: 2, timestamp: 1700000100 }),
     ]);
     await expect(registry.send(cronId, 'hi')).rejects.toThrow('읽기 전용 세션');
-    expect(session(cronId).notice).toBe('자동 실행 결과는 읽기만 할 수 있어.');
+    expect(session(cronId).notice).toBe('자동 실행 결과는 읽기만 할 수 있어요.');
     expect(callsOf('prompt.submit')).toHaveLength(0);
     expect(registry.tracked).toEqual([]);
   });
@@ -1824,7 +1824,7 @@ describe('SessionRegistry cron', () => {
   it('cron_output id는 열지 않고 안내만 보인다', async () => {
     const { registry, session } = await setup('p');
     await registry.open('cron_output:job:1');
-    expect(session('cron_output:job:1').notice).toBe('이 항목은 대화 세션이 아닌 예약 실행 출력이야. 실행 이력의 미리보기에서 확인해줘.');
+    expect(session('cron_output:job:1').notice).toBe('이 항목은 대화 세션이 아닌 예약 실행 출력이에요. 실행 이력의 미리보기에서 확인해주세요.');
     expect(callsOf('session.resume')).toHaveLength(0);
     expect(registry.tracked).toEqual([]);
   });
@@ -2039,7 +2039,7 @@ describe('SessionRegistry 로그인 방식 (저장된 로그인 우선, 브라�
     const { registry, snap } = registryFor(auth);
     const signing = registry.signIn(BASE, '', 'login');
     await vi.waitFor(() => expect(auth.login).toHaveBeenCalledTimes(1));
-    expect(snap().auth).toMatchObject({ phase: '공식 브라우저 로그인', notice: '저장된 로그인이 만료돼서 다시 로그인할게.' });
+    expect(snap().auth).toMatchObject({ phase: '공식 브라우저 로그인', notice: '저장된 로그인이 만료돼서 다시 로그인할게요.' });
     release();
     await signing;
   });
@@ -2078,7 +2078,7 @@ describe('SessionRegistry 로그인 방식 (저장된 로그인 우선, 브라�
     const { registry, snap } = registryFor(auth);
     await expect(registry.signIn(BASE, '', 'saved')).rejects.toBeInstanceOf(GatewayReauthRequiredError);
     expect(auth.login).not.toHaveBeenCalled();
-    expect(snap().auth).toMatchObject({ phase: '다시 로그인 필요', authenticated: false, notice: '로그인이 만료됐어. 다시 로그인해줘.' });
+    expect(snap().auth).toMatchObject({ phase: '다시 로그인 필요', authenticated: false, notice: '로그인이 만료됐어요. 다시 로그인해주세요.' });
   });
 
   it('saved(자동 연결): 저장된 로그인이 통하면 연결한다', async () => {
@@ -2301,7 +2301,7 @@ describe('SessionRegistry 허용·질문 요청', () => {
     sendRequest('srq-1', 'approval', approvalParams('live-s1', 'req-1'));
     await frames();
     expect(snap().requests).toEqual([]);
-    await expect(registry.respondApproval('srq-1', 'deny')).rejects.toThrow('이미 처리된 요청이야.');
+    await expect(registry.respondApproval('srq-1', 'deny')).rejects.toThrow('이미 처리된 요청이에요.');
   });
 
   it('clarify 응답은 {answers:{qid: 답}}이고 빈 답은 보내지 않고 거절한다', async () => {
@@ -2309,7 +2309,7 @@ describe('SessionRegistry 허용·질문 요청', () => {
     await registry.open('s1');
     sendRequest('srq-2', 'clarify', clarifyParams('live-s1'));
     await vi.waitFor(() => expect(snap().requests).toHaveLength(1));
-    await expect(registry.respondClarify('srq-2', { q1: ' ' })).rejects.toThrow('각 질문의 답을 입력해줘.');
+    await expect(registry.respondClarify('srq-2', { q1: ' ' })).rejects.toThrow('각 질문의 답을 입력해주세요.');
     expect(replyFor('srq-2')).toBeUndefined();
     await registry.respondClarify('srq-2', { q1: 'a' });
     await vi.waitFor(() => expect(replyFor('srq-2')).toEqual({ jsonrpc: '2.0', id: 'srq-2', result: { answers: { q1: 'a' } } }));
@@ -2460,7 +2460,7 @@ describe('SessionRegistry 허용·질문 요청', () => {
     sendRequest('srq-1', 'approval', approvalParams('live-s1', 'req-1'));
     await vi.waitFor(() => expect(snap().requests).toHaveLength(1));
     registry.suspend();
-    await expect(registry.respondApproval('srq-1', 'once')).rejects.toThrow('연결이 바뀌어 답을 보내지 못했어.');
+    await expect(registry.respondApproval('srq-1', 'once')).rejects.toThrow('연결이 바뀌어 답을 보내지 못했어요.');
     expect(replyFor('srq-1')).toBeUndefined();
     expect(snap().requests).toHaveLength(1);
   });
@@ -2792,7 +2792,7 @@ describe('v1.0.6 서버 요청 거절 및 미저장 턴 경고', () => {
 
     expect(callsOf('session.history')).toHaveLength(historyCallsBeforeTurn);
     expect(session('s1').messages.at(-1)).toMatchObject({ role: 'assistant', text: '미저장 단문 답변' });
-    expect(session('s1').notice).toBe('이번 답변이 서버 대화 기록에 저장되지 않았어. 다시 연결하거나 대화를 다시 열면 남지 않을 수 있어.');
+    expect(session('s1').notice).toBe('이번 답변이 서버 대화 기록에 저장되지 않았어요. 다시 연결하거나 대화를 다시 열면 남지 않을 수 있어요.');
     expect(session('s1').noticeTone).toBe('warn');
   });
 
@@ -3142,7 +3142,7 @@ describe('SessionRegistry canonical authority wire (v1.0.6)', () => {
     expect(snap().requests.map(r => r.promptId)).toEqual(['cl-1']);
 
     await expect(registry.respondClarify(clWire, { 'cl-1': 'yes' }))
-      .rejects.toThrow('이 요청은 이미 만료됐어. 다시 연결해 상태를 확인해줘.');
+      .rejects.toThrow('이 요청은 이미 만료됐어요. 다시 연결해 상태를 확인해주세요.');
     expect(snap().requests).toHaveLength(0);
   });
 
@@ -3200,7 +3200,7 @@ describe('SessionRegistry canonical authority wire (v1.0.6)', () => {
 
     socket().dispatchEvent(Object.assign(new Event('close'), { code: 4513, reason: 'starting' }));
     await frames();
-    expect(snap().auth.notice).toContain('Hermes 게이트웨이를 시작하는 중이야.');
+    expect(snap().auth.notice).toContain('Hermes 게이트웨이를 시작하는 중이에요.');
   });
 
   it('gateway.ready 타임아웃 시 레거시 session.resume/session.create를 보내지 않고 reconnecting으로 전환한다', async () => {

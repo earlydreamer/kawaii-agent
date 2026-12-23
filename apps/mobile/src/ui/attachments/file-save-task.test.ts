@@ -19,7 +19,7 @@ describe('파일 저장 화면 상태', () => {
     current = true;
     finish('saved');
     await pending;
-    expect(task.getSnapshot()).toEqual({ phase: 'idle', message: '파일을 저장했어.' });
+    expect(task.getSnapshot()).toEqual({ phase: 'idle', message: '파일을 저장했어요.' });
   });
 
   it('참조가 일시적으로 유효하지 않아도 이미 시작한 저장은 취소할 수 있다', async () => {
@@ -37,7 +37,7 @@ describe('파일 저장 화면 상태', () => {
     expect(signal.aborted).toBe(true);
     expect(task.getSnapshot().phase).toBe('cancelling');
     await pending;
-    expect(task.getSnapshot()).toEqual({ phase: 'idle', message: '저장을 취소했어.' });
+    expect(task.getSnapshot()).toEqual({ phase: 'idle', message: '저장을 취소했어요.' });
   });
 
   it('참조나 프로필이 무효화되면 대기 중인 스트림을 즉시 중단하고 이유를 알린다', async () => {
@@ -55,7 +55,7 @@ describe('파일 저장 화면 상태', () => {
     expect(signal.aborted).toBe(true);
     expect(task.getSnapshot().phase).toBe('cancelling');
     await pending;
-    expect(task.getSnapshot()).toEqual({ phase: 'idle', message: '대화나 연결이 바뀌어 저장을 중단했어.' });
+    expect(task.getSnapshot()).toEqual({ phase: 'idle', message: '대화나 연결이 바뀌어 저장을 중단했어요.' });
   });
 
   it('무효화 중 시스템 선택기가 취소를 반환해도 연결 변경으로 중단됐다고 알린다', async () => {
@@ -67,7 +67,7 @@ describe('파일 저장 화면 상태', () => {
     const pending = task.start();
     task.invalidate();
     await pending;
-    expect(task.getSnapshot()).toEqual({ phase: 'idle', message: '대화나 연결이 바뀌어 저장을 중단했어.' });
+    expect(task.getSnapshot()).toEqual({ phase: 'idle', message: '대화나 연결이 바뀌어 저장을 중단했어요.' });
   });
 
   it('무효화 뒤 부분 파일을 지우지 못했으면 시트에서 정리 실패를 알린다', async () => {

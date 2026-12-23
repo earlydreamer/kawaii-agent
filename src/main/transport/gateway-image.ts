@@ -2,7 +2,7 @@ import { nativeImage } from "electron";
 import { MAX_IMAGE_BYTES, isSupportedImageType, type ImageAttachment } from "../../shared/protocol";
 
 export function prepareGatewayImage(image: ImageAttachment) {
-  const invalid = () => new Error("유효한 PNG, JPEG, WebP, GIF 이미지만 10MB까지 첨부할 수 있어.");
+  const invalid = () => new Error("유효한 PNG, JPEG, WebP, GIF 이미지만 10MB까지 첨부할 수 있어요.");
   if (!image || !isSupportedImageType(image.mimeType) || typeof image.dataUrl !== "string"
     || image.dataUrl.length > Math.ceil(MAX_IMAGE_BYTES / 3) * 4 + 64) throw invalid();
   const prefix = `data:${image.mimeType};base64,`;

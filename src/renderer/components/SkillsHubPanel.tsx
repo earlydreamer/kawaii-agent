@@ -206,14 +206,14 @@ export function SkillsHubPanel({ target, disabled }: {
         setSources(result);
         reload = " 출처와 설치 표시를 다시 조회했어요.";
       } catch {
-        reload = " 다만 재조회에 실패했어요. 설치됨 표시는 다음 조회로 확인해 주세요.";
+        reload = " 다만 재조회에 실패했어요. 설치됨 표시는 다음 조회에서 확인해주세요.";
       }
       if (status.exitCode === 0) {
-        setNotice(`${label} ${verb} 작업이 종료됐어요(종료 코드 0).${reload} 실제 설치·제거 반영은 재조회한 목록으로 확인해 주세요.`);
+        setNotice(`${label} ${verb} 작업이 끝났어요(종료 코드 0).${reload} 실제 설치·제거 반영은 재조회한 목록으로 확인해주세요.`);
       } else if (status.exitCode === null) {
         setError(`${label} ${verb} 작업의 종료 상태를 확인하지 못했어요(작업이 사라졌거나 결과가 없어요).${reload}`);
       } else {
-        setError(`${label} ${verb} 작업이 실패로 끝났어요(종료 코드 ${status.exitCode}).${reload} 서버 작업 로그에서 원인을 확인해 주세요.`);
+        setError(`${label} ${verb} 작업이 실패했어요(종료 코드 ${status.exitCode}).${reload} 서버 작업 로그에서 원인을 확인해주세요.`);
       }
     } catch (reason) {
       if (!(mounted.current && requestEpoch === epoch.current)) return;
@@ -223,7 +223,7 @@ export function SkillsHubPanel({ target, disabled }: {
         const result = await window.agentClient.listSkillHubSources(target);
         if (!(mounted.current && requestEpoch === epoch.current)) return;
         setSources(result);
-        reload = " 설치됨 여부는 재조회한 목록으로 확인해 주세요.";
+        reload = " 설치됨 여부는 재조회한 목록으로 확인해주세요.";
       } catch { /* 재조회 실패는 주 오류에 누적하지 않는다 */ }
       setError(`${toErrorMessage(reason)}${reload}`);
     } finally {
@@ -374,7 +374,7 @@ export function SkillsHubPanel({ target, disabled }: {
           ? ` · 출처별 ${Object.entries(search.sourceCounts).map(([k, v]) => `${k} ${v}`).join(", ")}` : ""}
       </p> : null}
       {items.length === 0 && (search || sources.featured.length === 0) ? <p className="muted" role="status">
-        {search ? "검색 결과가 없어요." : "추천 항목이 없어요. 검색으로 찾아 주세요."}</p> : null}
+        {search ? "검색 결과가 없어요." : "추천 항목이 없어요. 검색으로 찾아주세요."}</p> : null}
       <div className="mcp-servers-list">
         {items.map(renderItem)}
       </div>

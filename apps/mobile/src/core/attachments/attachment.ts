@@ -10,12 +10,12 @@ import {
 /** 폰에서 한 파일로 받는 상한. base64가 약 1.33배로 JS 메모리와 WS 프레임에 올라가므로 낮게 둔다. */
 export const MOBILE_FILE_MAX_BYTES = 20 * 1024 * 1024;
 
-export const IMAGE_MESSAGE = '유효한 PNG, JPEG, WebP, GIF 이미지만 10MB까지 첨부할 수 있어.';
-const FILE_MESSAGE = '유효한 파일만 첨부할 수 있어.';
-const MOBILE_FILE_MESSAGE = '폰에서는 20MB까지 첨부할 수 있어.';
-const TOTAL_MESSAGE = '첨부 크기가 너무 커. 일부를 빼고 다시 시도해줘.';
-const DUPLICATE_MESSAGE = '이미 붙인 첨부야.';
-const COUNT_MESSAGE = `첨부는 최대 ${MAX_ATTACHMENTS}개까지 붙일 수 있어.`;
+export const IMAGE_MESSAGE = '유효한 PNG, JPEG, WebP, GIF 이미지만 10MB까지 첨부할 수 있어요.';
+const FILE_MESSAGE = '유효한 파일만 첨부할 수 있어요.';
+const MOBILE_FILE_MESSAGE = '폰에서는 20MB까지 첨부할 수 있어요.';
+const TOTAL_MESSAGE = '첨부 크기가 너무 커요. 일부를 빼고 다시 시도해주세요.';
+const DUPLICATE_MESSAGE = '이미 붙인 첨부예요.';
+const COUNT_MESSAGE = `첨부는 최대 ${MAX_ATTACHMENTS}개까지 붙일 수 있어요.`;
 
 export interface ImageAttachment {
   kind: 'image';

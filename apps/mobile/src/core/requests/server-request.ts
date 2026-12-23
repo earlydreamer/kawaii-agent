@@ -126,7 +126,7 @@ export function approvalResult(choice: ApprovalChoice): { choice: ApprovalChoice
 export function clarifyResult(questions: ClarifyQuestionView[], answers: Record<string, string>): { answers: Record<string, string> } {
   const open = questions.filter((question) => question.answer === undefined);
   if (open.some((question) => typeof answers[question.qid] !== 'string' || !answers[question.qid].trim())) {
-    throw new Error('각 질문의 답을 입력해줘.');
+    throw new Error('각 질문의 답을 입력해주세요.');
   }
   return {
     answers: Object.fromEntries(open.map((question) => [
@@ -153,7 +153,7 @@ export function parsedRequestFromCanonicalPrompt(prompt: CanonicalPrompt): Parse
 
 export function canonicalClarifyAnswer(questions: ClarifyQuestionView[], answers: Record<string, string>): string {
   const open = questions.filter((question) => question.answer === undefined);
-  if (open.length !== 1) throw new Error('이 질문 형식은 응답할 수 없어. 다시 연결해 확인해줘.');
+  if (open.length !== 1) throw new Error('이 질문 형식은 응답할 수 없어요. 다시 연결해 확인해주세요.');
   return clarifyResult(questions, answers).answers[open[0].qid];
 }
 

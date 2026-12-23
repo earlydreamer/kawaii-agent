@@ -53,7 +53,7 @@ async function fetchRestSessionSlices(deps: SessionListDeps, profile: string, li
   ]);
   const conv = parseMobileProfilesSessionList(conversations);
   const cron = parseMobileProfilesSessionList(runs);
-  if (conv.errors.length || cron.errors.length) throw new Error('세션 목록의 일부를 읽지 못했어.');
+  if (conv.errors.length || cron.errors.length) throw new Error('세션 목록의 일부를 읽지 못했어요.');
   const merged = new Map<string, SessionListItem>();
   for (const session of [...conv.sessions, ...cron.sessions]) merged.set(session.id, session);
   const sessions = [...merged.values()].sort(sortByActivity);

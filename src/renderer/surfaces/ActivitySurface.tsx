@@ -164,7 +164,7 @@ export function ActivitySurface({
       <header className="auxiliary-header drag-region">
         <div>
           <h1>작업 활동</h1>
-          <p className="auxiliary-sub">이 앱이 연결 중에 받은 도구 호출이야. 서버 전체 기록은 아니야.</p>
+          <p className="auxiliary-sub">이 앱이 연결된 동안 받은 작업 활동이에요. 서버의 전체 기록은 아니에요.</p>
         </div>
         <button
           className="quiet-button no-drag"
@@ -197,12 +197,12 @@ export function ActivitySurface({
           </button>
         ))}
       </div>
-      {activityLog?.failed ? <p className="history-note" role="alert">저장된 활동 기록을 읽지 못했어. 지금 받은 활동만 보여 줄게.</p> : null}
+      {activityLog?.failed ? <p className="history-note" role="alert">저장된 활동 기록을 읽지 못했어요. 지금 받은 활동만 보여드릴게요.</p> : null}
       {activityLogNotices(activityLog).map((notice) => <p className="history-note" key={notice}>{notice}</p>)}
       <GatewayProgress progress={progress} notices={notices} onRefresh={onRefreshProgress} />
       <section className="activity-list" aria-label="활동 목록">
         {groups.length === 0 && !activityLog?.failed ? (
-          <p className="empty-state">{effectiveFilter === "failed" ? "실패한 활동이 없어." : "아직 받은 작업 활동이 없어."}</p>
+          <p className="empty-state">{effectiveFilter === "failed" ? "실패한 활동이 없어요." : "아직 받은 작업 활동이 없어요."}</p>
         ) : null}
         {groups.map((group) => {
           const time = formatGroupTime(group.at);
@@ -294,7 +294,7 @@ export function ActivitySurface({
             </>
           ) : null}
           {selected.args === undefined && selected.result === undefined && !selected.detail ? (
-            <p className="muted">상세 필드가 없는 이벤트야.</p>
+            <p className="muted">자세한 내용이 없는 활동이에요.</p>
           ) : null}
           {selected.result !== undefined ? (
             <button type="button" className="quiet-button activity-copy" onClick={() => void copyResult(selected)}>
@@ -308,7 +308,7 @@ export function ActivitySurface({
                   </>
                 )}
               </svg>
-              {copyState === "copied" ? "복사했어" : copyState === "failed" ? "복사 실패" : "결과 복사"}
+              {copyState === "copied" ? "복사했어요" : copyState === "failed" ? "복사하지 못했어요" : "결과 복사"}
             </button>
           ) : null}
         </section>
@@ -325,10 +325,10 @@ export function storedConnectionText(record: { connectionScope?: string; connect
 /** 저장 기록의 읽기 범위·손상 줄·저장 실패를 사용자 안내 문장으로 바꾼다. */
 export function activityLogNotices(status?: ActivityLogStatus): string[] {
   const notices: string[] = [];
-  if (status?.truncated) notices.push("최근 기록만 불러왔어. 더 오래된 기록은 파일에 그대로 남아 있어.");
-  if (status?.skippedLines) notices.push(`손상된 기록 ${status.skippedLines}줄은 건너뛰었어.`);
+  if (status?.truncated) notices.push("최근 기록만 불러왔어요. 더 오래된 기록은 파일에 그대로 남아 있어요.");
+  if (status?.skippedLines) notices.push(`손상된 기록 ${status.skippedLines}줄은 건너뛰었어요.`);
   if (status?.lastWriteFailureAt !== undefined) {
-    notices.push(`활동 기록 저장에 실패한 적이 있어(마지막 ${new Date(status.lastWriteFailureAt).toLocaleString("ko-KR")}). 일부 기록이 빠졌을 수 있어.`);
+    notices.push(`활동 기록 저장에 실패한 적이 있어요(마지막 ${new Date(status.lastWriteFailureAt).toLocaleString("ko-KR")}). 일부 기록이 빠졌을 수 있어요.`);
   }
   return notices;
 }

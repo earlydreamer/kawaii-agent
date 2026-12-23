@@ -144,7 +144,7 @@ export function MoreMenu({
               <rect x="1.5" y="4" width="8" height="8" rx="1.6" stroke="currentColor" strokeWidth="1.3" />
               <rect x="10" y="9" width="4.5" height="4.5" rx="1.4" stroke="currentColor" strokeWidth="1.3" />
             </svg>
-            <span className="menu-item-label"><span>{companionDetached ? "컴패니언 합치기" : "컴패니언 분리"}</span><small>캐릭터를 작은 펫 창으로 띄워</small></span>
+            <span className="menu-item-label"><span>{companionDetached ? "컴패니언 합치기" : "컴패니언 분리"}</span><small>캐릭터를 작은 펫 창으로 띄워요</small></span>
             <span className={`menu-toggle${companionDetached === true ? " on" : ""}`} aria-hidden="true" />
           </button>
           <button
@@ -176,7 +176,7 @@ export function MoreMenu({
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
               <path d="M5.5 2.5l5.5 9-2-.3-1.8 2.6L5.5 2.5z" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
             </svg>
-            <span className="menu-item-label"><span>클릭 통과</span><small>트레이에서 다시 끌 수 있어</small></span>
+            <span className="menu-item-label"><span>클릭 통과</span><small>트레이에서 다시 끌 수 있어요</small></span>
             <span className={`menu-toggle${clickThrough === true ? " on" : ""}`} aria-hidden="true" />
           </button>
           <div className="menu-sep" role="separator" />

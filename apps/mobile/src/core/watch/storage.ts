@@ -15,9 +15,9 @@ async function index(): Promise<Entry[]> {
   const raw = await SecureStore.getItemAsync(indexKey);
   if (!raw) return [];
   let value: unknown;
-  try { value = JSON.parse(raw); } catch { throw new Error('워치 설정 목록을 읽지 못했어.'); }
+  try { value = JSON.parse(raw); } catch { throw new Error('워치 설정 목록을 읽지 못했어요.'); }
   if (!Array.isArray(value) || !value.every(row => row && typeof row.owner === 'string' && Array.isArray(row.keys)
-    && row.keys.every((key: unknown) => typeof key === 'string' && /^[a-f0-9]{64}$/.test(key)))) throw new Error('워치 설정 목록을 읽지 못했어.');
+    && row.keys.every((key: unknown) => typeof key === 'string' && /^[a-f0-9]{64}$/.test(key)))) throw new Error('워치 설정 목록을 읽지 못했어요.');
   return value as Entry[];
 }
 

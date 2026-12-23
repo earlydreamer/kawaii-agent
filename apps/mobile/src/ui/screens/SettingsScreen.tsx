@@ -67,10 +67,10 @@ export function SettingsScreen() {
     }).catch(failure => {
       if (!valid()) return;
       setProfileError(failure instanceof HttpError && (failure.statusCode === 404 || failure.statusCode === 405)
-        ? '이 서버는 프로필 목록을 지원하지 않아. 이름을 직접 입력할 수 있어.'
+        ? '이 서버는 프로필 목록을 지원하지 않아요. 이름을 직접 입력할 수 있어요.'
         : failure instanceof HttpError && (failure.statusCode === 401 || failure.statusCode === 403)
-          ? '프로필 목록을 읽을 권한이 없어. 이름을 직접 입력할 수 있어.'
-          : '프로필 목록을 불러오지 못했어. 다시 시도하거나 이름을 직접 입력해줘.');
+          ? '프로필 목록을 읽을 권한이 없어요. 이름을 직접 입력할 수 있어요.'
+          : '프로필 목록을 불러오지 못했어요. 다시 시도하거나 이름을 직접 입력해주세요.');
     }).finally(() => { if (valid()) setProfileLoading(false); });
     void readServedProfiles().then(value => { if (valid()) setServed(value); }).catch(() => { if (valid()) setServed(null); });
     return () => { live = false; };
@@ -88,7 +88,7 @@ export function SettingsScreen() {
     keyboardShouldPersistTaps="handled">
     <Text style={[typography.title, { color: palette.ink1 }]}>{line}</Text>
     {!!auth.notice && <Text style={[typography.secondary, { color: palette.ink2 }]}>{auth.notice}</Text>}
-    {warning && <Text style={[typography.secondary, { color: palette.warn }]}>5분 넘게 다시 연결하지 못하고 있어. 네트워크와 VPN을 확인해줘.</Text>}
+    {warning && <Text style={[typography.secondary, { color: palette.warn }]}>5분 넘게 다시 연결하지 못하고 있어요. 네트워크와 VPN을 확인해주세요.</Text>}
     {!!error && <Text accessibilityRole="alert" style={[typography.secondary, { color: palette.error }]}>{error}</Text>}
 
     <Field palette={palette} label="서버 주소">
@@ -102,19 +102,19 @@ export function SettingsScreen() {
     <Field palette={palette} label="프로필">
       {auth.authenticated && <Text style={[typography.secondary, { color: palette.ink2 }]}>
         {scope?.profile ? `연결에 지정한 프로필: ${scope.profile}`
-          : activeProfile ? `서버 현재 프로필: ${activeProfile}` : '서버의 현재 프로필을 확인하지 못했어.'}
+          : activeProfile ? `서버 현재 프로필: ${activeProfile}` : '서버의 현재 프로필을 확인하지 못했어요.'}
       </Text>}
       <ThemedInput accessibilityLabel="연결할 프로필" value={profile} editable={!busy && !checkingProfile}
         onChangeText={setProfileInput} autoCapitalize="none" autoCorrect={false}
         placeholder="비우면 서버 기본값"
         style={[styles.input, { color: palette.ink1, backgroundColor: palette.surface3, borderColor: palette.surface2 }]} />
       {auth.authenticated && <>
-        <Text style={[typography.caption, { color: palette.ink3 }]}>선택은 이 앱의 연결에만 적용돼. 서버의 기본 프로필은 바꾸지 않아.</Text>
-        {!served && <Text style={[typography.caption, { color: palette.ink3 }]}>이 연결에서 각 프로필을 제공하는지 확인하지 못했어. 목록은 설치된 프로필이야.</Text>}
-        {profileLoading && <Text style={[typography.caption, { color: palette.ink3 }]}>프로필 목록을 불러오는 중이야.</Text>}
+        <Text style={[typography.caption, { color: palette.ink3 }]}>선택은 이 앱의 연결에만 적용돼요. 서버의 기본 프로필은 바꾸지 않아요.</Text>
+        {!served && <Text style={[typography.caption, { color: palette.ink3 }]}>이 연결에서 각 프로필을 제공하는지 확인하지 못했어요. 목록은 설치된 프로필이에요.</Text>}
+        {profileLoading && <Text style={[typography.caption, { color: palette.ink3 }]}>프로필 목록을 불러오는 중이에요.</Text>}
         {!!profileError && <Text accessibilityRole="alert" style={[typography.caption, { color: palette.error }]}>{profileError}</Text>}
         {!!profileError && <ActionButton palette={palette} label="프로필 목록 다시 불러오기" onPress={() => setProfileRetry(value => value + 1)} />}
-        {profiles?.length === 0 && <Text style={[typography.caption, { color: palette.ink3 }]}>서버가 프로필 목록을 비워서 돌려줬어.</Text>}
+        {profiles?.length === 0 && <Text style={[typography.caption, { color: palette.ink3 }]}>서버가 프로필 목록을 비워서 돌려줬어요.</Text>}
         {!!profiles?.length && <View accessibilityRole="radiogroup" style={styles.themeChoices}>
           {profiles.map(name => <Pressable key={name} accessibilityRole="radio" accessibilityLabel={served && !served.includes(name) ? `${name}, 이 연결에서 제공하지 않음` : name}
             accessibilityState={{ checked: profile === name, disabled: busy || checkingProfile || !!served && !served.includes(name) }} disabled={busy || checkingProfile || !!served && !served.includes(name)} onPress={() => setProfileInput(name)}
@@ -134,13 +134,13 @@ export function SettingsScreen() {
               if (appRuntime.loginScope !== scope || current.generation !== generation || getConnectionCycle() !== connectionCycle || !current.auth.authenticated || current.connection !== 'open') return;
               setServed(available);
               if (selected && available && !available.includes(selected)) {
-                setProfileError('이 연결에서 제공하지 않는 프로필이야. 해당 서버 주소를 확인해줘.');
+                setProfileError('이 연결에서 제공하지 않는 프로필이에요. 해당 서버 주소를 확인해주세요.');
                 return;
               }
               return switchProfile(selected);
             }).finally(() => setCheckingProfile(false));
           }} />
-        <Text style={[typography.caption, { color: palette.ink3 }]}>초안은 이 앱을 켜 둔 동안 프로필별로 보관해. 전환하면 상시 알림과 워치 중계가 꺼지며, 이전 대화 상태는 다시 연결한 뒤 확인할 수 있어.</Text>
+        <Text style={[typography.caption, { color: palette.ink3 }]}>초안은 이 앱을 켜 둔 동안 프로필별로 보관해요. 전환하면 상시 알림과 워치 중계가 꺼지며, 이전 대화 상태는 다시 연결한 뒤 확인할 수 있어요.</Text>
       </>}
     </Field>
 

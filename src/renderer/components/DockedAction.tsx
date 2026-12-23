@@ -48,7 +48,7 @@ export function DockedAction({
           <path d="M8 6.4v3.2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
           <circle cx="8" cy="11.6" r="0.9" fill="currentColor" />
         </svg>
-        <b>{isClarify ? "질문에 답해줄래?" : copy.docked}</b>
+        <b>{isClarify ? "질문에 답해주세요" : copy.docked}</b>
         {!isClarify && action.command ? (
           <button
             type="button"
