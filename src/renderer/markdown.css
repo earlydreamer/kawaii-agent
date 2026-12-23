@@ -95,8 +95,6 @@
 .markdown-code-layers {
   position: relative;
   overflow: auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--scroll-thumb) transparent;
 }
 .markdown-code-source,
 .markdown-code-highlight {
