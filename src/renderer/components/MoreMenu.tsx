@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { usePopoverDismiss } from "../lib/usePopoverDismiss";
 
 export function MoreMenu({
   activities,
@@ -19,7 +20,16 @@ export function MoreMenu({
 }) {
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  usePopoverDismiss({
+    open,
+    onClose: () => setOpen(false),
+    containerRef,
+    popoverRef,
+    id: "more-menu",
+  });
   useEffect(() => {
     if (open) itemRefs.current[0]?.focus();
   }, [open]);
@@ -64,7 +74,7 @@ export function MoreMenu({
   }
 
   return (
-    <div className="menu-wrap" onKeyDown={onMenuKeyDown}>
+    <div ref={containerRef} className="menu-wrap" onKeyDown={onMenuKeyDown}>
       <button
         ref={triggerRef}
         type="button"
@@ -83,7 +93,7 @@ export function MoreMenu({
         {activities > 0 ? <span className="menu-badge-corner" aria-hidden="true">{activities}</span> : null}
       </button>
       {open ? (
-        <div className="popover more-menu" role="menu" aria-label="더보기">
+        <div ref={popoverRef} className="popover more-menu" role="menu" aria-label="더보기">
           <button
             ref={item(0)}
             type="button"

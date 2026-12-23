@@ -52,7 +52,7 @@ export function ProfilePicker({ target, value, disabled, onSelect, selectionNote
   async function create() {
     if (disabled || creatingRef.current) return;
     const name = newName.trim();
-    if (!name) { setCreateError("프로필 이름을 입력해줘."); return; }
+    if (!name) { setCreateError("프로필 이름을 입력해 주세요."); return; }
     creatingRef.current = true;
     setCreating(true);
     setCreateError(undefined);
@@ -82,7 +82,7 @@ export function ProfilePicker({ target, value, disabled, onSelect, selectionNote
   async function rename() {
     if (disabled || !renaming || mutatingRef.current) return;
     const draft = renaming.draft.trim();
-    if (!draft) { setMutateError("새 이름을 입력해줘."); return; }
+    if (!draft) { setMutateError("새 이름을 입력해 주세요."); return; }
     mutatingRef.current = true;
     setMutating(true);
     setMutateError(undefined);
@@ -91,7 +91,7 @@ export function ProfilePicker({ target, value, disabled, onSelect, selectionNote
       const result = await window.agentClient.renameProfile(renaming.name, draft, target);
       if (!mounted.current) return;
       setRenaming(undefined);
-      setMutateNote(`'${renaming.name}' → '${result.name}' 이름을 바꿨어.`);
+      setMutateNote(`'${renaming.name}' → '${result.name}' 이름을 바꿨어요.`);
       // 대기 선택이 바뀐 프로필을 가리키면 새 이름으로 옮겨 선택을 보존한다.
       if (value === renaming.name) onSelect(result.name);
       await load();
@@ -114,7 +114,7 @@ export function ProfilePicker({ target, value, disabled, onSelect, selectionNote
       await window.agentClient.deleteProfile(name, target);
       if (!mounted.current) return;
       setDeleting(undefined);
-      setMutateNote(`'${name}' 프로필을 영구 삭제했어.`);
+      setMutateNote(`'${name}' 프로필을 영구 삭제했어요.`);
       // 삭제된 프로필을 가리키던 대기 선택은 해제한다.
       if (value === name) onSelect(undefined);
       await load();
@@ -138,11 +138,11 @@ export function ProfilePicker({ target, value, disabled, onSelect, selectionNote
       연결된 서버의 프로필
       <select aria-label="서버 프로필 선택" value={profiles.includes(value) ? value : ""}
         disabled={busy} onChange={(event) => { if (event.target.value) onSelect(event.target.value); }}>
-        <option value="">프로필을 선택해줘</option>
+        <option value="">프로필을 선택해 주세요</option>
         {profiles.map((name) => <option key={name} value={name}>{name}</option>)}
       </select>
     </label> : null}
-    {profiles?.length === 0 ? <p className="muted" role="status">서버가 반환한 프로필이 없어. profile ID를 직접 입력할 수 있어.</p> : null}
+    {profiles?.length === 0 ? <p className="muted" role="status">서버가 반환한 프로필이 없어요. profile ID를 직접 입력할 수 있어요.</p> : null}
     {profiles && profiles.length > 0 ? <ul className="profile-rows">
       {profiles.map((name) => {
         const guarded = !target.profileId || name === "default" || name === target.profileId || name === target.serverProfile;
@@ -220,7 +220,7 @@ export function ProfilePicker({ target, value, disabled, onSelect, selectionNote
       {createError ? <p className="error-banner" role="alert">{createError}</p> : null}
     </section> : null}
     {created ? <p className="muted" role="status">
-      ‘{created}’ 프로필을 만들었어. 아래에서 선택하고 ‘전환’하면 적용돼요.
+      ‘{created}’ 프로필을 만들었어요. 위에서 선택하고 ‘전환’하면 적용돼요.
     </p> : null}
     <p className="muted">{selectionNote ?? "선택한 프로필은 ‘저장하고 연결’을 누르면 적용돼요."}</p>
   </section>;

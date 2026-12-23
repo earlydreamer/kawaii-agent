@@ -78,7 +78,8 @@
 }
 .markdown-copy-button {
   flex: 0 0 auto;
-  padding: 3px 8px;
+  min-height: 36px;
+  padding: 0 10px;
   border: 1px solid var(--hairline);
   border-radius: var(--radius-sm);
   color: var(--ink-2);

@@ -95,11 +95,11 @@ export function ToolsetsPanel({ target, disabled }: {
     const reloadError = await load({ clear: false });
     if (!(mounted.current && requestEpoch === epoch.current)) return;
     if (actionError) {
-      setError(`${actionError}${reloadError ? ` 서버 상태도 다시 조회하지 못했어. ${reloadError}` : ""}`);
+      setError(`${actionError}${reloadError ? ` 서버 상태도 다시 조회하지 못했어요. ${reloadError}` : ""}`);
     } else if (!reloadError) {
       setNotice(result?.postSetupStarted
-        ? `도구를 ${enabled ? "켰" : "껐"}고 서버가 추가 설치 작업(${result.postSetupStarted})을 시작했어. 설치 완료와 현재 실행 반영은 아직 확인하지 않았어.`
-        : `도구를 ${enabled ? "켰" : "껐"}고 서버에서 같은 프로필의 구성을 다시 확인했어.`);
+        ? `도구를 ${enabled ? "켰" : "껐"}고 서버가 추가 설치 작업(${result.postSetupStarted})을 시작했어요. 설치 완료와 현재 실행 반영은 아직 확인하지 않았어요.`
+        : `도구를 ${enabled ? "켰" : "껐"}고 서버에서 같은 프로필의 구성을 다시 확인했어요.`);
     }
     if (activeToggleId.current === id) activeToggleId.current = undefined;
     if (mounted.current && requestEpoch === epoch.current) setTogglingName(undefined);
@@ -147,8 +147,8 @@ export function ToolsetsPanel({ target, disabled }: {
       const result = await window.agentClient.selectToolsetProvider(toolset, sel.provider, sel.capability, target);
       if (!(mounted.current && requestEpoch === epoch.current)) return;
       setNotice(result.needsNousAuth
-        ? `'${sel.provider}'를 기록했지만 활성화에는 Nous Portal 로그인이 필요해. 인증 설정에서 로그인한 뒤 다시 확인해줘.`
-        : `'${sel.provider}'${sel.capability ? ` (${sel.capability})` : ""} provider로 기록했어.`);
+        ? `'${sel.provider}'를 기록했지만 활성화에는 Nous Portal 로그인이 필요해요. 인증 설정에서 로그인한 뒤 다시 확인해 주세요.`
+        : `'${sel.provider}'${sel.capability ? ` (${sel.capability})` : ""} provider로 기록했어요.`);
       await loadDetail(toolset);
     } catch (reason) {
       if (mounted.current && requestEpoch === epoch.current) setConfigError(toErrorMessage(reason));
@@ -168,7 +168,7 @@ export function ToolsetsPanel({ target, disabled }: {
     try {
       const result = await window.agentClient.selectToolsetModel(toolset, model, provider, target);
       if (!(mounted.current && requestEpoch === epoch.current)) return;
-      setNotice(`모델을 '${result.model}'로 기록했어.`);
+      setNotice(`모델을 '${result.model}'로 기록했어요.`);
       await loadDetail(toolset);
     } catch (reason) {
       if (mounted.current && requestEpoch === epoch.current) setConfigError(toErrorMessage(reason));
@@ -189,7 +189,7 @@ export function ToolsetsPanel({ target, disabled }: {
       await window.agentClient.runToolsetPostSetup(toolset, key, target);
       if (!(mounted.current && requestEpoch === epoch.current)) return;
       setPostSetup({ running: true });
-      setNotice(`설치 후처리(${key})를 시작했어. 끝나는지 계속 확인할게.`);
+      setNotice(`설치 후처리(${key})를 시작했어요. 끝나는지 계속 확인할게요.`);
       pollPostSetup(requestEpoch, toolset);
     } catch (reason) {
       if (mounted.current && requestEpoch === epoch.current) setConfigError(toErrorMessage(reason));
@@ -209,15 +209,15 @@ export function ToolsetsPanel({ target, disabled }: {
           if (status.running) { pollPostSetup(requestEpoch, toolset); return; }
           setPostSetup({ running: false, done: status.exitCode ?? undefined });
           setNotice(status.exitCode === 0
-            ? "설치 후처리가 끝났어(종료 코드 0). 설정을 다시 조회할게 — 종료 코드 0이 설치 성공을 뜻하지는 않아."
+            ? "설치 후처리가 끝났어요(종료 코드 0). 설정을 다시 조회할게요 — 종료 코드 0이 설치 성공을 뜻하지는 않아요."
             : status.exitCode === null || status.exitCode === undefined
-              ? "설치 후처리 종료를 서버가 아직 기록하지 않았어. 도구 설정을 다시 조회해 확인해줘."
-              : `설치 후처리가 실패로 끝났어(종료 코드 ${status.exitCode}). 도구 설정을 다시 조회해줘.`);
+              ? "설치 후처리 종료를 서버가 아직 기록하지 않았어요. 도구 설정을 다시 조회해 확인해 주세요."
+              : `설치 후처리가 실패로 끝났어요(종료 코드 ${status.exitCode}). 도구 설정을 다시 조회해 주세요.`);
           await loadDetail(toolset);
         } catch {
           if (!(mounted.current && requestEpoch === epoch.current)) return;
           setPostSetup({ running: false });
-          setConfigError("설치 후처리 상태를 확인하지 못했어. 도구 설정을 다시 조회해줘.");
+          setConfigError("설치 후처리 상태를 확인하지 못했어요. 도구 설정을 다시 조회해 주세요.");
         }
       })();
     }, 1500);
@@ -237,7 +237,7 @@ export function ToolsetsPanel({ target, disabled }: {
       await window.agentClient.setToolsetEnv(toolset, { [key]: value }, target);
       if (!(mounted.current && requestEpoch === epoch.current)) return;
       setEnvDrafts((prev) => ({ ...prev, [draftKey]: "" }));
-      setNotice(`'${key}'를 저장했어. 설정을 다시 확인할게.`);
+      setNotice(`'${key}'를 저장했어요. 설정을 다시 확인할게요.`);
       await loadDetail(toolset);
     } catch (reason) {
       if (mounted.current && requestEpoch === epoch.current) setConfigError(toErrorMessage(reason));
@@ -266,7 +266,7 @@ export function ToolsetsPanel({ target, disabled }: {
     // web도 행은 전부 보여준다 — 선택 버튼만 capability select에 맡기고 상태·env·post-setup은 행에 남긴다.
     const wholeProviders = config.providers;
     return <div className="toolset-config">
-      {config.hasCategory === false ? <p className="muted" role="status">이 도구 묶음엔 provider 설정이 없어.</p> : null}
+      {config.hasCategory === false ? <p className="muted" role="status">이 도구 묶음엔 provider 설정이 없어요.</p> : null}
       {config.providers.length > 0 ? <>
         {toolset.name === "web" && (searchProviders.length > 0 || extractProviders.length > 0) ? <>
           {(["search", "extract"] as const).map((cap) => {
@@ -333,7 +333,7 @@ export function ToolsetsPanel({ target, disabled }: {
           모델{catalogData.provider ? ` (${catalogData.provider})` : ""}
           <select aria-label={`${toolset.name} 모델`} value={catalogData.current ?? ""}
             disabled={busy} onChange={(event) => void selectModel(toolset.name, catalogData.provider, event.target.value)}>
-            {catalogData.current ? null : <option value="">모델을 선택해줘</option>}
+            {catalogData.current ? null : <option value="">모델을 선택해 주세요</option>}
             {catalogData.models.map((m) => <option key={m.id} value={m.id}>
               {m.display}{m.id === catalogData.current ? " · 현재" : ""}{m.id === catalogData.default ? " · 기본" : ""}
               {m.speed ? ` · ${m.speed}` : ""}{m.price ? ` · ${m.price}` : ""}
@@ -357,12 +357,15 @@ export function ToolsetsPanel({ target, disabled }: {
     </div>
     {error ? <p className="error-banner" role="alert">{error}</p> : null}
     {notice ? <p className="muted" role="status">{notice}</p> : null}
-    {toolsets?.length === 0 ? <p className="muted" role="status">서버가 반환한 도구 묶음이 없어.</p> : null}
+    {toolsets?.length === 0 ? <p className="muted" role="status">서버가 반환한 도구 묶음이 없어요.</p> : null}
     {toolsets && toolsets.length > 0 ? <>
       <p className="muted" role="status">도구 묶음 {toolsets.length}개 · 펼치면 포함된 도구를 볼 수 있어요.</p>
       <div className="toolsets-list">
         {toolsets.map((toolset) => <details key={toolset.name} className="toolset-row">
           <summary>
+            <svg className="toolset-chevron" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+              <path d="M4.5 3l3 3-3 3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
             <span>{toolset.label || toolset.name} · {toolset.enabled ? "설정 켜짐" : "설정 꺼짐"}
               {` · ${toolset.configured ? "필수 설정 충족" : "설정 필요"}`}</span>
             <label className="toolset-toggle" onClick={(event) => event.stopPropagation()}>
@@ -376,7 +379,7 @@ export function ToolsetsPanel({ target, disabled }: {
           <p>{toolset.description}</p>
           {toolset.tools.length > 0 ? <ul aria-label={`${toolset.name} 도구 이름`}>
             {toolset.tools.map((tool) => <li key={tool}><code>{tool}</code></li>)}
-          </ul> : <p className="muted">포함된 도구 이름이 없어.</p>}
+          </ul> : <p className="muted">포함된 도구 이름이 없어요.</p>}
           <div className="button-row">
             <button className="quiet-button" type="button" disabled={loading} onClick={() => openConfig(toolset.name)}>
               {configOpen === toolset.name ? "상세 설정 닫기" : "상세 설정"}

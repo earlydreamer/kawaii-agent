@@ -103,9 +103,9 @@ export function ProfileSkillsPanel({ target, disabled }: {
     const reloadError = await load({ clear: false });
     if (!(mounted.current && requestEpoch === epoch.current)) return;
     if (actionError) {
-      setError(`${actionError}${reloadError ? ` 서버 상태도 다시 조회하지 못했어. ${reloadError}` : ""}`);
+      setError(`${actionError}${reloadError ? ` 서버 상태도 다시 조회하지 못했어요. ${reloadError}` : ""}`);
     } else if (!reloadError) {
-      setNotice(`스킬 ${enabled ? "켜기" : "끄기"} 요청이 저장됐고 같은 프로필을 다시 조회했어. 표시된 상태는 Gateway가 보고한 값이야. 에이전트의 실제 적용 여부는 확인하지 않았어.`);
+      setNotice(`스킬 ${enabled ? "켜기" : "끄기"} 요청이 저장됐고 같은 프로필을 다시 조회했어요. 표시된 상태는 Gateway가 보고한 값이에요. 에이전트의 실제 적용 여부는 확인하지 않았어요.`);
     }
     if (activeToggleId.current === id) activeToggleId.current = undefined;
     if (mounted.current && requestEpoch === epoch.current) setTogglingName(undefined);
@@ -185,9 +185,9 @@ export function ProfileSkillsPanel({ target, disabled }: {
     const reloadError = await load({ clear: false });
     if (!(mounted.current && requestEpoch === epoch.current)) return;
     if (actionError) {
-      setError(`${actionError}${reloadError ? ` 서버 상태도 다시 조회하지 못했어. ${reloadError}` : ""}`);
+      setError(`${actionError}${reloadError ? ` 서버 상태도 다시 조회하지 못했어요. ${reloadError}` : ""}`);
     } else {
-      setNotice(`${resultMessage ?? "스킬을 저장했어."}${lint?.length ? ` 참고용 lint 결과 ${lint.length}건: ${lint.join(" / ")}` : ""}${reloadError ? ` 목록을 다시 조회하지 못했어. ${reloadError}` : " 같은 프로필을 다시 조회했어."}`);
+      setNotice(`${resultMessage ?? "스킬을 저장했어요."}${lint?.length ? ` 참고용 lint 결과 ${lint.length}건: ${lint.join(" / ")}` : ""}${reloadError ? ` 목록을 다시 조회하지 못했어요. ${reloadError}` : " 같은 프로필을 다시 조회했어요."}`);
     }
     if (activeWriteId.current === id) activeWriteId.current = undefined;
   }
@@ -217,9 +217,9 @@ export function ProfileSkillsPanel({ target, disabled }: {
     const reloadError = await load({ clear: false });
     if (!(mounted.current && requestEpoch === epoch.current)) return;
     if (actionError) {
-      setError(`${actionError}${reloadError ? ` 서버 상태도 다시 조회하지 못했어. ${reloadError}` : ""}`);
+      setError(`${actionError}${reloadError ? ` 서버 상태도 다시 조회하지 못했어요. ${reloadError}` : ""}`);
     } else {
-      setNotice(`${resultMessage ?? "스킬을 만들었어."}${lint?.length ? ` 참고용 lint 결과 ${lint.length}건: ${lint.join(" / ")}` : ""}${reloadError ? ` 목록을 다시 조회하지 못했어. ${reloadError}` : " 같은 프로필을 다시 조회했어."}`);
+      setNotice(`${resultMessage ?? "스킬을 만들었어요."}${lint?.length ? ` 참고용 lint 결과 ${lint.length}건: ${lint.join(" / ")}` : ""}${reloadError ? ` 목록을 다시 조회하지 못했어요. ${reloadError}` : " 같은 프로필을 다시 조회했어요."}`);
     }
     if (activeWriteId.current === id) activeWriteId.current = undefined;
   }
@@ -253,9 +253,9 @@ export function ProfileSkillsPanel({ target, disabled }: {
     const reloadError = await load({ clear: false });
     if (!(mounted.current && requestEpoch === epoch.current)) return;
     if (actionError) {
-      setError(`${actionError}${reloadError ? ` 서버 상태도 다시 조회하지 못했어. ${reloadError}` : ""}`);
+      setError(`${actionError}${reloadError ? ` 서버 상태도 다시 조회하지 못했어요. ${reloadError}` : ""}`);
     } else {
-      setNotice(`${resultMessage ?? "스킬을 삭제했어."} 영구 삭제가 아니라 아카이브야.${reloadError ? ` 목록을 다시 조회하지 못했어. ${reloadError}` : " 같은 프로필을 다시 조회했어."}`);
+      setNotice(`${resultMessage ?? "스킬을 삭제했어요."} 영구 삭제가 아니라 아카이브돼요.${reloadError ? ` 목록을 다시 조회하지 못했어요. ${reloadError}` : " 같은 프로필을 다시 조회했어요."}`);
     }
     if (activeWriteId.current === id) activeWriteId.current = undefined;
   }
@@ -308,11 +308,11 @@ export function ProfileSkillsPanel({ target, disabled }: {
     {notice ? <p className="muted" role="status">{notice}</p> : null}
     {list?.skills.length === 0 ? <p className="muted" role="status">
       {list.skipped > 0
-        ? `표시할 수 있는 스킬이 없어. 이름·상태를 읽지 못한 항목 ${list.skipped}개는 건너뛰었어.`
-        : "서버가 반환한 스킬이 없어."}</p> : null}
+        ? `표시할 수 있는 스킬이 없어요. 이름·상태를 읽지 못한 항목 ${list.skipped}개는 건너뛰었어요.`
+        : "서버가 반환한 스킬이 없어요."}</p> : null}
     {list && list.skills.length > 0 ? <>
       <p className="muted" role="status">스킬 {list.skills.length}개 · 켜짐 {list.skills.filter((skill) => skill.enabled).length}개
-        {list.skipped > 0 ? ` · 이름·상태를 읽지 못한 항목 ${list.skipped}개는 건너뛰었어.` : ""}</p>
+        {list.skipped > 0 ? ` · 이름·상태를 읽지 못한 항목 ${list.skipped}개는 건너뛰었어요.` : ""}</p>
       <div className="profile-skills-list">
         {list.skills.map((skill) => <div key={skill.name} className="profile-skill-row">
           <div className="profile-skill-head">
@@ -328,7 +328,7 @@ export function ProfileSkillsPanel({ target, disabled }: {
             {[skill.category, skill.provenance ? PROVENANCE_LABELS[skill.provenance] ?? skill.provenance : undefined]
               .filter(Boolean).join(" · ")}
           </p> : null}
-          <p>{skill.description || "설명이 없어."}</p>
+          <p>{skill.description || "설명이 없어요."}</p>
           <div className="button-row">
             <button className="quiet-button" type="button"
               disabled={viewing?.loading === true && viewing.name !== skill.name}

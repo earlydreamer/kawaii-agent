@@ -3,6 +3,7 @@ import type { ConnectionSummary } from "../../shared/protocol";
 import { isHermesFeatureEnabled } from "../../shared/protocol";
 import { SESSION_LIST_MAX, SESSION_LIST_STEP } from "../../shared/session-list";
 import { CapabilityGate } from "./CapabilityGate";
+import { usePopoverDismiss } from "../lib/usePopoverDismiss";
 
 export function SessionPill({ connection, busy = false }: { connection: ConnectionSummary; busy?: boolean }) {
   const [open, setOpen] = useState(false);
@@ -15,7 +16,16 @@ export function SessionPill({ connection, busy = false }: { connection: Connecti
   const titleRef = useRef<HTMLInputElement>(null);
   const cancelDeleteRef = useRef<HTMLButtonElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  usePopoverDismiss({
+    open,
+    onClose: () => setOpen(false),
+    containerRef,
+    popoverRef: menuRef,
+    id: "session-pill",
+  });
   const scope = `${connection.state}\n${connection.baseUrl}\n${connection.profileId}`;
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
@@ -69,7 +79,7 @@ export function SessionPill({ connection, busy = false }: { connection: Connecti
   const label = switching ? "전환 중…" : current?.title?.trim() || current?.preview?.trim() || current?.id || (connection.sessionId ? "현재 대화" : "새 대화");
   const origin = currentSession?.parentSessionId ? parent?.title?.trim() || parent?.id || currentSession.parentSessionId : undefined;
   return (
-    <div className="session-pill no-drag" onKeyDown={(event) => {
+    <div ref={containerRef} className="session-pill no-drag" onKeyDown={(event) => {
       if (!open) return;
       if (event.key === "Escape") {
         if (confirmingDelete) { event.preventDefault(); if (!switching) setConfirmingDelete(false); return; }
@@ -93,7 +103,7 @@ export function SessionPill({ connection, busy = false }: { connection: Connecti
         </svg>
       </button>
       {origin ? <p className="session-pill-origin">원본: {origin}</p> : null}
-      {open ? <div className="session-pill-menu">
+      {open ? <div ref={menuRef} className="session-pill-menu">
         <button type="button" disabled={connection.sessionListLoading || switching}
           onClick={() => void act(() => window.agentClient.refreshSessions())}>세션 새로고침</button>
         <label className="session-pill-check"><input type="checkbox" checked={connection.sessionListIncludesHidden ?? false}

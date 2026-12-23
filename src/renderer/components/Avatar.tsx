@@ -15,6 +15,7 @@ import {
   resolveStateLayers,
   type AvatarPackManifest,
 } from "../../shared/avatar-pack";
+import { characterStateLabel } from "../lib/format";
 
 const EMOTES: Record<string, string> = {
   idle: idleArt,
@@ -109,7 +110,7 @@ export function Avatar({ state, pack, size, reaction }: {
   return (
     <section
       className={`avatar avatar-${state}`}
-      aria-label={`캐릭터 상태: ${state}`}
+      aria-label={`캐릭터 상태: ${characterStateLabel(state)}`}
       data-reaction={liveReaction}
       data-paused={paused || undefined}
       onAnimationEnd={(event) => {

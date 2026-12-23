@@ -6,6 +6,7 @@ import { formatAttachmentSize, profileDisplayName, toErrorMessage } from "../lib
 import { CapabilityGate } from "./CapabilityGate";
 import { ModelChip } from "./ModelChip";
 import { useCapabilities } from "../state/useCapabilities";
+import { usePopoverDismiss } from "../lib/usePopoverDismiss";
 import { parseSessionCommand } from "../../shared/session-commands";
 import {
   cycleAutocompleteIndex,
@@ -118,7 +119,16 @@ export function ComposerCard({
     connectionEpoch: number;
   } | undefined>(undefined);
   const plusTriggerRef = useRef<HTMLButtonElement>(null);
+  const plusContainerRef = useRef<HTMLDivElement>(null);
+  const plusPopoverRef = useRef<HTMLDivElement>(null);
   const plusItemRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  usePopoverDismiss({
+    open: plusOpen,
+    onClose: () => onPlusOpenChange(false),
+    containerRef: plusContainerRef,
+    popoverRef: plusPopoverRef,
+    id: "plus-menu",
+  });
 
   const connected = connection.state === "connected";
   const { isEnabled, support } = useCapabilities(connection);
@@ -756,7 +766,7 @@ export function ComposerCard({
         ) : null}
       </div>
       <div className="composer-bar">
-        <div className="menu-wrap" onKeyDown={onPlusKeyDown}>
+        <div ref={plusContainerRef} className="menu-wrap" onKeyDown={onPlusKeyDown}>
           <input
             ref={fileInputRef}
             className="image-file-input"
@@ -783,7 +793,7 @@ export function ComposerCard({
             </svg>
           </button>
           {plusOpen ? (
-            <div className="popover plus-menu">
+            <div ref={plusPopoverRef} className="popover plus-menu">
               {skillsEnabled ? (
                 <>
                   <div className="popover-search">

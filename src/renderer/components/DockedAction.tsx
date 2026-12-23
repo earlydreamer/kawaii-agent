@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ApprovalChoice } from "../../shared/protocol";
 import { actionKey, type ActionReference, type PendingAction } from "../../shared/surface-state";
 import { ActionCard } from "./ActionCard";
@@ -17,16 +17,27 @@ export function DockedAction({
   onResolve: (choice: ApprovalChoice, action: ActionReference) => Promise<void>;
   onClarify: (action: ActionReference, answers: Record<string, string>) => Promise<void>;
 }) {
-  const [copied, setCopied] = useState(false);
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const key = actionKey(action);
-  useEffect(() => { setCopied(false); }, [key]);
+  useEffect(() => {
+    if (copyTimer.current) { clearTimeout(copyTimer.current); copyTimer.current = undefined; }
+    setCopyState("idle");
+  }, [key]);
+  useEffect(() => () => { if (copyTimer.current) clearTimeout(copyTimer.current); }, []);
   const isClarify = action.kind === "clarify";
   const copy = approvalCopy(action.target);
 
   async function copyCommand() {
     if (!action.command) return;
-    await navigator.clipboard.writeText(action.command);
-    setCopied(true);
+    if (copyTimer.current) clearTimeout(copyTimer.current);
+    try {
+      await navigator.clipboard.writeText(action.command);
+      setCopyState("copied");
+    } catch {
+      setCopyState("failed");
+    }
+    copyTimer.current = setTimeout(() => setCopyState("idle"), 2000);
   }
 
   return (
@@ -43,10 +54,10 @@ export function DockedAction({
             type="button"
             className="icon-button docked-action-copy"
             onClick={() => void copyCommand()}
-            aria-label={copied ? "복사됨" : "명령 복사"}
-            title="명령 복사"
+            aria-label={copyState === "copied" ? "복사됨" : copyState === "failed" ? "복사 실패" : "명령 복사"}
+            title={copyState === "failed" ? "복사 실패" : "명령 복사"}
           >
-            {copied ? (
+            {copyState === "copied" ? (
               <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                 <path d="M3 8.5l3.2 3L13 4.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
               </svg>

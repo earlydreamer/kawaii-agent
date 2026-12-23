@@ -1,4 +1,4 @@
-import { Fragment, useLayoutEffect, useMemo, useRef } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import type { ConnectionSummary, FileAttachment, ImageAttachment } from "../../shared/protocol";
 import { sessionFileLinks } from "../../shared/session-file-links";
 import { profileDisplayName } from "../lib/format";
@@ -61,6 +61,16 @@ export function ConversationLog({
     const panel = conversationRef.current;
     if (panel && followLatest.current) panel.scrollTop = panel.scrollHeight;
   }, [messages, targetKey]);
+
+  useEffect(() => {
+    const panel = conversationRef.current;
+    if (!panel || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (followLatest.current) panel.scrollTop = panel.scrollHeight;
+    });
+    observer.observe(panel);
+    return () => observer.disconnect();
+  }, []);
 
   const summarizedRuns = new Set<string>();
   const lastUser = [...messages].reverse().find(message => message.role === "user");

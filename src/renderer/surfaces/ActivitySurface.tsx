@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ConnectionSummary } from "../../shared/protocol";
 import { connectionStateLabel, serverProfileSuffix } from "../lib/format";
 import { formatRunSeconds, groupCalls, runTotalSeconds, toolLabel, type CallRow } from "../lib/activity-groups";
@@ -102,7 +102,8 @@ export function ActivitySurface({
 }) {
   const [selectedId, setSelectedId] = useState<string>();
   const [filter, setFilter] = useState<FilterMode>("current");
-  const [copied, setCopied] = useState(false);
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   // 현재 세션이 없으면(연결 전) '현재 세션' 칩은 비우기보다 전체를 보여 준다.
   const effectiveFilter = filter === "current" && !connection.sessionId ? "all" : filter;
 
@@ -140,12 +141,22 @@ export function ActivitySurface({
     () => groups.flatMap((group) => group.calls).find((call) => call.id === selectedId),
     [groups, selectedId],
   );
-  useEffect(() => { setCopied(false); }, [selectedId]);
+  useEffect(() => {
+    if (copyTimer.current) { clearTimeout(copyTimer.current); copyTimer.current = undefined; }
+    setCopyState("idle");
+  }, [selectedId]);
+  useEffect(() => () => { if (copyTimer.current) clearTimeout(copyTimer.current); }, []);
 
   async function copyResult(call: CallRow) {
     if (call.result === undefined) return;
-    await navigator.clipboard.writeText(formatActivityValue(call.result));
-    setCopied(true);
+    if (copyTimer.current) clearTimeout(copyTimer.current);
+    try {
+      await navigator.clipboard.writeText(formatActivityValue(call.result));
+      setCopyState("copied");
+    } catch {
+      setCopyState("failed");
+    }
+    copyTimer.current = setTimeout(() => setCopyState("idle"), 2000);
   }
 
   return (
@@ -288,7 +299,7 @@ export function ActivitySurface({
           {selected.result !== undefined ? (
             <button type="button" className="quiet-button activity-copy" onClick={() => void copyResult(selected)}>
               <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                {copied ? (
+                {copyState === "copied" ? (
                   <path d="M3 8.5l3.2 3L13 4.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
                 ) : (
                   <>
@@ -297,7 +308,7 @@ export function ActivitySurface({
                   </>
                 )}
               </svg>
-              {copied ? "복사했어" : "결과 복사"}
+              {copyState === "copied" ? "복사했어" : copyState === "failed" ? "복사 실패" : "결과 복사"}
             </button>
           ) : null}
         </section>

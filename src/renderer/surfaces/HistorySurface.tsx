@@ -362,7 +362,7 @@ function CronSection({ target, connected, excludeIds, orphanRuns, renderOrphan, 
           }}>
             <summary>
               <span className="browser-group-title">{job.name}</span>
-              {job.lastStatus ? <span className="browser-chip">{job.lastStatus}</span> : null}
+              {job.lastStatus ? <span className="browser-chip">{CRON_STATUS_LABELS[job.lastStatus] ?? job.lastStatus}</span> : null}
               {job.nextRunAt ? <span className="browser-group-count">다음 {formatTime(Date.parse(job.nextRunAt))}</span> : null}
             </summary>
             <div className="browser-nested">
@@ -450,6 +450,12 @@ function SessionRow({ id, title, preview, time, current, pinned, missing, badges
     </li>
   );
 }
+
+const CRON_STATUS_LABELS: Record<string, string> = {
+  ok: "성공",
+  error: "실패",
+  blocked_config: "설정 차단",
+};
 
 const REQUEST_STATUS_LABELS: Record<SessionRequestStatus, string> = {
   answered: "응답 있음",
@@ -711,7 +717,21 @@ function LocalActivitySection() {
         {timeline.map(({ call, date }) => (
           <details className={`history-entry activity-${call.openEnded ? "started" : "completed"}${call.error ? " activity-error" : ""}`} key={`${revision}-${call.id}`}>
             <summary>
-              <span className="activity-mark" aria-hidden="true">{call.error ? "✕" : call.openEnded ? "●" : "✓"}</span>
+              <span className="activity-mark" aria-hidden="true">
+                {call.error ? (
+                  <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+                    <path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                  </svg>
+                ) : call.openEnded ? (
+                  <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor">
+                    <circle cx="6" cy="6" r="3" />
+                  </svg>
+                ) : (
+                  <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
+                    <path d="M3 8.5l3.2 3L13 4.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                )}
+              </span>
               <span className="history-entry-content">
                 <time dateTime={date?.toISOString()}>{date ? date.toLocaleString("ko-KR") : "기록 시각 미확인"}</time>
                 <strong>{call.tool}</strong>

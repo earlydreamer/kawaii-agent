@@ -122,7 +122,7 @@ export class WindowManager {
       return;
     }
     if (!this.activityWindow || this.activityWindow.isDestroyed()) {
-      const activityWindow = this.createAuxiliaryWindow("activity", "Activity");
+      const activityWindow = this.createAuxiliaryWindow("activity", "작업 활동");
       this.activityWindow = activityWindow;
       activityWindow.on("show", () => this.notifyActivityWindowState());
       activityWindow.on("hide", () => this.notifyActivityWindowState());
@@ -181,7 +181,7 @@ export class WindowManager {
 
   showActionWindow(): void {
     if (!this.actionWindow || this.actionWindow.isDestroyed()) {
-      this.actionWindow = this.createAuxiliaryWindow("action", "Action Required");
+      this.actionWindow = this.createAuxiliaryWindow("action", "확인 필요");
       this.actionWindow.on("closed", () => {
         this.actionWindow = undefined;
       });

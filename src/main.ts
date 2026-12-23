@@ -447,7 +447,7 @@ function createTray(): void {
     "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAGESURBVDhPdVM9SMNAFM7o6Ojo6KaQC4KLbjo6dqvQXCtOggqO3VwclYJLd0EEFYqLi2hBBAcVi0ODOqTJRWKp9r89+a5eTC7pBx8hee979+57L5o2BrNpf1LPsCXQSDtTanwsDNNZIyazCGU8TJ0yW884u2p+AHEiZSVVmMDyfM6eVvVakjiV97nfGPDtw7razcNi2pr4F5u1dVUMXpTbHHi2erEYod5eUIBQ11cTFjY87tUHfDgUNfjy1mesCK6t4T5qAETbQOWtJ55HZz+xHExI07O1VTUA3j51hHCnUOed7lB0o+YQ090cjU0JoF3Asvvi/fJu5EXMTIzVMJ05tcDxVUsI3p0+v690+evH6BqP1aiZ6F6OsBUONJp/ziUgbGawoYR6BflRmoe2w0UPTr7Fd2km9iYYI5aCmO4LAvK+uf2vSAGcDDPhC9Y69n/ACwRwwvlNKyKWLJaa/PS62TYyzkpELIHFIJQVVaEk2o6dnAQsFxzWKcuDhLopPctm1DzgF2IvGSlCsj2fAAAAAElFTkSuQmCC",
   );
   tray = new Tray(pixel);
-  tray.setToolTip("Agent Surface");
+  tray.setToolTip("Kawaii Agent");
   tray.setContextMenu(createTrayMenu());
   tray.on("double-click", () => windows.showCharacterWindow());
 }
@@ -470,7 +470,7 @@ function createTrayMenu(): Electron.Menu {
       click: () => void applyCompanionDetached(!detached),
     },
     {
-      label: "Activity 열기",
+      label: "작업 활동 열기",
       click: () => void windows.showActivityWindow(),
     },
     {
@@ -487,7 +487,7 @@ function createTrayMenu(): Electron.Menu {
       click: () => windows.showActionWindow(),
     },
     {
-      label: "클릭스루 전환",
+      label: "클릭 통과 전환",
       click: () => {
         const enabled = !windows.isClickThrough();
         applyClickThrough(enabled);
