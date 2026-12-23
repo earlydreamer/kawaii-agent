@@ -113,6 +113,7 @@ export function HistorySurface({ connection }: {
         <h1>대화 찾아보기</h1>
         <button className="quiet-button no-drag" onClick={() => void window.agentClient.closeCurrentWindow()}>닫기</button>
       </header>
+      <div className="history-body">
       {!connected ? (
         <p className="history-note">연결된 서버가 없어 서버 대화 목록은 표시하지 못해. 아래의 이전 기기 기록만 볼 수 있어.</p>
       ) : null}
@@ -189,6 +190,7 @@ export function HistorySurface({ connection }: {
         </>
       ) : null}
       <LocalActivitySection />
+      </div>
     </main>
   );
 }

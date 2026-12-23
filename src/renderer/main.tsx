@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import "pretendard/dist/web/variable/pretendardvariable.css";
 import { useAgentEvents } from "./state/useAgentEvents";
 import { resolveWindowRole } from "./lib/format";
-import { applyTheme, getTheme } from "./theme";
+import { applyTheme, getTheme, subscribeTheme } from "./theme";
 import { CharacterSurface } from "./surfaces/CharacterSurface";
 import { ActivitySurface } from "./surfaces/ActivitySurface";
 import { ActionSurface } from "./surfaces/ActionSurface";
@@ -19,6 +19,7 @@ const role = resolveWindowRole();
 function App() {
   useEffect(() => {
     applyTheme(getTheme());
+    return subscribeTheme(applyTheme);
   }, []);
 
   return <AgentApp role={role} />;

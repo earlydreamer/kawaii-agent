@@ -15,3 +15,13 @@ export function storeTheme(theme: Theme): void {
   localStorage.setItem(STORAGE_KEY, theme);
   applyTheme(theme);
 }
+
+export function subscribeTheme(onChange: (theme: Theme) => void): () => void {
+  function onStorage(event: StorageEvent) {
+    if (event.key === STORAGE_KEY || event.key === null) {
+      onChange(getTheme());
+    }
+  }
+  window.addEventListener("storage", onStorage);
+  return () => window.removeEventListener("storage", onStorage);
+}
