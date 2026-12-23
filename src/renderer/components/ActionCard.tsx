@@ -1,17 +1,18 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { createPortal } from "react-dom";
 import type { ApprovalChoice } from "../../shared/protocol";
 import { actionKey, type ActionReference, type PendingAction } from "../../shared/surface-state";
 import { approvalLabel } from "../lib/format";
 import type { ApprovalTarget } from "../../shared/approval-target";
 
 const DEFERRED_CHOICES: ReadonlyArray<{ choice: ApprovalChoice; description: string }> = [
-  { choice: "session", description: "같은 종류 명령은 이 세션에서 다시 묻지 않아" },
-  { choice: "always", description: "프로필 설정에 저장돼 재시작 뒤에도 유지돼" },
+  { choice: "session", description: "같은 종류 명령은 이 세션에서 다시 묻지 않아요" },
+  { choice: "always", description: "프로필 설정에 저장해 재시작 뒤에도 유지해요" },
 ];
 // 폴더·사이트 카드에서 once는 샌드박스를 끌 때까지, always는 규칙 저장이다(공식 v0.23.4 계약).
 const TARGET_DEFERRED_CHOICES: ReadonlyArray<{ choice: ApprovalChoice; description: string }> = [
-  { choice: "session", description: "이 세션에서는 다시 묻지 않아" },
-  { choice: "always", description: "규칙으로 저장돼 샌드박스를 다시 켜도 유지돼" },
+  { choice: "session", description: "이 세션에서는 다시 묻지 않아요" },
+  { choice: "always", description: "규칙으로 저장해 샌드박스를 다시 켜도 유지해요" },
 ];
 
 /**
@@ -31,18 +32,73 @@ export function ActionCard({
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [error, setError] = useState<string>();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [menuPos, setMenuPos] = useState<{ left: number; top: number; width: number; maxHeight: number }>();
   const key = action ? actionKey(action) : undefined;
   const current = useRef(key);
   current.current = key;
   const menuTriggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const menuItemRefs = useRef<Array<HTMLButtonElement | null>>([]);
-  useEffect(() => { setAnswers({}); setError(undefined); setBusy(false); setMenuOpen(false); }, [key]);
-  useEffect(() => () => { current.current = undefined; }, []);
-  useEffect(() => { if (menuOpen) menuItemRefs.current[0]?.focus(); }, [menuOpen]);
   const disabled = busy || Boolean(action?.submission);
   const isClarify = action?.kind === "clarify";
   const menuChoices = (action?.target ? TARGET_DEFERRED_CHOICES : DEFERRED_CHOICES)
     .filter(({ choice }) => action?.choices.includes(choice));
+  useEffect(() => { setAnswers({}); setError(undefined); setBusy(false); setMenuOpen(false); }, [key]);
+  useEffect(() => () => { current.current = undefined; }, []);
+  useEffect(() => { if (menuOpen) menuItemRefs.current[0]?.focus(); }, [menuOpen]);
+  useLayoutEffect(() => {
+    if (!menuOpen) {
+      setMenuPos(undefined);
+      return;
+    }
+    function updatePosition() {
+      const trigger = menuTriggerRef.current;
+      if (!trigger) return;
+      const rect = trigger.getBoundingClientRect();
+      const pad = 12;
+      const gap = 6;
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const width = Math.min(264, Math.max(180, vw - pad * 2));
+      const left = Math.max(pad, Math.min(rect.right - width, vw - pad - width));
+      const measuredHeight = menuRef.current?.scrollHeight || menuRef.current?.offsetHeight || 160;
+      const spaceAbove = rect.top - pad - gap;
+      const spaceBelow = vh - rect.bottom - pad - gap;
+      const placeAbove = spaceAbove >= measuredHeight || spaceAbove >= spaceBelow;
+      const available = Math.max(72, placeAbove ? spaceAbove : spaceBelow);
+      const maxHeight = Math.min(Math.max(160, measuredHeight), available);
+      const renderedHeight = Math.min(measuredHeight, maxHeight);
+      const top = placeAbove
+        ? Math.max(pad, rect.top - gap - renderedHeight)
+        : Math.max(pad, Math.min(vh - pad - renderedHeight, rect.bottom + gap));
+      setMenuPos({ left, top, width, maxHeight });
+    }
+    updatePosition();
+    window.addEventListener("resize", updatePosition);
+    window.addEventListener("scroll", updatePosition, true);
+    return () => {
+      window.removeEventListener("resize", updatePosition);
+      window.removeEventListener("scroll", updatePosition, true);
+    };
+  }, [menuOpen, menuChoices.length]);
+  useEffect(() => {
+    if (!menuOpen) return;
+    function onPointerDown(event: PointerEvent) {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (menuRef.current?.contains(target) || menuTriggerRef.current?.contains(target)) return;
+      setMenuOpen(false);
+    }
+    function onVisibilityChange() {
+      if (document.visibilityState === "hidden") setMenuOpen(false);
+    }
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [menuOpen]);
   async function respond(send: () => Promise<void>) {
     const submitted = key;
     setBusy(true);
@@ -85,8 +141,8 @@ export function ActionCard({
 
   return (
     <>
-      {error && <p role="alert">{error}</p>}
-      {action?.submission === "uncertain" && <p role="status">응답 접수 여부가 불확실해. 다시 연결해서 현재 요청을 확인해줘. 자동으로 재전송하지 않았어.</p>}
+      {error && <p className="error-banner" role="alert">{error}</p>}
+      {action?.submission === "uncertain" && <p className="muted" role="status">응답 접수 여부를 확인하지 못했어요. 다시 연결해서 현재 요청을 확인해주세요. 자동으로 재전송하지 않았어요.</p>}
       {isClarify ? <form className="clarify-form" onSubmit={(event) => {
         event.preventDefault();
         if (action) void respond(() => onClarify(action, Object.fromEntries(Object.entries(answers)
@@ -112,7 +168,7 @@ export function ActionCard({
         <button className="primary-button" type="submit" disabled={disabled}>답변 보내기</button>
       </form> : <>
       {action?.target ? <ApprovalTargetView target={action.target} />
-        : <pre>{action?.command || "세부 명령은 Hermes가 제공하지 않았어."}</pre>}
+        : <pre>{action?.command || "세부 명령은 Hermes가 제공하지 않았어요."}</pre>}
       <div className="action-buttons">
         {action?.choices.includes("deny") ? (
           <button
@@ -141,8 +197,20 @@ export function ActionCard({
                 <path d="M2 3.5l3 3 3-3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
             </button>
-            {menuOpen ? (
-              <div className="action-menu" role="menu" aria-label="다른 선택">
+            {menuOpen ? createPortal(
+              <div
+                ref={menuRef}
+                className="action-menu"
+                role="menu"
+                aria-label="다른 선택"
+                style={menuPos ? {
+                  left: `${menuPos.left}px`,
+                  top: `${menuPos.top}px`,
+                  width: `${menuPos.width}px`,
+                  maxHeight: `${menuPos.maxHeight}px`,
+                } : { visibility: "hidden" }}
+                onKeyDown={onMenuKeyDown}
+              >
                 {menuChoices.map(({ choice, description }, index) => (
                   <button
                     key={choice}
@@ -159,7 +227,8 @@ export function ActionCard({
                     <small>{description}</small>
                   </button>
                 ))}
-              </div>
+              </div>,
+              document.body,
             ) : null}
           </div>
         ) : null}
@@ -168,7 +237,7 @@ export function ActionCard({
             className="primary-button"
             disabled={disabled || !action}
             onClick={() => action && void respond(() => onResolve("once", action))}
-            title={action?.target ? "샌드박스를 끌 때까지 허용해" : undefined}
+            title={action?.target ? "샌드박스를 끌 때까지 허용해요" : undefined}
           >
             {action?.target ? "허용" : approvalLabel("once")}
           </button>

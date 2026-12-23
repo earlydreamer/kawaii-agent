@@ -231,8 +231,8 @@ describe("ScheduledJobsPanel", () => {
     fireEvent.change(screen.getByPlaceholderText(/every 1h/), { target: { value: "every 1h" } });
     fireEvent.change(screen.getByPlaceholderText("예약마다 에이전트에게 보낼 지시"), { target: { value: "p" } });
     fireEvent.click(screen.getByRole("button", { name: "저장" }));
-    expect(await screen.findByText(/잡은 저장됐지만 등록·설정 확인을 마치지 못했어/)).toBeTruthy();
-    expect(screen.getByText(/scheduler unavailable/).textContent).toContain("같은 잡을 다시 만들지 말고");
+    expect(await screen.findByText(/작업을 저장했지만 등록·설정 확인을 마치지 못했어요/)).toBeTruthy();
+    expect(screen.getByText(/scheduler unavailable/).textContent).toContain("같은 작업을 다시 만들지 말고");
     // 잡이 저장됐으므로 폼은 닫고 서버 목록을 다시 불러온다 — 재생성 유도가 아니다.
     await waitFor(() => expect(client.getCronJobs).toHaveBeenCalledTimes(2));
     expect(screen.queryByPlaceholderText(/every 1h/)).toBeNull();
@@ -250,7 +250,7 @@ describe("ScheduledJobsPanel", () => {
       prompt: "수정된 프롬프트",
     }, target));
     await waitFor(() => expect(client.getCronJobs).toHaveBeenCalledTimes(2));
-    expect(await screen.findByText(/수정하고 목록을 다시 불러왔어/)).toBeTruthy();
+    expect(await screen.findByText(/수정하고 목록을 다시 불러왔어요/)).toBeTruthy();
   });
 
   it("keeps the edit draft when the server rejects the update", async () => {
@@ -290,7 +290,7 @@ describe("ScheduledJobsPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "정말 삭제" }));
     await waitFor(() => expect(client.deleteCronJob).toHaveBeenCalledWith("job-1", target));
     await waitFor(() => expect(client.getCronJobs).toHaveBeenCalledTimes(2));
-    expect(await screen.findByText(/삭제하고 목록을 다시 불러왔어/)).toBeTruthy();
+    expect(await screen.findByText(/삭제하고 목록을 다시 불러왔어요/)).toBeTruthy();
   });
 
   it("offers no pause/resume verb for terminal jobs", async () => {
@@ -324,7 +324,7 @@ describe("ScheduledJobsPanel", () => {
     expect(await screen.findByText("아침 브리핑")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "지금 실행" }));
     await waitFor(() => expect(client.triggerCronJob).toHaveBeenCalledWith("job-1", target));
-    expect(await screen.findByText(/실행이 끝났어 — 성공/)).toBeTruthy();
+    expect(await screen.findByText(/실행이 끝났어요 — 성공/)).toBeTruthy();
     await waitFor(() => expect(client.getCronJobs).toHaveBeenCalledTimes(2));
   });
 

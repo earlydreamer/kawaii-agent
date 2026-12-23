@@ -65,7 +65,7 @@ export function derivePetStatus(input: PetStatusInput): PetStatusResult {
   if (input.connection.state === "error") {
     return {
       status: "error",
-      bubble: { kind: "connection", text: "Hermes 연결이 끊겼어" },
+      bubble: { kind: "connection", text: "Hermes 연결이 끊겼어요" },
       face: "connection-error",
     };
   }
@@ -73,7 +73,7 @@ export function derivePetStatus(input: PetStatusInput): PetStatusResult {
     const message = input.petFailure ?? input.error;
     return {
       status: "error",
-      bubble: { kind: "error", text: message ? sanitizePreview(message) : "실행이 실패했어" },
+      bubble: { kind: "error", text: message ? sanitizePreview(message) : "실행하지 못했어요" },
       face: "error",
     };
   }
@@ -86,7 +86,7 @@ export function derivePetStatus(input: PetStatusInput): PetStatusResult {
   }
   const now = input.now ?? Date.now();
   if (input.lastDoneAt !== undefined && now - input.lastDoneAt < PET_DONE_BUBBLE_MS) {
-    return { status: "done", bubble: { kind: "done", text: "끝났어!" }, face: "done" };
+    return { status: "done", bubble: { kind: "done", text: "완료했어요!" }, face: "done" };
   }
   return { status: "idle", face: input.characterState };
 }
@@ -105,7 +105,7 @@ export async function droppedFilesToAttachments(
   files: readonly File[],
   localAttach: boolean,
 ): Promise<DroppedAttachments> {
-  if (!files.length) return { error: "첨부할 수 있는 파일이 없어." };
+  if (!files.length) return { error: "첨부할 수 있는 파일이 없어요." };
   const image: ImageAttachment[] = [], file: FileAttachment[] = [];
   const errors: string[] = [];
   let total = 0;
@@ -113,13 +113,13 @@ export async function droppedFilesToAttachments(
     const { name, size, type } = dropped;
     const isImage = isSupportedImageType(type);
     if (!size || size > (isImage ? MAX_IMAGE_BYTES : MAX_FILE_BYTES)) {
-      errors.push(`${name}: 비어 있지 않은 ${isImage ? "10MB 이하 이미지만" : "64MB 이하 파일만"} 첨부할 수 있어.`);
+      errors.push(`${name}: 비어 있지 않은 ${isImage ? "10MB 이하 이미지만" : "64MB 이하 파일만"} 첨부할 수 있어요.`);
       continue;
     }
     try {
       const path = !isImage && localAttach ? window.agentClient.getFilePath(dropped) : undefined;
       if (image.length + file.length >= MAX_ATTACHMENTS || (!path && total + size > MAX_ATTACHMENT_TOTAL_BYTES)) {
-        errors.push(`${name}: 첨부 한도(10개, 합계 74MB)를 넘었어.`);
+        errors.push(`${name}: 첨부 한도(10개, 합계 74MB)를 넘었어요.`);
         continue;
       }
       const base = { name, size, mimeType: type || "application/octet-stream" };
@@ -131,10 +131,10 @@ export async function droppedFilesToAttachments(
         total += size;
       }
     } catch {
-      errors.push(`${name}: 파일을 읽지 못했어.`);
+      errors.push(`${name}: 파일을 읽지 못했어요.`);
     }
   }
-  const error = errors.length ? errors.slice(0, 3).join(" ") + (errors.length > 3 ? ` 외 ${errors.length - 3}개도 첨부하지 못했어.` : "") : undefined;
+  const error = errors.length ? errors.slice(0, 3).join(" ") + (errors.length > 3 ? ` 외 ${errors.length - 3}개도 첨부하지 못했어요.` : "") : undefined;
   return { image: image.length ? image : undefined, file: file.length ? file : undefined, error };
 }
 

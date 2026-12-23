@@ -170,7 +170,7 @@ describe('clarifyResult', () => {
   });
 
   it('하나라도 답이 비면 거절한다', () => {
-    const message = '각 질문의 답을 입력해줘.';
+    const message = '각 질문의 답을 입력해주세요.';
     expect(() => clarifyResult([single], { a: '' })).toThrow(message);
     expect(() => clarifyResult([single], { a: '   ' })).toThrow(message);
     expect(() => clarifyResult([single], {})).toThrow(message);
@@ -229,6 +229,28 @@ describe('canonical prompt 변환', () => {
       executionGeneration: 4,
       questions: [{ qid: 'cl-1', question: '어느 쪽?', choices: ['A', 'B'], multiSelect: false }],
     });
+
+    const restoredClarify = normalizeCanonicalPrompt('clarify', 'rt-2', {
+      prompt_id: 'cl-restored',
+      execution_generation: 4,
+      question: '이어서 답할까요?',
+      choices: ['예', '아니오'],
+      created_at: 10,
+      deadline_at: 70,
+      remaining_s: 35.5,
+      restored: true,
+    })!;
+    expect(parsedRequestFromCanonicalPrompt(restoredClarify)).toMatchObject({
+      createdAt: 10,
+      deadlineAt: 70,
+      remainingS: 35.5,
+      restored: true,
+    });
+    const plain = parsedRequestFromCanonicalPrompt(clarifyPrompt)!;
+    expect(plain).not.toHaveProperty('createdAt');
+    expect(plain).not.toHaveProperty('deadlineAt');
+    expect(plain).not.toHaveProperty('remainingS');
+    expect(plain).not.toHaveProperty('restored');
   });
 
   it('canonicalClarifyAnswer는 단일·다중 선택 답을 문자열로 직렬화하고 열린 질문이 2개면 거절한다', () => {
@@ -237,6 +259,6 @@ describe('canonical prompt 변환', () => {
     expect(canonicalClarifyAnswer([single], { q1: '답변' })).toBe('답변');
     expect(canonicalClarifyAnswer([multi], { q2: 'a\n\nb' })).toBe('["a","b"]');
     expect(() => canonicalClarifyAnswer([single, multi], { q1: 'a', q2: 'b' }))
-      .toThrow('이 질문 형식은 응답할 수 없어. 다시 연결해 확인해줘.');
+      .toThrow('이 질문 형식은 응답할 수 없어요. 다시 연결해 확인해주세요.');
   });
 });

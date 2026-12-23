@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { usePopoverDismiss } from "../lib/usePopoverDismiss";
 
 export function MoreMenu({
   activities,
@@ -19,7 +20,16 @@ export function MoreMenu({
 }) {
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  usePopoverDismiss({
+    open,
+    onClose: () => setOpen(false),
+    containerRef,
+    popoverRef,
+    id: "more-menu",
+  });
   useEffect(() => {
     if (open) itemRefs.current[0]?.focus();
   }, [open]);
@@ -64,7 +74,7 @@ export function MoreMenu({
   }
 
   return (
-    <div className="menu-wrap" onKeyDown={onMenuKeyDown}>
+    <div ref={containerRef} className="menu-wrap" onKeyDown={onMenuKeyDown}>
       <button
         ref={triggerRef}
         type="button"
@@ -83,7 +93,7 @@ export function MoreMenu({
         {activities > 0 ? <span className="menu-badge-corner" aria-hidden="true">{activities}</span> : null}
       </button>
       {open ? (
-        <div className="popover more-menu" role="menu" aria-label="더보기">
+        <div ref={popoverRef} className="popover more-menu" role="menu" aria-label="더보기">
           <button
             ref={item(0)}
             type="button"
@@ -134,7 +144,7 @@ export function MoreMenu({
               <rect x="1.5" y="4" width="8" height="8" rx="1.6" stroke="currentColor" strokeWidth="1.3" />
               <rect x="10" y="9" width="4.5" height="4.5" rx="1.4" stroke="currentColor" strokeWidth="1.3" />
             </svg>
-            <span className="menu-item-label"><span>{companionDetached ? "컴패니언 합치기" : "컴패니언 분리"}</span><small>캐릭터를 작은 펫 창으로 띄워</small></span>
+            <span className="menu-item-label"><span>{companionDetached ? "컴패니언 합치기" : "컴패니언 분리"}</span><small>캐릭터를 작은 펫 창으로 띄워요</small></span>
             <span className={`menu-toggle${companionDetached === true ? " on" : ""}`} aria-hidden="true" />
           </button>
           <button
@@ -157,12 +167,16 @@ export function MoreMenu({
             role="menuitemcheckbox"
             className="menu-item"
             aria-checked={clickThrough === true}
-            onClick={() => void window.agentClient.setClickThrough(!(clickThrough === true))}
+            onClick={() => {
+              const next = !(clickThrough === true);
+              if (next) closeMenu();
+              void window.agentClient.setClickThrough(next);
+            }}
           >
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
               <path d="M5.5 2.5l5.5 9-2-.3-1.8 2.6L5.5 2.5z" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
             </svg>
-            <span className="menu-item-label"><span>클릭 통과</span><small>트레이에서 다시 끌 수 있어</small></span>
+            <span className="menu-item-label"><span>클릭 통과</span><small>트레이에서 다시 끌 수 있어요</small></span>
             <span className={`menu-toggle${clickThrough === true ? " on" : ""}`} aria-hidden="true" />
           </button>
           <div className="menu-sep" role="separator" />
@@ -205,6 +219,9 @@ export function MoreMenu({
           </button>
           {onCompress ? <button ref={item(7)} type="button" role="menuitem" className="menu-item"
             onClick={() => { closeMenu(); onCompress(); }}>
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M3 5.5h10M3 10.5h10M8 2v2.5M6.2 3.2L8 4.8l1.8-1.6M8 14v-2.5M6.2 12.8L8 11.2l1.8 1.6" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
             <span className="menu-item-label"><span>대화 압축</span><small>공식 서버의 수동 컨텍스트 압축</small></span>
           </button> : null}
         </div>

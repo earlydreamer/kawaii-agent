@@ -131,7 +131,7 @@ it("launches only the selected profile with an ephemeral endpoint, accepts split
   expect(options.windowsHide).toBe(true);
   expect(options.env.HERMES_DASHBOARD_SESSION_TOKEN).toBe(target.token);
   expect(options.env.HERMES_DESKTOP).toBeUndefined();
-  await expect(owned.start({ routing: "follow-active" })).rejects.toThrow("종료 후");
+  await expect(owned.start({ routing: "follow-active" })).rejects.toThrow("종료된 뒤");
   if (process.platform === "win32") {
     await owned.stop();
     expect(owned.current).toBeUndefined();

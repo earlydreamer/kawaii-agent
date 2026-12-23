@@ -39,7 +39,7 @@ export class GatewayProcess {
 
   start(connection: Pick<ConnectionProfile, "routing" | "profileId">, target?: LocalGatewayTarget): Promise<LocalGateway> {
     if (this.startup || this.child || this.stopping) {
-      return Promise.reject(new Error("기존 앱 전용 Gateway 종료 후 다시 연결해."));
+      return Promise.reject(new Error("기존 앱 전용 Gateway가 종료된 뒤 다시 연결해주세요."));
     }
     const startup = this.launch(connection, target);
     this.startup = startup;
@@ -55,16 +55,16 @@ export class GatewayProcess {
     const resolved = target ?? resolveLocalGatewayTarget(connection, resolver, inherited, this.options.sourceRoot);
     const { runtimeRoot, sourceRoot, profileHome } = resolved;
     if (!isFile(join(sourceRoot, "hermes_cli", "main.py"))) {
-      throw new Error(`Hermes 소스 설치를 찾지 못했어: ${sourceRoot}`);
+      throw new Error(`Hermes 소스 설치를 찾지 못했어요: ${sourceRoot}`);
     }
     // Match Hermes Desktop: development .venv first, installer-created venv next.
     const python = [".venv", "venv"]
       .map((directory) => join(sourceRoot, directory, process.platform === "win32" ? "Scripts/python.exe" : "bin/python"))
       .find((candidate) => isFile(candidate));
     if (!python) {
-      throw new Error(`Hermes Python 가상환경(.venv 또는 venv)을 찾지 못했어: ${sourceRoot}`);
+      throw new Error(`Hermes Python 가상환경(.venv 또는 venv)을 찾지 못했어요: ${sourceRoot}`);
     }
-    if (!existsSync(profileHome)) throw new Error(`선택한 로컬 Hermes 프로필이 없어: ${profileHome} (${resolved.source}).`);
+    if (!existsSync(profileHome)) throw new Error(`선택한 로컬 Hermes 프로필이 없어요: ${profileHome} (${resolved.source}).`);
     const token = randomBytes(32).toString("base64url");
     const env = gatewayEnvironment(python, inherited);
     const child = spawn(python, ["-u", "-m", "hermes_cli.main", "--profile", resolved.profileId,
@@ -93,7 +93,7 @@ export class GatewayProcess {
           child.off("exit", onExit);
           this.cancelStart = undefined;
           if (port) resolve(port);
-          else reject(new Error(`Hermes Gateway 시작에 실패했어. 선택한 Python과 프로필을 확인해: ${python}`));
+          else reject(new Error(`Hermes Gateway 시작에 실패했어요. 선택한 Python과 프로필을 확인해주세요: ${python}`));
         };
         const onData = (chunk: Buffer) => {
           buffer += chunk.toString("utf8");
@@ -137,14 +137,14 @@ export class GatewayProcess {
           join(process.env.SystemRoot ?? "C:\\Windows", "System32/taskkill.exe"),
           ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true },
           (error) => error && child.exitCode === null && child.signalCode === null
-            ? reject(new Error("앱 전용 Gateway 종료를 확인하지 못했어.")) : resolve(),
+            ? reject(new Error("앱 전용 Gateway 종료를 확인하지 못했어요.")) : resolve(),
         ));
       } else {
         try { process.kill(-child.pid, "SIGTERM"); } catch { child.kill("SIGTERM"); }
       }
       if (child.exitCode === null && child.signalCode === null) {
         await new Promise<void>((resolve, reject) => {
-          const timer = setTimeout(() => reject(new Error("앱 전용 Gateway가 아직 종료되지 않았어.")), 5000);
+          const timer = setTimeout(() => reject(new Error("앱 전용 Gateway가 아직 종료되지 않았어요.")), 5000);
           child.once("exit", () => { clearTimeout(timer); resolve(); });
         });
       }

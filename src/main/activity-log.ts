@@ -10,7 +10,7 @@ export const ACTIVITY_MAX_RECORDS = 1_000;
 /** 새 기록의 `args`·`result` 각각에 남기는 텍스트 상한(UTF-8 바이트) */
 export const ACTIVITY_FIELD_MAX_BYTES = 32 * 1024;
 /** 읽기 실패 안내. 파일 경로나 원문 오류는 renderer·로그로 넘기지 않는다. */
-export const ACTIVITY_READ_ERROR_MESSAGE = "저장된 활동 기록을 읽지 못했어. 파일 권한이나 디스크 상태를 확인해 줘.";
+export const ACTIVITY_READ_ERROR_MESSAGE = "저장된 활동 기록을 읽지 못했어요. 파일 권한이나 디스크 상태를 확인해주세요.";
 
 export class ActivityLogReadError extends Error {
   constructor() {

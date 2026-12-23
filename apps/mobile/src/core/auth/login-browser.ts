@@ -21,7 +21,7 @@ export const systemLoginBrowser: LoginBrowser = {
   loopback,
   async open(url) {
     if (Platform.OS === 'ios') {
-      if (!loopback?.openBrowser) throw new Error('이 빌드에는 iOS 로그인 브라우저가 없어.');
+      if (!loopback?.openBrowser) throw new Error('이 빌드에는 iOS 로그인 브라우저가 없어요.');
       await loopback.openBrowser(url);
       return;
     }

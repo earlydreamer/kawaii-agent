@@ -52,12 +52,27 @@ describe("canonical protocol", () => {
     expect(normalizeCanonicalPrompt("clarify", "s", { ...clarify, question: "" })).toBeUndefined();
     expect(normalizeCanonicalPrompt("approval", "s", { ...approval, kind: "access", path: "" })).toBeUndefined();
     expect(normalizeCanonicalPrompt("approval", "s", { ...approval, kind: "access", path: "/tmp" })).toBeDefined();
+    expect(normalizeCanonicalPrompt("clarify", "s", {
+      ...clarify, created_at: 100, deadline_at: 160, remaining_s: 42.5, restored: true,
+    })).toMatchObject({ createdAt: 100, deadlineAt: 160, remainingS: 42.5, restored: true });
+    const badMeta = normalizeCanonicalPrompt("clarify", "s", {
+      ...clarify, created_at: NaN, deadline_at: Infinity, remaining_s: "10", restored: "yes",
+    })!;
+    expect(badMeta).not.toHaveProperty("createdAt");
+    expect(badMeta).not.toHaveProperty("deadlineAt");
+    expect(badMeta).not.toHaveProperty("remainingS");
+    expect(badMeta).not.toHaveProperty("restored");
     expect(synthesizeSnapshotPrompts("s", { prompts: "bad" })).toEqual([]);
   });
   it("extracts only known structured refusal fields", () => {
     expect(parseCanonicalRefusal(4001, { reason: "revision_conflict", revision: 3, execution_generation: 5, confirm: "token", message: "secret" }))
       .toEqual({ reason: "revision_conflict", revision: 3, executionGeneration: 5, confirm: "token" });
     expect(parseCanonicalRefusal(4001, { reason: "invalid_params", revision: Infinity, execution_generation: 1.5, confirm: 1 })).toEqual({ reason: "invalid_params" });
+    expect(parseCanonicalRefusal(4001, { reason: "provider_reauth_required", field: " anthropic ", detail: " expired token " }))
+      .toEqual({ reason: "provider_reauth_required", field: "anthropic", detail: "expired token" });
+    expect(parseCanonicalRefusal(4001, { reason: "model_resolution_failed", field: "   ", detail: 123 }))
+      .toEqual({ reason: "model_resolution_failed" });
+    expect(parseCanonicalRefusal(4001, { reason: "stale_epoch" })).toEqual({ reason: "stale_epoch" });
     expect(parseCanonicalRefusal(4001, { reason: "stale_revision" })).toBeUndefined();
     expect(parseCanonicalRefusal(4002, { reason: "session_busy" })).toBeUndefined();
     expect(parseCanonicalRefusal(4001, null)).toBeUndefined();

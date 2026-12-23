@@ -111,7 +111,7 @@ describe('applyPick', () => {
   it('개수 한도에서 첫 거절이 나면 거기서 멈추고 사유를 오류로 알린다', () => {
     const result = applyPick(many(9), { status: 'ok', attachments: [file('x'), file('y'), file('z')] });
     expect(result.tray.map(item => item.id)).toEqual([...many(9).map(item => item.id), 'x']);
-    expect(result).toMatchObject({ message: '첨부는 최대 10개까지 붙일 수 있어.', error: true });
+    expect(result).toMatchObject({ message: '첨부는 최대 10개까지 붙일 수 있어요.', error: true });
   });
   it('이미 가득 찬 트레이에는 아무것도 붙이지 않는다', () => {
     const tray = many(10);
@@ -122,12 +122,12 @@ describe('applyPick', () => {
   it('중복 첨부는 거절하고 경고는 거절 사유 앞에 함께 보인다', () => {
     const result = applyPick([file('a')], { status: 'ok', attachments: [file('a')], warning: '일부는 못 읽었어.' });
     expect(result.tray).toHaveLength(1);
-    expect(result).toMatchObject({ message: '일부는 못 읽었어.\n이미 붙인 첨부야.', error: true });
+    expect(result).toMatchObject({ message: '일부는 못 읽었어.\n이미 붙인 첨부예요.', error: true });
   });
   it('합계 한도를 넘으면 멈춘다', () => {
     const tray = [file('a', MAX_ATTACHMENT_TOTAL_BYTES)];
     const result = applyPick(tray, { status: 'ok', attachments: [file('b', 1)] });
     expect(result.tray).toEqual(tray);
-    expect(result).toMatchObject({ message: '첨부 크기가 너무 커. 일부를 빼고 다시 시도해줘.', error: true });
+    expect(result).toMatchObject({ message: '첨부 크기가 너무 커요. 일부를 빼고 다시 시도해주세요.', error: true });
   });
 });

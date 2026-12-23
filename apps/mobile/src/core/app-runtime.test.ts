@@ -154,10 +154,10 @@ describe('앱 수명 동안의 registry 구독', () => {
     expect(appRuntime.getSnapshot().sessions.s1.streaming).toBe('chunk-999');
     expect(receive).toHaveBeenCalledTimes(1002);
     expect(fixture.schedule).toHaveBeenCalledTimes(3);
-    expect(fixture.schedule.mock.calls[0][0]).toMatchObject({ content: { body: '추적 중인 대화가 끝났어.',
+    expect(fixture.schedule.mock.calls[0][0]).toMatchObject({ content: { body: '추적 중인 대화가 끝났어요.',
       data: { kind: 'complete', storedId: 's1', scope: 'a'.repeat(64) } } });
     expect(fixture.schedule.mock.calls[1][0]).toMatchObject({ content: { data: { kind: 'request', wireId: 'request-1' } } });
-    expect(fixture.schedule.mock.calls[2][0]).toMatchObject({ content: { body: '추적 중인 대화가 오류로 끝났어.',
+    expect(fixture.schedule.mock.calls[2][0]).toMatchObject({ content: { body: '추적 중인 대화가 오류로 끝났어요.',
       data: { kind: 'error', storedId: 's1' } } });
     fixture.appState!('active');
     expect(registry.setVisible).toHaveBeenLastCalledWith(true);

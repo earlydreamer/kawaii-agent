@@ -68,9 +68,9 @@ export interface ApprovalCopy {
 
 /** 승인 카드 종류별 문구. 대상이 없으면 명령 카드다(데스크톱 `approvalCopy`와 같은 제목). */
 export function approvalCopy(target?: ApprovalTarget): ApprovalCopy {
-  if (target?.kind === 'access') return { title: '폴더 접근을 허용할까?', subject: '요청', detail: `폴더 접근: ${target.path}`, pending: '폴더 접근 허용이 필요해' };
-  if (target?.kind === 'network') return { title: '사이트 접속을 허용할까?', subject: '요청', detail: `사이트 접속: ${target.host}`, pending: '사이트 접속 허용이 필요해' };
-  return { title: '명령 실행을 허용할까?', subject: '명령', detail: '명령 실행 허용', pending: '명령 실행 허용이 필요해' };
+  if (target?.kind === 'access') return { title: '폴더 접근을 허용할까요?', subject: '요청', detail: `폴더 접근: ${target.path}`, pending: '폴더 접근 허용이 필요해요' };
+  if (target?.kind === 'network') return { title: '사이트 접속을 허용할까요?', subject: '요청', detail: `사이트 접속: ${target.host}`, pending: '사이트 접속 허용이 필요해요' };
+  return { title: '명령 실행을 허용할까요?', subject: '명령', detail: '명령 실행 허용', pending: '명령 실행 허용이 필요해요' };
 }
 
 /** 대상 상자에 그리는 줄. 이름은 escape한 그대로다. */

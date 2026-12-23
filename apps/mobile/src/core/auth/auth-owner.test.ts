@@ -657,7 +657,7 @@ describe('AuthOwner', () => {
 
     const error = await outcome;
     expect(error).toBeInstanceOf(Error);
-    expect((error as Error).message).toBe('로그인을 취소했어.');
+    expect((error as Error).message).toBe('로그인을 취소했어요.');
     expect(loopback.start).not.toHaveBeenCalled();
     expect(browser.open).not.toHaveBeenCalled();
     expect(auth.current).toBe('signed-out');
@@ -671,7 +671,7 @@ describe('AuthOwner', () => {
     expect(callsTo('/api/auth/ws-ticket')[0][1]?.method).toBe('POST');
 
     route({ '/api/auth/ws-ticket': () => json(200, {}) });
-    await expect(auth.mintTicket()).rejects.toThrow('서버가 WebSocket ticket을 반환하지 않았어.');
+    await expect(auth.mintTicket()).rejects.toThrow('서버가 WebSocket ticket을 반환하지 않았어요.');
   });
 
   it('login은 native_pkce 확인, loopback 시작, 브라우저 열기, callback 교환 뒤 ready가 되고 loopback을 정리한다', async () => {
@@ -711,7 +711,7 @@ describe('AuthOwner', () => {
 
     const error = await outcome;
     expect(error).toBeInstanceOf(Error);
-    expect((error as Error).message).toBe('로그인을 취소했어.');
+    expect((error as Error).message).toBe('로그인을 취소했어요.');
     expect(loopback.cancel).toHaveBeenCalled();
     expect(auth.current).toBe('signed-out');
   });
@@ -731,7 +731,7 @@ describe('AuthOwner', () => {
     expect(loopback.cancel).toHaveBeenCalled();
     const error = await outcome;
     expect(error).toBeInstanceOf(Error);
-    expect((error as Error).message).toBe('로그인 시간(5분)이 지나 취소했어. 다시 로그인해줘.');
+    expect((error as Error).message).toBe('로그인 시간(5분)이 지나 취소했어요. 다시 로그인해주세요.');
     expect(auth.current).toBe('signed-out');
   });
 

@@ -10,7 +10,7 @@ export type GatewayFile = {
  * 화이트리스트는 두지 않고, 빈 파일·크기 상한·dataUrl 형식만 확인한다.
  */
 export function prepareGatewayFile(file: FileAttachment, mode: ConnectionMode | undefined): GatewayFile {
-  const invalid = () => new Error("유효한 파일만 64MB까지 첨부할 수 있어.");
+  const invalid = () => new Error("유효한 파일만 64MB까지 첨부할 수 있어요.");
   if (!file || typeof file.name !== "string" || !file.name.trim() || file.name.length > 512
     || !Number.isSafeInteger(file.size) || file.size <= 0 || file.size > MAX_FILE_BYTES) throw invalid();
   const path = typeof file.path === "string" && file.path.trim() && file.path.length <= 4096 && !/[\x00-\x1f]/.test(file.path)
@@ -25,6 +25,6 @@ export function prepareGatewayFile(file: FileAttachment, mode: ConnectionMode | 
   }
   // path가 bytes보다 우선하는 서버도 있다. 실제 로컬 연결에서만 path를 허용한다.
   if (mode === "local-attach" && path) return { name: file.name.trim(), path };
-  if (!dataUrl) throw new Error("파일 내용이 없어. 원격 첨부할 파일을 다시 선택해줘.");
+  if (!dataUrl) throw new Error("파일 내용이 없어요. 원격 첨부할 파일을 다시 선택해주세요.");
   return { name: file.name.trim(), dataUrl };
 }

@@ -52,7 +52,7 @@ export type CanonicalMutationRequest = <T = unknown>(method: string, params?: Re
 export function buildCanonicalMutationParams(context: DesktopCanonicalContext, options: CanonicalMutationOptions): Record<string, unknown> {
   const fence = context.fences.get(options.profile, options.sessionId);
   if (fence?.revision === undefined || (options.withGeneration && fence.executionGeneration === undefined)) {
-    throw new Error("세션 상태를 확인하지 못했어. 세션을 다시 연결해줘.");
+    throw new Error("세션 상태를 확인하지 못했어요. 세션을 다시 연결해주세요.");
   }
   return { session_id: options.sessionId, request_id: createWireId(), expected_revision: fence.revision,
     ...(options.withGeneration ? { expected_generation: fence.executionGeneration } : {}),
@@ -101,11 +101,11 @@ export class ModelConfirmations {
  */
 export function canonicalDeleteError(error: unknown): Error {
   const refusal = error instanceof GatewayRpcError ? parseCanonicalRefusal(error.code, error.data) : undefined;
-  if (refusal?.reason === "session_busy") return new Error("서버에서 사용 중인 세션이라 삭제하지 않았어. 잠시 뒤 다시 시도해줘.");
+  if (refusal?.reason === "session_busy") return new Error("서버에서 사용 중인 세션이라 삭제하지 않았어요. 잠시 뒤 다시 시도해주세요.");
   if (refusal && (refusal.reason === "revision_conflict" || refusal.reason === "stale_generation")) {
-    return new Error("세션 상태가 바뀌어서 삭제하지 않았어. 다시 시도해줘.");
+    return new Error("세션 상태가 바뀌어서 삭제하지 않았어요. 다시 시도해주세요.");
   }
-  if (refusal) return new Error("서버가 세션 삭제를 거절했어. 목록에서 세션 상태를 확인해줘.");
+  if (refusal) return new Error("서버가 세션 삭제를 거절했어요. 목록에서 세션 상태를 확인해주세요.");
   if (error instanceof GatewayRpcError) return error;
-  return new Error("삭제 결과를 받지 못했어. 목록에서 삭제 여부를 확인해줘.");
+  return new Error("삭제 결과를 받지 못했어요. 목록에서 삭제 여부를 확인해주세요.");
 }

@@ -4,6 +4,7 @@ import { getHermesFeatureSupport, UNKNOWN_HERMES_FEATURE_HINT, UNSUPPORTED_HERME
 import { encodeModelChoice, currentModelOption, type SessionOptionKey } from "../../shared/model-options";
 import { toErrorMessage } from "../lib/format";
 import { SessionModelOptions } from "./SessionModelOptions";
+import { usePopoverDismiss } from "../lib/usePopoverDismiss";
 
 export function ModelChip({ connection, busy = false }: { connection: ConnectionSummary; busy?: boolean }) {
   const [open, setOpen] = useState(false);
@@ -13,7 +14,16 @@ export function ModelChip({ connection, busy = false }: { connection: Connection
   const pending = useRef(false);
   const epoch = useRef(0);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  usePopoverDismiss({
+    open,
+    onClose: () => setOpen(false),
+    containerRef,
+    popoverRef,
+    id: "model-chip",
+  });
 
   useEffect(() => { ++epoch.current; pending.current = false; setSaving(false); setError(undefined); setRefreshing(false); setOpen(false); },
     [connection.baseUrl, connection.profileId, connection.sessionId, connection.generation]);
@@ -96,7 +106,7 @@ export function ModelChip({ connection, busy = false }: { connection: Connection
   }
 
   return (
-    <div className="menu-wrap model-chip-wrap" onKeyDown={onPopoverKeyDown}>
+    <div ref={containerRef} className="menu-wrap model-chip-wrap" onKeyDown={onPopoverKeyDown}>
       <button
         ref={triggerRef}
         type="button"
@@ -104,7 +114,7 @@ export function ModelChip({ connection, busy = false }: { connection: Connection
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-label={`실행 모델${model ? ` ${model}` : ""}`}
-        title={busy ? "실행이 끝난 뒤 모델을 바꿀 수 있어." : "이 세션의 모델"}
+        title={busy ? "실행이 끝난 뒤 모델을 바꿀 수 있어요." : "이 세션의 모델"}
         disabled={busy || saving}
         onClick={() => setOpen((value) => !value)}
       >
@@ -114,10 +124,10 @@ export function ModelChip({ connection, busy = false }: { connection: Connection
         </svg>
       </button>
       {open ? (
-        <div className="popover model-popover">
-          <p className="popover-sec">이 세션의 모델과 옵션이야.</p>
+        <div ref={popoverRef} className="popover model-popover">
+          <p className="popover-sec">이 세션의 모델과 옵션이에요.</p>
           {items.length === 0 ? (
-            <p className="popover-note">{available ? "표시할 모델 후보가 없어." : "모델 목록을 쓸 수 없어."}</p>
+            <p className="popover-note">{available ? "표시할 모델 후보가 없어요." : "모델 목록을 쓸 수 없어요."}</p>
           ) : null}
           <div role="listbox" aria-label="실행 모델">
             {items.map((row, index) => {

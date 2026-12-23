@@ -6,6 +6,7 @@ import { formatAttachmentSize, profileDisplayName, toErrorMessage } from "../lib
 import { CapabilityGate } from "./CapabilityGate";
 import { ModelChip } from "./ModelChip";
 import { useCapabilities } from "../state/useCapabilities";
+import { usePopoverDismiss } from "../lib/usePopoverDismiss";
 import { parseSessionCommand } from "../../shared/session-commands";
 import {
   cycleAutocompleteIndex,
@@ -15,7 +16,7 @@ import {
   shouldSubmitComposerKey,
 } from "../lib/composer";
 
-const ATTACHMENT_LIMIT_MESSAGE = "첨부는 한 번에 10개, 합계 74MB까지 보낼 수 있어.";
+const ATTACHMENT_LIMIT_MESSAGE = "첨부는 한 번에 10개, 합계 74MB까지 보낼 수 있어요.";
 
 // path-only 로컬 첨부는 파일을 읽지 않으므로 합계 계산에서 뺀다.
 function pathOnly(item: { value?: ImageAttachment | FileAttachment }) {
@@ -84,6 +85,7 @@ export function ComposerCard({
   const invalidAttachments = attachments.some((item) => item.error);
   const hasAttachments = attachments.length > 0;
   const [sending, setSending] = useState(false);
+  const [dropActive, setDropActive] = useState(false);
   // 거절된 실행 중 지시를 대상별로 보관한다. 공식 Desktop처럼 턴이 끝나면 첫 항목을 새 메시지로 보내고, 중단하면 멈춘다(park).
   const [nextTurn, setNextTurn] = useState<Record<string, Array<{ id: number; text: string }>>>({});
   const [parkedTargets, setParkedTargets] = useState<Record<string, boolean>>({});
@@ -117,7 +119,16 @@ export function ComposerCard({
     connectionEpoch: number;
   } | undefined>(undefined);
   const plusTriggerRef = useRef<HTMLButtonElement>(null);
+  const plusContainerRef = useRef<HTMLDivElement>(null);
+  const plusPopoverRef = useRef<HTMLDivElement>(null);
   const plusItemRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  usePopoverDismiss({
+    open: plusOpen,
+    onClose: () => onPlusOpenChange(false),
+    containerRef: plusContainerRef,
+    popoverRef: plusPopoverRef,
+    id: "plus-menu",
+  });
 
   const connected = connection.state === "connected";
   const { isEnabled, support } = useCapabilities(connection);
@@ -176,7 +187,7 @@ export function ComposerCard({
     } catch (reason) {
       // 다시 보내지 않고 멈춘다. 접수가 불확실할 수 있으니 사용자가 기록을 보고 이어 보내거나 지운다.
       setParked(queueKey, true);
-      if (current()) onLocalError(`다음 턴 메시지를 보내지 못해 대기열을 멈췄어. ${toErrorMessage(reason)}`);
+      if (current()) onLocalError(`다음 턴 메시지를 보내지 못해 대기열을 멈췄어요. ${toErrorMessage(reason)}`);
     } finally { if (current()) { sendingRef.current = false; setSending(false); } }
   }
 
@@ -224,6 +235,15 @@ export function ComposerCard({
   }, []);
 
   useEffect(() => {
+    if (!dropActive) return;
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") setDropActive(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [dropActive]);
+
+  useEffect(() => {
     onDraftState?.({ hasDraft: Boolean(input || storedAttachments.length), sending });
   }, [input, storedAttachments.length, sending, onDraftState]);
 
@@ -250,7 +270,7 @@ export function ComposerCard({
     if (!attachmentTarget) return;
     if (command.kind === "attach") { fileInputRef.current?.click(); return; }
     if (command.kind === "attach-attachments") {
-      if (sendingRef.current) onLocalError("전송 중이라 첨부를 추가하지 못했어. 전송이 끝나면 다시 놓아줘.");
+      if (sendingRef.current) onLocalError("전송 중이라 첨부를 추가하지 못했어요. 전송이 끝나면 다시 놓아주세요.");
       else {
         const incoming = readyItems(command.image, command.file);
         // 입력창 선택과 같은 개수·합계 상한을 적용한다. 넘는 항목은 오류 칩으로 남겨 제출을 막는다.
@@ -281,7 +301,7 @@ export function ComposerCard({
     event.preventDefault();
     if (isComposingRef.current || conversationUnavailable || attachmentDraftPending || readingAttachments || invalidAttachments) return;
     if (sendingRef.current || (!input.trim() && !hasAttachments)) return;
-    if (activeRunId && hasAttachments) { onLocalError("첨부는 실행이 끝나면 새 메시지로 보내줘."); return; }
+    if (activeRunId && hasAttachments) { onLocalError("지금 실행이 끝나면 새 메시지로 첨부해 보내주세요."); return; }
     if (skillsSelectionPendingRef.current) skillsSelectionValidationKeyRef.current = undefined;
     const images = attachments.filter((item) => item.kind === "image").map((item) => item.value as ImageAttachment);
     const files = attachments.filter((item) => item.kind === "file").map((item) => item.value as FileAttachment);
@@ -298,9 +318,9 @@ export function ComposerCard({
     try {
       const builtin = parseSessionCommand(value);
       const slash = value.trim().startsWith("/");
-      if (slash && activeRunId) throw new Error("명령과 스킬은 현재 실행이 끝난 뒤 보내줘. 입력은 그대로 남겨 뒀어.");
+      if (slash && activeRunId) throw new Error("명령과 스킬은 현재 실행이 끝난 뒤 보내주세요. 입력은 그대로 남겨 뒀어요.");
       if (builtin) {
-        if (hasAttachments) throw new Error("명령에는 작성 중인 첨부를 섞지 않아. 첨부를 보관하거나 먼저 전송해줘. 입력은 그대로 남겨 뒀어.");
+        if (hasAttachments) throw new Error("명령에는 작성 중인 첨부를 함께 보내지 않아요. 첨부를 빼거나 먼저 전송해주세요. 입력은 그대로 남겨 뒀어요.");
         const result = await window.agentClient.executeSessionCommand(value, connection);
         if (!current()) return;
         setCommandOutput(result.output);
@@ -311,10 +331,10 @@ export function ComposerCard({
       }
       if (slash) {
         const match = /^\/([^\s/]+)(?:\s+[\s\S]*)?$/.exec(value.trim());
-        if (!match || !skillsEnabled) throw new Error("지원하는 세션 명령이나 현재 서버의 스킬을 선택해줘. 입력은 그대로 남겨 뒀어.");
+        if (!match || !skillsEnabled) throw new Error("지원하는 세션 명령이나 현재 서버의 스킬을 선택해주세요. 입력은 그대로 남겨 뒀어요.");
         const availableSkills = await window.agentClient.getSkills();
         if (!current()) return;
-        if (!availableSkills.some(skill => skill.name === match[1])) throw new Error("현재 서버 목록에 없는 명령·스킬이야. 입력은 그대로 남겨 뒀어.");
+        if (!availableSkills.some(skill => skill.name === match[1])) throw new Error("현재 서버 목록에 없는 명령·스킬이에요. 입력은 그대로 남겨 뒀어요.");
       }
       if (activeRunId) {
         if (!isEnabled("run_steer")) return;
@@ -354,8 +374,8 @@ export function ComposerCard({
       const kind = isSupportedImageType(file.type) ? "image" : "file";
       const base = { name: file.name || (kind === "image" ? "clipboard.png" : "첨부 파일"), mimeType: file.type || "application/octet-stream", size: file.size };
       const sizeError = kind === "image" && (!file.size || file.size > MAX_IMAGE_BYTES)
-        ? "PNG, JPEG, WebP, GIF 이미지만 10MB까지 첨부할 수 있어."
-        : !file.size || file.size > MAX_FILE_BYTES ? "비어 있지 않은 파일만 64MB까지 첨부할 수 있어." : undefined;
+        ? "PNG, JPEG, WebP, GIF 이미지만 10MB까지 첨부할 수 있어요."
+        : !file.size || file.size > MAX_FILE_BYTES ? "비어 있지 않은 파일만 64MB까지 첨부할 수 있어요." : undefined;
       // 로컬 경로 첨부는 합계에 넣지 않고 개수 상한만 적용한다.
       const path = kind === "file" && connection.mode === "local-attach" ? window.agentClient.getFilePath(file) : undefined;
       const error = sizeError ?? (count >= MAX_ATTACHMENTS || (!path && total + file.size > MAX_ATTACHMENT_TOTAL_BYTES)
@@ -370,15 +390,15 @@ export function ComposerCard({
       };
       if (path) { update({ ...base, path }); continue; }
       const reader = new FileReader();
-      reader.onerror = () => update(undefined, "첨부 파일을 읽지 못했어.");
+      reader.onerror = () => update(undefined, "첨부 파일을 읽지 못했어요.");
       reader.onload = () => {
         const dataUrl = reader.result;
-        if (typeof dataUrl !== "string" || !dataUrl.includes(";base64,")) { update(undefined, "첨부 파일을 읽지 못했어."); return; }
+        if (typeof dataUrl !== "string" || !dataUrl.includes(";base64,")) { update(undefined, "첨부 파일을 읽지 못했어요."); return; }
         if (kind === "file") { update({ ...base, dataUrl }); return; }
         const image: ImageAttachment = { ...base, mimeType: file.type as SupportedImageType, dataUrl };
         if (image.mimeType === "image/gif" || image.mimeType === "image/webp") {
           const decoded = new Image();
-          decoded.onerror = () => update(undefined, "이미지를 읽지 못했어.");
+          decoded.onerror = () => update(undefined, "이미지를 읽지 못했어요.");
           decoded.onload = () => {
             const scale = Math.min(1, 320 / Math.max(decoded.naturalWidth, decoded.naturalHeight));
             const canvas = document.createElement("canvas");
@@ -577,9 +597,18 @@ export function ComposerCard({
   const attachDisabled = Boolean(activeRunId) || sending || !attachmentTarget;
 
   return (
-    <form className="composer-card" onSubmit={submitMessage} aria-label="메시지 작성"
-      onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }}
+    <form className={`composer-card${dropActive ? " drop-active" : ""}`} onSubmit={submitMessage} aria-label="메시지 작성"
+      onDragOver={(event) => {
+        if (event.dataTransfer.types.includes("Files")) {
+          event.preventDefault();
+          setDropActive(true);
+        }
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropActive(false);
+      }}
       onDrop={(event) => {
+        setDropActive(false);
         if (!event.dataTransfer.types.includes("Files") && !event.dataTransfer.files.length) return;
         event.preventDefault();
         event.stopPropagation();
@@ -588,17 +617,22 @@ export function ComposerCard({
         const entries = Array.from(event.dataTransfer.items ?? []).filter((item) => item.kind === "file");
         const aligned = entries.length === dropped.length;
         const picked = dropped.filter((_, index) => !(aligned && entries[index]?.webkitGetAsEntry?.()?.isDirectory));
-        if (picked.length < dropped.length) onLocalError("폴더는 첨부할 수 없어. 파일을 골라줘.");
+        if (picked.length < dropped.length) onLocalError("파일만 첨부할 수 있어요. 폴더 안의 파일을 선택해주세요.");
         selectAttachments(picked);
       }}
     >
-      {attachmentDraftPending ? <p className="history-status" role="status">같은 대화를 다시 열면 작성 중인 첨부를 복원할게.</p> : null}
+      {attachmentDraftPending ? <p className="history-status" role="status">같은 대화를 다시 열면 작성 중인 첨부를 복원할게요.</p> : null}
       {hasAttachments ? <div className="attach-chips" role="region" aria-label="첨부 미리보기" tabIndex={0}>
         {attachments.map((item) => <span className={`attach-chip${item.error ? " attach-chip-error" : ""}`} key={item.id}>
           <button type="button" className="attach-chip-open" title={item.name} aria-label={`${item.name} 첨부 상세`}
             onClick={() => setAttachmentPreviewId(item.id)}>
             {item.kind === "image" && item.value ? <span className="attach-chip-thumb">
-              <img src={(item.value as ImageAttachment).dataUrl} alt={item.name} />
+              <img src={(item.value as ImageAttachment).previewDataUrl ?? (item.value as ImageAttachment).dataUrl} alt={item.name} />
+            </span> : item.kind === "file" ? <span className="attach-chip-thumb" aria-hidden="true">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                <path d="M4 2h5l3 3v9H4V2z" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
+                <path d="M9 2v3h3" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
+              </svg>
             </span> : null}
             <span className="attach-chip-name"><b>{item.name}</b><small role={item.error ? "alert" : undefined}>{item.error || (!item.value ? "읽는 중…" : formatAttachmentSize(item.size))}</small></span>
           </button>
@@ -620,8 +654,8 @@ export function ComposerCard({
       </dialog>
       {queuedHere.length ? <div className="next-turn-queue" aria-label="다음 턴 대기열">
         <p className="popover-note" role="status">{parkedHere
-          ? "실행을 멈춰서 다음 턴 메시지를 보류했어."
-          : "실행 중에 전달되지 못한 지시야. 이번 턴이 끝나면 새 메시지로 보낼게."}</p>
+          ? "실행을 멈춰서 다음 턴 메시지를 보류했어요."
+          : "실행 중에 전달되지 못한 지시예요. 이번 턴이 끝나면 새 메시지로 보낼게요."}</p>
         {queuedHere.map((entry) => <div className="next-turn-entry" key={entry.id}>
           <span className="next-turn-text">{entry.text}</span>
           <button type="button" className="icon-button" disabled={sending} aria-label="대기 메시지 삭제"
@@ -659,9 +693,9 @@ export function ComposerCard({
             isComposingRef.current = false;
           }}
           placeholder={connection.state !== "connected"
-            ? "연결하면 메시지를 보낼 수 있어"
+            ? "연결하면 메시지를 보낼 수 있어요"
             : activeRunId
-              ? "추가 지시를 내면 실행 중에 반영돼"
+              ? "추가 지시를 입력하면 실행 중에 반영해요"
               : `${profileDisplayName(connection.profileId, connection.model)}에게 메시지 보내기`}
           disabled={sending || (Boolean(activeRunId) && !isEnabled("run_steer"))}
           rows={1}
@@ -709,7 +743,7 @@ export function ComposerCard({
             {skillsLoading ? <p className="muted">사용 가능한 스킬을 불러오는 중…</p> : null}
             {!skillsLoading && skillsError !== undefined ? <p className="error-text" role="alert">{skillsError}</p> : null}
             {!skillsLoading && skillsError === undefined && filteredSkills.length === 0 ? (
-              <p className="muted">일치하는 스킬이 없어.</p>
+              <p className="muted">일치하는 스킬이 없어요.</p>
             ) : null}
             {filteredSkills.map((skill, index) => (
               <button
@@ -725,14 +759,14 @@ export function ComposerCard({
                 onClick={() => void selectSkill(skill)}
               >
                 <strong>/{skill.name}</strong>
-                <span>{skill.description || "설명이 없는 스킬이야."}</span>
+                <span>{skill.description || "설명이 없는 스킬이에요."}</span>
               </button>
             ))}
           </div>
         ) : null}
       </div>
       <div className="composer-bar">
-        <div className="menu-wrap" onKeyDown={onPlusKeyDown}>
+        <div ref={plusContainerRef} className="menu-wrap" onKeyDown={onPlusKeyDown}>
           <input
             ref={fileInputRef}
             className="image-file-input"
@@ -759,7 +793,7 @@ export function ComposerCard({
             </svg>
           </button>
           {plusOpen ? (
-            <div className="popover plus-menu">
+            <div ref={plusPopoverRef} className="popover plus-menu">
               {skillsEnabled ? (
                 <>
                   <div className="popover-search">
@@ -781,7 +815,7 @@ export function ComposerCard({
                   {skillsLoading ? <p className="popover-note" role="status">사용 가능한 스킬을 불러오는 중…</p> : null}
                   {skillsError !== undefined ? <p className="popover-note error-text" role="alert">{skillsError}</p> : null}
                   {!skillsLoading && skillsError === undefined && menuSkills.length === 0 ? (
-                    <p className="popover-note">{skillQuery ? "일치하는 스킬이 없어." : "사용 가능한 스킬이 없어."}</p>
+                    <p className="popover-note">{skillQuery ? "일치하는 스킬이 없어요." : "사용 가능한 스킬이 없어요."}</p>
                   ) : null}
                 </>
               ) : null}
@@ -818,7 +852,7 @@ export function ComposerCard({
                           <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                             <path d="M5 12.5L11 3.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
                           </svg>
-                          <span className="menu-item-label"><span>/{skill.name}</span><small>{skill.description || "설명이 없는 스킬이야."}</small></span>
+                          <span className="menu-item-label"><span>/{skill.name}</span><small>{skill.description || "설명이 없는 스킬이에요."}</small></span>
                         </button>
                       ))}
                     </div>

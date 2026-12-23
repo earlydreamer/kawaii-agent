@@ -196,7 +196,7 @@ describe('RequestBook.respond', () => {
     book.add(a.request, a.parsed, 1);
 
     expect(() => book.respond('w1', { choice: 'once', all: false }, 1, false)).toThrow(
-      '연결이 바뀌어 답을 보내지 못했어. 다시 연결되면 요청을 다시 확인해줘.',
+      '연결이 바뀌어 답을 보내지 못했어요. 다시 연결되면 요청을 다시 확인해주세요.',
     );
     expect(a.request.respond).not.toHaveBeenCalled();
     expect(book.list()).toHaveLength(1);
@@ -208,7 +208,7 @@ describe('RequestBook.respond', () => {
     book.add(a.request, a.parsed, 1);
 
     expect(() => book.respond('w1', { choice: 'once', all: false }, 2, true)).toThrow(
-      '연결이 바뀌어 답을 보내지 못했어. 다시 연결되면 요청을 다시 확인해줘.',
+      '연결이 바뀌어 답을 보내지 못했어요. 다시 연결되면 요청을 다시 확인해주세요.',
     );
   });
 
@@ -219,7 +219,7 @@ describe('RequestBook.respond', () => {
     book.newGeneration(2);
 
     expect(() => book.respond('w1', { choice: 'once', all: false }, 1, true)).toThrow(
-      '연결이 바뀌어 답을 보내지 못했어. 다시 연결되면 요청을 다시 확인해줘.',
+      '연결이 바뀌어 답을 보내지 못했어요. 다시 연결되면 요청을 다시 확인해주세요.',
     );
   });
 
@@ -239,13 +239,13 @@ describe('RequestBook.respond', () => {
     book.respond('w1', { choice: 'once', all: false }, 1, true);
 
     expect(a.request.respond).toHaveBeenCalledTimes(1);
-    expect((nested as Error).message).toBe('응답을 보내는 중이야.');
+    expect((nested as Error).message).toBe('응답을 보내는 중이에요.');
     expect(book.list()).toHaveLength(0);
   });
 
   it('모르는 wire id면 이미 처리된 요청으로 거절한다', () => {
     const { book } = setup();
-    expect(() => book.respond('nope', { choice: 'once', all: false }, 1, true)).toThrow('이미 처리된 요청이야.');
+    expect(() => book.respond('nope', { choice: 'once', all: false }, 1, true)).toThrow('이미 처리된 요청이에요.');
   });
 
   it('request.respond가 던지면 항목을 남기고 전송 표시를 되돌린 뒤 다시 던진다', () => {
@@ -402,7 +402,14 @@ describe('RequestBook canonical prompts', () => {
     book.addPrompt(p2, 1);
     await expect(book.respond(p2.wireId, {}, 1, true, async () => {
       throw new JsonRpcGatewayError('expired', { code: 4001, data: { reason: 'approval_not_pending' } });
-    })).rejects.toThrow('이 요청은 이미 만료됐어. 다시 연결해 상태를 확인해줘.');
+    })).rejects.toThrow('이 요청은 이미 만료됐어요. 다시 연결해 상태를 확인해주세요.');
+    expect(book.list()).toHaveLength(0);
+
+    const pEpoch = makeCanonicalApproval('rt-1', 'ap-epoch');
+    book.addPrompt(pEpoch, 1);
+    await expect(book.respond(pEpoch.wireId, {}, 1, true, async () => {
+      throw new JsonRpcGatewayError('stale epoch', { code: 4001, data: { reason: 'stale_epoch' } });
+    })).rejects.toThrow('이 요청은 이미 만료됐어요. 다시 연결해 상태를 확인해주세요.');
     expect(book.list()).toHaveLength(0);
 
     const p3 = makeCanonicalApproval('rt-1', 'ap-3');

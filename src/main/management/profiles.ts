@@ -13,19 +13,19 @@ export class ProfileManagement {
 
   async listProfiles(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<string[]> {
     const { gateway, current } = this.ctx.capture(target);
-    if (!current()) throw new Error("연결된 서버를 확인하고 프로필 목록을 다시 불러와줘.");
+    if (!current()) throw new Error("연결된 서버를 확인하고 프로필 목록을 다시 불러와주세요.");
     let value: unknown;
     try { value = await gateway!.listProfiles(); } catch (error) {
       if (error instanceof GatewayAuthError) {
-        if (error.status === 404 || error.status === 405) throw new Error("이 서버는 프로필 목록 조회를 지원하지 않아. profile ID를 직접 입력해줘.");
-        if (error.status === 401 || error.status === 403) throw new Error("프로필 목록을 읽을 권한이 없어. Gateway 로그인을 확인해줘.");
+        if (error.status === 404 || error.status === 405) throw new Error("이 서버는 프로필 목록 조회를 지원하지 않아요. profile ID를 직접 입력해주세요.");
+        if (error.status === 401 || error.status === 403) throw new Error("프로필 목록을 읽을 권한이 없어요. Gateway 로그인을 확인해주세요.");
       }
-      throw new Error("서버에서 프로필 목록을 불러오지 못했어. 다시 시도하거나 profile ID를 직접 입력해줘.");
+      throw new Error("서버에서 프로필 목록을 불러오지 못했어요. 다시 시도하거나 profile ID를 직접 입력해주세요.");
     }
-    if (!current()) throw new Error("목록을 불러오는 동안 연결이 바뀌었어. 다시 불러와줘.");
+    if (!current()) throw new Error("목록을 불러오는 동안 연결이 바뀌었어요. 다시 불러와주세요.");
     const profiles = value && typeof value === "object" ? (value as { profiles?: unknown }).profiles : undefined;
     if (!Array.isArray(profiles) || profiles.some((profile) => !profile || typeof profile !== "object"
-      || typeof profile.name !== "string" || !profile.name.trim())) throw new Error("프로필 목록 응답 형식을 확인하지 못했어.");
+      || typeof profile.name !== "string" || !profile.name.trim())) throw new Error("프로필 목록 응답 형식을 확인하지 못했어요.");
     return [...new Set(profiles.map((profile) => profile.name as string))];
   }
 
@@ -40,10 +40,10 @@ export class ProfileManagement {
     target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
   ): Promise<ProfileCreateResult> {
     this.ctx.requireNoPendingChange();
-    if (typeof name !== "string" || !name.trim()) throw new Error("프로필 이름을 확인해줘.");
+    if (typeof name !== "string" || !name.trim()) throw new Error("프로필 이름을 확인해주세요.");
     this.ctx.requireIdle();
     const { gateway, current } = this.ctx.capture(target);
-    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 프로필 목록을 다시 불러와줘.");
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 프로필 목록을 다시 불러와주세요.");
     this.ctx.locks.profileCreating = true; this.ctx.publish();
     try {
       let value: unknown;
@@ -54,17 +54,17 @@ export class ProfileManagement {
         });
       } catch (error) {
         if (error instanceof GatewayAuthError) {
-          if (error.status === 404 || error.status === 405) throw new Error("이 서버는 프로필 생성을 지원하지 않아.");
-          if (error.status === 401 || error.status === 403) throw new Error("프로필을 만들 권한이 없어. Gateway 로그인을 확인해줘.");
-          if (error.status === 400 || error.status === 422) throw new Error("서버가 프로필 생성을 거부했어. 이름 규칙·중복 여부와 복제 원본 존재를 확인해줘.");
+          if (error.status === 404 || error.status === 405) throw new Error("이 서버는 프로필 생성을 지원하지 않아요.");
+          if (error.status === 401 || error.status === 403) throw new Error("프로필을 만들 권한이 없어요. Gateway 로그인을 확인해주세요.");
+          if (error.status === 400 || error.status === 422) throw new Error("서버가 프로필 생성을 거절했어요. 이름 규칙·중복 여부와 복제 원본을 확인해주세요.");
         }
-        throw new Error("프로필 생성 여부를 확인하지 못했어. 자동으로 다시 보내지 않았어. 프로필 목록을 다시 조회해 확인해줘.");
+        throw new Error("프로필 생성 여부를 확인하지 못했어요. 자동으로 다시 보내지 않았어요. 프로필 목록을 다시 조회해 확인해주세요.");
       }
-      if (!current()) throw new Error("프로필 생성 중 연결이 바뀌었어. 서버 상태를 다시 조회해줘.");
+      if (!current()) throw new Error("프로필 생성 중 연결이 바뀌었어요. 서버 상태를 다시 조회해주세요.");
       const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
       // 서버는 이름을 소문자 정규화한다 — 정본은 응답의 name이다.
       if (item.ok !== true || item.name !== name.trim().toLowerCase()) {
-        throw new Error("프로필 생성 응답 형식을 확인하지 못했어.");
+        throw new Error("프로필 생성 응답 형식을 확인하지 못했어요.");
       }
       const hubInstalls = Array.isArray(item.hub_installs)
         ? item.hub_installs
@@ -99,17 +99,17 @@ export class ProfileManagement {
   ): Promise<ProfileRenameResult> {
     this.ctx.requireNoPendingChange();
     if (typeof name !== "string" || !name.trim() || typeof newName !== "string" || !newName.trim()) {
-      throw new Error("프로필 이름을 확인해줘.");
+      throw new Error("프로필 이름을 확인해주세요.");
     }
     const trimmed = name.trim();
-    if (trimmed === "default") throw new Error("default 프로필은 이름을 바꿀 수 없어.");
+    if (trimmed === "default") throw new Error("default 프로필은 이름을 바꿀 수 없어요.");
     if (!this.ctx.summary.profileId || trimmed === this.ctx.summary.profileId || trimmed === this.ctx.summary.serverProfile
       || this.ctx.profileInUse(trimmed)) {
-      throw new Error("지금 연결에 쓰는 프로필은 바꿀 수 없어. 다른 프로필로 전환한 뒤 이름을 바꿔줘.");
+      throw new Error("지금 연결에 쓰는 프로필은 이름을 바꿀 수 없어요. 다른 프로필로 전환한 뒤 바꿔주세요.");
     }
     this.ctx.requireIdle();
     const { gateway, current } = this.ctx.capture(target);
-    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 프로필 목록을 다시 불러와줘.");
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 프로필 목록을 다시 불러와주세요.");
     this.ctx.locks.profileMutating = true; this.ctx.publish();
     try {
       let value: unknown;
@@ -117,17 +117,17 @@ export class ProfileManagement {
         value = await gateway!.renameProfile(trimmed, newName.trim());
       } catch (error) {
         if (error instanceof GatewayAuthError) {
-          if (error.status === 404) throw new Error("서버에서 프로필을 찾지 못했어. 목록을 다시 불러와줘.");
-          if (error.status === 405) throw new Error("이 서버는 프로필 이름 변경을 지원하지 않아.");
-          if (error.status === 401 || error.status === 403) throw new Error("프로필을 바꿀 권한이 없어. Gateway 로그인을 확인해줘.");
-          if (error.status === 400 || error.status === 422) throw new Error("서버가 이름 변경을 거부했어. 이름 규칙·중복 여부를 확인해줘.");
+          if (error.status === 404) throw new Error("서버에서 프로필을 찾지 못했어요. 목록을 다시 불러와주세요.");
+          if (error.status === 405) throw new Error("이 서버는 프로필 이름 변경을 지원하지 않아요.");
+          if (error.status === 401 || error.status === 403) throw new Error("프로필을 바꿀 권한이 없어요. Gateway 로그인을 확인해주세요.");
+          if (error.status === 400 || error.status === 422) throw new Error("서버가 이름 변경을 거절했어요. 이름 규칙·중복 여부를 확인해주세요.");
         }
-        throw new Error("이름 변경 여부를 확인하지 못했어. 자동으로 다시 보내지 않았어. 프로필 목록을 다시 조회해 확인해줘.");
+        throw new Error("이름 변경 여부를 확인하지 못했어요. 자동으로 다시 보내지 않았어요. 프로필 목록을 다시 조회해 확인해주세요.");
       }
-      if (!current()) throw new Error("이름 변경 중 연결이 바뀌었어. 서버 상태를 다시 조회해줘.");
+      if (!current()) throw new Error("이름 변경 중 연결이 바뀌었어요. 서버 상태를 다시 조회해주세요.");
       const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
       if (item.ok !== true || typeof item.name !== "string" || !item.name.trim()) {
-        throw new Error("이름 변경 응답 형식을 확인하지 못했어.");
+        throw new Error("이름 변경 응답 형식을 확인하지 못했어요.");
       }
       return {
         ok: true,
@@ -148,16 +148,16 @@ export class ProfileManagement {
     target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
   ): Promise<ProfileDeleteResult> {
     this.ctx.requireNoPendingChange();
-    if (typeof name !== "string" || !name.trim()) throw new Error("프로필 이름을 확인해줘.");
+    if (typeof name !== "string" || !name.trim()) throw new Error("프로필 이름을 확인해주세요.");
     const trimmed = name.trim();
-    if (trimmed === "default") throw new Error("default 프로필은 삭제할 수 없어.");
+    if (trimmed === "default") throw new Error("default 프로필은 삭제할 수 없어요.");
     if (!this.ctx.summary.profileId || trimmed === this.ctx.summary.profileId || trimmed === this.ctx.summary.serverProfile
       || this.ctx.profileInUse(trimmed)) {
-      throw new Error("지금 연결에 쓰는 프로필은 삭제할 수 없어. 다른 프로필로 전환한 뒤 삭제해줘.");
+      throw new Error("지금 연결에 쓰는 프로필은 삭제할 수 없어요. 다른 프로필로 전환한 뒤 삭제해주세요.");
     }
     this.ctx.requireIdle();
     const { gateway, current } = this.ctx.capture(target);
-    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 프로필 목록을 다시 불러와줘.");
+    if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 프로필 목록을 다시 불러와주세요.");
     this.ctx.locks.profileMutating = true; this.ctx.publish();
     try {
       let value: unknown;
@@ -165,16 +165,16 @@ export class ProfileManagement {
         value = await gateway!.deleteProfile(trimmed);
       } catch (error) {
         if (error instanceof GatewayAuthError) {
-          if (error.status === 404) throw new Error("서버에서 프로필을 찾지 못했어. 목록을 다시 불러와줘.");
-          if (error.status === 405) throw new Error("이 서버는 프로필 삭제를 지원하지 않아.");
-          if (error.status === 401 || error.status === 403) throw new Error("프로필을 삭제할 권한이 없어. Gateway 로그인을 확인해줘.");
-          if (error.status === 400 || error.status === 422) throw new Error("서버가 프로필 삭제를 거부했어.");
+          if (error.status === 404) throw new Error("서버에서 프로필을 찾지 못했어요. 목록을 다시 불러와주세요.");
+          if (error.status === 405) throw new Error("이 서버는 프로필 삭제를 지원하지 않아요.");
+          if (error.status === 401 || error.status === 403) throw new Error("프로필을 삭제할 권한이 없어요. Gateway 로그인을 확인해주세요.");
+          if (error.status === 400 || error.status === 422) throw new Error("서버가 프로필 삭제를 거절했어요.");
         }
-        throw new Error("프로필 삭제 여부를 확인하지 못했어. 자동으로 다시 보내지 않았어. 프로필 목록을 다시 조회해 확인해줘.");
+        throw new Error("프로필 삭제 여부를 확인하지 못했어요. 자동으로 다시 보내지 않았어요. 프로필 목록을 다시 조회해 확인해주세요.");
       }
-      if (!current()) throw new Error("프로필 삭제 중 연결이 바뀌었어. 서버 상태를 다시 조회해줘.");
+      if (!current()) throw new Error("프로필 삭제 중 연결이 바뀌었어요. 서버 상태를 다시 조회해주세요.");
       const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
-      if (item.ok !== true) throw new Error("프로필 삭제 응답 형식을 확인하지 못했어.");
+      if (item.ok !== true) throw new Error("프로필 삭제 응답 형식을 확인하지 못했어요.");
       return {
         ok: true,
         ...(typeof item.path === "string" && item.path.trim() ? { path: item.path } : {}),

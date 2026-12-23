@@ -28,12 +28,12 @@ export class ManagementLocks {
   requestPending = false;
 
   operationBlockReason(): string | undefined {
-    if (this.toolsetChanging) return "도구 구성 변경이 끝난 뒤 다시 시도해줘.";
-    if (this.profileSkillChanging) return "스킬 설정 변경이 끝난 뒤 다시 시도해줘.";
-    if (this.profileCreating) return "프로필 생성이 끝난 뒤 다시 시도해줘.";
-    if (this.profileMutating) return "프로필 변경이 끝난 뒤 다시 시도해줘.";
-    if (this.mcpServerChanging) return "MCP 서버 변경이 끝난 뒤 다시 시도해줘.";
-    if (this.requestPending) return "관리 설정 요청이 끝난 뒤 다시 시도해줘.";
+    if (this.toolsetChanging) return "도구 구성 변경이 끝난 뒤 다시 시도해주세요.";
+    if (this.profileSkillChanging) return "스킬 설정 변경이 끝난 뒤 다시 시도해주세요.";
+    if (this.profileCreating) return "프로필 생성이 끝난 뒤 다시 시도해주세요.";
+    if (this.profileMutating) return "프로필 변경이 끝난 뒤 다시 시도해주세요.";
+    if (this.mcpServerChanging) return "MCP 서버 변경이 끝난 뒤 다시 시도해주세요.";
+    if (this.requestPending) return "관리 설정 요청이 끝난 뒤 다시 시도해주세요.";
     return undefined;
   }
 }
@@ -68,8 +68,8 @@ export class ManagementContext {
 
   blockReason(): string | undefined {
     return this.operationBlockReason()
-      ?? (this.locks.mcpServerTesting ? "MCP 서버 연결 테스트가 끝난 뒤 다시 시도해줘." : undefined)
-      ?? (this.host.runBusyOrUncertain() ? "실행 상태를 확인한 뒤 관리 설정을 바꿔줘." : undefined);
+      ?? (this.locks.mcpServerTesting ? "MCP 서버 연결 테스트가 끝난 뒤 다시 시도해주세요." : undefined)
+      ?? (this.host.runBusyOrUncertain() ? "실행 상태를 확인한 뒤 관리 설정을 바꿔주세요." : undefined);
   }
 
   /** 다른 설정 변경이 진행 중이면 거부한다. */

@@ -57,28 +57,28 @@ function validateLayerList(value: unknown, limit: number): string[] | undefined 
 
 /** 매니페스트 JSON을 검증한다. 실패 시 한국어 이유를 담은 Error를 던진다. */
 export function parseAvatarPackManifest(value: unknown): AvatarPackManifest {
-  if (typeof value !== "object" || value === null) throw new Error("avatar.json이 JSON 객체가 아니야.");
+  if (typeof value !== "object" || value === null) throw new Error("avatar.json이 JSON 객체가 아니에요.");
   const raw = value as Record<string, unknown>;
-  if (raw.version !== 1) throw new Error("지원하는 avatar.json 버전(1)이 아니야.");
+  if (raw.version !== 1) throw new Error("지원하는 avatar.json 버전(1)이 아니에요.");
   if (typeof raw.name !== "string" || !raw.name.trim() || raw.name.trim().length > AVATAR_NAME_MAX_CHARS) {
-    throw new Error("avatar.json의 name이 비어 있거나 너무 길어.");
+    throw new Error("avatar.json의 name이 비어 있거나 너무 길어요.");
   }
   if (typeof raw.states !== "object" || raw.states === null || Array.isArray(raw.states)) {
-    throw new Error("avatar.json에 states 매핑이 없어.");
+    throw new Error("avatar.json에 states 매핑이 없어요.");
   }
   const states: Record<string, string[]> = {};
   for (const [state, layers] of Object.entries(raw.states as Record<string, unknown>)) {
-    if (!state.trim() || state.length > 64) throw new Error(`avatar.json 상태 이름이 올바르지 않아: ${state}`);
+    if (!state.trim() || state.length > 64) throw new Error(`avatar.json 상태 이름이 올바르지 않아요: ${state}`);
     const list = validateLayerList(layers, AVATAR_STATE_MAX_LAYERS);
-    if (!list) throw new Error(`avatar.json 상태 ${state}의 레이어가 없거나 경로가 올바르지 않아.`);
+    if (!list) throw new Error(`avatar.json 상태 ${state}의 레이어가 없거나 경로가 올바르지 않아요.`);
     states[state] = list;
   }
-  if (Object.keys(states).length === 0) throw new Error("avatar.json에 상태가 하나도 없어.");
+  if (Object.keys(states).length === 0) throw new Error("avatar.json에 상태가 하나도 없어요.");
   const wrap = (key: "backLayers" | "frontLayers"): string[] | undefined => {
     const entry = raw[key];
     if (entry === undefined) return undefined;
     const list = validateLayerList(entry, AVATAR_WRAP_MAX_LAYERS);
-    if (!list) throw new Error(`avatar.json의 ${key} 경로가 올바르지 않아.`);
+    if (!list) throw new Error(`avatar.json의 ${key} 경로가 올바르지 않아요.`);
     return list;
   };
   const backLayers = wrap("backLayers");

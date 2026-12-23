@@ -407,7 +407,7 @@ it("treats an owner-unconfirmed 4090 as uncertain delivery and never resends or 
   request.mockImplementationOnce(async () => { throw new GatewayRpcError(4090, undefined, "SESSION_OWNER_UNCONFIRMED"); });
   const receipt = conversation.startSubmission("hello");
   await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ type: "run.connection-gap", runId: receipt.runId,
-    message: "소유자가 메시지 접수를 확인하지 못했어. 이미 큐에 들어갔을 수 있으니 대화 기록을 먼저 확인해. 자동으로 재전송하지 않았어." }));
+    message: "소유자가 메시지 접수를 확인하지 못했어요. 이미 큐에 들어갔을 수 있으니 대화 기록을 먼저 확인해주세요. 자동으로 재전송하지 않았어요." }));
   expect(events).toContainEqual(expect.objectContaining({ type: "conversation.delivery", status: "uncertain" }));
   expect(events.some((event) => event.type === "conversation.delivery" && event.status === "failed")).toBe(false);
   expect(conversation.uncertain).toBe(true);
@@ -524,6 +524,33 @@ it("removes echoed multimodal source bytes before tool results can enter activit
   const result = events.at(-1);
   expect(result).toMatchObject({ type: "activity.completed", result: { text_summary: "red" } });
   expect(JSON.stringify(result)).not.toMatch(/cHJpdmF0ZQ|sensitive/);
+});
+
+it("prefers tool.complete is_error and parses JSON-string error envelopes for legacy events", async () => {
+  const { conversation, events } = setup();
+  await conversation.open();
+  await conversation.submit("run");
+
+  // Official SessionRelay emits is_error boolean alongside a JSON-encoded result string.
+  conversation.event({ type: "tool.complete", session_id: "live-1", payload: {
+    tool_id: "denied", name: "terminal", is_error: true,
+    result: JSON.stringify({ output: "", exit_code: -1, error: "Command denied", status: "blocked" }),
+  } });
+  expect(events.at(-1)).toMatchObject({ type: "activity.completed", error: true });
+
+  // Server verdict is_error: false takes precedence over an error field in result.
+  conversation.event({ type: "tool.complete", session_id: "live-1", payload: {
+    tool_id: "ok", name: "terminal", is_error: false,
+    result: { error: "ignored" },
+  } });
+  expect(events.at(-1)).toMatchObject({ type: "activity.completed", error: false });
+
+  // Legacy events without is_error fall back to inspecting object or JSON-string result.error.
+  conversation.event({ type: "tool.complete", session_id: "live-1", payload: {
+    tool_id: "legacy-str", name: "terminal",
+    result: JSON.stringify({ error: "boom" }),
+  } });
+  expect(events.at(-1)).toMatchObject({ type: "activity.completed", error: true });
 });
 
 it("updates scoped usage ticks without treating them as turns", async () => {
@@ -992,7 +1019,7 @@ it.each(["approval", "clarify"] as const)("reconciles earlier %s requests agains
   conversation.event({ type: `${kind}.request`, session_id: "live-1", payload: payload("z-old") });
   expect(events).toHaveLength(afterResume);
   expect(conversation.getPendingActions()).toEqual(pending);
-  await expect(respond("z-old")).rejects.toThrow("대기 요청이 아니야");
+  await expect(respond("z-old")).rejects.toThrow("대기 요청이 아니에요");
   request.mockResolvedValueOnce(responseResult);
   await respond("a-oldest");
   expect(request).toHaveBeenLastCalledWith(`${kind}.respond`, expect.objectContaining({ session_id: "live-1", request_id: "a-oldest" }));
@@ -1223,11 +1250,11 @@ it("v1.0.6 uses a default unsaved warning when warning text is absent", async ()
   });
   expect(events).toContainEqual({
     type: "diagnostic",
-    message: "이 답변이 서버 세션 저장소에 저장되지 않았어. 다시 연결하거나 대화를 다시 열면 남지 않을 수 있어.",
+    message: "이 답변이 서버 세션 저장소에 저장되지 않았어요. 다시 연결하거나 대화를 다시 열면 남지 않을 수 있어요.",
   });
   expect(conversation.getProgress().notices).toContainEqual({
     id: "turn-unsaved",
-    text: "이 답변이 서버 세션 저장소에 저장되지 않았어. 다시 연결하거나 대화를 다시 열면 남지 않을 수 있어.",
+    text: "이 답변이 서버 세션 저장소에 저장되지 않았어요. 다시 연결하거나 대화를 다시 열면 남지 않을 수 있어요.",
     level: "warn",
   });
   expect(request.mock.calls.filter(([method]) => method === "session.history")).toHaveLength(initialHistoryCalls);
@@ -1461,6 +1488,17 @@ describe("canonical conversation wire", () => {
     await expect(f.conversation.respondApproval("a", "once")).rejects.toThrow("stale_generation");
     expect(f.conversation.getPendingActions()).toEqual([]);
     expect(f.fences.get("profile", "s1")).toMatchObject({ revision: 8, executionGeneration: 5 });
+  });
+
+  it("drops a canonical approval card on stale_epoch refusal with restart message", async () => {
+    const f = canonicalSetup();
+    f.request.mockResolvedValueOnce({ session_id: "s1", messages: [], execution_generation: 4, prompts: [
+      { kind: "approval", prompt_id: "a", execution_generation: 4, command: "ls", choices: ["once"] }] });
+    await f.conversation.open();
+    f.request.mockRejectedValueOnce(new GatewayRpcError(4001, "refused", undefined, { reason: "stale_epoch" }));
+    await expect(f.conversation.respondApproval("a", "once")).rejects.toThrow("서버가 다시 시작되어 이전 승인 요청이 만료됐어요. 현재 세션 상태를 확인해주세요.");
+    expect(f.conversation.getPendingActions()).toEqual([]);
+    expect(f.events.some((event) => event.type === "action.resolved" && event.actionId === "a" && event.kind === "approval")).toBe(true);
   });
 
   it("does not resend an uncertain canonical response", async () => {

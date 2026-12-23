@@ -76,13 +76,13 @@ describe('스코프별 저장', () => {
     seed(A, Array.from({ length: 50 }, (_, i) => ({ id: `s${i}`, pinnedAt: i })));
 
     await expect(togglePin(A, { id: 'extra' }, true, 1))
-      .rejects.toThrow('고정은 스코프당 50개까지야. 먼저 다른 고정을 해제해 줘.');
+      .rejects.toThrow('고정은 스코프당 50개까지예요. 먼저 다른 고정을 해제해주세요.');
     expect(await loadPins(A)).toHaveLength(50);
   });
 
   it('자동 실행 출력(cron_output)은 고정할 수 없다', async () => {
     await expect(togglePin(A, { id: 'cron_output:abc', source: 'cron_output' }, true, 1))
-      .rejects.toThrow('자동 실행 출력은 고정할 수 없어.');
+      .rejects.toThrow('자동 실행 출력은 고정할 수 없어요.');
     expect(await loadPins(A)).toEqual([]);
   });
 });

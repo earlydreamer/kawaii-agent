@@ -78,15 +78,15 @@ const trimmedOrUndefined = (value: string | undefined) => (typeof value === 'str
 /** 세션 하나의 고정을 켜거나 끈다. 결과는 저장된 스코프 목록이다. */
 export function togglePin(scope: string, item: PinItem, pinned: boolean, now = Date.now()): Promise<SessionPin[]> {
   return serialize(async () => {
-    if (typeof item.id !== 'string' || !item.id.trim()) throw new Error('선택한 세션이 없어.');
-    if (pinned && isSyntheticCronOutput(item.id, item.source)) throw new Error('자동 실행 출력은 고정할 수 없어.');
+    if (typeof item.id !== 'string' || !item.id.trim()) throw new Error('선택한 세션이 없어요.');
+    if (pinned && isSyntheticCronOutput(item.id, item.source)) throw new Error('자동 실행 출력은 고정할 수 없어요.');
 
     const map = await readMap();
     const list = [...(map[scope] ?? [])];
     const index = list.findIndex(pin => pin.id === item.id);
     if (pinned && index === -1) {
       if (list.length >= PINNED_SESSIONS_PER_SCOPE) {
-        throw new Error(`고정은 스코프당 ${PINNED_SESSIONS_PER_SCOPE}개까지야. 먼저 다른 고정을 해제해 줘.`);
+        throw new Error(`고정은 스코프당 ${PINNED_SESSIONS_PER_SCOPE}개까지예요. 먼저 다른 고정을 해제해주세요.`);
       }
       const title = trimmedOrUndefined(item.title);
       const preview = trimmedOrUndefined(item.preview);

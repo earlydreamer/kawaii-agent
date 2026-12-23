@@ -14,11 +14,11 @@ import {
   type ImageAttachment,
 } from './attachment';
 
-const IMAGE_MESSAGE = '유효한 PNG, JPEG, WebP, GIF 이미지만 10MB까지 첨부할 수 있어.';
-const FILE_MESSAGE = '유효한 파일만 첨부할 수 있어.';
-const MOBILE_MESSAGE = '폰에서는 20MB까지 첨부할 수 있어.';
-const TOTAL_MESSAGE = '첨부 크기가 너무 커. 일부를 빼고 다시 시도해줘.';
-const DUPLICATE_MESSAGE = '이미 붙인 첨부야.';
+const IMAGE_MESSAGE = '유효한 PNG, JPEG, WebP, GIF 이미지만 10MB까지 첨부할 수 있어요.';
+const FILE_MESSAGE = '유효한 파일만 첨부할 수 있어요.';
+const MOBILE_MESSAGE = '폰에서는 20MB까지 첨부할 수 있어요.';
+const TOTAL_MESSAGE = '첨부 크기가 너무 커요. 일부를 빼고 다시 시도해주세요.';
+const DUPLICATE_MESSAGE = '이미 붙인 첨부예요.';
 
 const MB = 1024 * 1024;
 const BASE64_BOUND = Math.ceil(MAX_IMAGE_BYTES / 3) * 4 + 64;
@@ -134,7 +134,7 @@ describe('addAttachment', () => {
     expect(ten.ok).toBe(true);
     if (!ten.ok) return;
     expect(ten.list).toHaveLength(MAX_ATTACHMENTS);
-    expect(addAttachment(ten.list, file('eleventh'))).toEqual({ ok: false, message: '첨부는 최대 10개까지 붙일 수 있어.' });
+    expect(addAttachment(ten.list, file('eleventh'))).toEqual({ ok: false, message: '첨부는 최대 10개까지 붙일 수 있어요.' });
   });
 
   it('입력 목록을 바꾸지 않는다', () => {

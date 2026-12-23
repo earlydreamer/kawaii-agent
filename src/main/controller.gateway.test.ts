@@ -284,7 +284,7 @@ it("selects a provider with capability scope, surfaces needs_nous_auth, and guar
   expect(mocks.selectToolsetProvider).toHaveBeenCalledWith("web", "ddg", "search", target.profileId);
   mocks.selectToolsetProvider.mockResolvedValueOnce({ ok: true, name: "web", provider: "other" });
   await expect(controller.toolsets.selectToolsetProvider("web", "ddg", undefined, target)).rejects.toThrow("응답 형식");
-  for (const [status, message] of [[405, "지원하지 않아"], [403, "권한"], [400, "거부"]] as const) {
+  for (const [status, message] of [[405, "지원하지 않아"], [403, "권한"], [400, "거절"]] as const) {
     mocks.selectToolsetProvider.mockRejectedValueOnce(new GatewayAuthError(status));
     await expect(controller.toolsets.selectToolsetProvider("web", "ddg", undefined, target)).rejects.toThrow(message);
   }
@@ -311,7 +311,7 @@ it("selects a backend model, maps errors, and validates the echoed selection", a
   mocks.selectToolsetModel.mockResolvedValueOnce({ ok: true, name: "image_gen", model: "fal/other" });
   await expect(controller.toolsets.selectToolsetModel("image_gen", "fal/a", undefined, target)).rejects.toThrow("응답 형식");
   mocks.selectToolsetModel.mockRejectedValueOnce(new GatewayAuthError(400));
-  await expect(controller.toolsets.selectToolsetModel("image_gen", "fal/a", undefined, target)).rejects.toThrow("거부");
+  await expect(controller.toolsets.selectToolsetModel("image_gen", "fal/a", undefined, target)).rejects.toThrow("거절");
 });
 
 it("spawns toolset post-setup as a background action and polls its status", async () => {
@@ -327,7 +327,7 @@ it("spawns toolset post-setup as a background action and polls its status", asyn
   mocks.runToolsetPostSetup.mockResolvedValueOnce({ ok: true, name: "other-action", key: "camofox" });
   await expect(controller.toolsets.runToolsetPostSetup("browser", "camofox", target)).rejects.toThrow("응답 형식");
   mocks.runToolsetPostSetup.mockRejectedValueOnce(new GatewayAuthError(400));
-  await expect(controller.toolsets.runToolsetPostSetup("browser", "bogus", target)).rejects.toThrow("거부");
+  await expect(controller.toolsets.runToolsetPostSetup("browser", "bogus", target)).rejects.toThrow("거절");
 
   mocks.getActionStatus.mockResolvedValueOnce({ name: "tools-post-setup", running: true, exit_code: null, pid: 1234 });
   await expect(controller.toolsets.getToolsetActionStatus(target)).resolves.toEqual({ name: "tools-post-setup", running: true, exitCode: null });
@@ -396,7 +396,7 @@ it("changes only the current profile skill and guards stale or duplicate replies
     mocks.setProfileSkillEnabled.mockResolvedValueOnce(invalid);
     await expect(controller.skills.setProfileSkillEnabled("web-search", false, target)).rejects.toThrow("응답 형식");
   }
-  for (const [status, message] of [[405, "지원하지 않아"], [401, "변경할 권한"], [422, "거부했어"]] as const) {
+  for (const [status, message] of [[405, "지원하지 않아"], [401, "변경할 권한"], [422, "거절했어요"]] as const) {
     mocks.setProfileSkillEnabled.mockRejectedValueOnce(new GatewayAuthError(status));
     await expect(controller.skills.setProfileSkillEnabled("web-search", false, target)).rejects.toThrow(message);
   }
@@ -432,7 +432,7 @@ it("returns skill body only when the echoed name matches the requested one", asy
   mocks.getSkillContent.mockResolvedValueOnce({ name: "web-search", content: "" });
   await expect(controller.skills.getSkillContent("web-search", target)).resolves.toEqual({ name: "web-search", content: "" });
 
-  for (const [status, message] of [[404, "찾지 못했어"], [405, "지원하지 않아"], [401, "권한"], [422, "거부했어"]] as const) {
+  for (const [status, message] of [[404, "찾지 못했어"], [405, "지원하지 않아"], [401, "권한"], [422, "거절했어요"]] as const) {
     mocks.getSkillContent.mockRejectedValueOnce(new GatewayAuthError(status));
     await expect(controller.skills.getSkillContent("web-search", target)).rejects.toThrow(message);
   }
@@ -466,7 +466,7 @@ it("creates a skill through the server write path and reports lint advisories", 
     mocks.createSkill.mockResolvedValueOnce(invalid);
     await expect(controller.skills.createProfileSkill("s", "body", undefined, target)).rejects.toThrow("응답 형식");
   }
-  for (const [status, message] of [[405, "지원하지 않아"], [403, "권한"], [400, "거부했어"]] as const) {
+  for (const [status, message] of [[405, "지원하지 않아"], [403, "권한"], [400, "거절했어요"]] as const) {
     mocks.createSkill.mockRejectedValueOnce(new GatewayAuthError(status));
     await expect(controller.skills.createProfileSkill("s", "body", undefined, target)).rejects.toThrow(message);
   }
@@ -493,7 +493,7 @@ it("rewrites skill content and maps server validation/not-found errors", async (
     .resolves.toEqual({ ok: true, name: "s", message: "Skill 's' updated (full rewrite).", path: "/srv/skills/s" });
   expect(mocks.updateSkillContent).toHaveBeenCalledWith("s", "body", target.profileId);
 
-  for (const [status, message] of [[404, "찾지 못했어"], [405, "지원하지 않아"], [401, "권한"], [422, "거부했어"]] as const) {
+  for (const [status, message] of [[404, "찾지 못했어"], [405, "지원하지 않아"], [401, "권한"], [422, "거절했어요"]] as const) {
     mocks.updateSkillContent.mockRejectedValueOnce(new GatewayAuthError(status));
     await expect(controller.skills.updateProfileSkillContent("s", "body", target)).rejects.toThrow(message);
   }
@@ -517,7 +517,7 @@ it("deletes a skill via the archive path and surfaces refusals", async () => {
     await expect(controller.skills.deleteProfileSkill("s", target)).rejects.toThrow("응답 형식");
   }
   // pinned·bundled·hub-installed·외부 경로 거부는 서버가 400으로 보낸다.
-  for (const [status, message] of [[404, "찾지 못했어"], [405, "지원하지 않아"], [403, "권한"], [400, "거부했어"]] as const) {
+  for (const [status, message] of [[404, "찾지 못했어"], [405, "지원하지 않아"], [403, "권한"], [400, "거절했어요"]] as const) {
     mocks.deleteSkillNode.mockRejectedValueOnce(new GatewayAuthError(status));
     await expect(controller.skills.deleteProfileSkill("s", target)).rejects.toThrow(message);
   }
@@ -624,7 +624,7 @@ it("previews a hub skill read-only and requires the echoed identifier to match",
   mocks.previewSkillHub.mockResolvedValueOnce({ identifier: "official:pdf" });
   await expect(controller.skills.previewSkillHub("official:pdf", target)).rejects.toThrow("응답 형식");
 
-  for (const [status, message] of [[404, "찾지 못했어"], [405, "지원하지 않아"], [403, "권한"], [400, "거부했어"]] as const) {
+  for (const [status, message] of [[404, "찾지 못했어"], [405, "지원하지 않아"], [403, "권한"], [400, "거절했어요"]] as const) {
     mocks.previewSkillHub.mockRejectedValueOnce(new GatewayAuthError(status));
     await expect(controller.skills.previewSkillHub("official:pdf", target)).rejects.toThrow(message);
   }
@@ -698,7 +698,7 @@ it("accepts hub install/uninstall/update as background actions and keeps the tar
     mocks.installSkillHub.mockResolvedValueOnce(bad);
     await expect(controller.skills.installSkillHub("official:pdf", target)).rejects.toThrow("응답 형식");
   }
-  for (const [status, message] of [[404, "지원하지 않아"], [403, "권한"], [400, "거부했어"]] as const) {
+  for (const [status, message] of [[404, "지원하지 않아"], [403, "권한"], [400, "거절했어요"]] as const) {
     mocks.installSkillHub.mockRejectedValueOnce(new GatewayAuthError(status));
     await expect(controller.skills.installSkillHub("official:pdf", target)).rejects.toThrow(message);
   }
@@ -861,7 +861,7 @@ it("changes only the current profile MCP server and guards stale or duplicate re
     await expect(controller.mcp.setMcpServerEnabled("files", false, target)).rejects.toThrow("응답 형식");
   }
   for (const [status, message] of [[405, "지원하지 않아"], [404, "찾지 못했어"], [401, "변경할 권한"],
-    [422, "거부했어"]] as const) {
+    [422, "거절했어요"]] as const) {
     mocks.setMcpServerEnabled.mockRejectedValueOnce(new GatewayAuthError(status));
     await expect(controller.mcp.setMcpServerEnabled("files", false, target)).rejects.toThrow(message);
   }
@@ -914,7 +914,7 @@ it("adds an MCP server with the official create shape and maps conflict/rejectio
   mocks.addMcpServer.mockRejectedValueOnce(new GatewayAuthError(409));
   await expect(controller.mcp.addMcpServer({ name: "files", transport: "stdio", command: "npx" }, target))
     .rejects.toThrow("이미 있어");
-  for (const [status, message] of [[405, "지원하지 않아"], [401, "권한"], [422, "거부했어"]] as const) {
+  for (const [status, message] of [[405, "지원하지 않아"], [401, "권한"], [422, "거절했어요"]] as const) {
     mocks.addMcpServer.mockRejectedValueOnce(new GatewayAuthError(status));
     await expect(controller.mcp.addMcpServer({ name: "files", transport: "stdio", command: "npx" }, target))
       .rejects.toThrow(message);
@@ -1160,7 +1160,7 @@ it("creates a profile without switching the active profile and keeps errors scop
   mocks.createProfile.mockRejectedValueOnce(new GatewayAuthError(403));
   await expect(controller.profiles.createProfile("x", {}, target)).rejects.toThrow("권한");
   mocks.createProfile.mockRejectedValueOnce(new GatewayAuthError(400));
-  await expect(controller.profiles.createProfile("x", {}, target)).rejects.toThrow("거부");
+  await expect(controller.profiles.createProfile("x", {}, target)).rejects.toThrow("거절");
   mocks.createProfile.mockRejectedValueOnce(new Error("boom"));
   await expect(controller.profiles.createProfile("x", {}, target)).rejects.toThrow("확인하지 못했어");
   mocks.createProfile.mockResolvedValueOnce({ ok: false, name: "x" });
@@ -1201,7 +1201,7 @@ it("renames and deletes profiles while protecting default and the active target"
   mocks.renameProfile.mockRejectedValueOnce(new GatewayAuthError(404));
   await expect(controller.profiles.renameProfile("gone", "x", target)).rejects.toThrow("찾지 못했어");
   mocks.renameProfile.mockRejectedValueOnce(new GatewayAuthError(400));
-  await expect(controller.profiles.renameProfile("dup", "x", target)).rejects.toThrow("거부");
+  await expect(controller.profiles.renameProfile("dup", "x", target)).rejects.toThrow("거절");
   mocks.renameProfile.mockRejectedValueOnce(new Error("boom"));
   await expect(controller.profiles.renameProfile("x", "y", target)).rejects.toThrow("확인하지 못했어");
   mocks.renameProfile.mockResolvedValueOnce({ ok: true });
@@ -3031,6 +3031,25 @@ it("sends a canonical model confirmation once and clears it when disconnected", 
   expect(controller["modelConfirmations"].consume("charlotte", "stored-1")).toBeUndefined();
 });
 
+it.each([
+  ["provider_reauth_required", "anthropic", "선택한 제공자의 인증이 만료됐어요. 계정·인증 설정에서 다시 로그인한 뒤 모델을 선택해주세요."],
+  ["model_resolution_failed", "model", "선택한 모델을 지금 연결에서 사용할 수 없어요. 모델 목록을 새로고침한 뒤 다시 선택해주세요."],
+] as const)("maps canonical %s model refusal to actionable Korean message and clears modelChanging", async (reason, field, expected) => {
+  h22ModelGateway();
+  const controller = new AgentController(vi.fn());
+  await controller.initialize(); await controller.connect();
+  mocks.wireMode = "canonical";
+  controller["canonicalFences"].adopt("charlotte", "stored-1", { revision: 4, executionGeneration: 2 });
+  const base = mocks.request.getMockImplementation()!;
+  mocks.request.mockImplementation(async (method, params) => {
+    if (method === "session.mutate") throw new GatewayRpcError(4001, "refused", undefined, { reason, field, detail: "upstream detail" } as unknown as NonNullable<ConstructorParameters<typeof GatewayRpcError>[3]>);
+    return base(method, params);
+  });
+  await expect(controller.selectModel("p::b", controller.getConnectionSummary())).rejects.toThrow(expected);
+  expect(controller["modelChanging"]).toBe(false);
+  await controller.disconnect();
+});
+
 it("retries canonical reasoning once after a revision refusal", async () => {
   h22ModelGateway();
   const controller = new AgentController(vi.fn()); await controller.initialize(); await controller.connect();
@@ -4354,7 +4373,7 @@ it("gives up after the reconnect window and asks for a manual reconnect", async 
     await vi.advanceTimersByTimeAsync(6 * 60_000);
     expect(controller.getConnectionSummary()).toMatchObject({
       state: "error",
-      message: "Hermes Gateway 연결이 종료됐어. 다시 연결해.",
+      message: "Hermes Gateway 연결이 종료됐어요. 다시 연결해주세요.",
     });
     const calls = mocks.connect.mock.calls.length;
     await vi.advanceTimersByTimeAsync(5 * 60_000);

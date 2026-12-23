@@ -56,7 +56,7 @@ class HermesForegroundService : Service(), HeadlessJsTaskEventListener {
       val builder = NotificationCompat.Builder(this, CHANNEL)
         .setSmallIcon(android.R.drawable.stat_notify_sync)
         .setContentTitle("Hermes 상시 연결")
-        .setContentText("알림을 기다리는 중이야.")
+        .setContentText("알림을 기다리는 중이에요.")
         .setOngoing(true)
         .setOnlyAlertOnce(true)
         .addAction(0, "중지", stop)

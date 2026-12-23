@@ -9,6 +9,12 @@
 .markdown-content > :first-child { margin-top: 0; }
 .markdown-content > :last-child { margin-bottom: 0; }
 .markdown-content p { margin: 0.55em 0; white-space: pre-wrap; }
+.markdown-content a {
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.markdown-content a:hover { color: var(--accent); }
 .markdown-content h1,
 .markdown-content h2,
 .markdown-content h3,
@@ -37,9 +43,9 @@
 .markdown-content :not(pre) > code {
   padding: 0.12em 0.35em;
   border: 1px solid var(--hairline);
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: rgba(26, 26, 40, 0.06);
-  font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+  font-family: var(--font-mono);
   font-size: var(--text-sm);
 }
 :root[data-theme="dark"] .markdown-content :not(pre) > code {
@@ -72,7 +78,8 @@
 }
 .markdown-copy-button {
   flex: 0 0 auto;
-  padding: 3px 8px;
+  min-height: 36px;
+  padding: 0 10px;
   border: 1px solid var(--hairline);
   border-radius: var(--radius-sm);
   color: var(--ink-2);
@@ -88,8 +95,6 @@
 .markdown-code-layers {
   position: relative;
   overflow: auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--scroll-thumb) transparent;
 }
 .markdown-code-source,
 .markdown-code-highlight {
@@ -97,7 +102,7 @@
   min-width: max-content;
   margin: 0;
   padding: 4px 11px 10px;
-  font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+  font-family: var(--font-mono);
   font-size: var(--text-sm);
   line-height: 1.55;
   tab-size: 2;

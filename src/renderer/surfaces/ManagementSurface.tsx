@@ -43,14 +43,14 @@ const AREA_ICONS: Record<ManagementArea, ReactNode> = {
 };
 
 const AREAS: ReadonlyArray<{ id: ManagementArea; label: string; disconnected: string }> = [
-  { id: "profiles", label: "프로필", disconnected: "서버에 연결하면 프로필 목록을 불러올 수 있어." },
-  { id: "accounts", label: "계정 로그인", disconnected: "계정 로그인은 서버에 연결한 뒤 조회할 수 있어." },
-  { id: "credentials", label: "키 · 환경 변수", disconnected: "인증 · 환경 키는 서버에 연결한 뒤 조회할 수 있어." },
-  { id: "toolsets", label: "도구", disconnected: "도구 구성은 서버에 연결한 뒤 조회할 수 있어." },
-  { id: "skills", label: "프로필 스킬", disconnected: "스킬 설정은 서버에 연결한 뒤 조회할 수 있어." },
-  { id: "hub", label: "Skills Hub", disconnected: "Skills Hub는 서버에 연결한 뒤 조회할 수 있어." },
-  { id: "mcp", label: "MCP 서버", disconnected: "MCP 서버는 서버에 연결한 뒤 조회할 수 있어." },
-  { id: "cron", label: "예약 작업", disconnected: "예약 작업은 서버에 연결한 뒤 조회할 수 있어." },
+  { id: "profiles", label: "프로필", disconnected: "서버에 연결하면 프로필 목록을 불러올 수 있어요." },
+  { id: "accounts", label: "계정 로그인", disconnected: "계정 로그인은 서버에 연결한 뒤 조회할 수 있어요." },
+  { id: "credentials", label: "키 · 환경 변수", disconnected: "인증 · 환경 키는 서버에 연결한 뒤 조회할 수 있어요." },
+  { id: "toolsets", label: "도구", disconnected: "도구 구성은 서버에 연결한 뒤 조회할 수 있어요." },
+  { id: "skills", label: "프로필 스킬", disconnected: "스킬 설정은 서버에 연결한 뒤 조회할 수 있어요." },
+  { id: "hub", label: "Skills Hub", disconnected: "Skills Hub는 서버에 연결한 뒤 조회할 수 있어요." },
+  { id: "mcp", label: "MCP 서버", disconnected: "MCP 서버는 서버에 연결한 뒤 조회할 수 있어요." },
+  { id: "cron", label: "예약 작업", disconnected: "예약 작업은 서버에 연결한 뒤 조회할 수 있어요." },
 ];
 
 function initialArea(): ManagementArea {
@@ -126,7 +126,7 @@ export function ManagementSurface({
               </div>
             ) : null}
             {applyError ? <p className="error-banner" role="alert">{applyError}</p> : null}
-            {busy ? <p className="muted">실행이 끝난 뒤 프로필을 바꿀 수 있어.</p> : null}
+            {busy ? <p className="muted">실행이 끝난 뒤 프로필을 바꿀 수 있어요.</p> : null}
           </div>
         );
       case "credentials":
@@ -235,8 +235,13 @@ export function ManagementSurface({
           </button>
         </nav>
         <section className="m-main" aria-label={`${selected.label} 패널`}>
-          <h1>{selected.label}</h1>
-          {connection.managementBlockReason ? <p className="muted" role="status">{connection.managementBlockReason} 목록 조회는 계속할 수 있어.</p> : null}
+          <header className="m-main-head drag-region">
+            <h1>{selected.label}</h1>
+            <p className="m-main-meta">
+              {companionName + serverProfileSuffix(connection.profileId, connection.serverProfile)} · {connectionStateLabel(connection.state)}{busy ? " · 실행 중" : ""}
+            </p>
+          </header>
+          {connection.managementBlockReason ? <p className="muted" role="status">{connection.managementBlockReason} 목록 조회는 계속할 수 있어요.</p> : null}
           {!connected ? <p className="muted">{selected.disconnected}</p> : null}
           {connected
             ? visited.map((id) => (

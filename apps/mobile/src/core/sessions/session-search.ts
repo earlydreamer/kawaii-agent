@@ -32,15 +32,15 @@ export function sessionSearchPath(query: string, profile: string, filter: Sessio
 /** 검색 결과에는 메시지 조각도 있지만 앱은 도구 원문을 표시하지 않으므로 목록 메타데이터만 쓴다. */
 export function parseSessionSearch(value: unknown, profile: string): SessionSearchHit[] {
   if (!value || typeof value !== 'object' || !Array.isArray((value as Record<string, unknown>).results)) {
-    throw new Error('대화 검색 결과 형식을 확인하지 못했어.');
+    throw new Error('대화 검색 결과 형식을 확인하지 못했어요.');
   }
   const results = (value as { results: unknown[] }).results;
   const rows = results.map(raw => {
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('대화 검색 결과 형식을 확인하지 못했어.');
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('대화 검색 결과 형식을 확인하지 못했어요.');
     const row = raw as Record<string, unknown>;
     if (typeof row.session_id !== 'string' || !row.session_id.trim()
       || (profile && typeof row.profile === 'string' && row.profile !== profile)) {
-      throw new Error('대화 검색 결과의 대상을 확인하지 못했어.');
+      throw new Error('대화 검색 결과의 대상을 확인하지 못했어요.');
     }
     const normalized: Record<string, unknown> = { ...row, id: row.session_id, started_at: row.started_at ?? row.session_started };
     return normalized;

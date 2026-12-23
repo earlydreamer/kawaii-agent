@@ -72,7 +72,7 @@ export function HomeScreen() {
     try {
       token = inflightDrafts.begin(storedId, draft, []);
     } catch {
-      setError('연결이 바뀌어 메시지를 보내지 못했어. 입력을 확인해줘.');
+      setError('연결이 바뀌어 메시지를 보내지 못했어요. 입력을 확인해주세요.');
       setSending(false);
       return;
     }
@@ -97,7 +97,7 @@ export function HomeScreen() {
     <View style={styles.stage}>
       <CharacterStage face={stage.face} line={stage.line} />
     </View>
-    <Text style={[typography.body, styles.greeting, { color: palette.ink1 }]}>안녕! 오늘은 뭘 할까?</Text>
+    <Text style={[typography.body, styles.greeting, { color: palette.ink1 }]}>안녕하세요! 오늘은 무엇부터 시작할까요?</Text>
     {cards.length > 0 && <View style={styles.cards}>
       {cards.map(card => <Pressable key={card.kind === 'request' ? `request:${card.wireId}` : card.kind} accessibilityRole="button"
         accessibilityLabel={[card.heading, card.title, card.preview, relativeTime(card.lastActive, nowMs)].filter(Boolean).join(', ')}
@@ -115,7 +115,7 @@ export function HomeScreen() {
     </ScrollView>
     <View style={styles.composer}>
       <ThemedInput accessibilityLabel="새 대화 입력" value={text} onChangeText={setText} multiline editable={snap.auth.authenticated && !sending && !busy}
-        placeholder={connected ? '새 대화를 시작해' : '서버에 연결하면 쓸 수 있어'}
+        placeholder={connected ? '새 대화를 시작해보세요' : '서버에 연결하면 입력할 수 있어요'}
         style={[styles.input, { color: palette.ink1, backgroundColor: palette.surface3, borderColor: palette.surface2,
           maxHeight: composerInputMaxHeight(contentHeight) }]} />
       <Pressable accessibilityRole="button" accessibilityLabel="전송" accessibilityState={{ disabled: !canSend }}

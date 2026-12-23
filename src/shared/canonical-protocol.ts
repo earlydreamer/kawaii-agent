@@ -60,7 +60,12 @@ export function classifyCanonicalAdmission(status: unknown): CanonicalAdmission 
 export interface CanonicalPrompt {
   kind: "approval" | "clarify"; session_id: string; prompt_id: string; execution_generation: number;
   params: Record<string, unknown>;
+  createdAt?: number;
+  deadlineAt?: number;
+  remainingS?: number;
+  restored?: boolean;
 }
+const finiteNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 export function normalizeCanonicalPrompt(kind: unknown, sessionId: string, prompt: unknown): CanonicalPrompt | undefined {
   if ((kind !== "approval" && kind !== "clarify") || !nonempty(sessionId) || !record(prompt) ||
       (prompt.kind !== undefined && prompt.kind !== kind && !(kind === "approval" && (prompt.kind === "access" || prompt.kind === "network"))) ||
@@ -81,7 +86,13 @@ export function normalizeCanonicalPrompt(kind: unknown, sessionId: string, promp
     params = { session_id: sessionId, ...(prompt.answers !== undefined ? { answers: prompt.answers } : {}),
       questions: prompt.questions ?? [{ qid: prompt.prompt_id, question: prompt.question, choices, multi_select: prompt.multi_select }] };
   }
-  return { kind, session_id: sessionId, prompt_id: prompt.prompt_id, execution_generation: prompt.execution_generation, params };
+  return {
+    kind, session_id: sessionId, prompt_id: prompt.prompt_id, execution_generation: prompt.execution_generation, params,
+    ...(finiteNumber(prompt.created_at) ? { createdAt: prompt.created_at } : {}),
+    ...(finiteNumber(prompt.deadline_at) ? { deadlineAt: prompt.deadline_at } : {}),
+    ...(finiteNumber(prompt.remaining_s) ? { remainingS: prompt.remaining_s } : {}),
+    ...(typeof prompt.restored === "boolean" ? { restored: prompt.restored } : {}),
+  };
 }
 
 export function synthesizeSnapshotPrompts(sessionId: string, value: unknown): CanonicalPrompt[] {
@@ -92,16 +103,28 @@ export function synthesizeSnapshotPrompts(sessionId: string, value: unknown): Ca
   });
 }
 
-const refusalReasons = ["revision_conflict", "stale_generation", "session_busy", "use_session_mutation_model", "confirmation_required",
+const refusalReasons = ["revision_conflict", "stale_generation", "stale_epoch", "session_busy", "use_session_mutation_model", "confirmation_required",
+  "provider_reauth_required", "model_resolution_failed",
   "invalid_params", "admission_conflict", "permission_denied", "not_found", "storage_unavailable", "runtime_draining", "runtime_retired", "profile_mismatch", "unknown_execution", "approval_not_pending"] as const;
 export type CanonicalRefusalReason = typeof refusalReasons[number];
-export interface CanonicalRefusal { reason: CanonicalRefusalReason; revision?: number; executionGeneration?: number; confirm?: string }
+export interface CanonicalRefusal {
+  reason: CanonicalRefusalReason;
+  revision?: number;
+  executionGeneration?: number;
+  confirm?: string;
+  detail?: string;
+  field?: string;
+}
 export function parseCanonicalRefusal(code: unknown, errorData: unknown): CanonicalRefusal | undefined {
   if (code !== 4001 || !record(errorData) || typeof errorData.reason !== "string" || !refusalReasons.some(reason => reason === errorData.reason)) return;
+  const detail = typeof errorData.detail === "string" && errorData.detail.trim().length > 0 ? errorData.detail.trim() : undefined;
+  const field = typeof errorData.field === "string" && errorData.field.trim().length > 0 ? errorData.field.trim() : undefined;
   return { reason: errorData.reason as CanonicalRefusalReason,
     ...(integer(errorData.revision) ? { revision: errorData.revision } : {}),
     ...(integer(errorData.execution_generation) ? { executionGeneration: errorData.execution_generation } : {}),
-    ...(typeof errorData.confirm === "string" ? { confirm: errorData.confirm } : {}) };
+    ...(typeof errorData.confirm === "string" ? { confirm: errorData.confirm } : {}),
+    ...(detail !== undefined ? { detail } : {}),
+    ...(field !== undefined ? { field } : {}) };
 }
 
 export interface CanonicalFence { revision?: number; executionGeneration?: number; subscriptionId?: string }

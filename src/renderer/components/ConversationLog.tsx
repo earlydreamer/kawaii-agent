@@ -1,4 +1,4 @@
-import { Fragment, useLayoutEffect, useMemo, useRef } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import type { ConnectionSummary, FileAttachment, ImageAttachment } from "../../shared/protocol";
 import { sessionFileLinks } from "../../shared/session-file-links";
 import { profileDisplayName } from "../lib/format";
@@ -62,6 +62,16 @@ export function ConversationLog({
     if (panel && followLatest.current) panel.scrollTop = panel.scrollHeight;
   }, [messages, targetKey]);
 
+  useEffect(() => {
+    const panel = conversationRef.current;
+    if (!panel || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (followLatest.current) panel.scrollTop = panel.scrollHeight;
+    });
+    observer.observe(panel);
+    return () => observer.disconnect();
+  }, []);
+
   const summarizedRuns = new Set<string>();
   const lastUser = [...messages].reverse().find(message => message.role === "user");
   const lastAssistant = [...messages].reverse().find(message => message.role === "assistant" && message.text.trim());
@@ -110,7 +120,7 @@ export function ConversationLog({
                       </svg>
                     </summary>
                     <div className="history-action-list">
-                      <p>대화 기록만 바뀌며 실행된 외부 작업은 되돌리지 않아.</p>
+                      <p>대화 기록만 바뀌며 실행된 외부 작업은 되돌리지 않아요.</p>
                       {onUndo ? <button type="button" className="quiet-button" disabled={busy || historyPending || lastUser?.rowId === undefined}
                         onClick={() => void onUndo()}>마지막 턴 되돌리기</button> : null}
                       {onRegenerate ? <button type="button" className="quiet-button" disabled={busy || historyPending || !canRegenerate}

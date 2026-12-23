@@ -47,9 +47,9 @@ describe('approvalTarget', () => {
 
 describe('승인 카드 문구', () => {
   it('종류별 제목·부제·활동·말풍선 문구를 고른다', () => {
-    expect(approvalCopy()).toEqual({ title: '명령 실행을 허용할까?', subject: '명령', detail: '명령 실행 허용', pending: '명령 실행 허용이 필요해' });
-    expect(approvalCopy({ kind: 'access', path: '/srv' })).toEqual({ title: '폴더 접근을 허용할까?', subject: '요청', detail: '폴더 접근: /srv', pending: '폴더 접근 허용이 필요해' });
-    expect(approvalCopy({ kind: 'network', host: 'api.example.com' })).toEqual({ title: '사이트 접속을 허용할까?', subject: '요청', detail: '사이트 접속: api.example.com', pending: '사이트 접속 허용이 필요해' });
+    expect(approvalCopy()).toEqual({ title: '명령 실행을 허용할까요?', subject: '명령', detail: '명령 실행 허용', pending: '명령 실행 허용이 필요해요' });
+    expect(approvalCopy({ kind: 'access', path: '/srv' })).toEqual({ title: '폴더 접근을 허용할까요?', subject: '요청', detail: '폴더 접근: /srv', pending: '폴더 접근 허용이 필요해요' });
+    expect(approvalCopy({ kind: 'network', host: 'api.example.com' })).toEqual({ title: '사이트 접속을 허용할까요?', subject: '요청', detail: '사이트 접속: api.example.com', pending: '사이트 접속 허용이 필요해요' });
   });
 
   it('대상 상자에 폴더·권한, 사이트·라벨 줄을 만든다', () => {

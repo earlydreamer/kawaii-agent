@@ -43,7 +43,7 @@ describe("SettingsModal", () => {
   it("wraps keyboard focus at the dialog boundaries without blocking inner tab stops", () => {
     render(<SettingsModal settings={settings} onClose={() => undefined} onSaved={async () => undefined} />);
     const first = screen.getByLabelText("Hermes 주소");
-    const last = screen.getByRole("button", { name: "취소" });
+    const last = screen.getByRole("button", { name: "닫기" });
     expect(document.activeElement).toBe(first);
 
     fireEvent.keyDown(first, { key: "Tab", shiftKey: true });

@@ -184,7 +184,7 @@ it("does not apply a late result after reconnect or an unsupported-RPC fallback"
   expect(conversation.getProgress().compression?.phase).toBe("settled"); expect(conversation.getDisplay()?.messages).toEqual([]);
   request.mockRejectedValueOnce(new GatewayRpcError(-32601));
   await expect(conversation.compressSession("")).rejects.toThrow();
-  expect(conversation.getProgress().compression).toMatchObject({ phase: "failed", text: "이 서버는 수동 압축을 지원하지 않아." });
+  expect(conversation.getProgress().compression).toMatchObject({ phase: "failed", text: "이 서버는 수동 압축을 지원하지 않아요." });
   expect(request.mock.calls.some(([method]) => method === "command.dispatch" || method === "prompt.submit")).toBe(false);
 });
 

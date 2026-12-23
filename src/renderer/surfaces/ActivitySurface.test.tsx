@@ -291,21 +291,21 @@ describe("ActivitySurface", () => {
         activityLog={{ skippedLines: 3, truncated: true, lastWriteFailureAt: failedAt }}
       />,
     );
-    expect(screen.getByText("손상된 기록 3줄은 건너뛰었어.")).toBeTruthy();
-    expect(screen.getByText("최근 기록만 불러왔어. 더 오래된 기록은 파일에 그대로 남아 있어.")).toBeTruthy();
-    expect(screen.getByText(`활동 기록 저장에 실패한 적이 있어(마지막 ${new Date(failedAt).toLocaleString("ko-KR")}). 일부 기록이 빠졌을 수 있어.`)).toBeTruthy();
+    expect(screen.getByText("손상된 기록 3줄은 건너뛰었어요.")).toBeTruthy();
+    expect(screen.getByText("최근 기록만 불러왔어요. 더 오래된 기록은 파일에 그대로 남아 있어요.")).toBeTruthy();
+    expect(screen.getByText(`활동 기록 저장에 실패한 적이 있어요(마지막 ${new Date(failedAt).toLocaleString("ko-KR")}). 일부 기록이 빠졌을 수 있어요.`)).toBeTruthy();
   });
 
   it("shows a stored-log read failure as an error, not as an empty history", () => {
     const { rerender } = render(
       <ActivitySurface connection={CONNECTED} activities={[]} activityLog={{ failed: true }} />,
     );
-    expect(screen.getByRole("alert").textContent).toBe("저장된 활동 기록을 읽지 못했어. 지금 받은 활동만 보여 줄게.");
-    expect(screen.queryByText("아직 받은 작업 활동이 없어.")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toBe("저장된 활동 기록을 읽지 못했어요. 지금 받은 활동만 보여드릴게요.");
+    expect(screen.queryByText("아직 받은 작업 활동이 없어요.")).toBeNull();
     rerender(
       <ActivitySurface connection={CONNECTED} activities={[]} activityLog={{ skippedLines: 0, truncated: false }} />,
     );
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.getByText("아직 받은 작업 활동이 없어.")).toBeTruthy();
+    expect(screen.getByText("아직 받은 작업 활동이 없어요.")).toBeTruthy();
   });
 });

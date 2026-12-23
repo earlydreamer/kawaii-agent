@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ApprovalChoice, ConnectionSummary } from "../../shared/protocol";
 import { actionKey, type ActionReference } from "../../shared/surface-state";
 import type { PendingAction } from "../types";
@@ -16,9 +16,14 @@ export function ActionSurface({
   onResolve: (choice: ApprovalChoice, action: ActionReference) => Promise<void>;
   onClarify: (action: ActionReference, answers: Record<string, string>) => Promise<void>;
 }) {
-  const [copied, setCopied] = useState(false);
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const key = action ? actionKey(action) : undefined;
-  useEffect(() => { setCopied(false); }, [key]);
+  useEffect(() => {
+    if (copyTimer.current) { clearTimeout(copyTimer.current); copyTimer.current = undefined; }
+    setCopyState("idle");
+  }, [key]);
+  useEffect(() => () => { if (copyTimer.current) clearTimeout(copyTimer.current); }, []);
   const actionSession = action?.sessionId
     ? connection?.sessions?.find((session) => session.id === action.sessionId)?.title?.trim() || action.sessionId
     : undefined;
@@ -27,15 +32,21 @@ export function ActionSurface({
 
   async function copyCommand() {
     if (!action?.command) return;
-    await navigator.clipboard.writeText(action.command);
-    setCopied(true);
+    if (copyTimer.current) clearTimeout(copyTimer.current);
+    try {
+      await navigator.clipboard.writeText(action.command);
+      setCopyState("copied");
+    } catch {
+      setCopyState("failed");
+    }
+    copyTimer.current = setTimeout(() => setCopyState("idle"), 2000);
   }
 
   return (
     <main className="action-surface">
       <header className="action-header drag-region">
         <div className="action-header-text">
-          <h1>{isClarify ? "질문에 답해줄래?" : copy.title}</h1>
+          <h1>{isClarify ? "질문에 답해주세요" : copy.title}</h1>
           <p>{isClarify
             ? (actionSession ? `'${actionSession}' 세션의 질문` : "Hermes의 질문")
             : (actionSession ? `'${actionSession}' 세션의 ${copy.subject}` : `Hermes의 ${copy.subject}`)}</p>
@@ -45,10 +56,10 @@ export function ActionSurface({
             type="button"
             className="icon-button no-drag"
             onClick={() => void copyCommand()}
-            aria-label={copied ? "복사됨" : "명령 복사"}
-            title="명령 복사"
+            aria-label={copyState === "copied" ? "복사됨" : copyState === "failed" ? "복사 실패" : "명령 복사"}
+            title={copyState === "failed" ? "복사 실패" : "명령 복사"}
           >
-            {copied ? (
+            {copyState === "copied" ? (
               <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                 <path d="M3 8.5l3.2 3L13 4.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
@@ -64,7 +75,7 @@ export function ActionSurface({
           type="button"
           className="icon-button close-button no-drag"
           aria-label="나중에 보기"
-          title="창만 닫기(요청은 남아 있어)"
+          title="창만 닫아요(요청은 남아 있어요)"
           onClick={() => void window.agentClient.closeCurrentWindow()}
         >
           <svg width="13" height="13" viewBox="0 0 14 14" fill="none" aria-hidden="true">

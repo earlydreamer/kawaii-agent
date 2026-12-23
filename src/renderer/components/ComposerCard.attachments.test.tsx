@@ -87,7 +87,7 @@ it("turns the eleventh attachment into an error chip and blocks submission", asy
   const { container, send } = setup();
   fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: Array.from({ length: 11 }, (_, index) =>
     new File([`f${index}`], `f${index}.txt`, { type: "text/plain" })) } });
-  expect(await screen.findByText("첨부는 한 번에 10개, 합계 74MB까지 보낼 수 있어.")).toBeTruthy();
+  expect(await screen.findByText("첨부는 한 번에 10개, 합계 74MB까지 보낼 수 있어요.")).toBeTruthy();
   await waitFor(() => expect(screen.queryByText("읽는 중…")).toBeNull());
   expect(screen.getByText("f10.txt")).toBeTruthy();
   fireEvent.submit(container.querySelector("form")!);
@@ -138,7 +138,7 @@ it("aligns drop items to files so a leading string item does not shift the folde
     { kind: "string", webkitGetAsEntry: () => null },
     { kind: "file", webkitGetAsEntry: () => ({ isDirectory: true }) }, { kind: "file", webkitGetAsEntry: () => ({ isDirectory: false }) },
   ] } });
-  expect(props.onLocalError).toHaveBeenCalledWith("폴더는 첨부할 수 없어. 파일을 골라줘.");
+  expect(props.onLocalError).toHaveBeenCalledWith("파일만 첨부할 수 있어요. 폴더 안의 파일을 선택해주세요.");
   expect(screen.queryByText("folder")).toBeNull();
   expect(screen.getByText("note.txt")).toBeTruthy();
 });
@@ -158,7 +158,7 @@ it("applies the ten-file cap to pet-dropped attachments and blocks submission", 
   })) }} />);
   expect(container.querySelectorAll(".attach-chip-error")).toHaveLength(1);
   expect(screen.getByText("pet10.txt")).toBeTruthy();
-  expect(screen.getByText("첨부는 한 번에 10개, 합계 74MB까지 보낼 수 있어.")).toBeTruthy();
+  expect(screen.getByText("첨부는 한 번에 10개, 합계 74MB까지 보낼 수 있어요.")).toBeTruthy();
   fireEvent.submit(container.querySelector("form")!);
   expect(send).not.toHaveBeenCalled();
 });
@@ -184,7 +184,7 @@ it("drops folder entries from a file drop and reports them while attaching the r
   fireEvent.drop(input, { dataTransfer: { types: ["Files"], files: [new File(["x"], "folder"), new File(["note"], "note.txt", { type: "text/plain" })], items: [
     { kind: "file", webkitGetAsEntry: () => ({ isDirectory: true }) }, { kind: "file", webkitGetAsEntry: () => ({ isDirectory: false }) },
   ] } });
-  expect(props.onLocalError).toHaveBeenCalledWith("폴더는 첨부할 수 없어. 파일을 골라줘.");
+  expect(props.onLocalError).toHaveBeenCalledWith("파일만 첨부할 수 있어요. 폴더 안의 파일을 선택해주세요.");
   expect(screen.queryByText("folder")).toBeNull();
   await waitFor(() => expect(screen.getByText("note.txt")).toBeTruthy());
 });

@@ -140,7 +140,7 @@ export function ScheduledJobsPanel({ target, disabled }: {
     if (options.status === "fulfilled") setAdvanced(options.value);
     if (skills.status === "fulfilled") setProfileSkills(skills.value.skills);
     if (tools.status === "fulfilled") setToolsets(tools.value);
-    setAdvancedError(results.some(result => result.status === "rejected") ? "일부 고급 입력 지원·선택지를 읽지 못했어. 확인한 선택지와 기존 값을 유지해줘." : undefined);
+    setAdvancedError(results.some(result => result.status === "rejected") ? "일부 고급 입력 지원·선택지를 읽지 못했어요. 확인한 선택지와 기존 값을 유지해주세요." : undefined);
   }
 
   async function load() {
@@ -226,18 +226,18 @@ export function ScheduledJobsPanel({ target, disabled }: {
       if (!fresh(requestEpoch)) return;
       if (result.jobSaved || result.outcomeUnknown) {
         setNotice(result.outcomeUnknown
-          ? (result.error ?? "생성 접수 여부를 확인하지 못했어. 재생성하지 말고 목록에서 확인해줘.")
-          : `잡은 저장됐지만 등록·설정 확인을 마치지 못했어${result.error ? ` — ${result.error}` : ""}. 같은 잡을 다시 만들지 말고 목록에서 확인해줘.`);
+          ? (result.error ?? "생성 접수 여부를 확인하지 못했어요. 재생성하지 말고 목록에서 확인해주세요.")
+          : `작업을 저장했지만 등록·설정 확인을 마치지 못했어요${result.error ? ` — ${result.error}` : ""}. 같은 작업을 다시 만들지 말고 목록에서 확인해주세요.`);
         setCreateOpen(false);
         setDraft(EMPTY_DRAFT);
         await load();
         return;
       }
       if (!result.ok) {
-        setFormError(result.error ?? "저장하지 못했어.");
+        setFormError(result.error ?? "저장하지 못했어요.");
         return;
       }
-      setNotice("예약 작업을 만들고 목록을 다시 불러왔어.");
+      setNotice("예약 작업을 만들고 목록을 다시 불러왔어요.");
       setCreateOpen(false);
       setDraft(EMPTY_DRAFT);
       await load();
@@ -259,11 +259,11 @@ export function ScheduledJobsPanel({ target, disabled }: {
       const result = await window.agentClient.updateCronJob(jobId, draftToInput(editing.draft, true), target);
       if (!fresh(requestEpoch)) return;
       if (!result.ok) {
-        setRowError((prev) => ({ ...prev, [jobId]: result.error ?? "수정하지 못했어." }));
+        setRowError((prev) => ({ ...prev, [jobId]: result.error ?? "수정하지 못했어요." }));
         if (result.jobSaved) { setEditing(undefined); await load(); }
         return;
       }
-      setNotice("예약 작업을 수정하고 목록을 다시 불러왔어.");
+      setNotice("예약 작업을 수정하고 목록을 다시 불러왔어요.");
       setEditing(undefined);
       await load();
     } catch (reason) {
@@ -283,10 +283,10 @@ export function ScheduledJobsPanel({ target, disabled }: {
       const result = await window.agentClient.setCronJobPaused(job.id, paused, target);
       if (!fresh(requestEpoch)) return;
       if (!result.ok) {
-        setRowError((prev) => ({ ...prev, [job.id]: result.error ?? "상태를 바꾸지 못했어." }));
+        setRowError((prev) => ({ ...prev, [job.id]: result.error ?? "상태를 바꾸지 못했어요." }));
         return;
       }
-      setNotice(paused ? "예약 작업을 일시정지하고 목록을 다시 불러왔어." : "예약 작업을 다시 켜고 목록을 다시 불러왔어.");
+      setNotice(paused ? "예약 작업을 일시정지하고 목록을 다시 불러왔어요." : "예약 작업을 다시 켜고 목록을 다시 불러왔어요.");
       await load();
     } catch (reason) {
       if (fresh(requestEpoch)) setRowError((prev) => ({ ...prev, [job.id]: toErrorMessage(reason) }));
@@ -311,13 +311,13 @@ export function ScheduledJobsPanel({ target, disabled }: {
       if (!fresh(requestEpoch)) return;
       if (result.ok) {
         const status = result.job?.lastStatus ? (STATUS_LABEL[result.job.lastStatus] ?? result.job.lastStatus) : undefined;
-        setNotice(status ? `'${job.name}' 실행이 끝났어 — ${status}.` : `'${job.name}' 실행이 끝났어.`);
+        setNotice(status ? `'${job.name}' 실행이 끝났어요 — ${status}.` : `'${job.name}' 실행이 끝났어요.`);
       } else if (result.conflict) {
-        setRowError((prev) => ({ ...prev, [job.id]: result.error ?? "실행 요청이 충돌했어. 목록과 이력을 다시 확인해줘." }));
+        setRowError((prev) => ({ ...prev, [job.id]: result.error ?? "실행 요청이 충돌했어요. 목록과 이력을 다시 확인해주세요." }));
       } else if (result.outcomeUnknown) {
-        setRowError((prev) => ({ ...prev, [job.id]: result.error ?? "실행 결과를 확인하지 못했어." }));
+        setRowError((prev) => ({ ...prev, [job.id]: result.error ?? "실행 결과를 확인하지 못했어요." }));
       } else {
-        setRowError((prev) => ({ ...prev, [job.id]: result.error ?? "실행하지 못했어." }));
+        setRowError((prev) => ({ ...prev, [job.id]: result.error ?? "실행하지 못했어요." }));
       }
       await load();
     } catch (reason) {
@@ -339,11 +339,11 @@ export function ScheduledJobsPanel({ target, disabled }: {
       const result = await window.agentClient.deleteCronJob(job.id, target);
       if (!fresh(requestEpoch)) return;
       if (!result.ok) {
-        setRowError((prev) => ({ ...prev, [job.id]: result.error ?? "삭제하지 못했어." }));
+        setRowError((prev) => ({ ...prev, [job.id]: result.error ?? "삭제하지 못했어요." }));
         return;
       }
       setConfirmDelete(undefined);
-      setNotice("예약 작업을 삭제하고 목록을 다시 불러왔어.");
+      setNotice("예약 작업을 삭제하고 목록을 다시 불러왔어요.");
       await load();
     } catch (reason) {
       if (fresh(requestEpoch)) {
@@ -368,7 +368,7 @@ export function ScheduledJobsPanel({ target, disabled }: {
       const rows = [...available, ...selected.filter(id => !available.some(row => row.id === id)).map(id => ({ id, name: `${id} (기존 값·현재 선택지에 없음)` }))];
       return <fieldset disabled={busyForm}><legend>{label}</legend>{rows.length ? rows.map(row => <label key={row.id} className="cron-check">
         <input type="checkbox" checked={selected.includes(row.id)} onChange={event => onChange(event.target.checked ? [...selected, row.id] : selected.filter(id => id !== row.id))} />
-        <span>{row.name}</span></label>) : <span className="muted">확인한 선택지가 없어. 기존 값은 유지해.</span>}</fieldset>;
+        <span>{row.name}</span></label>) : <span className="muted">확인한 선택지가 없어요. 기존 값은 유지해요.</span>}</fieldset>;
     };
     return <div className="cron-job-form">
       <label className="cron-field">
@@ -408,12 +408,12 @@ export function ScheduledJobsPanel({ target, disabled }: {
             <option key={t.id} value={t.id}>{targetLabel(t)}</option>
           ))}
         </select>
-        {targetsError ? <span className="muted cron-hint">전달 대상을 불러오지 못했어({targetsError}) — local로만 저장할 수 있어요.</span> : null}
+        {targetsError ? <span className="muted cron-hint">전달 대상을 불러오지 못했어요({targetsError}). local로만 저장할 수 있어요.</span> : null}
       </label>
       <details>
         <summary>고급 예약 설정</summary>
         {advancedError ? <p className="muted">{advancedError}</p> : null}
-        {!advanced ? <p className="muted">서버의 고급 입력 지원을 확인한 뒤 선택할 수 있어. 기본 필드는 계속 쓸 수 있어.</p> : null}
+        {!advanced ? <p className="muted">서버의 고급 입력 지원을 확인한 뒤 선택할 수 있어요. 기본 필드는 계속 쓸 수 있어요.</p> : null}
         {supports("model") && supports("provider") && !d.noAgent ? <label className="cron-field"><span>실행 모델·제공자</span>
           <select aria-label="예약 실행 모델" value={d.modelChoice} disabled={busyForm} onChange={event => setD({ modelChoice: event.target.value })}>
             <option value="">서버 프로필 기본값</option>
@@ -423,14 +423,14 @@ export function ScheduledJobsPanel({ target, disabled }: {
           </select></label> : null}
         {supports("skills") && !d.noAgent ? choose("실행 스킬", d.skills, profileSkills.filter(skill => skill.enabled).map(skill => ({ id: skill.name, name: skill.name })), skills => setD({ skills })) : null}
         {supports("workdir") ? <label className="cron-field"><span>서버 작업 경로</span><input aria-label="서버 작업 경로" value={d.workdir} disabled={busyForm} onChange={event => setD({ workdir: event.target.value })} />
-          <span className="muted cron-hint">연결한 서버의 경로야. 비우면 서버 기본값을 사용해.</span></label> : null}
+          <span className="muted cron-hint">연결한 서버의 경로예요. 비우면 서버 기본값을 사용해요.</span></label> : null}
         {supports("repeat") ? <label className="cron-field"><span>반복 횟수</span><input aria-label="반복 횟수" type="number" min="1" step="1" value={d.repeat} disabled={busyForm} onChange={event => setD({ repeat: event.target.value })} />
-          <span className="muted cron-hint">총 실행 횟수야{original?.repeat ? ` · 완료 ${original.repeat.completed}회` : ""}. 생성에서 비우면 일정의 서버 기본값, 편집에서 지우면 횟수 제한을 해제해. 유한 횟수는 일시정지 상태로 저장·확인한 뒤 활성화해.</span></label> : null}
+          <span className="muted cron-hint">총 실행 횟수예요{original?.repeat ? ` · 완료 ${original.repeat.completed}회` : ""}. 생성에서 비우면 일정의 서버 기본값, 편집에서 지우면 횟수 제한을 해제해요. 유한 횟수는 일시정지 상태로 저장·확인한 뒤 활성화해요.</span></label> : null}
         {supports("enabled_toolsets") && !d.noAgent ? <div>
           <label className="cron-field"><span>도구 구성 범위</span><select aria-label="도구 구성 범위" value={d.enabledToolsets === null ? "inherit" : "selected"} disabled={busyForm}
             onChange={event => setD({ enabledToolsets: event.target.value === "inherit" ? null : [] })}><option value="inherit">서버 기본값 상속</option><option value="selected">선택한 구성만</option></select></label>
           {d.enabledToolsets !== null ? choose("허용 도구 구성", d.enabledToolsets, toolsets.map(tool => ({ id: tool.name, name: tool.label || tool.name })), enabledToolsets => setD({ enabledToolsets })) : null}
-          <p className="muted cron-hint">이 안정판 REST 경로에서는 빈 허용 목록을 새로 저장할 수 없어. 기존의 빈 목록은 바꾸지 않으면 유지돼.</p>
+          <p className="muted cron-hint">이 안정판 REST 경로에서는 빈 허용 목록을 새로 저장할 수 없어요. 기존의 빈 목록은 바꾸지 않으면 유지돼요.</p>
         </div> : null}
         {supports("context_from") ? choose("참조할 예약 결과", d.contextFrom, [{ id: "self", name: "이 작업의 이전 결과 (self)" }, ...(jobs ?? []).filter(job => job.id !== original?.id).map(job => ({ id: job.id, name: job.name }))], contextFrom => setD({ contextFrom })) : null}
       </details>
@@ -441,7 +441,7 @@ export function ScheduledJobsPanel({ target, disabled }: {
     <h3>예약 작업</h3>
     <p className="muted">
       {target.profileId ? `${target.profileId} 프로필` : "서버 기본 프로필"}에 저장된 예약 작업이에요.
-      최신 상태와 실행 결과는 목록을 다시 불러와 확인해줘요.
+      최신 상태와 실행 결과는 목록을 다시 불러와 확인해주세요.
     </p>
     <div className="button-row">
       <button className="quiet-button" type="button" disabled={busy} onClick={() => void load()}>
@@ -489,7 +489,7 @@ export function ScheduledJobsPanel({ target, disabled }: {
           <p className="muted">
             {job.scheduleDisplay ?? job.scheduleKind ?? "일정 없음"}
             {job.nextRunAt ? ` · 저장된 예약 시각 ${formatIso(job.nextRunAt)}` : ""}
-            {overdue(job) ? " · 예정 시각이 지났어요 — 목록을 다시 불러와 실행 결과를 확인해줘요" : ""}
+            {overdue(job) ? " · 예정 시각이 지났어요. 목록을 다시 불러와 실행 결과를 확인해주세요" : ""}
           </p>
           {job.lastRunAt ? <p className="muted">
             마지막 실행 {formatIso(job.lastRunAt)}
@@ -499,7 +499,7 @@ export function ScheduledJobsPanel({ target, disabled }: {
           {job.lastError ? <p className="error-banner" role="alert">{job.lastError}</p> : null}
           {job.lastDeliveryError ? <p className="muted">전달 실패: {job.lastDeliveryError}</p> : null}
           {job.latestExecution && !live && job.latestExecution.status === "unknown" ? (
-            <p className="muted">마지막 실행이 중단됐어 — 실행 주체 프로세스가 종료돼 결과를 확인할 수 없어요.</p>
+            <p className="muted">마지막 실행이 중단됐어요. 실행 주체 프로세스가 종료돼 결과를 확인할 수 없어요.</p>
           ) : null}
           {job.deliver && job.deliver !== "local" ? <p className="muted">전달 대상: {job.deliver}</p> : null}
           {rowError[job.id] ? <p className="error-banner" role="alert">{rowError[job.id]}</p> : null}
@@ -528,7 +528,7 @@ export function ScheduledJobsPanel({ target, disabled }: {
               </button>
             ) : null}
             {terminal ? (
-              <span className="muted cron-hint">끝난 작업이에요 — 다시 예약하려면 새로 만들어줘요.</span>
+              <span className="muted cron-hint">끝난 작업이에요. 다시 예약하려면 새로 만들어주세요.</span>
             ) : (<>
               <button className="quiet-button" type="button"
                 disabled={disabled || triggering[job.id] === true || live}
@@ -563,7 +563,7 @@ export function ScheduledJobsPanel({ target, disabled }: {
             {rs?.list ? (
               rs.list.runs.length === 0 ? (
                 <p className="muted">
-                  서버가 반환한 실행 이력이 없어.
+                  서버가 반환한 실행 이력이 없어요.
                 </p>
               ) : (
                 <ul className="credential-list">

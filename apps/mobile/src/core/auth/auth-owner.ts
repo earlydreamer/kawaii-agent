@@ -184,19 +184,19 @@ export class AuthOwner {
 
   async login(): Promise<void> {
     const loopback = this.browser.loopback;
-    if (!loopback) throw new Error('이 빌드에는 로그인 loopback 모듈이 없어.');
+    if (!loopback) throw new Error('이 빌드에는 로그인 loopback 모듈이 없어요.');
     const previous = this.state;
     const isCurrentLogin = this.coordinator.beginLogin(this.baseUrl);
     let cancelled = false;
     let timedOut = false;
     this.abortLogin = () => { cancelled = true; void loopback.cancel(); };
-    const checkCancelled = () => { if (cancelled) throw new Error('로그인을 취소했어.'); };
+    const checkCancelled = () => { if (cancelled) throw new Error('로그인을 취소했어요.'); };
     this.setState('signing-in');
     let deadline: ReturnType<typeof setTimeout> | undefined;
     try {
       const status = await requestJson<{ auth_flows?: string[] }>(this.baseUrl + '/api/status', {});
       checkCancelled();
-      if (!status.auth_flows?.includes('native_pkce')) throw new Error('서버가 native_pkce를 제공하지 않아.');
+      if (!status.auth_flows?.includes('native_pkce')) throw new Error('서버가 native_pkce를 제공하지 않아요.');
       const bytes = await Crypto.getRandomBytesAsync(32);
       const verifier = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
       const state = Crypto.randomUUID() + Crypto.randomUUID();
@@ -214,17 +214,17 @@ export class AuthOwner {
       void this.browser.open(this.baseUrl + '/auth/native/authorize?' + query.toString())
         .catch(() => { void loopback.cancel(); });
       const result = await callback;
-      if (result.state !== state) throw new Error('로그인 state가 일치하지 않아.');
+      if (result.state !== state) throw new Error('로그인 state가 일치하지 않아요.');
       const tokens = parseTokens(await requestJson(this.baseUrl + '/auth/native/token', { method: 'POST',
         headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: result.code, code_verifier: verifier }) }));
-      if (!isCurrentLogin()) throw new Error('이전 로그인 결과는 폐기했어.');
+      if (!isCurrentLogin()) throw new Error('이전 로그인 결과는 폐기했어요.');
       await this.replaceTokens(tokens, Crypto.randomUUID());
       this.setState('ready');
     } catch (error) {
       if (this.state === 'signing-in') this.setState(previous === 'signing-in' ? 'signed-out' : previous);
       // 네이티브 loopback 취소 문구는 사용자 취소와 기한 초과를 구분하지 못하므로 여기서 바꾼다.
-      if (cancelled) throw new Error('로그인을 취소했어.');
-      if (timedOut) throw new Error('로그인 시간(5분)이 지나 취소했어. 다시 로그인해줘.');
+      if (cancelled) throw new Error('로그인을 취소했어요.');
+      if (timedOut) throw new Error('로그인 시간(5분)이 지나 취소했어요. 다시 로그인해주세요.');
       throw error;
     } finally {
       clearTimeout(deadline);
@@ -248,7 +248,7 @@ export class AuthOwner {
 
   private reauthRequired(): GatewayReauthRequiredError {
     this.setState('reauth-required');
-    return new GatewayReauthRequiredError('로그인이 만료됐어. 다시 로그인해줘.');
+    return new GatewayReauthRequiredError('로그인이 만료됐어요. 다시 로그인해주세요.');
   }
 
   private async accessToken(options?: NativeAccessTokenOptions): Promise<string> {
@@ -313,7 +313,7 @@ export class AuthOwner {
       if (isStatus(error, 403)) throw this.reauthRequired();
       throw error;
     }
-    if (typeof body.ticket !== 'string' || !body.ticket) throw new Error('서버가 WebSocket ticket을 반환하지 않았어.');
+    if (typeof body.ticket !== 'string' || !body.ticket) throw new Error('서버가 WebSocket ticket을 반환하지 않았어요.');
     return body.ticket;
   }
 

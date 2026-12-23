@@ -17,10 +17,10 @@ async function readIndex(): Promise<IndexEntry[]> {
   const raw = await SecureStore.getItemAsync(indexKey);
   if (!raw) return [];
   let parsed: unknown;
-  try { parsed = JSON.parse(raw); } catch { throw new Error('알림 설정 목록을 읽지 못했어.'); }
+  try { parsed = JSON.parse(raw); } catch { throw new Error('알림 설정 목록을 읽지 못했어요.'); }
   if (!Array.isArray(parsed) || !parsed.every(item => item && typeof item.owner === 'string' && Array.isArray(item.keys)
     && item.keys.every((key: unknown) => typeof key === 'string' && /^[a-f0-9]{64}$/.test(key)))) {
-    throw new Error('알림 설정 목록을 읽지 못했어.');
+    throw new Error('알림 설정 목록을 읽지 못했어요.');
   }
   return parsed as IndexEntry[];
 }

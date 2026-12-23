@@ -130,7 +130,7 @@ export class ConnectionOwner {
       if (this.attachmentReady) return;
     }
     try { await this.negotiateAttachments(socketGen); }
-    catch { throw new Error('첨부 파일 전송을 위한 Gateway 협상에 실패했어. 다시 연결해서 시도해줘.'); }
+    catch { throw new Error('첨부 파일 전송을 위한 Gateway 협상에 실패했어요. 다시 연결해서 시도해주세요.'); }
   }
 
   /** window-owned가 아닌 요청을 먼저 받을 처리기. 처리하면 true, 아니면 false(-32601). */

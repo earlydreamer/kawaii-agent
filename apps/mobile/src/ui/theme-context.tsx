@@ -36,6 +36,6 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
 export function useAppTheme(): ThemeContextValue {
   const context = useContext(ThemeContext);
-  if (!context) throw new Error('ThemeProvider가 필요해.');
+  if (!context) throw new Error('ThemeProvider가 필요해요.');
   return context;
 }

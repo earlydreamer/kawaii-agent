@@ -102,7 +102,7 @@ describe("AccountsPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "코드 제출" }));
     await waitFor(() => expect(client.submitOAuthCode).toHaveBeenCalledWith("anthropic", "s9", "code#state", target));
     // 완료 안내는 진행 카드와 상단 알림 두 곳에 표시된다.
-    expect((await screen.findAllByText(/로그인이 완료됐어/)).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText(/로그인을 완료했어요/)).length).toBeGreaterThan(0);
     await waitFor(() => expect(client.listOAuthProviders).toHaveBeenCalledTimes(2));
   });
 
@@ -126,6 +126,6 @@ describe("AccountsPanel", () => {
     expect(client.disconnectOAuthProvider).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "해제 확인" }));
     await waitFor(() => expect(client.disconnectOAuthProvider).toHaveBeenCalledWith("anthropic", target));
-    expect(await screen.findByText(/연결을 해제했어/)).toBeTruthy();
+    expect(await screen.findByText(/연결을 해제했어요/)).toBeTruthy();
   });
 });

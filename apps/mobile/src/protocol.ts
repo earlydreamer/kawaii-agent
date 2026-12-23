@@ -8,7 +8,7 @@ export interface Tokens {
 export function gatewayBase(value: string): string {
   const url = new URL(value.trim());
   if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
-    throw new Error('자격·query·fragment가 없는 HTTPS 서버 주소를 입력해줘.');
+    throw new Error('자격·query·fragment가 없는 HTTPS 서버 주소를 입력해주세요.');
   }
   return url.toString().replace(/\/+$/, '');
 }
@@ -17,7 +17,7 @@ export function gatewayBase(value: string): string {
 export function parseTokens(body: unknown): Tokens {
   const value = (body ?? {}) as Record<string, unknown>;
   const accessToken = String(value.access_token || '');
-  if (!accessToken) throw new Error('로그인 응답에 access token이 없어.');
+  if (!accessToken) throw new Error('로그인 응답에 access token이 없어요.');
   const expiresAt = Number(value.expires_at);
   return { accessToken, refreshToken: String(value.refresh_token || ''),
     expiresAt: Number.isFinite(expiresAt) ? expiresAt : 0, provider: String(value.provider || '') };
@@ -27,7 +27,7 @@ export function parseTokens(body: unknown): Tokens {
 export function parseStoredTokens(body: unknown): Tokens {
   const value = (body ?? {}) as Record<string, unknown>;
   const accessToken = String(value.accessToken || '');
-  if (!accessToken) throw new Error('저장된 로그인에 access token이 없어.');
+  if (!accessToken) throw new Error('저장된 로그인에 access token이 없어요.');
   const expiresAt = Number(value.expiresAt);
   return { accessToken, refreshToken: String(value.refreshToken || ''),
     expiresAt: Number.isFinite(expiresAt) ? expiresAt : 0, provider: String(value.provider || '') };

@@ -68,7 +68,7 @@ export class InflightDrafts {
     const id = first;
     const text = second;
     const tray = Array.isArray(third) ? third : [];
-    if (!this.entries) throw new Error('연결 범위를 확인하지 못했어.');
+    if (!this.entries) throw new Error('연결 범위를 확인하지 못했어요.');
     const token = {};
     this.entries.set(id, { text: '', tray, sending: true, token, sentText: text, sentIds: tray.map(item => item.id) });
     this.publish();

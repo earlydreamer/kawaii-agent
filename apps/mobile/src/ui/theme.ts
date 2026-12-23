@@ -49,10 +49,10 @@ export const palettes: Record<ThemeName, Palette> = {
     surface3: '#34354A',
     ink1: '#F2F2FA',
     ink2: '#C2C3D8',
-    ink3: '#9A9CB6',
+    ink3: '#A7A9C4',
     accent: '#9C9EE4',
     accentText: '#B4B6F2',
-    accentFill: '#7F81D6',
+    accentFill: '#6567C4',
     accentTint: '#2C2D46',
     success: '#56CE8F',
     warn: '#E4B15E',
@@ -67,9 +67,9 @@ export function themeFor(scheme: 'light' | 'dark' | null | undefined): ThemeName
   return scheme === 'dark' ? 'dark' : 'light';
 }
 
-/** accentFill 위의 텍스트는 각 모드에서 대비가 충분한 기존 토큰을 쓴다. */
-export function accentForeground(theme: ThemeName): string {
-  return theme === 'dark' ? palettes.dark.canvas : palettes.light.surface3;
+/** accentFill 위의 텍스트는 데스크톱 --on-accent(#FFFFFF) 정본과 같다. */
+export function accentForeground(_theme: ThemeName): string {
+  return palettes.light.surface3;
 }
 
 const REGULAR = 'Pretendard-Regular';

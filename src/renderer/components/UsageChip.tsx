@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ConnectionSummary } from "../../shared/protocol";
 import { formatTokenCount } from "../../shared/session-usage";
 import { AccountUsagePanel } from "./AccountUsagePanel";
+import { usePopoverDismiss } from "../lib/usePopoverDismiss";
 
 const RING_RADIUS = 9;
 const RING_LENGTH = 2 * Math.PI * RING_RADIUS;
@@ -9,9 +10,17 @@ const RING_LENGTH = 2 * Math.PI * RING_RADIUS;
 export function UsageChip({ connection }: { connection: ConnectionSummary }) {
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
+  usePopoverDismiss({
+    open,
+    onClose: () => setOpen(false),
+    containerRef,
+    popoverRef,
+    id: "usage-chip",
+  });
   const usage = connection.usage;
-  const percent = usage?.context ? Math.round(usage.context.percent) : undefined;
+  const percent = usage?.context ? Math.max(0, Math.min(100, Math.round(usage.context.percent))) : undefined;
   const level = percent === undefined ? "ok" : percent >= 90 ? "error" : percent >= 70 ? "warn" : "ok";
 
   useEffect(() => {
@@ -21,7 +30,7 @@ export function UsageChip({ connection }: { connection: ConnectionSummary }) {
   if (connection.state !== "connected" || !usage) return null;
 
   return (
-    <div className="menu-wrap" onKeyDown={(event) => {
+    <div ref={containerRef} className="menu-wrap" onKeyDown={(event) => {
       if (!open) return;
       if (event.key === "Escape") {
         event.preventDefault();

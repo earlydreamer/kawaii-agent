@@ -52,7 +52,7 @@ function cleanErrorData(value: unknown): GatewayRpcErrorData | undefined {
 export class GatewaySocketClosedError extends Error {
   readonly reason: string;
   constructor(readonly code: number | undefined, reason: string) {
-    super("Gateway 연결이 종료됐어.");
+    super("Gateway 연결이 종료됐어요.");
     this.reason = reason.slice(0, 123);
   }
 }
@@ -108,10 +108,10 @@ export class GatewayRpc {
   }
 
   async connect(url: string): Promise<void> {
-    if (this.socket || this.closed) throw new Error("새 Gateway 연결 객체가 필요해.");
+    if (this.socket || this.closed) throw new Error("새 Gateway 연결 객체가 필요해요.");
     let socket: WebSocket;
     try { socket = (this.options.socketFactory ?? ((value) => new WebSocket(value)))(url); }
-    catch { throw new Error("Gateway WebSocket을 열지 못했어."); }
+    catch { throw new Error("Gateway WebSocket을 열지 못했어요."); }
     this.socket = socket;
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => this.close(), this.options.timeoutMs ?? 90_000);
@@ -203,15 +203,15 @@ export class GatewayRpc {
           }
           pending.resolve(frame.result);
         } else {
-          pending.reject(new Error("Gateway 응답 형식이 올바르지 않아."));
+          pending.reject(new Error("Gateway 응답 형식이 올바르지 않아요."));
         }
       });
     });
-    if (this.closed || !this.ready) throw new Error("Gateway가 준비 직후 연결을 종료했어.");
+    if (this.closed || !this.ready) throw new Error("Gateway가 준비 직후 연결을 종료했어요.");
   }
 
   advertiseServerRequests(): void {
-    if (!this.ready || this.closed) throw new Error("Gateway 연결이 필요해.");
+    if (!this.ready || this.closed) throw new Error("Gateway 연결이 필요해요.");
     // Separate from numeric client RPC IDs. Older servers may reject this declaration;
     // they retain their existing approval.request / approval.respond contract.
     this.socket!.send(JSON.stringify({ jsonrpc: "2.0", id: "client-capabilities",
@@ -221,7 +221,7 @@ export class GatewayRpc {
   respondToServerRequest(id: string, sessionId: string, result: Record<string, unknown>): void {
     const pending = this.serverRequests.get(id);
     if (!this.ready || this.closed || this.socket?.readyState !== 1 || !pending || pending.sessionId !== sessionId || pending.sent) {
-      throw new Error("현재 연결의 대기 요청이 아니거나 이미 응답했어. 다시 연결해서 확인해줘.");
+      throw new Error("현재 연결의 대기 요청이 아니거나 이미 응답했어요. 다시 연결해서 확인해주세요.");
     }
     pending.sent = true; // Never replay an answer whose delivery is uncertain.
     this.socket.send(JSON.stringify({ jsonrpc: "2.0", id, result }));
@@ -234,13 +234,13 @@ export class GatewayRpc {
 
   request<T = unknown>(method: string, params: Record<string, unknown> = {}, timeoutMs = this.options.timeoutMs ?? 120_000): Promise<T> {
     if (!this.ready || this.closed || this.socket?.readyState !== 1) {
-      return Promise.reject(new Error("Hermes Gateway에 연결되어 있지 않아."));
+      return Promise.reject(new Error("Hermes Gateway에 연결되어 있지 않아요."));
     }
     const id = ++this.nextId;
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error("Gateway 응답 시간이 초과됐어. 접수 여부를 확인한 뒤 다시 시도해."));
+        reject(new Error("Gateway 응답 시간이 초과됐어요. 접수 여부를 확인한 뒤 다시 시도해주세요."));
       }, timeoutMs);
       this.pending.set(id, { resolve: (value) => resolve(value as T), reject, timer });
       try {
@@ -248,7 +248,7 @@ export class GatewayRpc {
       } catch {
         clearTimeout(timer);
         this.pending.delete(id);
-        reject(new Error("Gateway 전송에 실패했어. 자동으로 재전송하지 않았어."));
+        reject(new Error("Gateway 전송에 실패했어요. 자동으로 재전송하지 않았어요."));
       }
     });
   }
@@ -259,7 +259,7 @@ export class GatewayRpc {
     this.ready = false;
     if (this.errorTimer) clearTimeout(this.errorTimer);
     if (this.heartbeat) clearInterval(this.heartbeat);
-    const error = new Error("Gateway 연결이 종료됐어. 진행 중 요청의 접수 상태를 다시 확인해야 해.");
+    const error = new Error("Gateway 연결이 종료됐어요. 진행 중 요청의 접수 상태를 다시 확인해야 해요.");
     this.rejectConnect?.(connectError ?? error);
     this.rejectConnect = undefined;
     for (const pending of this.pending.values()) {

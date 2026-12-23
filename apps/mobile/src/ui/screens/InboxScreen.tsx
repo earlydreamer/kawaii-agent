@@ -75,7 +75,7 @@ export function InboxScreen() {
       void appRuntime.registry.rest(sessionSearchPath(term, profile, filter)).then(async value => {
         if (!isCurrent()) return;
         const verified = await verifySearchHits(parseSessionSearch(value, profile), listedRef.current, profile, path => {
-          if (!isCurrent()) return Promise.reject(new Error('연결 범위가 바뀌었어.'));
+          if (!isCurrent()) return Promise.reject(new Error('연결 범위가 바뀌었어요.'));
           return appRuntime.registry.rest(path);
         });
         if (isCurrent()) setSearch({ term, token: searchToken, results: verified.rows, listedIds: verified.listedIds,
@@ -129,7 +129,7 @@ export function InboxScreen() {
 
   if (!snap.auth.authenticated) {
     return <View style={[styles.empty, { backgroundColor: palette.canvas, paddingTop: insets.top }]}>
-      <Text style={[typography.secondary, { color: palette.ink3 }]}>서버에 연결하면 대화가 여기에 모여.</Text>
+      <Text style={[typography.secondary, { color: palette.ink3 }]}>서버에 연결하면 대화가 여기에 모여요.</Text>
       <Pressable accessibilityRole="button" accessibilityLabel="설정 열기" hitSlop={12} onPress={() => navigation.navigate('Settings')}>
         <Text style={[typography.secondary, { color: palette.accentText }]}>설정 열기</Text>
       </Pressable>
@@ -142,7 +142,7 @@ export function InboxScreen() {
     const changePin = () => void togglePin({ id: item.id, source: item.source, title: item.title, preview: item.preview }, !item.pinned);
     return <View style={[styles.sessionRow, { marginLeft: item.depth * 12, backgroundColor: palette.surface3, borderColor: palette.surface2 }]}>
       <Pressable accessibilityRole={item.pressable ? 'button' : 'text'} accessibilityLabel={label}
-        accessibilityHint={item.pressable ? (item.pinnable ? '누르면 열고 길게 누르거나 접근성 동작에서 고정을 바꿔.' : '누르면 열어.') : undefined}
+        accessibilityHint={item.pressable ? (item.pinnable ? '누르면 열고 길게 누르거나 접근성 동작에서 고정을 바꿔요.' : '누르면 열어요.') : undefined}
         accessibilityState={{ disabled: !item.pressable }} disabled={!item.pressable}
         accessibilityActions={item.pressable && item.pinnable ? [{ name: 'togglePin', label: pinLabel }] : undefined}
         onAccessibilityAction={event => { if (event.nativeEvent.actionName === 'togglePin' && item.pressable && item.pinnable) changePin(); }}
@@ -194,12 +194,12 @@ export function InboxScreen() {
         {!!item.failureDeliver && <Text style={[typography.caption, { color: palette.ink3 }]}>실패 배달: {item.failureDeliver}</Text>}
       </Pressable>
       {isOpen && <View style={styles.runs}>
-        {state?.loading && <Text style={[typography.caption, { color: palette.ink3 }]}>{state.list ? '이력을 업데이트하는 중이야.' : '불러오는 중이야.'}</Text>}
+        {state?.loading && <Text style={[typography.caption, { color: palette.ink3 }]}>{state.list ? '이력을 업데이트하는 중이에요.' : '불러오는 중이에요.'}</Text>}
         {!!state?.error && <Text accessibilityRole="alert" style={[typography.caption, { color: palette.error }]}>{state.error}</Text>}
         {!!state?.error && <Pressable accessibilityRole="button" onPress={() => void loadRuns(item.jobId)} style={styles.retry}>
           <Text style={[typography.caption, { color: palette.accentText }]}>실행 이력 다시 불러오기</Text>
         </Pressable>}
-        {state?.list?.length === 0 && <Text style={[typography.caption, { color: palette.ink3 }]}>실행 이력이 없어.</Text>}
+        {state?.list?.length === 0 && <Text style={[typography.caption, { color: palette.ink3 }]}>실행 이력이 없어요.</Text>}
         {state?.list?.map(runRow)}
       </View>}
     </View>;
@@ -246,10 +246,10 @@ export function InboxScreen() {
       </Pressable>)}
     </ScrollView>}
     {!!term && <Text style={[typography.caption, styles.banner, { color: palette.ink3 }]}>
-      {search.loading && search.term === term && search.token === searchToken ? '서버에서 검색 중이야. ' : ''}서버 검색 최대 100개 · 방과 토픽은 불러온 목록에서 검색
+      {search.loading && search.term === term && search.token === searchToken ? '서버에서 검색 중이에요. ' : ''}서버 검색 최대 100개 · 방과 토픽은 불러온 목록에서 검색
     </Text>}
     {!!term && search.term === term && search.token === searchToken && !!search.error && <Text accessibilityRole="alert" style={[typography.secondary, styles.banner, { color: palette.error }]}>서버 검색 실패: {search.error}</Text>}
-    {!!term && search.term === term && search.token === searchToken && search.failed > 0 && <Text accessibilityRole="alert" style={[typography.secondary, styles.banner, { color: palette.warn }]}>검색 결과 {search.failed}개의 상태를 확인하지 못했어. 확인된 결과만 보여.</Text>}
+    {!!term && search.term === term && search.token === searchToken && search.failed > 0 && <Text accessibilityRole="alert" style={[typography.secondary, styles.banner, { color: palette.warn }]}>검색 결과 {search.failed}개의 상태를 확인하지 못했어요. 확인된 결과만 보여요.</Text>}
     {!!list.error && <Text accessibilityRole="alert" style={[typography.secondary, styles.banner, { color: palette.error }]}>{list.error}</Text>}
     {!!cron.error && <Text accessibilityRole="alert" style={[typography.secondary, styles.banner, { color: palette.error }]}>{cron.error}</Text>}
     {!!actionError && <Text accessibilityRole="alert" style={[typography.secondary, styles.banner, { color: palette.error }]}>{actionError}</Text>}
@@ -265,14 +265,14 @@ export function InboxScreen() {
       refreshControl={<RefreshControl refreshing={list.loading} tintColor={palette.accentText}
         onRefresh={() => { setSearchRetry(value => value + 1); void refreshData(); }} />}
       contentContainerStyle={styles.content}
-      ListEmptyComponent={empty ? <Text style={[typography.secondary, { color: palette.ink3 }]}>{term ? '검색 결과가 없어.' : '여기에는 아직 보여 줄 대화가 없어.'}</Text> : undefined}
+      ListEmptyComponent={empty ? <Text style={[typography.secondary, { color: palette.ink3 }]}>{term ? '검색 결과가 없어요.' : '여기에는 아직 보여 줄 대화가 없어요.'}</Text> : undefined}
       ListFooterComponent={<View style={styles.footer}>
         {list.canLoadMore && <Pressable accessibilityRole="button" accessibilityLabel="더 불러오기" accessibilityState={{ disabled: list.loading }}
           disabled={list.loading} onPress={() => void loadMoreList()}
           style={[styles.more, { backgroundColor: palette.surface3, borderColor: palette.surface2 }, list.loading && styles.disabled]}>
           <Text style={[typography.secondary, { color: palette.accentText }]}>목록 더 불러오기</Text>
         </Pressable>}
-        {list.serverCapped && <Text style={[typography.caption, { color: palette.ink3 }]}>서버가 한 번에 줄 수 있는 목록의 끝이야.</Text>}
+        {list.serverCapped && <Text style={[typography.caption, { color: palette.ink3 }]}>서버가 한 번에 줄 수 있는 목록의 끝이에요.</Text>}
       </View>}
     />
   </KeyboardAvoidingScreen>;

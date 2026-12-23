@@ -50,7 +50,7 @@ describe('deriveStage 연결 전 상태', () => {
   it('연결 중이면 연결 중을, 오래 끊겼으면 연결이 오래 끊겨 있어를 보인다', () => {
     expect(deriveStage(reg({ connection: 'connecting' }), NOW)).toEqual({ face: 'thinking', line: '연결 중', runningCount: 0, waitingCount: 0 });
     expect(deriveStage(reg({ connection: 'reconnecting', warning: true }), NOW))
-      .toEqual({ face: 'thinking', line: '연결이 오래 끊겨 있어', runningCount: 0, waitingCount: 0 });
+      .toEqual({ face: 'thinking', line: '연결이 오래 끊겨 있어요', runningCount: 0, waitingCount: 0 });
   });
 
   it('연결이 열려 있지 않으면 연결 안 됨을 보인다', () => {
@@ -77,7 +77,7 @@ describe('deriveStage 연결 전 상태', () => {
       [reg({ auth: auth(false, false), connection: 'open' }), { face: 'sleepy', line: '연결 필요' }],
       [reg({ connection: 'connecting' }), { face: 'thinking', line: '연결 중' }],
       [reg({ connection: 'reconnecting' }), { face: 'thinking', line: '연결 중' }],
-      [reg({ connection: 'reconnecting', warning: true }), { face: 'thinking', line: '연결이 오래 끊겨 있어' }],
+      [reg({ connection: 'reconnecting', warning: true }), { face: 'thinking', line: '연결이 오래 끊겨 있어요' }],
       [reg({ connection: 'idle' }), { face: 'sleepy', line: '연결 안 됨' }],
     ];
     for (const [snap, expected] of cases) {
@@ -90,7 +90,7 @@ describe('deriveStage 연결 전 상태', () => {
 describe('deriveStage 연결됨 상태', () => {
   it('실패한 세션이 있으면 실패 상태를 보인다', () => {
     const snap = withSessions(sess('a', { running: true }), sess('b', { failed: true }), sess('c', { lastDoneAt: NOW }));
-    expect(deriveStage(snap, NOW)).toEqual({ face: 'error', line: '실패한 대화가 있어', runningCount: 1, waitingCount: 0 });
+    expect(deriveStage(snap, NOW)).toEqual({ face: 'error', line: '실패한 대화가 있어요', runningCount: 1, waitingCount: 0 });
   });
 
   it('실행 중 세션이 1개면 작업 중을 보인다', () => {
@@ -107,7 +107,7 @@ describe('deriveStage 연결됨 상태', () => {
 
   it('실행 중이 없고 4000ms 이내 완료된 세션이 있으면 끝났어를 보인다', () => {
     expect(deriveStage(withSessions(sess('a', { lastDoneAt: NOW - 1000 })), NOW))
-      .toEqual({ face: 'done', line: '끝났어!', runningCount: 0, waitingCount: 0 });
+      .toEqual({ face: 'done', line: '완료했어요!', runningCount: 0, waitingCount: 0 });
   });
 
   it('완료 후 정확히 4000ms는 끝났어로 보고 4001ms는 대기로 본다', () => {
@@ -130,12 +130,12 @@ describe('deriveStage 연결됨 상태', () => {
 describe('deriveStage 허용 대기 상태', () => {
   it('승인 요청이 1건이면 표정 awaiting과 명령 실행 허용 문구를 보인다', () => {
     expect(deriveStage(reg({ requests: [request('r1')] }), NOW))
-      .toEqual({ face: 'awaiting', line: '명령 실행 허용이 필요해', runningCount: 0, waitingCount: 1 });
+      .toEqual({ face: 'awaiting', line: '명령 실행 허용이 필요해요', runningCount: 0, waitingCount: 1 });
   });
 
   it('질문 요청이 1건이면 질문에 답해줘를 보인다', () => {
     expect(deriveStage(reg({ requests: [request('r1', { kind: 'clarify', choices: [] })] }), NOW))
-      .toEqual({ face: 'awaiting', line: '질문에 답해줘', runningCount: 0, waitingCount: 1 });
+      .toEqual({ face: 'awaiting', line: '질문에 답해주세요', runningCount: 0, waitingCount: 1 });
   });
 
   it('요청이 2건 이상이면 개수를 보인다', () => {
@@ -146,12 +146,12 @@ describe('deriveStage 허용 대기 상태', () => {
   it('stale 요청은 허용 대기에 세지 않는다', () => {
     expect(deriveStage(reg({ requests: [request('r1', { stale: true })] }), NOW).face).toBe('idle');
     expect(deriveStage(reg({ requests: [request('r1', { stale: true }), request('r2')] }), NOW))
-      .toEqual({ face: 'awaiting', line: '명령 실행 허용이 필요해', runningCount: 0, waitingCount: 1 });
+      .toEqual({ face: 'awaiting', line: '명령 실행 허용이 필요해요', runningCount: 0, waitingCount: 1 });
   });
 
   it('허용 대기는 실패·실행 중보다 먼저 보인다', () => {
     const snap = { ...withSessions(sess('a', { running: true }), sess('b', { failed: true })), requests: [request('r1')] };
-    expect(deriveStage(snap, NOW)).toEqual({ face: 'awaiting', line: '명령 실행 허용이 필요해', runningCount: 1, waitingCount: 1 });
+    expect(deriveStage(snap, NOW)).toEqual({ face: 'awaiting', line: '명령 실행 허용이 필요해요', runningCount: 1, waitingCount: 1 });
   });
 
   it('허용 대기는 완료 표정보다 먼저 보인다', () => {
