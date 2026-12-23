@@ -68,6 +68,14 @@ describe("MarkdownMessage", () => {
     expect(openExternal).toHaveBeenCalledWith("https://example.com/docs");
   });
 
+  it("renders ordered lists", () => {
+    const { container } = render(<MarkdownMessage text={"1. 첫 번째\n2. 두 번째"} />);
+    const list = container.querySelector("ol");
+    expect(list).toBeTruthy();
+    expect(list?.querySelectorAll("li")).toHaveLength(2);
+    expect(list?.textContent).toContain("첫 번째");
+  });
+
   it("never turns raw html into DOM elements", () => {
     const { container } = render(<MarkdownMessage text={'<img src="x" onerror="alert(1)">'} />);
 

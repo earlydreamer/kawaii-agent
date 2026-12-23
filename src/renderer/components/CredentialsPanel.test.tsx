@@ -62,7 +62,7 @@ describe("CredentialsPanel", () => {
     const validateButton = Array.from(row.querySelectorAll("button")).find((b) => b.textContent === "검증")!;
     fireEvent.click(validateButton);
     await waitFor(() => expect(client.validateProviderCredential).toHaveBeenCalledWith("OPENAI_API_KEY", "sk-new", undefined, target));
-    expect(await screen.findByText("키를 확인했어.")).toBeTruthy();
+    expect(await screen.findByText("키를 확인했어요.")).toBeTruthy();
 
     // 저장 → draft 비움 + 서버 재조회.
     const saveButton = Array.from(row.querySelectorAll("button")).find((b) => b.textContent === "저장")!;

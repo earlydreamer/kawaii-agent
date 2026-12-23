@@ -445,7 +445,7 @@ function broadcastEvent(event: HarnessEvent): void {
 
 function createTray(): void {
   tray = new Tray(createTrayIcon());
-  tray.setToolTip("Agent Surface");
+  tray.setToolTip("Kawaii Agent");
   tray.setContextMenu(createTrayMenu());
   tray.on("double-click", () => windows.showCharacterWindow());
 }
@@ -468,7 +468,7 @@ function createTrayMenu(): Electron.Menu {
       click: () => void applyCompanionDetached(!detached),
     },
     {
-      label: "Activity 열기",
+      label: "작업 활동 열기",
       click: () => void windows.showActivityWindow(),
     },
     {
@@ -485,7 +485,7 @@ function createTrayMenu(): Electron.Menu {
       click: () => windows.showActionWindow(),
     },
     {
-      label: "클릭스루 전환",
+      label: "클릭 통과 전환",
       click: () => {
         const enabled = !windows.isClickThrough();
         applyClickThrough(enabled);

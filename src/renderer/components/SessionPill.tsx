@@ -3,6 +3,7 @@ import type { ConnectionSummary } from "../../shared/protocol";
 import { isHermesFeatureEnabled } from "../../shared/protocol";
 import { SESSION_LIST_MAX, SESSION_LIST_STEP } from "../../shared/session-list";
 import { CapabilityGate } from "./CapabilityGate";
+import { usePopoverDismiss } from "../lib/usePopoverDismiss";
 
 export function SessionPill({ connection, busy = false }: { connection: ConnectionSummary; busy?: boolean }) {
   const [open, setOpen] = useState(false);
@@ -13,8 +14,18 @@ export function SessionPill({ connection, busy = false }: { connection: Connecti
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState("");
   const titleRef = useRef<HTMLInputElement>(null);
+  const cancelDeleteRef = useRef<HTMLButtonElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  usePopoverDismiss({
+    open,
+    onClose: () => setOpen(false),
+    containerRef,
+    popoverRef: menuRef,
+    id: "session-pill",
+  });
   const scope = `${connection.state}\n${connection.baseUrl}\n${connection.profileId}`;
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
@@ -42,8 +53,10 @@ export function SessionPill({ connection, busy = false }: { connection: Connecti
   const canFork = isHermesFeatureEnabled(connection.capabilities, "session_fork");
 
   useEffect(() => { setOpen(false); setError(undefined); }, [scope]);
+  useEffect(() => { if (!open) { setEditing(false); setConfirmingDelete(false); } }, [open]);
   useEffect(() => { setEditing(false); setConfirmingDelete(false); setError(undefined); }, [selection]);
   useEffect(() => { if (editing) { titleRef.current?.focus(); titleRef.current?.select(); } }, [editing]);
+  useEffect(() => { if (confirmingDelete) cancelDeleteRef.current?.focus(); }, [confirmingDelete]);
   useEffect(() => {
     if (!open || editing) return;
     const selected = Math.max(0, ordered.findIndex((session) => session.id === connection.sessionId));
@@ -66,7 +79,7 @@ export function SessionPill({ connection, busy = false }: { connection: Connecti
   const label = switching ? "전환 중…" : current?.title?.trim() || current?.preview?.trim() || current?.id || (connection.sessionId ? "현재 대화" : "새 대화");
   const origin = currentSession?.parentSessionId ? parent?.title?.trim() || parent?.id || currentSession.parentSessionId : undefined;
   return (
-    <div className="session-pill no-drag" onKeyDown={(event) => {
+    <div ref={containerRef} className="session-pill no-drag" onKeyDown={(event) => {
       if (!open) return;
       if (event.key === "Escape") {
         if (confirmingDelete) { event.preventDefault(); if (!switching) setConfirmingDelete(false); return; }
@@ -84,13 +97,16 @@ export function SessionPill({ connection, busy = false }: { connection: Connecti
     }}>
       <button ref={triggerRef} type="button" className="session-pill-trigger" aria-haspopup="listbox"
         aria-expanded={open} aria-busy={switching || undefined} onClick={() => setOpen((value) => !value)}>
-        {label}
+        <span className="session-pill-trigger-label">{label}</span>
+        <svg className="session-pill-chevron" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+          <path d="M3 4.5l3 3 3-3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
       </button>
       {origin ? <p className="session-pill-origin">원본: {origin}</p> : null}
-      {open ? <div className="session-pill-menu">
+      {open ? <div ref={menuRef} className="session-pill-menu">
         <button type="button" disabled={connection.sessionListLoading || switching}
           onClick={() => void act(() => window.agentClient.refreshSessions())}>세션 새로고침</button>
-        <label><input type="checkbox" checked={connection.sessionListIncludesHidden ?? false}
+        <label className="session-pill-check"><input type="checkbox" checked={connection.sessionListIncludesHidden ?? false}
           disabled={switching || connection.sessionListLoading}
           onChange={(event) => { const checked = event.target.checked; void act(() => window.agentClient.refreshSessions(checked)); }} />숨긴 세션 포함</label>
         {connection.sessionListIncludesHidden ? <p>숨긴 세션도 함께 보여. 선택한 뒤 목록에 복원할 수 있어.</p> : null}
@@ -112,9 +128,19 @@ export function SessionPill({ connection, busy = false }: { connection: Connecti
               <span>{row.session?.title?.trim() || row.pin?.title?.trim() || row.session?.preview?.trim() || row.pin?.preview?.trim() || row.id}</span>
               {(row.session?.title?.trim() || row.pin?.title?.trim()) && (row.session?.preview?.trim() || row.pin?.preview?.trim())
                 ? <small>{row.session?.preview ?? row.pin?.preview}</small> : null}
-              {row.pin ? <small className="session-badge">★ 고정됨</small> : null}
+              {row.pin ? <small className="session-badge">
+                <svg width="10" height="10" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
+                  <path d="M6 1l1.55 3.14L11 4.64 8.5 7.08l.59 3.44L6 8.9 2.91 10.52 3.5 7.08 1 4.64l3.45-.5L6 1z" />
+                </svg>
+                고정됨
+              </small> : null}
               {row.pin?.missing ? <small className="session-badge">서버에서 확인 안 됨</small> : null}
-              {row.session?.running ? <small className="session-badge" aria-label="실행 중">● 실행 중</small> : null}
+              {row.session?.running ? <small className="session-badge" aria-label="실행 중">
+                <svg width="8" height="8" viewBox="0 0 8 8" fill="currentColor" aria-hidden="true">
+                  <circle cx="4" cy="4" r="3" />
+                </svg>
+                실행 중
+              </small> : null}
               {row.session?.pendingAction ? <small className="session-badge">확인 필요</small> : null}
               {row.session?.uncertain ? <small className="session-badge">상태 확인 필요</small> : null}
               {row.session?.externalActive ? <small className="session-badge">이 프로세스 외 활성</small> : null}
@@ -157,8 +183,10 @@ export function SessionPill({ connection, busy = false }: { connection: Connecti
           <label htmlFor="session-title">세션 이름</label>
           <input ref={titleRef} id="session-title" value={title} maxLength={120} disabled={switching}
             onChange={(event) => setTitle(event.target.value)} />
-          <button type="submit" disabled={switching || connection.sessionReadOnly || !title.trim()}>{switching ? "저장 중…" : "저장"}</button>
-          <button type="button" disabled={switching} onClick={() => setEditing(false)}>취소</button>
+          <div className="button-row">
+            <button type="submit" className="primary-button" disabled={switching || connection.sessionReadOnly || !title.trim()}>{switching ? "저장 중…" : "저장"}</button>
+            <button type="button" className="quiet-button" disabled={switching} onClick={() => setEditing(false)}>취소</button>
+          </div>
         </form> : <button type="button" disabled={switching || connection.sessionReadOnly || !current} onClick={() => {
           setTitle(current?.title ?? ""); setError(undefined); setEditing(true);
         }}>세션 이름 변경</button>}
@@ -166,12 +194,14 @@ export function SessionPill({ connection, busy = false }: { connection: Connecti
           onClick={() => void act(() => window.agentClient.setSessionHidden(true, connection), true, true)}>현재 세션 숨기기</button>
         {connection.sessionListIncludesHidden ? <button type="button" disabled={switching || connection.sessionReadOnly || !current}
           onClick={() => void act(() => window.agentClient.setSessionHidden(false, connection))}>목록에 복원</button> : null}
-        {confirmingDelete ? <div role="alertdialog" aria-label="세션 영구 삭제 확인">
+        {confirmingDelete ? <div className="session-pill-delete-confirm" role="alertdialog" aria-label="세션 영구 삭제 확인">
           <p>“{current?.title?.trim() || current?.preview?.trim() || current?.id}” 세션을 영구 삭제할까? 대화 기록과 관련 파일은 Hermes가 삭제하며 되돌릴 수 없어.</p>
-          <button type="button" disabled={switching || busy || connection.sessionReadOnly || !current} onClick={() => void act(async () => {
-            await window.agentClient.deleteSession(connection); setConfirmingDelete(false);
-          }, true, true)}>영구 삭제 확인</button>
-          <button type="button" disabled={switching} onClick={() => setConfirmingDelete(false)}>삭제 취소</button>
+          <div className="button-row">
+            <button type="button" className="quiet-button danger" disabled={switching || busy || connection.sessionReadOnly || !current} onClick={() => void act(async () => {
+              await window.agentClient.deleteSession(connection); setConfirmingDelete(false);
+            }, true, true)}>영구 삭제 확인</button>
+            <button ref={cancelDeleteRef} type="button" className="quiet-button" disabled={switching} onClick={() => setConfirmingDelete(false)}>삭제 취소</button>
+          </div>
         </div> : <button type="button" disabled={switching || busy || connection.sessionReadOnly || !current} onClick={() => {
           setEditing(false); setError(undefined); setConfirmingDelete(true);
         }}>현재 세션 영구 삭제</button>}

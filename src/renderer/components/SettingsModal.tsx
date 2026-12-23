@@ -158,7 +158,7 @@ export function SettingsModal({
           <h2>연결 설정</h2>
           <p>Hermes 연결 대상과 방식을 정해.</p>
         </header>
-        <label>
+        <label data-inactive={mode === "local-attach" ? "true" : undefined}>
           Hermes 주소
           <input name="baseUrl" value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} required={mode === "remote"} spellCheck={false} />
         </label>
@@ -183,7 +183,7 @@ export function SettingsModal({
             <option value="pinned">프로필 고정</option>
           </select>
         </label>
-        <label>
+        <label data-inactive={routing !== "pinned" ? "true" : undefined}>
           고정 profile ID <span className="muted">(고정 모드에서만 사용)</span>
           <input
             name="profileId"

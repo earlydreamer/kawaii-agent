@@ -63,8 +63,9 @@ Hermes 에이전트를 위한 캐릭터형 데스크톱 표면의 디자인 정�
 
 ```css
 --canvas: #1A1B26;  --surface-1: #222330;  --surface-2: #2A2B3C;  --surface-3: #34354A;
---ink-1: #F2F2FA;   --ink-2: #C2C3D8;      --ink-3: #9A9CB6;
---accent: #9C9EE4;  --accent-text: #B4B6F2;  --accent-fill: #7F81D6;  --accent-tint: #2C2D46;
+--ink-1: #F2F2FA;   --ink-2: #C2C3D8;      --ink-3: #A7A9C4;
+--accent: #9C9EE4;  --accent-text: #B4B6F2;  --accent-fill: #6567C4;  --accent-fill-hover: #7678D4;  --accent-tint: #2C2D46;
+--on-accent: #FFFFFF;  --on-error: #10111C;  --on-warn: #10111C;
 --success: #56CE8F; --warn: #E4B15E;       --error: #FFA0A4;
 --bubble-ai: #242534;  --bubble-user: #2E2F45;
 ```
@@ -75,9 +76,13 @@ Hermes 에이전트를 위한 캐릭터형 데스크톱 표면의 디자인 정�
 |---|---|---|
 | 본문 / canvas | 101.2 | 98.2 |
 | 보조 / canvas | 88.3 | 69.6 |
-| 3차 / canvas | 76.5 | 48.1 |
+| 3차 / canvas | 76.5 | 55.6 |
+| 3차 / surface-3 | — | 49.7 |
 | 액센트 텍스트 / canvas | 81.8 | 64.1 |
-| 버튼 라벨(흰색) / 액센트 필 | 84.0 | 67.9 |
+| 액센트 텍스트 / bubble-ai | 77.2 | 62.5 |
+| 버튼 라벨(`--on-accent`) / 액센트 필 | 84.0 | 79.2 |
+| `--on-error` / error | 83.8 | 66.1 |
+| `--on-warn` / warn | 81.6 | 65.7 |
 | 본문 / surface-1 | 96.0 | 97.0 |
 | 성공 / 경고 / 오류 (canvas 위) | 73.8 / 73.4 / 75.7 | 63.0 / 63.4 / 63.8 |
 
@@ -136,12 +141,12 @@ html, body: height:100%; overflow:hidden   ← 페이지 스크롤 절대 금지
 * 시트 full일 때만 캐릭터가 헤더 미니 아바타로 줄어든다.
 ```
 
-- 캐릭터 카드: `margin:6px; height:calc(100vh - 12px); border-radius:var(--radius-xl); overflow:hidden`. **실측 카드 여백은 6px** — 창 테두리와 카드 사이의 보이는 간격이다.
+- 캐릭터 카드: `margin:6px; height:calc(100vh - 12px); border-radius:var(--radius-xl); overflow:hidden`. **실측 카드 여백은 6px**(`--window-inset`) — 창 테두리와 카드 사이의 보이는 간격이다.
 - **함께 모드(B안)가 기본**이다. 캐릭터 무대가 배경을 채우고 대화 시트가 그 위에 올라온다. 시트 스냅은 `peek`(200px, 컴포저+대화 한 조각) → `half`(62%) → `full`(100%) 세 단계이며 핸들 클릭은 순환, 방향키는 양 끝에서 멈춘다(`Home`=full, `End`=peek). 마지막 스냅은 창별로 `localStorage`(`character-sheet-snap`)에 기억한다.
 - 오류 배너가 뜨면 시트는 스냅과 무관하게 `full`로 연다. 현재 세션의 승인·질문이 도킹 카드로 붙어 있는 동안에도 `full`을 강제한다. 대화가 없으면 `peek`으로 두고 무대에 인사와 시작 칩(최근 세션 이어가기·스킬·첨부)을 보인다.
 - 헤더는 `[세션 필] [새 세션] [사용량 칩] [더보기] [창 닫기]`다. 영문 eyebrow·프로필 ID 제목을 두지 않는다. 활동·히스토리·항상 위·클릭 통과·관리·설정은 모두 `더보기` 메뉴 안이다.
-- **폭 640px 이상**: 왼쪽 캐릭터 컬럼(무대+사용량 미터+최근 세션)과 오른쪽 대화 컬럼으로 도킹한다. 시트는 높이를 모두 쓰는 오른쪽 영역이 되고 스냅 핸들은 숨긴다.
-- **모든 창**: `frame:false, transparent:true` + 6px 마진 카드로 통일 (보조 창의 네이티브 캡션·메뉴바는 이중 캡션/테마 색 충돌을 만들어 제거). 표면 `height:calc(100vh - 12px); overflow:hidden` + 스크롤 목록만 `flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain`.
+- **폭 840px 이상**: 왼쪽 캐릭터 컬럼(무대+사용량 미터+최근 세션)과 오른쪽 대화 컬럼으로 도킹한다. 실제 CSS/테스트 계약(`@media (min-width: 840px)`)에 맞춰 840px로 통일했다. 시트는 높이를 모두 쓰는 오른쪽 영역이 되고 스냅 핸들은 숨긴다.
+- **모든 카드 창**: `frame:false, transparent:true` + `6px`(`--window-inset`) 마진 카드로 통일 (보조·조치 창의 기존 12px 여백을 캐릭터 창과 같은 6px로 통일하고, 모달·dialog 백드롭도 `inset: var(--window-inset); border-radius: var(--radius-xl)`로 클리핑). 표면 `height:calc(100vh - 12px); overflow:hidden` + 스크롤 목록만 `flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain`.
 - 보조 창 캐시: `isDestroyed()` 가드 + `closed` 핸들로 참조 해제 (네이티브 닫기로 파괴된 뒤 재사용 시 TypeError 방지).
 - activity 창: 헤더+연결 메타 고정, 목록만 내부 스크롤. action 창: 복사+버튼 고정, 명령 프리뷰(flex:1)만 내부 스크롤.
 - 드래그는 헤더 스트립만. 버블 접힌 모서리(4pt) 구분, 유저 `align-self:flex-end`.
@@ -164,7 +169,7 @@ html, body: height:100%; overflow:hidden   ← 페이지 스크롤 절대 금지
 
 ### 문구 — 캐릭터·조치 창 목소리 (v3.1 / legacy#305)
 
-- 캐릭터 창과 조치 창의 사용자 문구는 컴패니언의 반말로 통일한다. 존댓말(`~요`, `~습니다`)을 섞지 않는다. 활동·관리 창 문구는 각 창의 이슈(legacy#307, legacy#308)가 소유한다.
+- **표면별 문구 어투**: 캐릭터·조치·활동·대화 찾아보기·펫 창은 컴패니언의 반말로 통일한다(`~요`, `~습니다` 혼용 금지). 관리 창(`ManagementSurface` 및 하위 패널)은 해요체(존댓말)로 통일한다.
 - 전송 상태는 `보내는 중…` / `전달됨` / `전달 실패` / `전달 여부 확인 필요` 네 값만 쓰고, 말풍선 밖 작은 캡션(`.message-delivery`, 11px, `--ink-3`)으로 둔다. `failed`·`uncertain`은 `--error` 색이며 `failed`에는 `입력 복원` 행동을 붙인다.
 - 내부 용어를 기본 표시에 노출하지 않는다: raw bytes는 `formatAttachmentSize`(KB/MB), 서버 주소는 연결 메타가 아니라 메타 툴팁과 연결 설정에, 모델 카탈로그에 표시 이름 필드가 없으므로 provider slug는 숨기고 id만 표시한다.
 - 이름 경계: 프로필 ID가 곧 컴패니언 표시 이름이다(`profileDisplayName`이 profileId → model → "Hermes" 순으로 결정). 서버가 실제 적용한 프로필이 다르면 ` → <실제>` 접미사만 붙인다.
@@ -179,7 +184,7 @@ html, body: height:100%; overflow:hidden   ← 페이지 스크롤 절대 금지
 
 - 새 색을 만들지 않는다. 기존 `--canvas` / `--surface-*` / `--ink-*` / `--accent*` / `--success` / `--warn` / `--error*` / `--hairline*`만 쓴다.
 - 치수·상태 토큰만 `src/renderer.css` `:root`에 추가한다. 기존 변수 값을 바꾸지 않는다.
-- 액센트 필은 전송 CTA에만 쓴다. 필·패널·미터·프리뷰를 액센트 면으로 채우지 않는다.
+- **액센트 필(`primary-button`)**: 화면/대화상자당 주 동작 위주로만 사용한다(반복 행 다중 사용 금지). 예: `CredentialsPanel`은 행별 `저장`을 `quiet-button`으로 두고 하단 `추가` 1개만 `primary-button`으로 둔다. 필·패널·미터·프리뷰를 액센트 면으로 채우지 않는다.
 - 히트 영역 ≥36px, `:focus-visible` 액센트 링, `prefers-reduced-motion`에서 루프·펄스 정지.
 - 제어와 상태를 섞지 않는다. 모델 선택은 컴포저의 모델 칩, 세션 전환은 헤더 필, 사용량은 헤더의 사용량 칩.
 
@@ -218,7 +223,7 @@ html, body: height:100%; overflow:hidden   ← 페이지 스크롤 절대 금지
 
 ### 7.2 컨텍스트 사용량 칩과 미터 (F2 / legacy#10)
 
-위치: 헤더 액션의 **사용량 칩** — `.session-pill`과 같은 언어의 버튼에 14px 링 미터와 현재 퍼센트(11px, tabular-nums)를 담고, 누르면 아래로 팝오버가 열린다. 640px+ 와이드에서는 왼쪽 캐릭터 컬럼(`.backstage-extra`)에 같은 규격의 미터가 다시 나타난다. 캐릭터 PNG·상태 필을 가리거나 설정 모달로 올리지 않는다. 프로바이더 잔여량(F3)과 혼용하지 않는다 — `accountUsage`는 팝오버 안에서 별도 행으로만 보인다.
+위치: 헤더 액션의 **사용량 칩** — `.session-pill`과 같은 언어의 버튼에 14px 링 미터와 현재 퍼센트(11px, tabular-nums)를 담고, 누르면 아래로 팝오버가 열린다. 840px+ 와이드에서는 왼쪽 캐릭터 컬럼(`.backstage-extra`)에 같은 규격의 미터가 다시 나타난다. 캐릭터 PNG·상태 필을 가리거나 설정 모달로 올리지 않는다. 프로바이더 잔여량(F3)과 혼용하지 않는다 — `accountUsage`는 팝오버 안에서 별도 행으로만 보인다.
 
 시각:
 
@@ -274,7 +279,7 @@ html, body: height:100%; overflow:hidden   ← 페이지 스크롤 절대 금지
 진입점·키보드:
 
 - 첨부 진입은 `+` 메뉴의 `파일 첨부` 항목(숨은 `<input type="file">`, `aria-label="파일 첨부"`)이다. 포커스 가능한 버튼 경로이므로 키보드만으로 전체 흐름이 가능하다.
-- 정정: 이전 명세의 드롭존(카드 전체 드래그 오버 링)은 어느 화면에도 아직 구현되지 않았다. 드롭존을 도입할 때 2px dashed `--accent` 링 + `--accent-soft` 면, 본문 카피 불변, `Escape` 해제 규칙을 따른다.
+- 컴포저 카드 드롭존(2px dashed `--accent` 링 + `--accent-soft` 면, `Escape` 해제)을 구현했다.
 - 실패는 칩 스트립의 `role="alert"`로 알린다. 카메라 등 다른 소스를 이 표면에 두지 않는다.
 
 ### 7.5 승인·질문 조치 창 (F6 / legacy#303)

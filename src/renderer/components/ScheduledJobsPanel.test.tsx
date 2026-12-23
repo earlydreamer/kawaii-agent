@@ -324,7 +324,7 @@ describe("ScheduledJobsPanel", () => {
     expect(await screen.findByText("아침 브리핑")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "지금 실행" }));
     await waitFor(() => expect(client.triggerCronJob).toHaveBeenCalledWith("job-1", target));
-    expect(await screen.findByText(/실행이 끝났어 — 성공/)).toBeTruthy();
+    expect(await screen.findByText(/실행이 끝났어요 — 성공/)).toBeTruthy();
     await waitFor(() => expect(client.getCronJobs).toHaveBeenCalledTimes(2));
   });
 

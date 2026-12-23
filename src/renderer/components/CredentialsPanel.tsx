@@ -34,9 +34,18 @@ export function CredentialsPanel({ target, disabled }: {
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [customKey, setCustomKey] = useState("");
   const [customValue, setCustomValue] = useState("");
+  const [now, setNow] = useState(() => Date.now());
   const mounted = useRef(true);
   const epoch = useRef(0);
   const revealTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const hasRevealed = Object.values(rowState).some((s) => s.revealed !== undefined);
+
+  useEffect(() => {
+    if (!hasRevealed) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [hasRevealed]);
 
   useEffect(() => {
     mounted.current = true;
@@ -113,8 +122,8 @@ export function CredentialsPanel({ target, disabled }: {
       setRow(key, { saving: false, message: actionError, messageKind: "error" });
       return false;
     }
-    setRow(key, { saving: false, draft: "", message: "저장했어.", messageKind: "ok" });
-    setNotice(`'${key}'를 저장하고 서버 상태를 다시 확인했어.`);
+    setRow(key, { saving: false, draft: "", message: "저장했어요.", messageKind: "ok" });
+    setNotice(`'${key}'를 저장하고 서버 상태를 다시 확인했어요.`);
     return true;
   }
 
@@ -126,13 +135,13 @@ export function CredentialsPanel({ target, disabled }: {
       const result = await window.agentClient.validateProviderCredential(key, value, apiKey, target);
       if (!(mounted.current && requestEpoch === epoch.current)) return;
       if (result.ok && result.reachable) {
-        setRow(key, { validating: false, message: `키를 확인했어.${result.models?.length ? ` 모델 ${result.models.length}개를 찾았어.` : ""}`, messageKind: "ok" });
+        setRow(key, { validating: false, message: `키를 확인했어요.${result.models?.length ? ` 모델 ${result.models.length}개를 찾았어요.` : ""}`, messageKind: "ok" });
       } else if (result.ok && !result.reachable) {
-        setRow(key, { validating: false, message: "이 키는 서버가 검증할 방법이 없어. 저장은 가능해.", messageKind: "warn" });
+        setRow(key, { validating: false, message: "이 키는 서버가 검증할 방법이 없어요. 저장은 가능해요.", messageKind: "warn" });
       } else if (!result.reachable) {
-        setRow(key, { validating: false, message: `${result.message || "provider에 닿지 못했어."} 저장은 가능하지만 확인되지 않은 상태야.`, messageKind: "warn" });
+        setRow(key, { validating: false, message: `${result.message || "provider에 닿지 못했어요."} 저장은 가능하지만 확인되지 않은 상태예요.`, messageKind: "warn" });
       } else {
-        setRow(key, { validating: false, message: result.message || "키가 거부됐어. 저장 전에 다시 확인해줘.", messageKind: "error" });
+        setRow(key, { validating: false, message: result.message || "키가 거부됐어요. 저장 전에 다시 확인해 주세요.", messageKind: "error" });
       }
     } catch (reason) {
       if (mounted.current && requestEpoch === epoch.current) {
@@ -178,8 +187,8 @@ export function CredentialsPanel({ target, disabled }: {
     if (actionError) {
       setRow(key, { deleting: false, message: actionError, messageKind: "error" });
     } else {
-      setRow(key, { deleting: false, message: "삭제했어. OAuth 로그인 자격은 그대로야.", messageKind: "ok" });
-      setNotice(`'${key}'를 모든 저장소에서 삭제했어.`);
+      setRow(key, { deleting: false, message: "삭제했어요. OAuth 로그인 자격은 그대로예요.", messageKind: "ok" });
+      setNotice(`'${key}'를 모든 저장소에서 삭제했어요.`);
     }
   }
 
@@ -253,7 +262,7 @@ export function CredentialsPanel({ target, disabled }: {
                 onClick={() => void validate(r.key, s.draft)}>
                 {s.validating ? "검증 중…" : "검증"}
               </button>
-              <button className="primary-button" type="button"
+              <button className="quiet-button" type="button"
                 disabled={busy || s.saving || s.validating || !s.draft.trim()}
                 onClick={() => void save(r.key, s.draft)}>
                 {s.saving ? "저장 중…" : "저장"}
@@ -264,7 +273,7 @@ export function CredentialsPanel({ target, disabled }: {
                   잠깐 보기
                 </button>
                 {s.confirmingDelete ? <>
-                  <button className="quiet-button" type="button" disabled={busy || s.deleting}
+                  <button className="quiet-button danger" type="button" disabled={busy || s.deleting}
                     onClick={() => void remove(r.key)}>
                     {s.deleting ? "삭제 중…" : "삭제 확인"}
                   </button>
@@ -280,7 +289,7 @@ export function CredentialsPanel({ target, disabled }: {
             </div>
             {s.revealed !== undefined ? <p className="credential-revealed" role="status">
               <code>{s.revealed}</code>
-              <span className="muted"> · {Math.max(0, Math.ceil(((s.revealFor ?? 0) - Date.now()) / 1000))}초 뒤 숨김</span>
+              <span className="muted"> · {Math.max(0, Math.ceil(((s.revealFor ?? 0) - now) / 1000))}초 뒤 숨김</span>
             </p> : null}
             {s.message ? <p className={s.messageKind === "error" ? "error-banner" : "muted"} role={s.messageKind === "error" ? "alert" : "status"}>
               {s.message}

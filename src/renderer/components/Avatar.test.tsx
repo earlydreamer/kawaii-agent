@@ -29,7 +29,7 @@ it("renders built-in emote when no pack is selected", () => {
   expect(image).not.toBeNull();
   expect(document.querySelectorAll(".avatar-layer")).toHaveLength(0);
   expect(getAvatarManifest).not.toHaveBeenCalled();
-  expect(screen.getByLabelText("캐릭터 상태: working")).toBeTruthy();
+  expect(screen.getByLabelText("캐릭터 상태: 작업 중")).toBeTruthy();
 });
 
 it("renders pack layers in order for the current state", async () => {

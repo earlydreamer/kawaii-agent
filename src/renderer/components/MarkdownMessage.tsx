@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { sessionFileLinks, type SessionFileLink } from "../../shared/session-file-links";
 
 const SCRIPT_LANGUAGES = new Set(["js", "jsx", "javascript", "ts", "tsx", "typescript"]);
@@ -104,20 +104,34 @@ function highlightCode(code: string, language?: string): ReactNode {
 }
 
 function CodeBlock({ code, language }: { code: string; language?: string }) {
-  const [copied, setCopied] = useState(false);
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
+  const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const safeLanguage = language?.match(/^[A-Za-z0-9_+-]+$/)?.[0];
 
+  useEffect(() => () => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+  }, []);
+
   async function copyCode() {
-    await navigator.clipboard.writeText(code);
-    setCopied(true);
+    if (timerRef.current) clearTimeout(timerRef.current);
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopyState("copied");
+    } catch {
+      setCopyState("failed");
+    }
+    timerRef.current = setTimeout(() => setCopyState("idle"), 2000);
   }
+
+  const label = copyState === "copied" ? "복사됨" : copyState === "failed" ? "복사 실패" : "코드 복사";
+  const text = copyState === "copied" ? "복사됨" : copyState === "failed" ? "복사 실패" : "복사";
 
   return (
     <div className="markdown-code-block">
       <div className="markdown-code-head">
         <span>{safeLanguage ?? "코드"}</span>
-        <button type="button" className="markdown-copy-button" aria-label={copied ? "복사됨" : "코드 복사"} onClick={() => void copyCode()}>
-          {copied ? "복사됨" : "복사"}
+        <button type="button" className="markdown-copy-button" aria-label={label} onClick={() => void copyCode()}>
+          {text}
         </button>
       </div>
       <div className="markdown-code-layers">
@@ -237,6 +251,22 @@ function renderBlocks(text: string, fileCards: readonly SessionFileLink[]): Reac
       continue;
     }
 
+    if (/^\d+\.\s+/.test(line)) {
+      const items: string[] = [];
+      while (index < lines.length && /^\d+\.\s+/.test(lines[index])) {
+        items.push(lines[index].replace(/^\d+\.\s+/, ""));
+        index += 1;
+      }
+      blocks.push(
+        <ol key={`olist-${blockIndex++}`}>
+          {items.map((item, itemIndex) => (
+            <li key={itemIndex}>{renderInline(item, `olist-${blockIndex}-${itemIndex}`)}</li>
+          ))}
+        </ol>,
+      );
+      continue;
+    }
+
     const paragraphLines = [line];
     index += 1;
     while (
@@ -245,6 +275,7 @@ function renderBlocks(text: string, fileCards: readonly SessionFileLink[]): Reac
       !/^```/.test(lines[index]) &&
       !/^(#{1,6})\s+/.test(lines[index]) &&
       !/^[-*+]\s+/.test(lines[index]) &&
+      !/^\d+\.\s+/.test(lines[index]) &&
       !tableHeader(lines[index], lines[index + 1]) &&
       !isStandaloneFileLink(lines[index], fileCards)
     ) {

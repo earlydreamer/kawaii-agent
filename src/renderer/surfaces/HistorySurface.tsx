@@ -113,13 +113,20 @@ export function HistorySurface({ connection }: {
         <h1>대화 찾아보기</h1>
         <button className="quiet-button no-drag" onClick={() => void window.agentClient.closeCurrentWindow()}>닫기</button>
       </header>
+      <div className="history-body">
       {!connected ? (
         <p className="history-note">연결된 서버가 없어 서버 대화 목록은 표시하지 못해. 아래의 이전 기기 기록만 볼 수 있어.</p>
       ) : null}
-      {actionError ? <p role="alert" className="history-note">{actionError}</p> : null}
+      {actionError ? <p role="alert" className="error-banner">{actionError}</p> : null}
       {connected ? (
         <>
-          {connection.sessionListError ? <p role="alert" className="history-note">{connection.sessionListError}</p> : null}
+          {connection.sessionListLoading ? <p className="history-note" role="status">대화 목록을 불러오는 중…</p> : null}
+          {connection.sessionListError ? <p role="alert" className="error-banner">{connection.sessionListError}</p> : null}
+          {!connection.sessionListLoading && !connection.sessionListError
+            && !pins.length && !unpinned.conversations.length && !telegramBots.length
+            && !unpinned.api.length && !unpinned.other.length && !areas.cron.length ? (
+              <p className="history-note" role="status">서버에 표시할 대화가 아직 없어.</p>
+            ) : null}
           {pins.length ? (
             <section className="browser-section" aria-label="고정한 대화">
               <h2 className="browser-heading">고정한 대화</h2>
@@ -189,6 +196,7 @@ export function HistorySurface({ connection }: {
         </>
       ) : null}
       <LocalActivitySection />
+      </div>
     </main>
   );
 }
@@ -337,7 +345,7 @@ function CronSection({ target, connected, excludeIds, orphanRuns, renderOrphan, 
     return (
       <section className="browser-section" aria-label="자동 실행">
         <h2 className="browser-heading">자동 실행</h2>
-        <p className="history-note" role="alert">예약 작업 목록을 불러오지 못했어. {error}</p>
+        <p className="error-banner" role="alert">예약 작업 목록을 불러오지 못했어. {error}</p>
         <OrphanRuns runs={unmappedRuns} render={renderOrphan} />
       </section>
     );
@@ -354,12 +362,12 @@ function CronSection({ target, connected, excludeIds, orphanRuns, renderOrphan, 
           }}>
             <summary>
               <span className="browser-group-title">{job.name}</span>
-              {job.lastStatus ? <span className="browser-chip">{job.lastStatus}</span> : null}
+              {job.lastStatus ? <span className="browser-chip">{CRON_STATUS_LABELS[job.lastStatus] ?? job.lastStatus}</span> : null}
               {job.nextRunAt ? <span className="browser-group-count">다음 {formatTime(Date.parse(job.nextRunAt))}</span> : null}
             </summary>
             <div className="browser-nested">
               {state?.loading ? <p className="history-note">실행 이력을 불러오는 중…</p> : null}
-              {state?.error ? <p className="history-note" role="alert">실행 이력을 불러오지 못했어. {state.error}</p> : null}
+              {state?.error ? <p className="error-banner" role="alert">실행 이력을 불러오지 못했어. {state.error}</p> : null}
               {state?.list ? (
                 state.list.runs.filter((run) => !excludeIds?.has(run.id)).length ? (
                   <ul className="browser-list">{state.list.runs.filter((run) => !excludeIds?.has(run.id)).map((run) => renderRun(run))}</ul>
@@ -442,6 +450,12 @@ function SessionRow({ id, title, preview, time, current, pinned, missing, badges
     </li>
   );
 }
+
+const CRON_STATUS_LABELS: Record<string, string> = {
+  ok: "성공",
+  error: "실패",
+  blocked_config: "설정 차단",
+};
 
 const REQUEST_STATUS_LABELS: Record<SessionRequestStatus, string> = {
   answered: "응답 있음",
@@ -539,7 +553,7 @@ function SessionHistoryPanel({ sessionId, target }: {
   const timeline = page.timeline;
   return (
     <div className="request-history" aria-label="요청 단위 작업 이력" aria-busy={page.loading === true}>
-      {page.error ? <p className="history-note" role="alert">{page.error}</p> : null}
+      {page.error ? <p className="error-banner" role="alert">{page.error}</p> : null}
       {page.loading && !timeline ? <p className="history-note">요청 목차를 불러오는 중…</p> : null}
       {timeline && !timeline.supported ? (
         <>
@@ -547,7 +561,7 @@ function SessionHistoryPanel({ sessionId, target }: {
           <button className="quiet-button" disabled={fallback?.loading} onClick={() => void loadMessages()}>
             {fallback?.loading ? "불러오는 중…" : fallback?.value ? "메시지 다시 읽기" : "저장된 메시지 읽기"}
           </button>
-          {fallback?.error ? <p className="history-note" role="alert">{fallback.error}</p> : null}
+          {fallback?.error ? <p className="error-banner" role="alert">{fallback.error}</p> : null}
           {fallback?.value ? (
             <ul className="request-list">
               {fallback.value.messages.map((message) => (
@@ -588,7 +602,7 @@ function SessionHistoryPanel({ sessionId, target }: {
             </button>
           ) : null}
           {detail?.loading ? <p className="history-note">요청 내용을 불러오는 중…</p> : null}
-          {detail?.error ? <p className="history-note" role="alert">{detail.error}</p> : null}
+          {detail?.error ? <p className="error-banner" role="alert">{detail.error}</p> : null}
           {detail?.value ? <RequestDetailView detail={detail.value} /> : null}
         </>
       ) : null}
@@ -695,7 +709,7 @@ function LocalActivitySection() {
           {loading ? "불러오는 중…" : "새로고침"}
         </button>
       </div>
-      {error ? <p role="alert">저장된 활동 기록을 읽지 못했어. 파일 권한이나 디스크 상태를 확인한 뒤 새로고침해 줘.</p> : null}
+      {error ? <p className="error-banner" role="alert">저장된 활동 기록을 읽지 못했어. 파일 권한이나 디스크 상태를 확인한 뒤 새로고침해 줘.</p> : null}
       {activityLogNotices(snapshot).map((notice) => <p className="history-note" key={notice}>{notice}</p>)}
       <p className="history-count" role="status">{loading ? "저장된 활동을 읽고 있어." : snapshot ? `활동 이벤트 ${records.length}개 · 호출 ${timeline.length}건` : ""}</p>
       <section className="activity-list history-timeline" aria-label="세션 활동 타임라인" aria-busy={loading}>
@@ -703,7 +717,21 @@ function LocalActivitySection() {
         {timeline.map(({ call, date }) => (
           <details className={`history-entry activity-${call.openEnded ? "started" : "completed"}${call.error ? " activity-error" : ""}`} key={`${revision}-${call.id}`}>
             <summary>
-              <span className="activity-mark" aria-hidden="true">{call.error ? "✕" : call.openEnded ? "●" : "✓"}</span>
+              <span className="activity-mark" aria-hidden="true">
+                {call.error ? (
+                  <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+                    <path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                  </svg>
+                ) : call.openEnded ? (
+                  <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor">
+                    <circle cx="6" cy="6" r="3" />
+                  </svg>
+                ) : (
+                  <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
+                    <path d="M3 8.5l3.2 3L13 4.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                )}
+              </span>
               <span className="history-entry-content">
                 <time dateTime={date?.toISOString()}>{date ? date.toLocaleString("ko-KR") : "기록 시각 미확인"}</time>
                 <strong>{call.tool}</strong>

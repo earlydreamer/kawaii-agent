@@ -110,7 +110,7 @@ export function SkillsHubPanel({ target, disabled }: {
       if (!(mounted.current && requestEpoch === epoch.current)) return;
       setSearch(result);
       if (result.timedOut.length > 0) {
-        setNotice(`일부 출처가 시간 안에 응답하지 않았어: ${result.timedOut.join(", ")}`);
+        setNotice(`일부 출처가 시간 안에 응답하지 않았어요: ${result.timedOut.join(", ")}`);
       }
     } catch (reason) {
       if (mounted.current && requestEpoch === epoch.current) setError(toErrorMessage(reason));
@@ -204,16 +204,16 @@ export function SkillsHubPanel({ target, disabled }: {
         const result = await window.agentClient.listSkillHubSources(target);
         if (!(mounted.current && requestEpoch === epoch.current)) return;
         setSources(result);
-        reload = " 출처와 설치 표시를 다시 조회했어.";
+        reload = " 출처와 설치 표시를 다시 조회했어요.";
       } catch {
-        reload = " 다만 재조회에 실패했어. 설치됨 표시는 다음 조회로 확인해줘.";
+        reload = " 다만 재조회에 실패했어요. 설치됨 표시는 다음 조회로 확인해 주세요.";
       }
       if (status.exitCode === 0) {
-        setNotice(`${label} ${verb} 작업이 종료됐어(종료 코드 0).${reload} 실제 설치·제거 반영은 재조회한 목록으로 확인해줘.`);
+        setNotice(`${label} ${verb} 작업이 종료됐어요(종료 코드 0).${reload} 실제 설치·제거 반영은 재조회한 목록으로 확인해 주세요.`);
       } else if (status.exitCode === null) {
-        setError(`${label} ${verb} 작업의 종료 상태를 확인하지 못했어(작업이 사라졌거나 결과가 없어).${reload}`);
+        setError(`${label} ${verb} 작업의 종료 상태를 확인하지 못했어요(작업이 사라졌거나 결과가 없어요).${reload}`);
       } else {
-        setError(`${label} ${verb} 작업이 실패로 끝났어(종료 코드 ${status.exitCode}).${reload} 서버 작업 로그에서 원인을 확인해줘.`);
+        setError(`${label} ${verb} 작업이 실패로 끝났어요(종료 코드 ${status.exitCode}).${reload} 서버 작업 로그에서 원인을 확인해 주세요.`);
       }
     } catch (reason) {
       if (!(mounted.current && requestEpoch === epoch.current)) return;
@@ -223,7 +223,7 @@ export function SkillsHubPanel({ target, disabled }: {
         const result = await window.agentClient.listSkillHubSources(target);
         if (!(mounted.current && requestEpoch === epoch.current)) return;
         setSources(result);
-        reload = " 설치됨 여부는 재조회한 목록으로 확인해줘.";
+        reload = " 설치됨 여부는 재조회한 목록으로 확인해 주세요.";
       } catch { /* 재조회 실패는 주 오류에 누적하지 않는다 */ }
       setError(`${toErrorMessage(reason)}${reload}`);
     } finally {
@@ -260,7 +260,7 @@ export function SkillsHubPanel({ target, disabled }: {
       </div>
       {item.description ? <p className="muted">{item.description}</p> : null}
       <p className="muted">
-        출처 {item.source || "unknown"} · 신뢰 {TRUST_LABELS[item.trustLevel] ?? item.trustLevel}
+        출처 {item.source || "알 수 없음"} · 신뢰 {TRUST_LABELS[item.trustLevel] ?? item.trustLevel}
         {item.repo ? ` · repo ${item.repo}` : ""}
         {item.tags.length > 0 ? ` · ${item.tags.join(", ")}` : ""}
       </p>
@@ -292,7 +292,7 @@ export function SkillsHubPanel({ target, disabled }: {
       {confirming === item.identifier ? <div className="button-row" role="group"
         aria-label={`${item.name} 제거 확인`}>
         <p className="muted">이 Hub 스킬을 프로필에서 제거해요. 설치된 파일이 지워져요.</p>
-        <button className="quiet-button" type="button" disabled={controlsDisabled}
+        <button className="quiet-button danger" type="button" disabled={controlsDisabled}
           onClick={() => void uninstallItem(item, installedName!)}>
           {mutating === item.name ? "제거 접수 중…" : "제거 확인"}
         </button>
@@ -307,12 +307,12 @@ export function SkillsHubPanel({ target, disabled }: {
         {preview.data.files.length > 0 ? <p className="muted">{preview.data.files.join(", ")}</p> : null}
         {preview.data.skillMd
           ? <pre className="skill-content-body">{preview.data.skillMd}</pre>
-          : <p className="muted">SKILL.md 본문이 없어.</p>}
+          : <p className="muted">SKILL.md 본문이 없어요.</p>}
       </div> : null}
       {scan?.id === item.identifier && scan.data ? <div className="skill-content" role="region"
         aria-label={`${item.name} 검사 결과`}>
         <p className="muted" role="status">
-          결과 {scan.data.verdict || "unknown"} · {POLICY_LABELS[scan.data.policy] ?? scan.data.policy}
+          결과 {scan.data.verdict || "알 수 없음"} · {POLICY_LABELS[scan.data.policy] ?? scan.data.policy}
           {scan.data.policyReason ? ` — ${scan.data.policyReason}` : ""}
         </p>
         {scan.data.summary ? <p className="muted">{scan.data.summary}</p> : null}
@@ -325,7 +325,7 @@ export function SkillsHubPanel({ target, disabled }: {
                 [{f.severity}] {f.description}{f.file ? ` (${f.file}${f.line ? `:${f.line}` : ""})` : ""}
               </li>)}
             </ul>
-          : <p className="muted">보고된 발견 항목이 없어.</p>}
+          : <p className="muted">보고된 발견 항목이 없어요.</p>}
         <p className="muted">검사 결과는 서버 정책 평가일 뿐 절대적 안전 보장이 아니에요. 설치 여부는 별도 작업이에요.</p>
       </div> : null}
     </div>;
@@ -374,7 +374,7 @@ export function SkillsHubPanel({ target, disabled }: {
           ? ` · 출처별 ${Object.entries(search.sourceCounts).map(([k, v]) => `${k} ${v}`).join(", ")}` : ""}
       </p> : null}
       {items.length === 0 && (search || sources.featured.length === 0) ? <p className="muted" role="status">
-        {search ? "검색 결과가 없어." : "featured 항목이 없어. 검색으로 찾아줘."}</p> : null}
+        {search ? "검색 결과가 없어요." : "추천 항목이 없어요. 검색으로 찾아 주세요."}</p> : null}
       <div className="mcp-servers-list">
         {items.map(renderItem)}
       </div>

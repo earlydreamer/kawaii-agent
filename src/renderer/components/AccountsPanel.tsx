@@ -57,7 +57,7 @@ export function AccountsPanel({ target, disabled }: {
   // 창이 숨겨지면 폴링과 코드 입력만 멈춘다 — 서버 세션은 명시 취소가 아니면 그대로 둔다.
   useEffect(() => window.agentClient.onManagementWindowHidden?.(() => {
     if (pollTimer.current) { clearTimeout(pollTimer.current); pollTimer.current = undefined; }
-    setPending((p) => p ? { ...p, pkceCode: "", finished: p.finished ?? "창이 숨겨져 진행 확인을 멈췄어. 세션은 서버에 남아 있어 — 다시 시작하거나 목록을 새로고침해줘." } : p);
+    setPending((p) => p ? { ...p, pkceCode: "", finished: p.finished ?? "창이 숨겨져 진행 확인을 멈췄어요. 세션은 서버에 남아 있어요 — 다시 시작하거나 목록을 새로고침해 주세요." } : p);
   }), []);
 
   async function load() {
@@ -108,10 +108,10 @@ export function AccountsPanel({ target, disabled }: {
           const status = await window.agentClient.pollOAuthSession(providerId, sessionId, target);
           if (!(mounted.current && requestEpoch === epoch.current)) return;
           if (status.status === "pending") { poll(requestEpoch, providerId, sessionId, interval); return; }
-          const message = status.status === "approved" ? "로그인이 완료됐어."
-            : status.status === "denied" ? "로그인이 거부됐어."
-            : status.status === "expired" ? "로그인 세션이 만료됐어. 다시 시작해줘."
-            : status.errorMessage ?? `로그인이 '${status.status}'로 끝났어.`;
+          const message = status.status === "approved" ? "로그인이 완료됐어요."
+            : status.status === "denied" ? "로그인이 거부됐어요."
+            : status.status === "expired" ? "로그인 세션이 만료됐어요. 다시 시작해 주세요."
+            : status.errorMessage ?? `로그인이 '${status.status}' 상태로 끝났어요.`;
           setPending((p) => p && p.sessionId === sessionId ? { ...p, finished: message } : p);
           setNotice(`${providerId}: ${message}`);
           await load();
@@ -134,12 +134,12 @@ export function AccountsPanel({ target, disabled }: {
         pending.providerId, pending.sessionId, pending.pkceCode.trim(), target);
       if (!(mounted.current && requestEpoch === epoch.current)) return;
       if (result.ok) {
-        setPending((p) => p ? { ...p, finished: "로그인이 완료됐어." } : p);
-        setNotice(`${pending.providerId}: 로그인이 완료됐어.`);
+        setPending((p) => p ? { ...p, finished: "로그인이 완료됐어요." } : p);
+        setNotice(`${pending.providerId}: 로그인이 완료됐어요.`);
         await load();
       } else {
         setPending((p) => p ? { ...p, pkceCode: "", finished: undefined } : p);
-        setError(result.message ?? `코드가 받아들여지지 않았어(상태: ${result.status ?? "알 수 없음"}). 다시 입력하거나 로그인을 재시작해줘.`);
+        setError(result.message ?? `코드가 받아들여지지 않았어요(상태: ${result.status ?? "알 수 없음"}). 다시 입력하거나 로그인을 재시작해 주세요.`);
       }
     } catch (reason) {
       if (mounted.current && requestEpoch === epoch.current) setError(toErrorMessage(reason));
@@ -155,11 +155,11 @@ export function AccountsPanel({ target, disabled }: {
       await window.agentClient.cancelOAuthSession(sessionId, target);
       if (!(mounted.current && requestEpoch === epoch.current)) return;
       setPending(undefined);
-      setNotice("로그인을 취소했어.");
+      setNotice("로그인을 취소했어요.");
     } catch (reason) {
       if (!(mounted.current && requestEpoch === epoch.current)) return;
       // 취소 요청 실패는 세션이 남았을 수 있음을 뜻한다 — 진행 표시는 유지하고 알린다.
-      setError(`로그인 취소를 확인하지 못했어. ${toErrorMessage(reason)}`);
+      setError(`로그인 취소를 확인하지 못했어요. ${toErrorMessage(reason)}`);
     }
   }
 
@@ -172,7 +172,7 @@ export function AccountsPanel({ target, disabled }: {
     try {
       await window.agentClient.disconnectOAuthProvider(provider.id, target);
       if (!(mounted.current && requestEpoch === epoch.current)) return;
-      setNotice(`'${provider.name}' 연결을 해제했어.`);
+      setNotice(`'${provider.name}' 연결을 해제했어요.`);
       await load();
     } catch (reason) {
       if (mounted.current && requestEpoch === epoch.current) setError(toErrorMessage(reason));
@@ -188,12 +188,14 @@ export function AccountsPanel({ target, disabled }: {
     <p className="muted">
       {target.profileId ? `${target.profileId} 프로필` : "서버 기본 프로필"}의 OAuth 로그인이에요.
     </p>
-    <button className="quiet-button" type="button" disabled={loading} onClick={() => void load()}>
-      {loading ? "불러오는 중…" : "계정 목록 불러오기"}
-    </button>
+    <div className="button-row">
+      <button className="quiet-button" type="button" disabled={loading} onClick={() => void load()}>
+        {loading ? "불러오는 중…" : "계정 목록 불러오기"}
+      </button>
+    </div>
     {error ? <p className="error-banner" role="alert">{error}</p> : null}
     {notice ? <p className="muted" role="status">{notice}</p> : null}
-    {providers?.length === 0 ? <p className="muted" role="status">서버가 반환한 로그인 가능한 provider가 없어.</p> : null}
+    {providers?.length === 0 ? <p className="muted" role="status">서버가 반환한 로그인 가능한 provider가 없어요.</p> : null}
     {providers && providers.length > 0 ? <ul className="account-list">
       {providers.map((p) => <li key={p.id} className="account-row">
         <div className="credential-head">
@@ -218,7 +220,7 @@ export function AccountsPanel({ target, disabled }: {
               <p className="muted">인증 페이지에서 코드를 입력하면 여기서 완료를 확인해요.</p>
             </> : null}
             {pending.flow === "pkce" ? <>
-              <p className="muted">브라우저에서 로그인한 뒤 표시되는 코드를 붙여 넣어줘.</p>
+              <p className="muted">브라우저에서 로그인한 뒤 표시되는 코드를 붙여 넣어 주세요.</p>
               <div className="credential-input-row">
                 <input type="text" aria-label="인증 코드" placeholder="code#state"
                   value={pending.pkceCode} disabled={disabled}
@@ -243,14 +245,14 @@ export function AccountsPanel({ target, disabled }: {
         </div> : null}
         <div className="button-row">
           {p.flow === "external"
-            ? <span className="muted">앱에서 시작할 수 없어 — <code>{p.cliCommand ?? "provider CLI"}</code>를 직접 실행해 로그인해.</span>
+            ? <span className="muted">앱에서 시작할 수 없어요 — <code>{p.cliCommand ?? "provider CLI"}</code>를 직접 실행해 로그인해 주세요.</span>
             : <button className="quiet-button" type="button" disabled={busy || pending !== undefined}
               onClick={() => void start(p)}>
               {p.status.loggedIn ? "다시 로그인" : "로그인"}
             </button>}
           {p.status.loggedIn ? (p.disconnectable
             ? (confirmingDisconnect === p.id ? <>
-              <button className="quiet-button" type="button" disabled={disconnecting === p.id}
+              <button className="quiet-button danger" type="button" disabled={disconnecting === p.id}
                 onClick={() => void disconnect(p)}>
                 {disconnecting === p.id ? "해제 중…" : "해제 확인"}
               </button>
@@ -262,7 +264,7 @@ export function AccountsPanel({ target, disabled }: {
               onClick={() => setConfirmingDisconnect(p.id)}>
               연결 해제
             </button>)
-            : <span className="muted">{p.disconnectHint ?? "자동 해제를 지원하지 않아."}{p.disconnectCommand ? <> — <code>{p.disconnectCommand}</code></> : null}</span>)
+            : <span className="muted">{p.disconnectHint ?? "자동 해제를 지원하지 않아요."}{p.disconnectCommand ? <> — <code>{p.disconnectCommand}</code></> : null}</span>)
             : null}
         </div>
       </li>)}
