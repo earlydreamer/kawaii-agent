@@ -488,7 +488,7 @@ export class WindowManager {
       frame: false,
       transparent: true,
       backgroundColor: "#00000000",
-      alwaysOnTop: role !== "activity",
+      alwaysOnTop: role === "action",
       resizable: true,
       webPreferences: {
         preload: join(__dirname, "preload.js"),

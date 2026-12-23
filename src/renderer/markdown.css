@@ -9,6 +9,12 @@
 .markdown-content > :first-child { margin-top: 0; }
 .markdown-content > :last-child { margin-bottom: 0; }
 .markdown-content p { margin: 0.55em 0; white-space: pre-wrap; }
+.markdown-content a {
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.markdown-content a:hover { color: var(--accent); }
 .markdown-content h1,
 .markdown-content h2,
 .markdown-content h3,

@@ -157,7 +157,11 @@ export function MoreMenu({
             role="menuitemcheckbox"
             className="menu-item"
             aria-checked={clickThrough === true}
-            onClick={() => void window.agentClient.setClickThrough(!(clickThrough === true))}
+            onClick={() => {
+              const next = !(clickThrough === true);
+              if (next) closeMenu();
+              void window.agentClient.setClickThrough(next);
+            }}
           >
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
               <path d="M5.5 2.5l5.5 9-2-.3-1.8 2.6L5.5 2.5z" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />

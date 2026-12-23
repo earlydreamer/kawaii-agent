@@ -32,6 +32,8 @@
   --success: #26784E;
   --warn: #8C641E;
   --error: #B23A3A;
+  --on-error: #FFFFFF;
+  --on-warn: #FFFFFF;
   --error-soft: rgba(178, 58, 58, 0.10);
   --warn-soft: rgba(140, 100, 30, 0.12);
 
@@ -102,14 +104,14 @@
 
   --ink-1: #F2F2FA;
   --ink-2: #C2C3D8;
-  --ink-3: #9A9CB6;
+  --ink-3: #A7A9C4;
 
   --accent: #9C9EE4;
   --accent-press: #8385DE;
   --accent-text: #B4B6F2;
-  --accent-fill: #7F81D6;
-  --accent-fill-hover: #9294E2;
-  --on-accent: #10111C;
+  --accent-fill: #6567C4;
+  --accent-fill-hover: #7678D4;
+  --on-accent: #FFFFFF;
   --accent-soft: rgba(156, 158, 228, 0.16);
   --accent-glow: rgba(156, 158, 228, 0.30);
   --accent-tint: #2C2D46;
@@ -119,6 +121,8 @@
   --success: #56CE8F;
   --warn: #E4B15E;
   --error: #FFA0A4;
+  --on-error: #10111C;
+  --on-warn: #10111C;
   --error-soft: rgba(255, 160, 164, 0.14);
   --warn-soft: rgba(228, 177, 94, 0.14);
 
@@ -1232,8 +1236,8 @@ button { cursor: pointer; }
   height: 15px;
   padding: 0 4px;
   border-radius: var(--radius-full);
-  background: var(--accent);
-  color: #fff;
+  background: var(--accent-fill);
+  color: var(--on-accent);
   font-size: var(--text-2xs);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
@@ -1463,7 +1467,7 @@ button { cursor: pointer; }
   padding: 0 14px;
   border: 0;
   border-radius: var(--radius-full);
-  color: #fff;
+  color: var(--on-error);
   background: var(--error);
   font-size: var(--text-sm);
   font-weight: 600;
@@ -1582,18 +1586,6 @@ button { cursor: pointer; }
 /* 비활성은 다른 컨트롤(입력창·메뉴·모델 칩)과 같은 값으로 흐리게 하고 호버·누름 반응을 끈다. */
 .primary-button:disabled, .quiet-button:disabled { opacity: 0.55; cursor: not-allowed; }
 .primary-button:disabled { box-shadow: none; }
-.danger-button {
-  height: 38px;
-  padding: 0 16px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  color: #fff;
-  background: var(--error);
-  font-size: var(--text-sm);
-  font-weight: 600;
-}
-.danger-button:hover { filter: brightness(1.08); }
-.danger-button:active { transform: scale(0.97); }
 .button-row { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .muted { color: var(--ink-3); font-weight: 400; }
 
@@ -2516,13 +2508,13 @@ button { cursor: pointer; }
 .action-menu-wrap { position: relative; }
 .action-menu-trigger { display: inline-flex; align-items: center; gap: 6px; }
 .action-menu {
-  position: absolute;
-  bottom: calc(100% + 6px);
-  right: 0;
-  z-index: 5;
-  width: min(264px, calc(100vw - 40px));
+  position: fixed;
+  z-index: 60;
+  width: min(264px, calc(100vw - 24px));
   margin: 0;
-  padding: 4px 0;
+  padding: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   background: var(--surface-3);
   border: 1px solid var(--hairline);
   border-radius: var(--radius-md);
@@ -2537,7 +2529,7 @@ button { cursor: pointer; }
   min-height: 36px;
   padding: 8px 12px;
   border: 0;
-  border-radius: 0;
+  border-radius: var(--radius-sm);
   background: none;
   color: var(--ink-1);
   font-size: var(--text-sm);
@@ -2628,14 +2620,13 @@ button { cursor: pointer; }
   padding: 0 6px;
   border-radius: var(--radius-full);
   background: var(--warn);
-  color: #fff;
+  color: var(--on-warn);
   font-size: var(--text-sm);
   font-weight: 700;
   display: grid;
   place-items: center;
   box-shadow: var(--shadow-panel);
 }
-:root[data-theme="dark"] .pet-badge { color: #1A1B26; }
 
 .pet-bubble {
   position: absolute;
@@ -2666,8 +2657,8 @@ button { cursor: pointer; }
   padding: 0 10px;
   border: 0;
   border-radius: var(--radius-sm);
-  background: var(--accent);
-  color: #fff;
+  background: var(--accent-fill);
+  color: var(--on-accent);
   font-size: var(--text-sm);
   font-weight: 600;
 }

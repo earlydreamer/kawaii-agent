@@ -154,6 +154,7 @@ describe("WindowManager history lifecycle", () => {
     expect(electronMock.MockBrowserWindow.instances).toHaveLength(2);
     expect(history.showCalls).toBe(2);
     expect(history.options.title).toBe("대화 찾아보기");
+    expect(history.options.alwaysOnTop).toBe(false);
     expect(manager.getAllWindows()).toContain(history);
     expect(manager.getActivityWindowState()).toBe("closed");
     manager.closeCurrentWindow(history as unknown as Electron.BrowserWindow);
@@ -179,6 +180,7 @@ describe("WindowManager management lifecycle", () => {
     expect(management.showCalls).toBe(2);
     expect(management.focusCalls).toBe(2);
     expect(management.options.title).toBe("관리");
+    expect(management.options.alwaysOnTop).toBe(false);
     expect(manager.getAllWindows()).toContain(management);
     manager.closeCurrentWindow(management as unknown as Electron.BrowserWindow);
     expect(management.destroyed).toBe(false);
@@ -231,6 +233,15 @@ describe("WindowManager management lifecycle", () => {
     expect(management.options.minHeight).toBe(400);
     expect(management.options.x).toBe(100);
     expect(management.options.y).toBe(50);
+  });
+});
+
+describe("WindowManager action lifecycle", () => {
+  it("keeps the action window always on top", () => {
+    const manager = new WindowManager();
+    manager.showActionWindow();
+    const action = electronMock.MockBrowserWindow.instances[0];
+    expect(action.options.alwaysOnTop).toBe(true);
   });
 });
 
