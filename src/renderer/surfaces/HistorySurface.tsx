@@ -125,7 +125,7 @@ export function HistorySurface({ connection }: {
           {!connection.sessionListLoading && !connection.sessionListError
             && !pins.length && !unpinned.conversations.length && !telegramBots.length
             && !unpinned.api.length && !unpinned.other.length && !areas.cron.length ? (
-              <p className="history-note" role="status">서버에 표시할 대화가 아직 없어.</p>
+              <p className="history-note" role="status">서버에 표시할 대화가 아직 없어요.</p>
             ) : null}
           {pins.length ? (
             <section className="browser-section" aria-label="고정한 대화">

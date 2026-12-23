@@ -3,7 +3,7 @@ import type { ConnectionSummary } from "../../shared/protocol";
 import type { SessionFileLink, SessionFilePreview } from "../../shared/session-file-links";
 import { formatAttachmentSize, toErrorMessage } from "../lib/format";
 
-const BINARY_FILE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp", "pdf", "xlsx", "docx", "pptx", "zip"]);
+const BINARY_FILE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp", "pdf", "xlsx", "docx", "pptx", "zip", "bin"]);
 
 export function MessageFile({ file, target, busy }: { file: SessionFileLink; target: ConnectionSummary; busy: boolean }) {
   const [preview, setPreview] = useState<SessionFilePreview>();

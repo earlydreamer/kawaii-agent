@@ -1460,7 +1460,7 @@ export class GatewayConversation {
         id: `${runId}:${id}:start`, tool: string(payload.name), preview: string(payload.context), args: displayMedia(payload.args) });
       else this.emit({ type: "activity.completed", runId, id: `${runId}:${id}:complete`,
         tool: string(payload.name), duration: typeof payload.duration_s === "number" ? payload.duration_s : undefined,
-        result: displayMedia(payload.result), error: record(payload.result).error === true || Boolean(record(payload.result).error) });
+        result: displayMedia(payload.result), error: toolCompleteError(payload) });
     } else if (event.type === "error") {
       this.finish("error", { error: string(payload.message) || "Hermes 실행 오류가 발생했어요." });
       this.refreshAfterTurn();
@@ -1628,6 +1628,21 @@ export class GatewayConversation {
 function actionId(kind: "approval" | "clarify", id: string): string { return JSON.stringify([kind, id]); }
 
 function record(value: unknown): Row { return value && typeof value === "object" ? value as Row : {}; }
+function toolCompleteError(payload: Row): boolean {
+  // Official SessionRelay emits `is_error` boolean alongside a JSON-encoded result string.
+  if (typeof payload.is_error === "boolean") return payload.is_error;
+  const direct = record(payload.result);
+  if (direct.error === true || Boolean(direct.error)) return true;
+  if (typeof payload.result === "string" && payload.result.trim().startsWith("{")) {
+    try {
+      const parsed = record(JSON.parse(payload.result));
+      return parsed.error === true || Boolean(parsed.error);
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
 function string(value: unknown): string { return typeof value === "string" ? value : ""; }
 /** 절단/undo 전에 거절된 것으로 공식 handler에서 확인되는 코드만 확정 거절로 취급한다. */
 function isRewriteRefusal(error: unknown): boolean {

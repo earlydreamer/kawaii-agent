@@ -526,6 +526,33 @@ it("removes echoed multimodal source bytes before tool results can enter activit
   expect(JSON.stringify(result)).not.toMatch(/cHJpdmF0ZQ|sensitive/);
 });
 
+it("prefers tool.complete is_error and parses JSON-string error envelopes for legacy events", async () => {
+  const { conversation, events } = setup();
+  await conversation.open();
+  await conversation.submit("run");
+
+  // Official SessionRelay emits is_error boolean alongside a JSON-encoded result string.
+  conversation.event({ type: "tool.complete", session_id: "live-1", payload: {
+    tool_id: "denied", name: "terminal", is_error: true,
+    result: JSON.stringify({ output: "", exit_code: -1, error: "Command denied", status: "blocked" }),
+  } });
+  expect(events.at(-1)).toMatchObject({ type: "activity.completed", error: true });
+
+  // Server verdict is_error: false takes precedence over an error field in result.
+  conversation.event({ type: "tool.complete", session_id: "live-1", payload: {
+    tool_id: "ok", name: "terminal", is_error: false,
+    result: { error: "ignored" },
+  } });
+  expect(events.at(-1)).toMatchObject({ type: "activity.completed", error: false });
+
+  // Legacy events without is_error fall back to inspecting object or JSON-string result.error.
+  conversation.event({ type: "tool.complete", session_id: "live-1", payload: {
+    tool_id: "legacy-str", name: "terminal",
+    result: JSON.stringify({ error: "boom" }),
+  } });
+  expect(events.at(-1)).toMatchObject({ type: "activity.completed", error: true });
+});
+
 it("updates scoped usage ticks without treating them as turns", async () => {
   const { conversation, identity, events } = setup();
   await conversation.open();

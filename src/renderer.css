@@ -2673,10 +2673,11 @@ button { cursor: pointer; }
 .request-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
 .request-row {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: var(--space-2);
   width: 100%;
-  padding: 4px 6px;
+  min-height: 32px;
+  padding: 6px 8px;
   border: 0;
   border-radius: var(--radius-md);
   background: transparent;

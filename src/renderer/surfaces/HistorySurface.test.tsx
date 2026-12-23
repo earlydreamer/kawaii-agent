@@ -414,3 +414,8 @@ describe("session history", () => {
     expect(screen.getByText("이 앱이 연결된 동안 받은 도구 활동만 모은 기록이에요. 서버의 대화 이력이나 전체 실행 기록은 아니에요.")).toBeTruthy();
   });
 });
+
+it("uses polite copy when a connected server has no sessions to show", async () => {
+  browserSetup([]);
+  await screen.findByText("서버에 표시할 대화가 아직 없어요.");
+});

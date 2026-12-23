@@ -69,3 +69,8 @@ it("blocks busy clicks and discards a pending preview after session unmount", as
   await act(async () => finish({ text: "old session", byteSize: 11, truncated: false }));
   expect(document.querySelector("dialog")).toBeNull();
 });
+
+it("labels .bin attachments as file info before fetching preview metadata", () => {
+  render(<MessageFile file={{ path: "/server/binary.bin", name: "binary.bin" }} target={target} busy={false} />);
+  expect(screen.getByRole("button", { name: "binary.bin 파일 정보" })).toBeTruthy();
+});
