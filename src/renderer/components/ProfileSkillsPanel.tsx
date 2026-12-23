@@ -265,18 +265,20 @@ export function ProfileSkillsPanel({ target, disabled }: {
     <p className="muted">{target.profileId ? `${target.profileId} 프로필` : "서버 기본 프로필"}의 스킬 사용 설정을 조회해요.
       켜짐·꺼짐은 Gateway가 보고한 값이며, 에이전트가 실제로 사용하는 상태와 다를 수 있어요.
       현재 대화에 제공된 스킬 목록이나 실행 성공을 확인한 것은 아니에요.</p>
-    <button className="quiet-button" type="button" disabled={loading || togglingName !== undefined} onClick={() => void load()}>
-      {loading ? "스킬 설정 불러오는 중…" : "스킬 설정 불러오기"}
-    </button>
-    <button className="quiet-button" type="button"
-      disabled={disabled || creating?.saving === true}
-      onClick={() => {
-        setCreating(creating ? undefined : { name: "", category: "", draft: "", saving: false });
-        setError(undefined);
-        setNotice(undefined);
-      }}>
-      {creating ? "만들기 닫기" : "새 스킬 만들기"}
-    </button>
+    <div className="button-row">
+      <button className="quiet-button" type="button" disabled={loading || togglingName !== undefined} onClick={() => void load()}>
+        {loading ? "스킬 설정 불러오는 중…" : "스킬 설정 불러오기"}
+      </button>
+      <button className="quiet-button" type="button"
+        disabled={disabled || creating?.saving === true}
+        onClick={() => {
+          setCreating(creating ? undefined : { name: "", category: "", draft: "", saving: false });
+          setError(undefined);
+          setNotice(undefined);
+        }}>
+        {creating ? "만들기 닫기" : "새 스킬 만들기"}
+      </button>
+    </div>
     {creating ? <div className="skill-content" role="region" aria-label="새 스킬 만들기">
       <label className="muted">이름
         <input type="text" value={creating.name} disabled={creating.saving}
@@ -340,12 +342,20 @@ export function ProfileSkillsPanel({ target, disabled }: {
               onClick={() => void openEditor(skill)}>
               {editing?.name === skill.name ? (editing.loading ? "본문 불러오는 중…" : "편집 닫기") : "편집"}
             </button>
-            {DELETABLE_PROVENANCE.has(skill.provenance ?? "") ? <button className="quiet-button" type="button"
+            {DELETABLE_PROVENANCE.has(skill.provenance ?? "") ? (confirmingDelete === skill.name ? <>
+              <button className="quiet-button danger" type="button" disabled={disabled || deletingName !== undefined}
+                onClick={() => void removeSkill(skill)}>
+                {deletingName === skill.name ? "삭제 중…" : "삭제 확인"}
+              </button>
+              <button className="quiet-button" type="button" disabled={deletingName !== undefined}
+                onClick={() => setConfirmingDelete(undefined)}>
+                취소
+              </button>
+            </> : <button className="quiet-button" type="button"
               disabled={disabled || deletingName !== undefined}
               onClick={() => void removeSkill(skill)}>
-              {deletingName === skill.name ? "삭제 중…"
-                : confirmingDelete === skill.name ? "삭제 확인" : "삭제"}
-            </button> : null}
+              {deletingName === skill.name ? "삭제 중…" : "삭제"}
+            </button>) : null}
           </div>
           {confirmingDelete === skill.name ? <p className="muted" role="status">
             삭제하면 영구 삭제가 아니라 아카이브돼요. 복구는 서버의 restore 명령으로 가능해요. 다시 누르면 진행해요.

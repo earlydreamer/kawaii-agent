@@ -292,7 +292,7 @@ export function SkillsHubPanel({ target, disabled }: {
       {confirming === item.identifier ? <div className="button-row" role="group"
         aria-label={`${item.name} 제거 확인`}>
         <p className="muted">이 Hub 스킬을 프로필에서 제거해요. 설치된 파일이 지워져요.</p>
-        <button className="quiet-button" type="button" disabled={controlsDisabled}
+        <button className="quiet-button danger" type="button" disabled={controlsDisabled}
           onClick={() => void uninstallItem(item, installedName!)}>
           {mutating === item.name ? "제거 접수 중…" : "제거 확인"}
         </button>

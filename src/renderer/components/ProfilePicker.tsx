@@ -128,10 +128,12 @@ export function ProfilePicker({ target, value, disabled, onSelect, selectionNote
 
   const busy = disabled || loading || creating || mutating;
 
-  return <section aria-label="서버 프로필 목록">
-    <button className="quiet-button" type="button" disabled={loading || creating || mutating} onClick={() => void load()}>
-      {loading ? "프로필 불러오는 중…" : "서버 프로필 목록 불러오기"}
-    </button>
+  return <section className="profile-picker" aria-label="서버 프로필 목록">
+    <div className="button-row">
+      <button className="quiet-button" type="button" disabled={loading || creating || mutating} onClick={() => void load()}>
+        {loading ? "프로필 불러오는 중…" : "서버 프로필 목록 불러오기"}
+      </button>
+    </div>
     {profiles && profiles.length > 0 ? <label>
       연결된 서버의 프로필
       <select aria-label="서버 프로필 선택" value={profiles.includes(value) ? value : ""}
@@ -181,10 +183,12 @@ export function ProfilePicker({ target, value, disabled, onSelect, selectionNote
     {error ? <p className="error-banner" role="alert">{error}</p> : null}
     {mutateError ? <p className="error-banner" role="alert">{mutateError}</p> : null}
     {mutateNote ? <p className="muted" role="status">{mutateNote}</p> : null}
-    {profiles ? <button className="quiet-button" type="button" disabled={busy}
-      onClick={() => { setFormOpen((open) => !open); setCreateError(undefined); }}>
-      {formOpen ? "프로필 만들기 닫기" : "새 프로필 만들기"}
-    </button> : null}
+    {profiles ? <div className="button-row">
+      <button className="quiet-button" type="button" disabled={busy}
+        onClick={() => { setFormOpen((open) => !open); setCreateError(undefined); }}>
+        {formOpen ? "프로필 만들기 닫기" : "새 프로필 만들기"}
+      </button>
+    </div> : null}
     {formOpen ? <section aria-label="새 프로필" className="profile-create">
       <label>
         새 프로필 이름
@@ -208,9 +212,11 @@ export function ProfilePicker({ target, value, disabled, onSelect, selectionNote
         복제하면 설정·스킬·메모리와 <code>.env</code>(저장된 API 키·자격 증명 포함)가 함께 복사돼요.
         서버는 자격 증명을 빼고 복제하는 방법을 지원하지 않아요.
       </p> : null}
-      <button type="button" disabled={creating || !newName.trim()} onClick={() => void create()}>
-        {creating ? "프로필 만드는 중…" : cloneFrom ? "복제해서 만들기" : "프로필 만들기"}
-      </button>
+      <div className="button-row">
+        <button className="primary-button" type="button" disabled={creating || !newName.trim()} onClick={() => void create()}>
+          {creating ? "프로필 만드는 중…" : cloneFrom ? "복제해서 만들기" : "프로필 만들기"}
+        </button>
+      </div>
       {createError ? <p className="error-banner" role="alert">{createError}</p> : null}
     </section> : null}
     {created ? <p className="muted" role="status">

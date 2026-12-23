@@ -11,7 +11,7 @@ export function UsageChip({ connection }: { connection: ConnectionSummary }) {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const usage = connection.usage;
-  const percent = usage?.context ? Math.round(usage.context.percent) : undefined;
+  const percent = usage?.context ? Math.max(0, Math.min(100, Math.round(usage.context.percent))) : undefined;
   const level = percent === undefined ? "ok" : percent >= 90 ? "error" : percent >= 70 ? "warn" : "ok";
 
   useEffect(() => {

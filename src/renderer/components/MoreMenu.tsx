@@ -209,6 +209,9 @@ export function MoreMenu({
           </button>
           {onCompress ? <button ref={item(7)} type="button" role="menuitem" className="menu-item"
             onClick={() => { closeMenu(); onCompress(); }}>
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M3 5.5h10M3 10.5h10M8 2v2.5M6.2 3.2L8 4.8l1.8-1.6M8 14v-2.5M6.2 12.8L8 11.2l1.8 1.6" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
             <span className="menu-item-label"><span>대화 압축</span><small>공식 서버의 수동 컨텍스트 압축</small></span>
           </button> : null}
         </div>

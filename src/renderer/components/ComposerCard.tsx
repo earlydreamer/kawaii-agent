@@ -84,6 +84,7 @@ export function ComposerCard({
   const invalidAttachments = attachments.some((item) => item.error);
   const hasAttachments = attachments.length > 0;
   const [sending, setSending] = useState(false);
+  const [dropActive, setDropActive] = useState(false);
   // 거절된 실행 중 지시를 대상별로 보관한다. 공식 Desktop처럼 턴이 끝나면 첫 항목을 새 메시지로 보내고, 중단하면 멈춘다(park).
   const [nextTurn, setNextTurn] = useState<Record<string, Array<{ id: number; text: string }>>>({});
   const [parkedTargets, setParkedTargets] = useState<Record<string, boolean>>({});
@@ -222,6 +223,15 @@ export function ComposerCard({
       window.removeEventListener("drop", preventFileNavigation);
     };
   }, []);
+
+  useEffect(() => {
+    if (!dropActive) return;
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") setDropActive(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [dropActive]);
 
   useEffect(() => {
     onDraftState?.({ hasDraft: Boolean(input || storedAttachments.length), sending });
@@ -577,9 +587,18 @@ export function ComposerCard({
   const attachDisabled = Boolean(activeRunId) || sending || !attachmentTarget;
 
   return (
-    <form className="composer-card" onSubmit={submitMessage} aria-label="메시지 작성"
-      onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }}
+    <form className={`composer-card${dropActive ? " drop-active" : ""}`} onSubmit={submitMessage} aria-label="메시지 작성"
+      onDragOver={(event) => {
+        if (event.dataTransfer.types.includes("Files")) {
+          event.preventDefault();
+          setDropActive(true);
+        }
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropActive(false);
+      }}
       onDrop={(event) => {
+        setDropActive(false);
         if (!event.dataTransfer.types.includes("Files") && !event.dataTransfer.files.length) return;
         event.preventDefault();
         event.stopPropagation();
@@ -598,7 +617,12 @@ export function ComposerCard({
           <button type="button" className="attach-chip-open" title={item.name} aria-label={`${item.name} 첨부 상세`}
             onClick={() => setAttachmentPreviewId(item.id)}>
             {item.kind === "image" && item.value ? <span className="attach-chip-thumb">
-              <img src={(item.value as ImageAttachment).dataUrl} alt={item.name} />
+              <img src={(item.value as ImageAttachment).previewDataUrl ?? (item.value as ImageAttachment).dataUrl} alt={item.name} />
+            </span> : item.kind === "file" ? <span className="attach-chip-thumb" aria-hidden="true">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                <path d="M4 2h5l3 3v9H4V2z" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
+                <path d="M9 2v3h3" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
+              </svg>
             </span> : null}
             <span className="attach-chip-name"><b>{item.name}</b><small role={item.error ? "alert" : undefined}>{item.error || (!item.value ? "읽는 중…" : formatAttachmentSize(item.size))}</small></span>
           </button>

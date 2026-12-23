@@ -253,7 +253,7 @@ export function CredentialsPanel({ target, disabled }: {
                 onClick={() => void validate(r.key, s.draft)}>
                 {s.validating ? "검증 중…" : "검증"}
               </button>
-              <button className="primary-button" type="button"
+              <button className="quiet-button" type="button"
                 disabled={busy || s.saving || s.validating || !s.draft.trim()}
                 onClick={() => void save(r.key, s.draft)}>
                 {s.saving ? "저장 중…" : "저장"}
@@ -264,7 +264,7 @@ export function CredentialsPanel({ target, disabled }: {
                   잠깐 보기
                 </button>
                 {s.confirmingDelete ? <>
-                  <button className="quiet-button" type="button" disabled={busy || s.deleting}
+                  <button className="quiet-button danger" type="button" disabled={busy || s.deleting}
                     onClick={() => void remove(r.key)}>
                     {s.deleting ? "삭제 중…" : "삭제 확인"}
                   </button>

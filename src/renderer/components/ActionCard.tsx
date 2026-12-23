@@ -141,8 +141,8 @@ export function ActionCard({
 
   return (
     <>
-      {error && <p role="alert">{error}</p>}
-      {action?.submission === "uncertain" && <p role="status">응답 접수 여부가 불확실해. 다시 연결해서 현재 요청을 확인해줘. 자동으로 재전송하지 않았어.</p>}
+      {error && <p className="error-banner" role="alert">{error}</p>}
+      {action?.submission === "uncertain" && <p className="muted" role="status">응답 접수 여부가 불확실해. 다시 연결해서 현재 요청을 확인해줘. 자동으로 재전송하지 않았어.</p>}
       {isClarify ? <form className="clarify-form" onSubmit={(event) => {
         event.preventDefault();
         if (action) void respond(() => onClarify(action, Object.fromEntries(Object.entries(answers)

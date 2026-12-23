@@ -188,9 +188,11 @@ export function AccountsPanel({ target, disabled }: {
     <p className="muted">
       {target.profileId ? `${target.profileId} 프로필` : "서버 기본 프로필"}의 OAuth 로그인이에요.
     </p>
-    <button className="quiet-button" type="button" disabled={loading} onClick={() => void load()}>
-      {loading ? "불러오는 중…" : "계정 목록 불러오기"}
-    </button>
+    <div className="button-row">
+      <button className="quiet-button" type="button" disabled={loading} onClick={() => void load()}>
+        {loading ? "불러오는 중…" : "계정 목록 불러오기"}
+      </button>
+    </div>
     {error ? <p className="error-banner" role="alert">{error}</p> : null}
     {notice ? <p className="muted" role="status">{notice}</p> : null}
     {providers?.length === 0 ? <p className="muted" role="status">서버가 반환한 로그인 가능한 provider가 없어.</p> : null}
@@ -250,7 +252,7 @@ export function AccountsPanel({ target, disabled }: {
             </button>}
           {p.status.loggedIn ? (p.disconnectable
             ? (confirmingDisconnect === p.id ? <>
-              <button className="quiet-button" type="button" disabled={disconnecting === p.id}
+              <button className="quiet-button danger" type="button" disabled={disconnecting === p.id}
                 onClick={() => void disconnect(p)}>
                 {disconnecting === p.id ? "해제 중…" : "해제 확인"}
               </button>

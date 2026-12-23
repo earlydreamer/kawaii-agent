@@ -350,9 +350,11 @@ export function ToolsetsPanel({ target, disabled }: {
     <h3>도구 구성</h3>
     <p className="muted">{target.profileId ? `${target.profileId} 프로필` : "서버 기본 프로필"}의 설정을 조회해요.
       활성화·필수 설정 여부는 실제 실행 성공이나 현재 대화에 제공된 도구 목록을 보장하지 않아요. 도구를 켜면 서버가 추가 설치 작업을 시작할 수 있고, 응답에 시작 여부를 표시해요.</p>
-    <button className="quiet-button" type="button" disabled={loading || togglingName !== undefined} onClick={() => void load()}>
-      {loading ? "도구 구성 불러오는 중…" : "도구 구성 불러오기"}
-    </button>
+    <div className="button-row">
+      <button className="quiet-button" type="button" disabled={loading || togglingName !== undefined} onClick={() => void load()}>
+        {loading ? "도구 구성 불러오는 중…" : "도구 구성 불러오기"}
+      </button>
+    </div>
     {error ? <p className="error-banner" role="alert">{error}</p> : null}
     {notice ? <p className="muted" role="status">{notice}</p> : null}
     {toolsets?.length === 0 ? <p className="muted" role="status">서버가 반환한 도구 묶음이 없어.</p> : null}
@@ -375,9 +377,11 @@ export function ToolsetsPanel({ target, disabled }: {
           {toolset.tools.length > 0 ? <ul aria-label={`${toolset.name} 도구 이름`}>
             {toolset.tools.map((tool) => <li key={tool}><code>{tool}</code></li>)}
           </ul> : <p className="muted">포함된 도구 이름이 없어.</p>}
-          <button className="quiet-button" type="button" disabled={loading} onClick={() => openConfig(toolset.name)}>
-            {configOpen === toolset.name ? "상세 설정 닫기" : "상세 설정"}
-          </button>
+          <div className="button-row">
+            <button className="quiet-button" type="button" disabled={loading} onClick={() => openConfig(toolset.name)}>
+              {configOpen === toolset.name ? "상세 설정 닫기" : "상세 설정"}
+            </button>
+          </div>
           {configOpen === toolset.name ? renderConfig(toolset) : null}
           {configOpen === toolset.name && configError ? <p className="error-banner" role="alert">{configError}</p> : null}
         </details>)}

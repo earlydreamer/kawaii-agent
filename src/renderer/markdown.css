@@ -43,9 +43,9 @@
 .markdown-content :not(pre) > code {
   padding: 0.12em 0.35em;
   border: 1px solid var(--hairline);
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: rgba(26, 26, 40, 0.06);
-  font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+  font-family: var(--font-mono);
   font-size: var(--text-sm);
 }
 :root[data-theme="dark"] .markdown-content :not(pre) > code {
@@ -103,7 +103,7 @@
   min-width: max-content;
   margin: 0;
   padding: 4px 11px 10px;
-  font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+  font-family: var(--font-mono);
   font-size: var(--text-sm);
   line-height: 1.55;
   tab-size: 2;

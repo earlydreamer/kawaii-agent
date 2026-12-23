@@ -586,10 +586,10 @@ export function McpServersPanel({ target, disabled }: {
           {authing === server.name ? <p className="muted" role="status">
             OAuth 인증이 진행 중이야. 열린 브라우저에서 인증을 완료하면 상태가 자동으로 갱신돼요. 이 창을 닫거나 프로필을 바꾸면 흐름을 정리해요.
           </p> : null}
-          {confirmDelete === server.name ? <p className="error-text" role="alert">
-            {server.name} 서버를 이 프로필 설정에서 삭제할까요? 등록된 연결 설정이 제거돼요.
-            <span className="button-row">
-              <button className="quiet-button" type="button" disabled={controlsDisabled}
+          {confirmDelete === server.name ? <div className="mcp-confirm-delete" role="alert">
+            <p className="error-text">{server.name} 서버를 이 프로필 설정에서 삭제할까요? 등록된 연결 설정이 제거돼요.</p>
+            <div className="button-row">
+              <button className="quiet-button danger" type="button" disabled={controlsDisabled}
                 onClick={() => void confirmRemove(server)}>
                 {mutating === server.name ? "삭제 중…" : "삭제 확인"}
               </button>
@@ -597,8 +597,8 @@ export function McpServersPanel({ target, disabled }: {
                 onClick={() => setConfirmDelete(undefined)}>
                 취소
               </button>
-            </span>
-          </p> : null}
+            </div>
+          </div> : null}
           {probeLabel(Object.hasOwn(probes, server.name) ? probes[server.name] : undefined, server.auth)}
         </div>)}
       </div>
