@@ -53,21 +53,28 @@ export function watchState(snapshot: RegistrySnapshot, storedId: string, ready: 
   const connected = ready && snapshot.auth.authenticated && snapshot.connection === 'open' && !!session?.runtimeId;
   if (!connected) return { contractVersion: 1, bridgeEpoch: epoch, face: 'SLEEPY', status: '연결 중', connected: false, fresh: false };
   const approval = watchApproval(snapshot, storedId);
+  const runtime = session.runtimeId;
+  const hasBatchApproval = !approval && snapshot.requests.some(row => row.kind === 'approval' && row.storedId === storedId
+    && row.runtimeSessionId === runtime && row.generation === snapshot.generation && !row.stale && !row.sending
+    && Boolean(row.jobs && row.jobs.length > 0));
+  const isScheduleApproval = approval?.approvalKind === 'schedule' || approval?.approvalKind === 'schedule_edit';
   const requests = approval ? [approval] : [];
   const stage = deriveStage({ ...snapshot, sessions: { [storedId]: session }, requests }, Date.now());
-  const phase = session.running && !approval && !session.failed ? session.watchPhase : undefined;
-  const status = phase === 'thinking' ? '생각 중…' : phase === 'speaking' ? '말하는 중…'
+  const phase = session.running && !approval && !hasBatchApproval && !session.failed ? session.watchPhase : undefined;
+  const status = hasBatchApproval ? '휴대폰에서 예약 확인'
+    : phase === 'thinking' ? '생각 중…' : phase === 'speaking' ? '말하는 중…'
     : phase === 'tool-error' ? '도구 실패' : phase === 'working' ? '작업 중…' : stage.line;
   const messages = visibleMessages(session.messages);
   const lastUser = messages.map(row => row.role).lastIndexOf('user');
   const lastAssistant = messages.slice(lastUser + 1).filter(row => row.role === 'assistant').at(-1)?.text;
   const bubble = (session.streaming || (!session.running || phase === 'speaking' ? lastAssistant : '') || '').trim();
   return {
-    contractVersion: 1, bridgeEpoch: epoch, face: (phase || stage.face).replace('-', '_').toUpperCase(), status,
+    contractVersion: 1, bridgeEpoch: epoch, face: hasBatchApproval ? 'AWAITING' : (phase || stage.face).replace('-', '_').toUpperCase(), status,
     connected: true, fresh: false,
     ...(session.running && interruptId ? { interruptId } : {}),
     ...(bubble ? { bubble: bubble.slice(0, 2000) } : {}),
-    ...(approval ? { approval: { requestId: approval.requestId, text: approval.target ? approvalCopy(approval.target).detail : approval.description || approvalCopy().detail,
-      ...(approval.command ? { command: approval.command } : {}), choices: approval.choices } } : {}),
+    ...(approval ? { approval: { requestId: approval.requestId,
+      text: approval.target ? approvalCopy(approval.target).detail : approval.description || approvalCopy(undefined, approval.approvalKind).detail,
+      ...(!isScheduleApproval && approval.command ? { command: approval.command } : {}), choices: approval.choices } } : {}),
   };
 }

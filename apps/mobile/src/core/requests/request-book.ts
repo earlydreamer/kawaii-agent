@@ -1,6 +1,7 @@
 import { JsonRpcGatewayError, type ServerRequest } from '../../../../../vendor/hermes-shared/src/json-rpc-channel';
 import { parseCanonicalRefusal } from '../../../../../src/shared/canonical-protocol';
 import type { ParsedRequest } from './server-request';
+import { clearMobileScheduleSelection, resetMobileScheduleSelections } from './schedule-selection';
 
 /**
  * 모바일 허용·질문 대기 요청 목록. 화면·연결·전송은 이 객체를 쓰는 쪽이 맡고, 여기서는 목록 상태만 바꾼다.
@@ -34,19 +35,26 @@ const LINK_CLOSED = '연결이 바뀌어 답을 보내지 못했어요. 다시 �
 const SENDING = '응답을 보내는 중이에요.';
 const ALREADY_HANDLED = '이미 처리된 요청이에요.';
 const STALE_PROMPT = '이 요청은 이미 만료됐어요. 다시 연결해 상태를 확인해주세요.';
+const SEND_FAILED = '응답을 보내지 못했어요. 연결 상태를 확인한 뒤 다시 시도해주세요.';
 const EXPIRED_PROMPT_REASONS = new Set(['approval_not_pending', 'stale_generation', 'stale_epoch', 'unknown_execution', 'not_found']);
 
 export class RequestBook {
   private readonly items = new Map<string, Stored>();
-  /** 현재 연결 세대에서 응답했거나 서버가 내린 wire id */
-  private readonly settled = new Set<string>();
+  /** Wire IDs answered in this generation; authoritative replay may re-open them. */
+  private readonly answered = new Set<string>();
+  /** Wire IDs cancelled or settled by the server in this generation. */
+  private readonly cancelled = new Set<string>();
   private seq = 0;
 
   constructor(private readonly deps: RequestBookDeps) {}
 
-  /** 처리기에서 부른다. 같은 세대에 응답했거나 서버가 내린 wire id면 false(무시). */
+  /** Register a server request; authoritative replay may reopen an answered wire id, never a cancelled one. */
   add(request: ServerRequest, parsed: ParsedRequest, generation: number): boolean {
-    if (this.settled.has(parsed.wireId)) return false;
+    if (this.cancelled.has(parsed.wireId)) return false;
+    if (this.answered.has(parsed.wireId)) {
+      if (!request.replayed) return false;
+      this.answered.delete(parsed.wireId);
+    }
     const existing = this.items.get(parsed.wireId);
     if (existing) {
       existing.request = request;
@@ -92,12 +100,16 @@ export class RequestBook {
     const stored = this.items.get(wireId);
     if (!stored) {
       // 목록에 없어도 같은 세대의 뒤늦은 복사본을 무시하도록 기억한다(데스크톱 cancelledRequests와 같음).
-      this.settled.add(wireId);
+      this.cancelled.add(wireId);
+      this.answered.delete(wireId);
+      clearMobileScheduleSelection(wireId);
       return undefined;
     }
     if (stored.entry.kind !== method || stored.entry.runtimeSessionId !== runtimeSessionId) return undefined;
     this.items.delete(wireId);
-    this.settled.add(wireId);
+    this.cancelled.add(wireId);
+    this.answered.delete(wireId);
+    clearMobileScheduleSelection(wireId);
     this.deps.changed();
     return { ...stored.entry };
   }
@@ -119,7 +131,7 @@ export class RequestBook {
 
   /** canonical approval.request / clarify.request 이벤트를 등록한다. */
   addPrompt(parsed: ParsedRequest, generation: number): boolean {
-    if (this.settled.has(parsed.wireId)) return false;
+    if (this.cancelled.has(parsed.wireId) || this.answered.has(parsed.wireId)) return false;
     const existing = this.items.get(parsed.wireId);
     if (existing) {
       existing.entry = {
@@ -157,13 +169,15 @@ export class RequestBook {
         && stored.entry.source === 'canonical-prompt'
         && !incomingIds.has(wireId)) {
         this.items.delete(wireId);
+        clearMobileScheduleSelection(wireId);
         removed.push({ ...stored.entry });
         changed = true;
       }
     }
     for (const parsed of prompts) {
       // A resume snapshot is authoritative for prompts still open on the server.
-      this.settled.delete(parsed.wireId);
+      this.cancelled.delete(parsed.wireId);
+      this.answered.delete(parsed.wireId);
       const existing = this.items.get(parsed.wireId);
       if (existing) {
         existing.entry = {
@@ -197,14 +211,18 @@ export class RequestBook {
   settlePrompt(wireId: string, kind: 'approval' | 'clarify', runtimeSessionId: string): PendingRequest | undefined {
     const stored = this.items.get(wireId);
     if (!stored) {
-      this.settled.add(wireId);
+      this.cancelled.add(wireId);
+      this.answered.delete(wireId);
+      clearMobileScheduleSelection(wireId);
       return undefined;
     }
     if (stored.entry.source !== 'canonical-prompt' || stored.entry.kind !== kind || stored.entry.runtimeSessionId !== runtimeSessionId) {
       return undefined;
     }
     this.items.delete(wireId);
-    this.settled.add(wireId);
+    this.cancelled.add(wireId);
+    this.answered.delete(wireId);
+    clearMobileScheduleSelection(wireId);
     this.deps.changed();
     return { ...stored.entry };
   }
@@ -227,7 +245,8 @@ export class RequestBook {
       stored.entry.stale = true;
       flipped = true;
     }
-    this.settled.clear();
+    this.answered.clear();
+    this.cancelled.clear();
     if (flipped) this.deps.changed();
   }
 
@@ -257,7 +276,8 @@ export class RequestBook {
       return sendCanonical().then(() => {
         if (this.items.get(wireId) === stored) {
           this.items.delete(wireId);
-          if (stored.entry.generation === generation) this.settled.add(wireId);
+          if (stored.entry.generation === generation) this.answered.add(wireId);
+          clearMobileScheduleSelection(wireId);
           this.deps.changed();
         }
       }, (error: unknown) => {
@@ -267,7 +287,11 @@ export class RequestBook {
         if (refusal && EXPIRED_PROMPT_REASONS.has(refusal.reason)) {
           if (this.items.get(wireId) === stored) {
             this.items.delete(wireId);
-            if (stored.entry.generation === generation) this.settled.add(wireId);
+            if (stored.entry.generation === generation) {
+              this.cancelled.add(wireId);
+              this.answered.delete(wireId);
+            }
+            clearMobileScheduleSelection(wireId);
             this.deps.changed();
           }
           throw new Error(STALE_PROMPT);
@@ -280,32 +304,44 @@ export class RequestBook {
       stored.entry.sending = false;
       throw new Error(LINK_CLOSED);
     }
+    let sent: boolean | void;
     try {
-      stored.request.respond(result);
+      sent = stored.request.respond(result);
     } catch (error) {
       stored.entry.sending = false;
       throw error;
     }
+    if (sent === false) {
+      stored.entry.sending = false;
+      throw new Error(SEND_FAILED);
+    }
     this.items.delete(wireId);
-    this.settled.add(wireId);
+    this.answered.add(wireId);
+    clearMobileScheduleSelection(wireId);
     this.deps.changed();
     return Promise.resolve();
   }
 
   clear(): void {
-    if (this.items.size === 0 && this.settled.size === 0) return;
+    if (this.items.size === 0 && this.answered.size === 0 && this.cancelled.size === 0) return;
     this.items.clear();
-    this.settled.clear();
+    this.answered.clear();
+    this.cancelled.clear();
+    resetMobileScheduleSelections();
     this.deps.changed();
   }
 
-  /** settle이 참일 때만 같은 세대의 재전달을 무시하도록 기억한다. 대조로 내린 요청은 다시 전달되면 받아야 한다. */
+  /** Mark wire ids cancelled only when the server withdrew them; reconcile drops must allow redelivery. */
   private removeWhere(predicate: (stored: Stored) => boolean, settle: boolean): PendingRequest[] {
     const removed: PendingRequest[] = [];
     for (const [wireId, stored] of this.items) {
       if (!predicate(stored)) continue;
       this.items.delete(wireId);
-      if (settle) this.settled.add(wireId);
+      if (settle) {
+        this.cancelled.add(wireId);
+        this.answered.delete(wireId);
+        clearMobileScheduleSelection(wireId);
+      }
       removed.push({ ...stored.entry });
     }
     if (removed.length > 0) this.deps.changed();

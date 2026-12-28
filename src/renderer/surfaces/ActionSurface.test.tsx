@@ -2,8 +2,13 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ActionSurface } from "./ActionSurface";
+import { DockedAction } from "../components/DockedAction";
+import { resetScheduleSelections } from "../lib/schedule-selection";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  resetScheduleSelections();
+});
 
 it("shows restored locked answers as read-only and submits only editable questions", async () => {
   const clarify = vi.fn().mockResolvedValue(undefined);
@@ -182,6 +187,7 @@ it("lets users pick batched schedule jobs, disables allow when none selected, an
     actionId: "sched-batch",
     kind: "approval" as const,
     approvalKind: "schedule" as const,
+    command: "<cronjob_manage> (schedule \"아침 브리핑\")",
     description: "제안된 예약 작업입니다.",
     why: "반복 작업 감지",
     optional: true,
@@ -195,9 +201,10 @@ it("lets users pick batched schedule jobs, disables allow when none selected, an
   expect(screen.getByRole("heading", { name: "예약 작업을 등록할까요?" })).toBeTruthy();
   expect(screen.getByText("반복 작업 감지")).toBeTruthy();
   expect(screen.getByText("대화를 이어서 보내면 이 제안은 닫혀요.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "명령 복사" })).toBeNull();
   const job1 = screen.getByRole("checkbox", { name: /아침 브리핑/ });
   const job2 = screen.getByRole("checkbox", { name: /주간 정리/ });
-  const allow = screen.getByRole("button", { name: "이번 한 번 허용" });
+  const allow = screen.getByRole("button", { name: "허용" });
   const deny = screen.getByRole("button", { name: "거부" });
   fireEvent.click(job1);
   fireEvent.click(job2);
@@ -217,4 +224,89 @@ it("lets users pick batched schedule jobs, disables allow when none selected, an
   expect(screen.getByRole("heading", { name: "예약 작업을 변경할까요?" })).toBeTruthy();
   expect(screen.getByText("실행 시각을 10:00으로 변경")).toBeTruthy();
   expect(screen.queryByText("세부 명령은 Hermes가 제공하지 않았어요.")).toBeNull();
+});
+
+it("shares schedule selection across docked/action cards, remounts, and reconnects including zero selection", async () => {
+  const resolve = vi.fn().mockResolvedValue(undefined);
+  const select = vi.fn();
+  const action = {
+    generation: 1,
+    sessionId: "stored",
+    runId: "run-1",
+    actionId: "sched-shared",
+    kind: "approval" as const,
+    approvalKind: "schedule" as const,
+    command: "<cronjob_manage> (schedule \"아침 브리핑\")",
+    jobs: [
+      { index: 1, name: "아침 브리핑", summary: "매일 09:00" },
+      { index: 2, name: "주간 정리", summary: "금요일 18:00" },
+    ],
+    choices: ["once", "session", "always", "deny"] as Array<"once" | "session" | "always" | "deny">,
+  };
+  const first = render(
+    <div>
+      <DockedAction action={action} onResolve={resolve} onSelectJobs={select} onClarify={vi.fn()} />
+      <ActionSurface action={action} onResolve={resolve} onSelectJobs={select} onClarify={vi.fn()} />
+    </div>,
+  );
+  expect(screen.queryByRole("button", { name: "명령 복사" })).toBeNull();
+  const job2Boxes = screen.getAllByRole("checkbox", { name: /주간 정리/ });
+  fireEvent.click(job2Boxes[0]);
+  expect(select).toHaveBeenCalledWith(action, [1]);
+  expect(job2Boxes[1]).toHaveProperty("checked", false);
+
+  const job1Boxes = screen.getAllByRole("checkbox", { name: /아침 브리핑/ });
+  fireEvent.click(job1Boxes[0]);
+  for (const allowButton of screen.getAllByRole("button", { name: "허용" })) {
+    expect(allowButton).toHaveProperty("disabled", true);
+  }
+  first.unmount();
+
+  const remounted = render(
+    <ActionSurface action={{ ...action, generation: 2 }} onResolve={resolve} onSelectJobs={select} onClarify={vi.fn()} />,
+  );
+  expect(screen.getByRole("checkbox", { name: /아침 브리핑/ })).toHaveProperty("checked", false);
+  expect(screen.getByRole("checkbox", { name: /주간 정리/ })).toHaveProperty("checked", false);
+  expect(screen.getByRole("button", { name: "허용" })).toHaveProperty("disabled", true);
+
+  fireEvent.click(screen.getByRole("checkbox", { name: /아침 브리핑/ }));
+  expect(screen.getByRole("button", { name: "허용" })).toHaveProperty("disabled", false);
+  fireEvent.click(screen.getByRole("button", { name: "허용" }));
+  await waitFor(() => expect(resolve).toHaveBeenCalledWith("once", expect.objectContaining({ generation: 2, actionId: "sched-shared" }), [1]));
+  remounted.unmount();
+});
+
+it("shows schedule-specific session copy and requires confirmation before sending always", async () => {
+  const resolve = vi.fn().mockResolvedValue(undefined);
+  const action = {
+    generation: 1,
+    sessionId: "stored",
+    runId: "run-1",
+    actionId: "sched-confirm",
+    kind: "approval" as const,
+    approvalKind: "schedule" as const,
+    jobs: [
+      { index: 1, name: "아침 브리핑", summary: "매일 09:00" },
+      { index: 2, name: "주간 정리", summary: "금요일 18:00" },
+    ],
+    choices: ["once", "session", "always", "deny"] as Array<"once" | "session" | "always" | "deny">,
+  };
+  render(<ActionSurface action={action} onResolve={resolve} onClarify={vi.fn()} />);
+  fireEvent.click(screen.getByRole("checkbox", { name: /주간 정리/ }));
+  fireEvent.click(screen.getByRole("button", { name: "다른 선택" }));
+  expect(screen.getByRole("menuitem", { name: /이 대화 동안 허용/ }).textContent).toContain("새 예약 작업을 다시 묻지 않고 저장해요");
+  fireEvent.click(screen.getByRole("menuitem", { name: /새 예약 항상 허용/ }));
+  expect(resolve).not.toHaveBeenCalled();
+  expect(screen.getByText("새 예약 작업을 항상 허용할까요?")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "취소" }));
+  expect(resolve).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole("button", { name: "다른 선택" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: /새 예약 항상 허용/ }));
+  fireEvent.click(screen.getByRole("checkbox", { name: /아침 브리핑/ }));
+  expect(screen.getByRole("button", { name: "항상 허용" })).toHaveProperty("disabled", true);
+  fireEvent.click(screen.getByRole("checkbox", { name: /아침 브리핑/ }));
+  fireEvent.click(screen.getByRole("button", { name: "항상 허용" }));
+  await waitFor(() => expect(resolve).toHaveBeenCalledWith("always", expect.objectContaining({ actionId: "sched-confirm" }), [1]));
 });

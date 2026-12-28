@@ -1,4 +1,4 @@
-import { approvalNamesNothing, parseApprovalJobs, parseApprovalKind } from "./approval-target";
+import { approvalNamesNothing, parseApprovalKind, parseRawApprovalJobs } from "./approval-target";
 
 export type WireMode = "canonical" | "legacy";
 const record = (value: unknown): value is Record<string, unknown> =>
@@ -79,13 +79,13 @@ export function normalizeCanonicalPrompt(kind: unknown, sessionId: string, promp
     const kindCheck = approvalKind ? { ...prompt, kind: approvalKind } : prompt;
     if (approvalNamesNothing(kindCheck) || (prompt.command !== undefined && typeof prompt.command !== "string") ||
         (prompt.description !== undefined && typeof prompt.description !== "string") || !choices.length) return;
-    const jobs = parseApprovalJobs(prompt.jobs);
+    const jobs = parseRawApprovalJobs(prompt.jobs);
     params = { session_id: sessionId, request_id: prompt.prompt_id, command: prompt.command, description: prompt.description,
       choices, allow_permanent: choices.includes("always"), ...(prompt.edit !== undefined ? { edit: prompt.edit } : {}) };
     for (const key of ["path", "access", "host", "label", "risk"]) if (prompt[key] !== undefined) params[key] = prompt[key];
     if (approvalKind) params.kind = approvalKind;
     if (jobs) params.jobs = jobs;
-    if (typeof prompt.why === "string" && prompt.why.trim()) params.why = prompt.why.trim();
+    if (typeof prompt.why === "string" && prompt.why.trim()) params.why = prompt.why;
     if (prompt.optional === true) params.optional = true;
   } else {
     if (prompt.questions !== undefined && (!Array.isArray(prompt.questions) || !prompt.questions.length ||

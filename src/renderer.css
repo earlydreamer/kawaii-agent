@@ -2796,6 +2796,14 @@ button { cursor: pointer; }
 .approval-target dd { margin: 0; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .approval-target code { font: var(--text-sm)/1.5 var(--font-mono); user-select: text; }
 .approval-risk { margin: var(--space-2) 0 0; color: var(--ink-2); overflow-wrap: anywhere; }
+.approval-body { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+.action-surface .approval-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.action-surface .approval-body pre { flex: 1 0 auto; min-height: 80px; margin: 0; overflow: auto; }
+.action-surface .approval-body .approval-target { flex: 1 0 auto; min-height: 0; overflow-y: visible; }
+.approval-confirm { padding: var(--space-3); border: 1px solid var(--hairline); border-radius: var(--radius-md); background: var(--surface-2); display: flex; flex-direction: column; gap: 6px; }
+.approval-confirm strong { font-size: var(--text-sm); color: var(--ink-1); }
+.approval-confirm p { margin: 0; font-size: var(--text-sm); line-height: 1.45; color: var(--ink-2); }
+.docked-action .approval-confirm { margin: 0 12px; border-radius: var(--radius-sm); background: var(--surface-1); }
 .approval-description, .approval-why, .approval-optional { margin: 0; font-size: var(--text-sm); line-height: 1.45; overflow-wrap: anywhere; white-space: pre-wrap; }
 .approval-description { padding: var(--space-2) var(--space-3); border: 1px solid var(--hairline); border-radius: var(--radius-md); background: var(--surface-2); color: var(--ink-1); }
 .approval-why { color: var(--ink-2); }

@@ -11,10 +11,12 @@ import { approvalCopy } from "../lib/format";
 export function DockedAction({
   action,
   onResolve,
+  onSelectJobs,
   onClarify,
 }: {
   action: PendingAction;
   onResolve: (choice: ApprovalChoice, action: ActionReference, include?: number[]) => Promise<void>;
+  onSelectJobs?: (action: ActionReference, selectedJobs: number[]) => Promise<void> | void;
   onClarify: (action: ActionReference, answers: Record<string, string>) => Promise<void>;
 }) {
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
@@ -26,6 +28,7 @@ export function DockedAction({
   }, [key]);
   useEffect(() => () => { if (copyTimer.current) clearTimeout(copyTimer.current); }, []);
   const isClarify = action.kind === "clarify";
+  const isSchedule = action.approvalKind === "schedule" || action.approvalKind === "schedule_edit";
   const copy = approvalCopy(action.target, action.approvalKind);
 
   async function copyCommand() {
@@ -49,7 +52,7 @@ export function DockedAction({
           <circle cx="8" cy="11.6" r="0.9" fill="currentColor" />
         </svg>
         <b>{isClarify ? "질문에 답해주세요" : copy.docked}</b>
-        {!isClarify && action.command ? (
+        {!isClarify && !action.target && !isSchedule && action.command ? (
           <button
             type="button"
             className="icon-button docked-action-copy"
@@ -70,7 +73,7 @@ export function DockedAction({
           </button>
         ) : null}
       </div>
-      <ActionCard action={action} onResolve={onResolve} onClarify={onClarify} />
+      <ActionCard action={action} onResolve={onResolve} onSelectJobs={onSelectJobs} onClarify={onClarify} />
     </section>
   );
 }

@@ -30,6 +30,8 @@ export function parseApprovalKind(value: unknown): ApprovalKind | undefined {
 
 // 그려지지 않거나 줄을 끝내거나 주변 글자 순서를 바꾸는 코드 포인트. 공식 Desktop처럼 escape로 보여 준다.
 const HIDDEN_CHARS = /[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}⠀]/gu;
+// 여러 줄 설명·근거 문장은 정상 줄바꿈(\n)은 유지하고 BiDi·비가시 제어 문자만 escape한다.
+const HIDDEN_CHARS_KEEP_NEWLINE = /(?![\n])[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}⠀]/gu;
 // U+0020이 아닌 공백류와 U+2423은 이름 안에서 escape로 보여, 공백만 다른 두 이름이 같아 보이지 않게 한다.
 const LOOKALIKE_SPACES = /(?! )[\p{Zs}␣]/gu;
 
@@ -44,6 +46,13 @@ function wireText(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim().replace(HIDDEN_CHARS, escapeHiddenChar) : undefined;
 }
 
+/** Escape hidden characters in multiline descriptions while preserving normal newlines. */
+export function escapeMultilineWireText(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const normalized = value.replace(/\r\n?/g, "\n").trim();
+  return normalized ? normalized.replace(HIDDEN_CHARS_KEEP_NEWLINE, escapeHiddenChar) : undefined;
+}
+
 /** 폴더·사이트·라벨 이름: 자르지 않고, 양끝 공백은 "␣"로 보여 준다. 공백뿐인 이름은 이름이 아니다. */
 function nameText(value: unknown): string | undefined {
   return typeof value === "string" && value.trim()
@@ -56,7 +65,11 @@ function isTargetKind(kind: unknown): kind is "access" | "network" {
   return kind === "access" || kind === "network";
 }
 
-export function parseApprovalJobs(value: unknown): ApprovalJob[] | undefined {
+/**
+ * Validate and extract raw batched schedule jobs without display escaping.
+ * Used during protocol normalization so downstream consumers apply display escaping once.
+ */
+export function parseRawApprovalJobs(value: unknown): ApprovalJob[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const seen = new Set<number>();
   const jobs: ApprovalJob[] = [];
@@ -65,11 +78,22 @@ export function parseApprovalJobs(value: unknown): ApprovalJob[] | undefined {
     const item = row as Record<string, unknown>;
     if (typeof item.index !== "number" || !Number.isSafeInteger(item.index) || item.index <= 0 || seen.has(item.index)) continue;
     seen.add(item.index);
-    const name = nameText(item.name) ?? "";
-    const summary = wireText(item.summary) ?? "";
+    const name = typeof item.name === "string" ? item.name : "";
+    const summary = typeof item.summary === "string" ? item.summary : "";
     jobs.push({ index: item.index, name, summary });
   }
   return jobs.length > 0 ? jobs : undefined;
+}
+
+/** Parse batched schedule jobs for display (matches official Desktop `scheduleJobs` using `wireText`). */
+export function parseApprovalJobs(value: unknown): ApprovalJob[] | undefined {
+  const raw = parseRawApprovalJobs(value);
+  if (!raw) return undefined;
+  return raw.map((job) => ({
+    index: job.index,
+    name: wireText(job.name) ?? "",
+    summary: wireText(job.summary) ?? "",
+  }));
 }
 
 /**

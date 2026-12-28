@@ -1,15 +1,19 @@
 import {
+  escapeMultilineWireText,
   normalizeApprovalInclude,
   parseApprovalJobs,
   parseApprovalKind,
+  parseRawApprovalJobs,
   type ApprovalJob,
   type ApprovalKind,
 } from '../../../../../src/shared/approval-target';
 
 export {
+  escapeMultilineWireText,
   normalizeApprovalInclude,
   parseApprovalJobs,
   parseApprovalKind,
+  parseRawApprovalJobs,
   type ApprovalJob,
   type ApprovalKind,
 };

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { approvalNamesNothing, approvalTarget, normalizeApprovalInclude, parseApprovalJobs, parseApprovalKind } from "./approval-target";
+import { approvalNamesNothing, approvalTarget, escapeMultilineWireText, normalizeApprovalInclude, parseApprovalJobs, parseApprovalKind, parseRawApprovalJobs } from "./approval-target";
 
 it("keeps a missing or unknown kind as a command card", () => {
   expect(approvalTarget({ command: "ls" })).toBeUndefined();
@@ -38,16 +38,23 @@ it("parses schedule kinds, jobs and include selection strictly", () => {
   expect(parseApprovalKind("schedule")).toBe("schedule");
   expect(parseApprovalKind("schedule_edit")).toBe("schedule_edit");
   expect(parseApprovalKind("printer")).toBeUndefined();
-  const jobs = parseApprovalJobs([
+  const rawJobs = parseRawApprovalJobs([
     { index: 1, name: " 아침\u202e 브리핑 ", summary: "  매일 09:00  " },
     { index: 1, name: "중복", summary: "무시" },
     { index: 0, name: "잘못됨", summary: "무시" },
     { index: 2, name: "주간 점검", summary: "월요일 10:00" },
   ]);
-  expect(jobs).toEqual([
-    { index: 1, name: "\u2423아침\\u202e 브리핑\u2423", summary: "매일 09:00" },
+  expect(rawJobs).toEqual([
+    { index: 1, name: " 아침\u202e 브리핑 ", summary: "  매일 09:00  " },
     { index: 2, name: "주간 점검", summary: "월요일 10:00" },
   ]);
+  const jobs = parseApprovalJobs(rawJobs);
+  expect(jobs).toEqual([
+    { index: 1, name: "아침\\u202e 브리핑", summary: "매일 09:00" },
+    { index: 2, name: "주간 점검", summary: "월요일 10:00" },
+  ]);
+  expect(escapeMultilineWireText("  첫 줄\r\n둘째\u202e 줄\u200b  ")).toBe("첫 줄\n둘째\\u202e 줄\\u200b");
+  expect(escapeMultilineWireText("   \n  ")).toBeUndefined();
   expect(normalizeApprovalInclude(jobs, "once", [2, 1, 2])).toEqual([1, 2]);
   expect(normalizeApprovalInclude(jobs, "deny", [])).toBeUndefined();
   expect(normalizeApprovalInclude(undefined, "once", [1])).toBeUndefined();

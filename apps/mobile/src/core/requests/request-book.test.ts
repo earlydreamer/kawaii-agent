@@ -420,3 +420,34 @@ describe('RequestBook canonical prompts', () => {
     expect(book.list()[0]).toMatchObject({ wireId: p3.wireId, sending: false });
   });
 });
+
+describe('RequestBook 전송 실패와 권위 있는 재전달', () => {
+  it('respond()가 false를 반환하면 카드를 유지하고 sending을 풀어 다시 시도할 수 있게 한다', async () => {
+    const { book } = setup();
+    const first = makeRequest('w-send', 'approval', approvalParams('rt-1', 'r-send'));
+    vi.mocked(first.request.respond).mockReturnValueOnce(false).mockReturnValueOnce(true);
+    book.add(first.request, first.parsed, 1);
+
+    expect(() => book.respond('w-send', { choice: 'once', all: false }, 1, true))
+      .toThrow('응답을 보내지 못했어요.');
+    expect(book.list()[0]).toMatchObject({ wireId: 'w-send', sending: false });
+
+    await book.respond('w-send', { choice: 'once', all: false }, 1, true);
+    expect(book.list()).toHaveLength(0);
+  });
+
+  it('응답 후 일반 중복은 무시하지만 replayed: true 재전달은 다시 열고 cancel된 요청은 막는다', async () => {
+    const { book } = setup();
+    const req = makeRequest('w-replay', 'approval', approvalParams('rt-1', 'r-replay'));
+    book.add(req.request, req.parsed, 1);
+    await book.respond('w-replay', { choice: 'once', all: false }, 1, true);
+
+    expect(book.add(req.request, req.parsed, 1)).toBe(false);
+    expect(book.add({ ...req.request, replayed: true }, req.parsed, 1)).toBe(true);
+    expect(book.list().map((entry) => entry.wireId)).toEqual(['w-replay']);
+
+    book.cancel('w-replay', 'approval', 'rt-1');
+    expect(book.add({ ...req.request, replayed: true }, req.parsed, 1)).toBe(false);
+    expect(book.list()).toHaveLength(0);
+  });
+});

@@ -128,6 +128,8 @@ export class AgentController {
   /** 자동 표시된 로그인 창이 결과 없이 닫힌 뒤 재연결 루프에서 다시 띄우지 않는다. 사용자 연결·대상 변경·로그인 성공 시 해제. */
   private autoLoginSuppressed = false;
   private readonly pendingImages = new Map<string, Map<string, string[] | undefined>>();
+  /** Shared job selection for batched schedule approval cards across windows (keyed by sessionId + actionId). */
+  private readonly scheduleSelections = new Map<string, number[]>();
   /** `<userData>/avatars`의 사용자 소유 팩 저장소. */
   private readonly avatarPacks = new AvatarPackStore(join(app.getPath("userData"), "avatars"));
 
@@ -268,7 +270,13 @@ export class AgentController {
   getPendingActions(): PendingAction[] {
     return [...this.ownedConversations].flatMap((conversation) => conversation.getPendingActions())
       .sort((a, b) => a.order - b.order)
-      .map(({ order: _order, ...action }) => ({ ...action, generation: this.connectionGeneration }));
+      .map(({ order: _order, ...action }) => {
+        if (!action.jobs?.length) return { ...action, generation: this.connectionGeneration };
+        const stored = this.scheduleSelections.get(scheduleSelectionKey(action.sessionId, action.actionId));
+        const all = action.jobs.map((job) => job.index);
+        const selectedJobs = stored ? all.filter((index) => stored.includes(index)) : all;
+        return { ...action, generation: this.connectionGeneration, selectedJobs };
+      });
   }
 
   getSurfaceRuntime(): SurfaceRuntime {
@@ -523,6 +531,7 @@ export class AgentController {
     this.canonicalFences.clearConnectionState();
     this.modelConfirmations.clearConnectionState();
     this.detachAllConversations();
+    if (!preserveProcess) this.scheduleSelections.clear();
     this.currentPendingImages = undefined;
     this.resumeFailures.clear();
     this.externalActiveStoredIds.clear();
@@ -1311,8 +1320,19 @@ export class AgentController {
     return conversation.steer(input);
   }
 
+  setApprovalSelection(action: ActionReference, selectedJobs: number[]): void {
+    const conversation = this.requirePendingAction(action, "approval");
+    const pending = conversation.getPendingActions().find((item) => item.actionId === action.actionId && item.kind === "approval");
+    if (!pending?.jobs?.length || !Array.isArray(selectedJobs)) return;
+    const allowed = new Set(pending.jobs.map((job) => job.index));
+    const picked = [...new Set(selectedJobs.filter((n) => typeof n === "number" && Number.isSafeInteger(n) && allowed.has(n)))].sort((a, b) => a - b);
+    this.scheduleSelections.set(scheduleSelectionKey(action.sessionId, action.actionId), picked);
+    this.broadcast({ type: "conversation.progress", sessionId: action.sessionId });
+  }
+
   async resolveApproval(choice: ApprovalChoice, action: ActionReference, include?: number[]): Promise<void> {
     await this.requirePendingAction(action, "approval").respondApproval(action.actionId, choice, include);
+    this.scheduleSelections.delete(scheduleSelectionKey(action.sessionId, action.actionId));
   }
 
   async resolveClarify(action: ActionReference, answers: Record<string, string>): Promise<void> {
@@ -1989,6 +2009,9 @@ export class AgentController {
     const stamped = storedId !== undefined && event.sessionId === undefined
       ? ({ ...event, sessionId: storedId } as HarnessEvent)
       : event;
+    if (event.type === "action.resolved" && event.actionId && storedId) {
+      this.scheduleSelections.delete(scheduleSelectionKey(storedId, event.actionId));
+    }
     if (event.type === "session.ready" && conversation.identity) this.publishIdentity(conversation, conversation.identity);
     this.syncSessionRuntimeFlags();
     this.broadcast(stamped);
@@ -2268,6 +2291,10 @@ export class AgentController {
       || (this.settings.connection.profileId ?? "") !== (profileId ?? "");
   }
 
+}
+
+function scheduleSelectionKey(sessionId: string, actionId: string): string {
+  return `${sessionId}\0${actionId}`;
 }
 
 function connectionScope(target: ResolvedConnection): string {

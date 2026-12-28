@@ -7,6 +7,7 @@ import { type CanonicalPrompt } from '../../../../../src/shared/canonical-protoc
 import {
   approvalNamesNothing,
   approvalTarget,
+  escapeMultilineWireText,
   parseApprovalJobs,
   parseApprovalKind,
   type ApprovalJob,
@@ -95,7 +96,7 @@ export function parseServerRequest(id: string, method: string, params: Record<st
   if (!isNonEmptyString(params.session_id)) return undefined;
   const runtimeSessionId = params.session_id;
   const command = typeof params.command === 'string' ? params.command : undefined;
-  const description = typeof params.description === 'string' ? params.description : undefined;
+  const description = escapeMultilineWireText(params.description);
 
   if (method === 'approval') {
     if (!isNonEmptyString(params.request_id)) return undefined;
@@ -107,7 +108,7 @@ export function parseServerRequest(id: string, method: string, params: Record<st
     if (approvalNamesNothing(kindCheck)) return undefined;
     const target = approvalTarget(kindCheck);
     const jobs = parseApprovalJobs(params.jobs);
-    const why = typeof params.why === 'string' && params.why.trim() ? params.why.trim() : undefined;
+    const why = escapeMultilineWireText(params.why);
     const optional = params.optional === true;
     return {
       wireId: id,

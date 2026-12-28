@@ -114,6 +114,7 @@ const api: AgentClientApi = {
   stopActiveRun: (sessionId) => ipcRenderer.invoke("run:stop", sessionId),
   steerActiveRun: (input, sessionId) => ipcRenderer.invoke("run:steer", input, sessionId),
   resolveApproval: (choice, action, include) => ipcRenderer.invoke("run:approval", { choice, action, ...(include !== undefined ? { include } : {}) }),
+  setApprovalSelection: (action, selectedJobs) => ipcRenderer.invoke("run:approval-selection", { action, selectedJobs }),
   resolveClarify: (action, answers) => ipcRenderer.invoke("run:clarify", { action, answers }),
   openExternal: (url) => ipcRenderer.invoke("external:open", url),
   getActivityWindowState: () => ipcRenderer.invoke("window:activity-state"),

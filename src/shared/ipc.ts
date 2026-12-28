@@ -206,6 +206,7 @@ export interface AgentClientApi {
   /** `rejected`: 서버에 실행 중인 턴이 없어 지시가 전달되지 않았다. 입력은 호출자가 보관한다. */
   steerActiveRun(input: string, sessionId?: string): Promise<SteerResult>;
   resolveApproval(choice: ApprovalChoice, action: ActionReference, include?: number[]): Promise<void>;
+  setApprovalSelection(action: ActionReference, selectedJobs: number[]): Promise<void>;
   resolveClarify(action: ActionReference, answers: Record<string, string>): Promise<void>;
   openExternal(url: string): Promise<void>;
   getActivityWindowState(): Promise<ActivityWindowState>;

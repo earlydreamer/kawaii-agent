@@ -56,6 +56,17 @@ describe('워치 계약과 범위', () => {
     expect(result).toMatchObject({ face: 'AWAITING', approval: { requestId: 'request-2', choices: ['once', 'deny'] } });
     expect(JSON.stringify(result)).not.toContain('phone-request');
     expect(JSON.stringify(result)).not.toContain('batch-request');
+
+    const batchOnly = snapshot();
+    batchOnly.requests = [approval({ wireId: 'batch-only', requestId: 'batch-only-req', approvalKind: 'schedule', jobs: [{ index: 1, name: '아침 요약', summary: '매일' }] })];
+    const batchResult = watchState(batchOnly, 'watch', true, 'epoch');
+    expect(batchResult).toMatchObject({ face: 'AWAITING', status: '휴대폰에서 예약 확인' });
+    expect(batchResult).not.toHaveProperty('approval');
+
+    const singleSchedule = snapshot();
+    singleSchedule.requests = [approval({ wireId: 'sched-single', requestId: 'sched-single-req', approvalKind: 'schedule', command: '<cronjob_manage> (schedule "아침")', description: '매일 아침 요약' })];
+    const singleResult = watchState(singleSchedule, 'watch', true, 'epoch');
+    expect(singleResult.approval).toEqual({ requestId: 'sched-single-req', text: '매일 아침 요약', choices: ['once', 'deny'] });
   });
   it('대화의 출력 단계에 맞는 표정과 말풍선을 보여 준다', () => {
     const value = snapshot();

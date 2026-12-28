@@ -1740,4 +1740,61 @@ describe("canonical conversation wire", () => {
     await expect(f.conversation.interrupt()).rejects.toThrow();
     expect(f.fences.get("profile", "s1")).toMatchObject({ revision: 10, executionGeneration: 6 });
   });
+
+  it("escapes canonical schedule text once and enforces include on legacy and server-request paths", async () => {
+    const f = canonicalSetup();
+    await f.conversation.open();
+    await f.conversation.submit("schedule");
+    f.conversation.event({
+      type: "approval.request",
+      session_id: "s1",
+      execution_generation: 4,
+      payload: {
+        prompt_id: "sched-esc",
+        execution_generation: 4,
+        approval_kind: "schedule",
+        command: "",
+        description: "첫 줄\r\n둘째\u202e 줄",
+        why: "이유\u200b",
+        jobs: [{ index: 1, name: " 아침 요약 ", summary: "매일 09:00" }],
+        choices: ["once", "deny"],
+      },
+    } as never);
+    expect(f.conversation.getPendingActions()[0]).toMatchObject({
+      actionId: "sched-esc",
+      description: "첫 줄\n둘째\\u202e 줄",
+      why: "이유\\u200b",
+      jobs: [{ index: 1, name: "아침 요약", summary: "매일 09:00" }],
+    });
+
+    const answerServerRequest = vi.fn(async () => undefined);
+    const events: HarnessEvent[] = [];
+    const req = vi.fn(async (method: string) => {
+      if (method === "session.create") return { session_id: "live-leg", stored_session_id: "stored-leg", messages: [], info: {} };
+      if (method === "approval.respond") return { resolved: true };
+      return { status: "streaming" };
+    });
+    const legacy = new GatewayConversation(req as GatewayRequest, (e) => events.push(e), async () => undefined, "charlotte", undefined, undefined, undefined, answerServerRequest);
+    await legacy.open();
+    await legacy.submit("hi");
+    const jobs = [
+      { index: 1, name: "하나", summary: "매일" },
+      { index: 2, name: "둘", summary: "매주" },
+    ];
+    legacy.event({ type: "approval.request", session_id: "live-leg", payload: { request_id: "leg-1", kind: "schedule", jobs, choices: ["once", "deny"] } } as never);
+    await expect(legacy.respondApproval("leg-1", "once", [])).rejects.toThrow("하나 이상 선택");
+    await expect(legacy.respondApproval("leg-1", "once", [9])).rejects.toThrow("올바르지 않아요");
+    await legacy.respondApproval("leg-1", "once", [2, 1, 2]);
+    expect(req).toHaveBeenCalledWith("approval.respond", { session_id: "live-leg", request_id: "leg-1", choice: "once", all: false, include: [1, 2] });
+    legacy.event({ type: "approval.request", session_id: "live-leg", payload: { request_id: "leg-2", kind: "schedule", jobs, choices: ["once", "deny"] } } as never);
+    await legacy.respondApproval("leg-2", "deny", [1]);
+    expect(req).toHaveBeenLastCalledWith("approval.respond", { session_id: "live-leg", request_id: "leg-2", choice: "deny", all: false });
+
+    legacy.event({ type: "approval.request", session_id: "live-leg", serverRequestId: "srv-1", payload: { request_id: "srv-req-1", kind: "schedule", jobs, choices: ["once", "deny"] } } as never);
+    await legacy.respondApproval("srv-req-1", "once", [2, 1, 2]);
+    expect(answerServerRequest).toHaveBeenCalledWith("srv-1", "live-leg", { choice: "once", all: false, include: [1, 2] });
+    legacy.event({ type: "approval.request", session_id: "live-leg", serverRequestId: "srv-2", payload: { request_id: "srv-req-2", kind: "schedule", jobs, choices: ["once", "deny"] } } as never);
+    await legacy.respondApproval("srv-req-2", "deny", [2]);
+    expect(answerServerRequest).toHaveBeenLastCalledWith("srv-2", "live-leg", { choice: "deny", all: false });
+  });
 });

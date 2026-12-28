@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildCanonicalCreateParams, buildCanonicalResumeParams, buildCanonicalSubmitParams, CanonicalFenceStore,
   classifyCanonicalAdmission, createWireId, normalizeCanonicalPrompt, parseCanonicalRefusal, synthesizeSnapshotPrompts, wireModeFromReady } from "./canonical-protocol";
+import { escapeMultilineWireText, parseApprovalJobs } from "./approval-target";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -55,23 +56,30 @@ describe("canonical protocol", () => {
     expect(normalizeCanonicalPrompt("approval", "s", { ...approval, approval_kind: "access", path: "" })).toBeUndefined();
     expect(normalizeCanonicalPrompt("approval", "s", { ...approval, approval_kind: "network", host: "example.com" }))
       .toMatchObject({ params: { kind: "network", host: "example.com" } });
-    expect(normalizeCanonicalPrompt("approval", "s", {
+    const schedulePrompt = normalizeCanonicalPrompt("approval", "s", {
       ...approval,
       command: "",
       approval_kind: "schedule",
-      description: "예약 작업 2개",
-      jobs: [{ index: 1, name: "아침 요약", summary: "매일 09:00" }, { index: 2, name: "주간 보고", summary: "금요일 17:00" }],
-      why: "  auto-suggest  ",
+      description: "예약 작업 2개\r\n확인\u202e 필요",
+      jobs: [{ index: 1, name: " 아침 요약 ", summary: "매일 09:00\u200b" }, { index: 2, name: "주간 보고", summary: "금요일 17:00" }],
+      why: "  auto-suggest\u200b  ",
       optional: true,
-    })).toMatchObject({
+    })!;
+    expect(schedulePrompt).toMatchObject({
       params: {
         kind: "schedule",
-        description: "예약 작업 2개",
-        jobs: [{ index: 1, name: "아침 요약", summary: "매일 09:00" }, { index: 2, name: "주간 보고", summary: "금요일 17:00" }],
-        why: "auto-suggest",
+        description: "예약 작업 2개\r\n확인\u202e 필요",
+        jobs: [{ index: 1, name: " 아침 요약 ", summary: "매일 09:00\u200b" }, { index: 2, name: "주간 보고", summary: "금요일 17:00" }],
+        why: "  auto-suggest\u200b  ",
         optional: true,
       },
     });
+    expect(parseApprovalJobs(schedulePrompt.params.jobs)).toEqual([
+      { index: 1, name: "아침 요약", summary: "매일 09:00\\u200b" },
+      { index: 2, name: "주간 보고", summary: "금요일 17:00" },
+    ]);
+    expect(escapeMultilineWireText(schedulePrompt.params.description)).toBe("예약 작업 2개\n확인\\u202e 필요");
+    expect(escapeMultilineWireText(schedulePrompt.params.why)).toBe("auto-suggest\\u200b");
     expect(normalizeCanonicalPrompt("approval", "s", { ...approval, kind: "schedule_edit", description: "시간 변경" }))
       .toMatchObject({ params: { kind: "schedule_edit", description: "시간 변경" } });
     expect(normalizeCanonicalPrompt("clarify", "s", {

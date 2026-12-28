@@ -9,11 +9,13 @@ export function ActionSurface({
   action,
   connection,
   onResolve,
+  onSelectJobs,
   onClarify,
 }: {
   action?: PendingAction;
   connection?: ConnectionSummary;
   onResolve: (choice: ApprovalChoice, action: ActionReference, include?: number[]) => Promise<void>;
+  onSelectJobs?: (action: ActionReference, selectedJobs: number[]) => Promise<void> | void;
   onClarify: (action: ActionReference, answers: Record<string, string>) => Promise<void>;
 }) {
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
@@ -28,6 +30,7 @@ export function ActionSurface({
     ? connection?.sessions?.find((session) => session.id === action.sessionId)?.title?.trim() || action.sessionId
     : undefined;
   const isClarify = action?.kind === "clarify";
+  const isSchedule = action?.approvalKind === "schedule" || action?.approvalKind === "schedule_edit";
   const copy = approvalCopy(action?.target, action?.approvalKind);
 
   async function copyCommand() {
@@ -51,7 +54,7 @@ export function ActionSurface({
             ? (actionSession ? `'${actionSession}' 세션의 질문` : "Hermes의 질문")
             : (actionSession ? `'${actionSession}' 세션의 ${copy.subject}` : `Hermes의 ${copy.subject}`)}</p>
         </div>
-        {!isClarify && action?.command ? (
+        {!isClarify && !action?.target && !isSchedule && action?.command ? (
           <button
             type="button"
             className="icon-button no-drag"
@@ -83,7 +86,7 @@ export function ActionSurface({
           </svg>
         </button>
       </header>
-      <ActionCard action={action} onResolve={onResolve} onClarify={onClarify} />
+      <ActionCard action={action} onResolve={onResolve} onSelectJobs={onSelectJobs} onClarify={onClarify} />
     </main>
   );
 }

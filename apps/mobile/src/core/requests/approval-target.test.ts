@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { approvalCopy, approvalNamesNothing, approvalTarget, approvalTargetRows } from './approval-target';
+import { approvalCopy, approvalNamesNothing, approvalTarget, approvalTargetRows, escapeMultilineWireText, parseApprovalJobs, parseRawApprovalJobs } from './approval-target';
 
 // 숨은 문자와 escape 결과는 코드 포인트로 만들어, 소스 파일에 그려지지 않는 글자를 두지 않는다.
 const RLO = String.fromCodePoint(0x202e);
@@ -42,6 +42,11 @@ describe('approvalTarget', () => {
       .toEqual({ kind: 'access', path: `${OPEN_BOX}/srv${BS}xa0x${OPEN_BOX}` });
     expect(approvalTarget({ kind: 'access', path: `/a${BRAILLE_BLANK}b${OPEN_BOX}` }))
       .toEqual({ kind: 'access', path: `/a${BS}u2800b${BS}u2423` });
+    expect(parseRawApprovalJobs([{ index: 1, name: ' 아침 요약 ', summary: '매일' }]))
+      .toEqual([{ index: 1, name: ' 아침 요약 ', summary: '매일' }]);
+    expect(parseApprovalJobs([{ index: 1, name: ` 아침${RLO} 요약 `, summary: '  매일  ' }]))
+      .toEqual([{ index: 1, name: `아침${BS}u202e 요약`, summary: '매일' }]);
+    expect(escapeMultilineWireText(`첫 줄\r\n둘째${RLO} 줄`)).toBe(`첫 줄\n둘째${BS}u202e 줄`);
   });
 });
 

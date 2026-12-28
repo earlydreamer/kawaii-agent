@@ -10,7 +10,7 @@ import type { ApprovalChoice, HermesMessage, MessageImage } from "../../shared/p
 import type { GatewayImage } from "./gateway-image";
 import type { GatewayFile } from "./gateway-file";
 import { GatewayRpcError, serverRequestEvent, type GatewayEvent } from "./gateway-rpc";
-import { approvalNamesNothing, approvalTarget, normalizeApprovalInclude, parseApprovalJobs, parseApprovalKind } from "../../shared/approval-target";
+import { approvalNamesNothing, approvalTarget, escapeMultilineWireText, normalizeApprovalInclude, parseApprovalJobs, parseApprovalKind } from "../../shared/approval-target";
 import { sessionFileLinks } from "../../shared/session-file-links";
 import { userMessageDisplayText } from "../../shared/user-message-text";
 import { durableRowId, lastReplyTarget, rebindSurvivors, type LastReplyTarget } from "../../shared/session-rewrite";
@@ -1680,9 +1680,9 @@ function withTarget(payload: Row) {
 }
 function withApprovalExtras(payload: Row) {
   const approvalKind = parseApprovalKind(payload.approval_kind) ?? parseApprovalKind(payload.kind);
-  const description = string(payload.description).trim() || undefined;
+  const description = escapeMultilineWireText(payload.description);
   const jobs = parseApprovalJobs(payload.jobs);
-  const why = string(payload.why).trim() || undefined;
+  const why = escapeMultilineWireText(payload.why);
   const optional = payload.optional === true;
   return {
     ...(approvalKind ? { approvalKind } : {}),

@@ -1,19 +1,39 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import type { ApprovalChoice } from "../../shared/protocol";
 import { actionKey, type ActionReference, type PendingAction } from "../../shared/surface-state";
 import { approvalLabel } from "../lib/format";
+import {
+  clearScheduleSelection,
+  getScheduleSelectionsSnapshot,
+  readScheduleSelection,
+  setScheduleSelection,
+  subscribeScheduleSelections,
+} from "../lib/schedule-selection";
 import type { ApprovalTarget } from "../../shared/approval-target";
 
-const DEFERRED_CHOICES: ReadonlyArray<{ choice: ApprovalChoice; description: string }> = [
+interface DeferredChoiceItem {
+  choice: ApprovalChoice;
+  label?: string;
+  description: string;
+}
+
+const DEFERRED_CHOICES: ReadonlyArray<DeferredChoiceItem> = [
   { choice: "session", description: "같은 종류 명령은 이 세션에서 다시 묻지 않아요" },
   { choice: "always", description: "프로필 설정에 저장해 재시작 뒤에도 유지해요" },
 ];
 // 폴더·사이트 카드에서 once는 샌드박스를 끌 때까지, always는 규칙 저장이다(공식 v0.23.4 계약).
-const TARGET_DEFERRED_CHOICES: ReadonlyArray<{ choice: ApprovalChoice; description: string }> = [
+const TARGET_DEFERRED_CHOICES: ReadonlyArray<DeferredChoiceItem> = [
   { choice: "session", description: "이 세션에서는 다시 묻지 않아요" },
   { choice: "always", description: "규칙으로 저장해 샌드박스를 다시 켜도 유지해요" },
 ];
+// 예약 카드의 session·always는 앞으로 Hermes가 제안하는 새 예약 생성 승인을 생략한다(공식 v1.1.2 계약).
+const SCHEDULE_DEFERRED_CHOICES: ReadonlyArray<DeferredChoiceItem> = [
+  { choice: "session", label: "이 대화 동안 허용", description: "이 대화에서는 Hermes가 제안하는 새 예약 작업을 다시 묻지 않고 저장해요" },
+  { choice: "always", label: "새 예약 항상 허용…", description: "나에게만 알리는 새 예약은 묻지 않고 저장해요. 외부 게시와 기존 예약 변경은 계속 물어요." },
+];
+const SCHEDULE_ALWAYS_TITLE = "새 예약 작업을 항상 허용할까요?";
+const SCHEDULE_ALWAYS_DESCRIPTION = "Hermes가 제안하는 작업 중 나에게만 메시지를 보내는 새 예약은 앞으로 묻지 않고 저장해요. 다른 곳으로 게시하는 작업과 기존 예약 변경은 계속 물어요. 다시 확인을 받으려면 config.yaml의 command_allowlist에서 cron_create를 제거하세요.";
 
 /**
  * 승인·질문 요청의 공통 본문. 조치 창(ActionSurface)과 대화 도킹 카드(DockedAction)가
@@ -22,19 +42,25 @@ const TARGET_DEFERRED_CHOICES: ReadonlyArray<{ choice: ApprovalChoice; descripti
 export function ActionCard({
   action,
   onResolve,
+  onSelectJobs,
   onClarify,
 }: {
   action?: PendingAction;
   onResolve: (choice: ApprovalChoice, action: ActionReference, include?: number[]) => Promise<void>;
+  onSelectJobs?: (action: ActionReference, selectedJobs: number[]) => Promise<void> | void;
   onClarify: (action: ActionReference, answers: Record<string, string>) => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
   const [answers, setAnswers] = useState<Record<string, string>>({});
-  const [selectedJobs, setSelectedJobs] = useState<number[]>(() => action?.jobs?.map((job) => job.index) ?? []);
   const [error, setError] = useState<string>();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [confirmAlways, setConfirmAlways] = useState(false);
   const [menuPos, setMenuPos] = useState<{ left: number; top: number; width: number; maxHeight: number }>();
+  const localSelections = useSyncExternalStore(subscribeScheduleSelections, getScheduleSelectionsSnapshot);
   const key = action ? actionKey(action) : undefined;
+  const selectionKey = action ? `${action.sessionId}\0${action.actionId}` : undefined;
+  const serverSelectionKey = action?.selectedJobs ? action.selectedJobs.join(",") : undefined;
+  const lastSyncedSelection = useRef<string | undefined>(undefined);
   const current = useRef(key);
   current.current = key;
   const menuTriggerRef = useRef<HTMLButtonElement>(null);
@@ -44,20 +70,28 @@ export function ActionCard({
   const isClarify = action?.kind === "clarify";
   const jobs = !isClarify ? action?.jobs : undefined;
   const hasJobs = Boolean(jobs?.length);
-  const activeSelectedJobs = jobs
-    ? jobs.map((job) => job.index).filter((index) => selectedJobs.includes(index))
-    : [];
+  const activeSelectedJobs = hasJobs && action ? readScheduleSelection(action, localSelections) : [];
   const allowDisabled = disabled || !action || (hasJobs && activeSelectedJobs.length === 0);
   const isScheduleCard = action?.approvalKind === "schedule" || action?.approvalKind === "schedule_edit";
-  const menuChoices = (action?.target ? TARGET_DEFERRED_CHOICES : DEFERRED_CHOICES)
+  const menuChoices = (action?.target ? TARGET_DEFERRED_CHOICES : isScheduleCard ? SCHEDULE_DEFERRED_CHOICES : DEFERRED_CHOICES)
     .filter(({ choice }) => action?.choices.includes(choice));
   useEffect(() => {
     setAnswers({});
-    setSelectedJobs(action?.jobs?.map((job) => job.index) ?? []);
     setError(undefined);
     setBusy(false);
     setMenuOpen(false);
+    setConfirmAlways(false);
   }, [key]);
+  useEffect(() => {
+    if (!action || !hasJobs || serverSelectionKey === undefined) {
+      lastSyncedSelection.current = undefined;
+      return;
+    }
+    const token = `${selectionKey}\u0001${serverSelectionKey}`;
+    if (lastSyncedSelection.current === token) return;
+    lastSyncedSelection.current = token;
+    setScheduleSelection(action, action.selectedJobs!);
+  }, [selectionKey, serverSelectionKey, hasJobs]);
   useEffect(() => () => { current.current = undefined; }, []);
   useEffect(() => { if (menuOpen) menuItemRefs.current[0]?.focus(); }, [menuOpen]);
   useLayoutEffect(() => {
@@ -181,105 +215,173 @@ export function ActionCard({
         </fieldset>)}
         <button className="primary-button" type="submit" disabled={disabled}>답변 보내기</button>
       </form> : <>
-      {action?.target ? <ApprovalTargetView target={action.target} />
-        : hasJobs ? <>
-          {action?.description ? <p className="approval-description">{action.description}</p> : null}
-          <fieldset className="approval-jobs" disabled={disabled}>
-            <legend>등록할 예약 작업</legend>
-            {jobs!.map((job) => (
-              <label key={job.index} className="approval-job-item">
-                <input
-                  type="checkbox"
-                  checked={activeSelectedJobs.includes(job.index)}
-                  onChange={(event) => setSelectedJobs((prev) => event.target.checked
-                    ? (prev.includes(job.index) ? prev : [...prev, job.index])
-                    : prev.filter((item) => item !== job.index))}
-                />
-                <span className="approval-job-text">
-                  <strong>{job.name || `작업 ${job.index}`}</strong>
-                  {job.summary ? <span>{job.summary}</span> : null}
-                </span>
-              </label>
-            ))}
-          </fieldset>
-        </>
-        : isScheduleCard && action?.description ? <p className="approval-description">{action.description}</p>
-        : <pre>{action?.command || "세부 명령은 Hermes가 제공하지 않았어요."}</pre>}
-      {action?.why ? <p className="approval-why">{action.why}</p> : null}
-      {action?.optional ? <p className="approval-optional">대화를 이어서 보내면 이 제안은 닫혀요.</p> : null}
-      <div className="action-buttons">
-        {action?.choices.includes("deny") ? (
-          <button
-            className="quiet-button"
-            disabled={disabled || !action}
-            onClick={() => action && void respond(() => onResolve("deny", action))}
-          >
-            {approvalLabel("deny")}
-          </button>
-        ) : null}
-        <span className="action-buttons-grow" aria-hidden="true" />
-        {menuChoices.length ? (
-          <div className="action-menu-wrap" onKeyDown={onMenuKeyDown}>
-            <button
-              ref={menuTriggerRef}
-              type="button"
-              className="quiet-button action-menu-trigger"
-              aria-haspopup="menu"
-              aria-expanded={menuOpen}
-              aria-label="다른 선택"
-              disabled={allowDisabled}
-              onClick={() => setMenuOpen((value) => !value)}
-            >
-              <span className="action-menu-label">다른 선택</span>
-              <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
-                <path d="M2 3.5l3 3 3-3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-            </button>
-            {menuOpen ? createPortal(
-              <div
-                ref={menuRef}
-                className="action-menu"
-                role="menu"
-                aria-label="다른 선택"
-                style={menuPos ? {
-                  left: `${menuPos.left}px`,
-                  top: `${menuPos.top}px`,
-                  width: `${menuPos.width}px`,
-                  maxHeight: `${menuPos.maxHeight}px`,
-                } : { visibility: "hidden" }}
-                onKeyDown={onMenuKeyDown}
-              >
-                {menuChoices.map(({ choice, description }, index) => (
-                  <button
-                    key={choice}
-                    ref={(node) => { menuItemRefs.current[index] = node; }}
-                    type="button"
-                    role="menuitem"
-                    disabled={allowDisabled}
-                    onClick={() => {
-                      setMenuOpen(false);
-                      if (action) void respond(() => hasJobs ? onResolve(choice, action, activeSelectedJobs) : onResolve(choice, action));
+      <div className="approval-body">
+        {action?.target ? <ApprovalTargetView target={action.target} />
+          : hasJobs ? <>
+            {action?.description ? <p className="approval-description">{action.description}</p> : null}
+            <fieldset className="approval-jobs" disabled={disabled}>
+              <legend>등록할 예약 작업</legend>
+              {jobs!.map((job) => (
+                <label key={job.index} className="approval-job-item">
+                  <input
+                    type="checkbox"
+                    checked={activeSelectedJobs.includes(job.index)}
+                    onChange={(event) => {
+                      if (!action) return;
+                      const currentPicked = readScheduleSelection(action);
+                      const next = event.target.checked
+                        ? jobs!.map((item) => item.index).filter((idx) => idx === job.index || currentPicked.includes(idx))
+                        : currentPicked.filter((idx) => idx !== job.index);
+                      setScheduleSelection(action, next);
+                      void onSelectJobs?.(action, next);
                     }}
-                  >
-                    <span>{approvalLabel(choice)}{choice === "always" ? "…" : ""}</span>
-                    <small>{description}</small>
-                  </button>
-                ))}
-              </div>,
-              document.body,
-            ) : null}
+                  />
+                  <span className="approval-job-text">
+                    <strong>{job.name || `작업 ${job.index}`}</strong>
+                    {job.summary ? <span>{job.summary}</span> : null}
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+          </>
+          : isScheduleCard && action?.description ? <p className="approval-description">{action.description}</p>
+          : <pre>{action?.command || "세부 명령은 Hermes가 제공하지 않았어요."}</pre>}
+        {action?.why ? <p className="approval-why">{action.why}</p> : null}
+        {action?.optional ? <p className="approval-optional">대화를 이어서 보내면 이 제안은 닫혀요.</p> : null}
+        {confirmAlways ? (
+          <div className="approval-confirm" role="region" aria-label={SCHEDULE_ALWAYS_TITLE}>
+            <strong>{SCHEDULE_ALWAYS_TITLE}</strong>
+            <p>{SCHEDULE_ALWAYS_DESCRIPTION}</p>
           </div>
         ) : null}
-        {action?.choices.includes("once") ? (
-          <button
-            className="primary-button"
-            disabled={allowDisabled}
-            onClick={() => action && void respond(() => hasJobs ? onResolve("once", action, activeSelectedJobs) : onResolve("once", action))}
-            title={action?.target ? "샌드박스를 끌 때까지 허용해요" : undefined}
-          >
-            {action?.target ? "허용" : approvalLabel("once")}
-          </button>
-        ) : null}
+      </div>
+      <div className="action-buttons">
+        {confirmAlways ? (
+          <>
+            <button
+              type="button"
+              className="quiet-button"
+              disabled={disabled || !action}
+              onClick={() => setConfirmAlways(false)}
+            >
+              취소
+            </button>
+            <span className="action-buttons-grow" aria-hidden="true" />
+            <button
+              type="button"
+              className="primary-button"
+              disabled={allowDisabled}
+              onClick={() => {
+                if (!action) return;
+                const latest = hasJobs ? readScheduleSelection(action) : undefined;
+                if (hasJobs && (!latest || latest.length === 0)) return;
+                void respond(async () => {
+                  await (hasJobs ? onResolve("always", action, latest) : onResolve("always", action));
+                  clearScheduleSelection(action);
+                  if (current.current === key) setConfirmAlways(false);
+                });
+              }}
+            >
+              항상 허용
+            </button>
+          </>
+        ) : (
+          <>
+            {action?.choices.includes("deny") ? (
+              <button
+                className="quiet-button"
+                disabled={disabled || !action}
+                onClick={() => action && void respond(async () => {
+                  await onResolve("deny", action);
+                  clearScheduleSelection(action);
+                })}
+              >
+                {approvalLabel("deny")}
+              </button>
+            ) : null}
+            <span className="action-buttons-grow" aria-hidden="true" />
+            {menuChoices.length ? (
+              <div className="action-menu-wrap" onKeyDown={onMenuKeyDown}>
+                <button
+                  ref={menuTriggerRef}
+                  type="button"
+                  className="quiet-button action-menu-trigger"
+                  aria-haspopup="menu"
+                  aria-expanded={menuOpen}
+                  aria-label="다른 선택"
+                  disabled={allowDisabled}
+                  onClick={() => setMenuOpen((value) => !value)}
+                >
+                  <span className="action-menu-label">다른 선택</span>
+                  <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+                    <path d="M2 3.5l3 3 3-3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                </button>
+                {menuOpen ? createPortal(
+                  <div
+                    ref={menuRef}
+                    className="action-menu"
+                    role="menu"
+                    aria-label="다른 선택"
+                    style={menuPos ? {
+                      left: `${menuPos.left}px`,
+                      top: `${menuPos.top}px`,
+                      width: `${menuPos.width}px`,
+                      maxHeight: `${menuPos.maxHeight}px`,
+                    } : { visibility: "hidden" }}
+                    onKeyDown={onMenuKeyDown}
+                  >
+                    {menuChoices.map(({ choice, label, description }, index) => (
+                      <button
+                        key={choice}
+                        ref={(node) => { menuItemRefs.current[index] = node; }}
+                        type="button"
+                        role="menuitem"
+                        disabled={allowDisabled}
+                        onClick={() => {
+                          setMenuOpen(false);
+                          if (!action) return;
+                          if (isScheduleCard && choice === "always") {
+                            setConfirmAlways(true);
+                            return;
+                          }
+                          const latest = hasJobs ? readScheduleSelection(action) : undefined;
+                          if (hasJobs && (!latest || latest.length === 0)) return;
+                          void respond(async () => {
+                            await (hasJobs ? onResolve(choice, action, latest) : onResolve(choice, action));
+                            clearScheduleSelection(action);
+                          });
+                        }}
+                      >
+                        <span>{label ?? `${approvalLabel(choice)}${choice === "always" ? "…" : ""}`}</span>
+                        <small>{description}</small>
+                      </button>
+                    ))}
+                  </div>,
+                  document.body,
+                ) : null}
+              </div>
+            ) : null}
+            {action?.choices.includes("once") ? (
+              <button
+                className="primary-button"
+                disabled={allowDisabled}
+                onClick={() => {
+                  if (!action) return;
+                  const latest = hasJobs ? readScheduleSelection(action) : undefined;
+                  if (hasJobs && (!latest || latest.length === 0)) return;
+                  void respond(async () => {
+                    await (hasJobs ? onResolve("once", action, latest) : onResolve("once", action));
+                    clearScheduleSelection(action);
+                  });
+                }}
+                title={action?.target ? "샌드박스를 끌 때까지 허용해요" : undefined}
+              >
+                {action?.target || isScheduleCard ? "허용" : approvalLabel("once")}
+              </button>
+            ) : null}
+          </>
+        )}
       </div>
       </>}
     </>
