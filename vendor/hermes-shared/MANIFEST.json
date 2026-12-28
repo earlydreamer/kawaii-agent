@@ -1,20 +1,20 @@
 {
   "repository": "https://github.com/NousResearch/hermes-agent",
-  "tag": "v1.0.8",
-  "sourceSha": "a6a705983d77be85fa50121eb5f7768f4f6c321d",
+  "tag": "v1.1.2",
+  "sourceSha": "d8778557d325ba4ad5c7da02ec9717c7e7b72e66",
   "byteSource": "git show SHA:path (raw bytes, no checkout conversion)",
   "files": [
     {
       "upstreamPath": "apps/shared/src/json-rpc-gateway.ts",
       "path": "src/json-rpc-gateway.ts",
-      "sha256": "905b57fa15e2a630c4c86dea4c352bce84ed32096a51175e40bdc52acfe61bac",
-      "bytes": 48283
+      "sha256": "a7cf1777a9482ecbd82611abb2e3337eaa3118cea5c6b7c7a197911c4259e9b0",
+      "bytes": 55214
     },
     {
       "upstreamPath": "apps/shared/src/json-rpc-channel.ts",
       "path": "src/json-rpc-channel.ts",
-      "sha256": "1351a1cf8dcf8a3b0d632f138c4aca7c8e67b68e59ca812415474ffcdfca0c98",
-      "bytes": 45627
+      "sha256": "4d97e6e84861d515f2c71e0f307fcf56cc378645e59e4e3073a992dc599f0bfb",
+      "bytes": 47718
     },
     {
       "upstreamPath": "apps/shared/src/gateway-events.ts",
@@ -25,8 +25,8 @@
     {
       "upstreamPath": "apps/shared/src/gateway-contract.generated.ts",
       "path": "src/gateway-contract.generated.ts",
-      "sha256": "ef009642a960f92d2fafddb792766f727daf57cfcd4b4162abde79b8bec8fcce",
-      "bytes": 318010
+      "sha256": "f6238e63c793789cc2978a853221957a176a626f81ad86b502495f1b45e62327",
+      "bytes": 332988
     },
     {
       "upstreamPath": "apps/shared/src/websocket-url.ts",
@@ -55,14 +55,14 @@
     {
       "upstreamPath": "apps/shared/src/user-device.ts",
       "path": "src/user-device.ts",
-      "sha256": "10258080cae998ca42149b85f975575bdf0a1e97a23840a349d6b225e789dc31",
-      "bytes": 7155
+      "sha256": "6ab5f10016f07bcec6bdc9474fb37f348fe0e0364815ea13f5ec839f5ac3fe4d",
+      "bytes": 7257
     },
     {
       "upstreamPath": "apps/shared/src/json-rpc-channel.test.ts",
       "path": "src/json-rpc-channel.test.ts",
-      "sha256": "ccb01da45cf500a72efdc4f1f00768790d473cbde9bf0b759d9e48b7d7d0e6f7",
-      "bytes": 26847
+      "sha256": "dd1c7116dfcfb38a92d30733e850bb6a9ff6ec5291c676c6618fe129f8deb66e",
+      "bytes": 27760
     },
     {
       "upstreamPath": "apps/shared/src/json-rpc-gateway-connect.test.ts",
@@ -73,8 +73,8 @@
     {
       "upstreamPath": "apps/shared/src/json-rpc-gateway-replay.test.ts",
       "path": "src/json-rpc-gateway-replay.test.ts",
-      "sha256": "207f525b0c5a376581d9b191eead0a960a6afe39f04a97a962baea091ac176a7",
-      "bytes": 34644
+      "sha256": "56b178acb708ceab6525ee911e3ae3357618438eb2000da9a51bb9d9c05a6326",
+      "bytes": 34297
     },
     {
       "upstreamPath": "apps/shared/src/reconnect-backoff.test.ts",
@@ -97,8 +97,8 @@
     {
       "upstreamPath": "apps/shared/src/json-rpc-device-declaration.test.ts",
       "path": "src/json-rpc-device-declaration.test.ts",
-      "sha256": "09a827e93ac12bb2db3184446643acef58b4afbb91055af2b00919f7defc86e5",
-      "bytes": 6119
+      "sha256": "69b46375eb5576fea896ee70d8458b86132c53c5631ca9d0df8ba81a2b3aa697",
+      "bytes": 8086
     },
     {
       "upstreamPath": "apps/shared/src/json-rpc-gateway-handshake.test.ts",
@@ -109,14 +109,14 @@
     {
       "upstreamPath": "apps/shared/src/json-rpc-gateway-legacy-replay.test.ts",
       "path": "src/json-rpc-gateway-legacy-replay.test.ts",
-      "sha256": "8e2c082fc09bbefbb062e4ba4d23e123a3abe7a03340dd5a9254ed541f51ac5a",
-      "bytes": 6115
+      "sha256": "3f10fa99dea44415c796abd3aaaba7816522230307416f1ee12335bf6c99e900",
+      "bytes": 5376
     },
     {
       "upstreamPath": "apps/shared/src/user-device.test.ts",
       "path": "src/user-device.test.ts",
-      "sha256": "f0b72837587379e4eec634f58156e5c1001b1e5a5aed1734c51b847704e091a7",
-      "bytes": 2016
+      "sha256": "80d8324e80ee66d5e15b949b7e4a226152c52fe88a5991c9f0b12b3f99893b7f",
+      "bytes": 3266
     },
     {
       "upstreamPath": "LICENSE",
