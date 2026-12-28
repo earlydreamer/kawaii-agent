@@ -1529,6 +1529,61 @@ describe("canonical conversation wire", () => {
     expect(f.request).toHaveBeenCalledWith("approval.respond", { session_id: "s1", execution_generation: 4, prompt_id: "canonical", choice: "once", profile: "profile" });
   });
 
+  it("handles batched schedule approval cards with validated include and omits include on deny", async () => {
+    const f = canonicalSetup();
+    f.request.mockResolvedValueOnce({
+      session_id: "s1",
+      messages: [],
+      execution_generation: 4,
+      prompts: [
+        {
+          kind: "approval",
+          approval_kind: "schedule",
+          prompt_id: "sched-1",
+          execution_generation: 4,
+          command: "",
+          description: "예약 작업을 만들까요?",
+          why: "자동 제안",
+          optional: true,
+          jobs: [
+            { index: 1, name: "아침 요약", summary: "매일 09:00" },
+            { index: 3, name: "저녁 점검", summary: "매일 21:00" },
+          ],
+          choices: ["once", "session", "deny"],
+        },
+        {
+          kind: "approval",
+          approval_kind: "schedule",
+          prompt_id: "sched-2",
+          execution_generation: 4,
+          command: "",
+          jobs: [{ index: 1, name: "주간 점검", summary: "월요일 10:00" }],
+          choices: ["once", "deny"],
+        },
+      ],
+    });
+    await f.conversation.open();
+    expect(f.conversation.getPendingActions().find(a => a.actionId === "sched-1")).toMatchObject({
+      approvalKind: "schedule",
+      description: "예약 작업을 만들까요?",
+      why: "자동 제안",
+      optional: true,
+      jobs: [{ index: 1, name: "아침 요약", summary: "매일 09:00" }, { index: 3, name: "저녁 점검", summary: "매일 21:00" }],
+    });
+    await expect(f.conversation.respondApproval("sched-1", "once")).rejects.toThrow("하나 이상 선택");
+    expect(f.request.mock.calls.filter(([method]) => method === "approval.respond")).toHaveLength(0);
+    f.request.mockResolvedValueOnce({ status: "resolved" });
+    await f.conversation.respondApproval("sched-1", "once", [3, 1]);
+    expect(f.request).toHaveBeenLastCalledWith("approval.respond", {
+      session_id: "s1", execution_generation: 4, prompt_id: "sched-1", choice: "once", include: [1, 3], profile: "profile",
+    });
+    f.request.mockResolvedValueOnce({ status: "resolved" });
+    await f.conversation.respondApproval("sched-2", "deny", []);
+    expect(f.request).toHaveBeenLastCalledWith("approval.respond", {
+      session_id: "s1", execution_generation: 4, prompt_id: "sched-2", choice: "deny", profile: "profile",
+    });
+  });
+
   it("uses canonical create, resume, submit and detach frames", async () => {
     const f = canonicalSetup();
     await f.conversation.open();

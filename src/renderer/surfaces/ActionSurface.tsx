@@ -13,7 +13,7 @@ export function ActionSurface({
 }: {
   action?: PendingAction;
   connection?: ConnectionSummary;
-  onResolve: (choice: ApprovalChoice, action: ActionReference) => Promise<void>;
+  onResolve: (choice: ApprovalChoice, action: ActionReference, include?: number[]) => Promise<void>;
   onClarify: (action: ActionReference, answers: Record<string, string>) => Promise<void>;
 }) {
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
@@ -28,7 +28,7 @@ export function ActionSurface({
     ? connection?.sessions?.find((session) => session.id === action.sessionId)?.title?.trim() || action.sessionId
     : undefined;
   const isClarify = action?.kind === "clarify";
-  const copy = approvalCopy(action?.target);
+  const copy = approvalCopy(action?.target, action?.approvalKind);
 
   async function copyCommand() {
     if (!action?.command) return;

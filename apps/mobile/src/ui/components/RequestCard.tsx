@@ -33,7 +33,7 @@ interface Props {
   request: RequestView;
   /** 부제에 쓰는 세션 이름. `sessionDisplayName`이 정한 값이다. */
   sessionName: string;
-  respondApproval(wireId: string, choice: ApprovalChoice): Promise<void>;
+  respondApproval(wireId: string, choice: ApprovalChoice, include?: number[]): Promise<void>;
   respondClarify(wireId: string, answers: Record<string, string>): Promise<void>;
   /** 있으면 본문만 이 높이까지 스크롤하고 버튼 행은 아래에 고정한다. */
   maxBodyHeight?: number;
@@ -45,6 +45,7 @@ interface Props {
 export function RequestCard({ request, sessionName, respondApproval, respondClarify, maxBodyHeight, lock }: Props) {
   const { palette, theme } = useAppTheme();
   const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [selectedJobs, setSelectedJobs] = useState<number[]>(() => request.jobs?.map(job => job.index) ?? []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [more, setMore] = useState(false);
@@ -57,13 +58,18 @@ export function RequestCard({ request, sessionName, respondApproval, respondClar
   }, []);
   useEffect(() => {
     readyAt.current = Date.now() + DOUBLE_TAP_GUARD_MS;
-    setAnswers({}); setBusy(false); setError(''); setMore(false);
+    setAnswers({}); setSelectedJobs(request.jobs?.map(job => job.index) ?? []); setBusy(false); setError(''); setMore(false);
   }, [request.wireId]);
 
   const locked = busy || request.sending || request.stale;
   const isApproval = request.kind === 'approval';
   const target = isApproval ? request.target : undefined;
-  const copy = approvalCopy(target);
+  const jobs = isApproval ? request.jobs : undefined;
+  const hasJobs = Boolean(jobs?.length);
+  const activeSelectedJobs = jobs ? jobs.map(job => job.index).filter(index => selectedJobs.includes(index)) : [];
+  const allowLocked = locked || (hasJobs && activeSelectedJobs.length === 0);
+  const isScheduleCard = isApproval && (request.approvalKind === 'schedule' || request.approvalKind === 'schedule_edit');
+  const copy = approvalCopy(target, request.approvalKind);
 
   const run = async (operation: () => Promise<void>) => {
     if (locked || Date.now() < readyAt.current || (lock && Date.now() < lock.current)) return;
@@ -85,17 +91,24 @@ export function RequestCard({ request, sessionName, respondApproval, respondClar
     });
   };
 
-  const button = (label: string, onPress: () => void, kind: 'primary' | 'quiet' | 'outline', extra?: { description?: string; expanded?: boolean }) =>
-    <Pressable key={label} accessibilityRole="button" accessibilityLabel={label}
-      accessibilityState={{ disabled: locked, ...(extra?.expanded !== undefined ? { expanded: extra.expanded } : {}) }}
-      disabled={locked} onPress={onPress}
+  const button = (label: string, onPress: () => void, kind: 'primary' | 'quiet' | 'outline', extra?: { description?: string; expanded?: boolean; disabled?: boolean }) => {
+    const isDisabled = extra?.disabled ?? locked;
+    return <Pressable key={label} accessibilityRole="button" accessibilityLabel={label}
+      accessibilityState={{ disabled: isDisabled, ...(extra?.expanded !== undefined ? { expanded: extra.expanded } : {}) }}
+      disabled={isDisabled} onPress={onPress}
       style={[styles.button,
         kind === 'primary' ? { backgroundColor: palette.accentFill, borderColor: palette.accentFill } : { backgroundColor: palette.surface1, borderColor: palette.surface2 },
-        locked && styles.disabled]}>
+        isDisabled && styles.disabled]}>
       <Text style={[typography.secondary, { color: kind === 'primary' ? accentForeground(theme) : kind === 'quiet' ? palette.ink2 : palette.accentText }]}>{label}</Text>
     </Pressable>;
+  };
 
-  const choose = (choice: ApprovalChoice) => void run(() => respondApproval(request.wireId, choice));
+  const toggleJob = (index: number) => {
+    setSelectedJobs(previous => previous.includes(index) ? previous.filter(item => item !== index) : [...previous, index]);
+  };
+  const choose = (choice: ApprovalChoice) => void run(() => choice !== 'deny' && hasJobs
+    ? respondApproval(request.wireId, choice, activeSelectedJobs)
+    : respondApproval(request.wireId, choice));
   const has = (choice: ApprovalChoice) => request.choices.includes(choice);
   const extras = (['session', 'always'] as const).filter(has);
 
@@ -116,14 +129,33 @@ export function RequestCard({ request, sessionName, respondApproval, respondClar
         </View>)}
         {!!target.risk && <Text style={[typography.secondary, { color: palette.warn }]}>{target.risk}</Text>}
       </View>
+      : hasJobs
+      ? <View style={[styles.target, { backgroundColor: palette.surface1, borderColor: palette.surface2 }]}>
+        {jobs!.map(job => {
+          const checked = activeSelectedJobs.includes(job.index);
+          return <Pressable key={job.index} accessibilityRole="checkbox" accessibilityLabel={job.name || `작업 ${job.index}`}
+            accessibilityState={{ checked, disabled: locked }} disabled={locked} onPress={() => toggleJob(job.index)}
+            style={[styles.jobRow, { borderColor: checked ? palette.accent : palette.surface2, backgroundColor: checked ? palette.accentTint : palette.canvas }, locked && styles.disabled]}>
+            <Text style={[typography.secondary, { color: checked ? palette.accentText : palette.ink3 }]}>{checked ? '☑' : '☐'}</Text>
+            <View style={styles.jobText}>
+              <Text style={[typography.secondary, { color: palette.ink1 }]}>{job.name || `작업 ${job.index}`}</Text>
+              {!!job.summary && <Text style={[typography.caption, { color: palette.ink2 }]}>{job.summary}</Text>}
+            </View>
+          </Pressable>;
+        })}
+      </View>
+      : isScheduleCard && request.description
+      ? null
       : request.command
       ? <ScrollView nestedScrollEnabled style={[styles.command, { backgroundColor: palette.surface1, borderColor: palette.surface2 }]}>
         <Text selectable style={[styles.mono, { color: palette.ink1 }]}>{request.command}</Text>
       </ScrollView>
       : <Text style={[typography.secondary, { color: palette.ink3 }]}>{NO_COMMAND}</Text>}
     {!!request.description && <Text style={[typography.secondary, { color: palette.ink2 }]}>{request.description}</Text>}
+    {!!request.why && <Text style={[typography.caption, { color: palette.ink2 }]}>{request.why}</Text>}
+    {request.optional && <Text style={[typography.caption, { color: palette.ink3 }]}>대화를 이어서 보내면 이 제안은 닫혀요.</Text>}
     {more && extras.map(choice => <View key={choice} style={styles.extra}>
-      {button(labelOf(choice), () => choose(choice), 'outline')}
+      {button(labelOf(choice), () => choose(choice), 'outline', { disabled: allowLocked })}
       <Text style={[typography.caption, { color: palette.ink3 }]}>{(target ? TARGET_MORE_DESCRIPTION : MORE_DESCRIPTION)[choice]}</Text>
     </View>)}
   </>;
@@ -162,8 +194,8 @@ export function RequestCard({ request, sessionName, respondApproval, respondClar
     ? <View style={styles.row}>
       {has('deny') && button(approvalLabel.deny, () => choose('deny'), 'quiet')}
       <View style={styles.spacer} />
-      {extras.length > 0 && button('다른 선택', () => setMore(value => !value), 'outline', { expanded: more })}
-      {has('once') && button(target ? '허용' : approvalLabel.once, () => choose('once'), 'primary')}
+      {extras.length > 0 && button('다른 선택', () => setMore(value => !value), 'outline', { expanded: more, disabled: allowLocked })}
+      {has('once') && button(target ? '허용' : approvalLabel.once, () => choose('once'), 'primary', { disabled: allowLocked })}
     </View>
     : <View style={styles.row}>
       <View style={styles.spacer} />
@@ -188,6 +220,8 @@ const styles = StyleSheet.create({
   targetRow: { flexDirection: 'row', gap: 8, alignItems: 'baseline' },
   targetLabel: { minWidth: 36 },
   targetValue: { flexShrink: 1 },
+  jobRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, borderWidth: 1, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, minHeight: 44 },
+  jobText: { flex: 1, gap: 2 },
   row: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
   spacer: { flexGrow: 1 },
   extra: { gap: 4, alignItems: 'flex-start' },

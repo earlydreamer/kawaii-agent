@@ -1,3 +1,19 @@
+import {
+  normalizeApprovalInclude,
+  parseApprovalJobs,
+  parseApprovalKind,
+  type ApprovalJob,
+  type ApprovalKind,
+} from '../../../../../src/shared/approval-target';
+
+export {
+  normalizeApprovalInclude,
+  parseApprovalJobs,
+  parseApprovalKind,
+  type ApprovalJob,
+  type ApprovalKind,
+};
+
 /**
  * 승인 요청이 명령이 아니라 폴더(`access`)나 사이트(`network`)를 묻는 경우의 대상.
  * 공식 v0.23.4 `ApprovalRequestParams.kind`와 Desktop `store/prompts.ts`의 `approvalKindFields`를 따른다.
@@ -66,10 +82,12 @@ export interface ApprovalCopy {
   pending: string;
 }
 
-/** 승인 카드 종류별 문구. 대상이 없으면 명령 카드다(데스크톱 `approvalCopy`와 같은 제목). */
-export function approvalCopy(target?: ApprovalTarget): ApprovalCopy {
+/** 승인 카드 종류별 문구. 대상이나 예약 종류가 없으면 명령 카드다(데스크톱 `approvalCopy`와 같은 제목). */
+export function approvalCopy(target?: ApprovalTarget, approvalKind?: ApprovalKind): ApprovalCopy {
   if (target?.kind === 'access') return { title: '폴더 접근을 허용할까요?', subject: '요청', detail: `폴더 접근: ${target.path}`, pending: '폴더 접근 허용이 필요해요' };
   if (target?.kind === 'network') return { title: '사이트 접속을 허용할까요?', subject: '요청', detail: `사이트 접속: ${target.host}`, pending: '사이트 접속 허용이 필요해요' };
+  if (approvalKind === 'schedule') return { title: '예약 작업을 등록할까요?', subject: '예약 요청', detail: '예약 작업 등록 확인', pending: '예약 작업 등록 확인이 필요해요' };
+  if (approvalKind === 'schedule_edit') return { title: '예약 작업을 변경할까요?', subject: '예약 변경 요청', detail: '예약 작업 변경 확인', pending: '예약 작업 변경 확인이 필요해요' };
   return { title: '명령 실행을 허용할까요?', subject: '명령', detail: '명령 실행 허용', pending: '명령 실행 허용이 필요해요' };
 }
 

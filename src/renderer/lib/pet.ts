@@ -57,7 +57,7 @@ export function derivePetStatus(input: PetStatusInput): PetStatusResult {
       badge: pending.length > 1 ? pending.length : undefined,
       bubble: {
         kind: "approval",
-        text: pending.length > 1 ? `허용 대기 ${pending.length}건` : approvalCopy(pending[0].target).pending,
+        text: pending.length > 1 ? `허용 대기 ${pending.length}건` : approvalCopy(pending[0].target, pending[0].approvalKind).pending,
       },
       face: "awaiting-action",
     };

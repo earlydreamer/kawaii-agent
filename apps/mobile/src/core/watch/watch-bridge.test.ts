@@ -49,10 +49,13 @@ describe('워치 계약과 범위', () => {
   it('다른 세션은 무대와 승인에 섞지 않고 현재 워치의 가장 오래된 승인만 보여 준다', () => {
     const value = snapshot();
     value.requests = [approval({ wireId: 'phone-wire', requestId: 'phone-request', storedId: 'phone', runtimeSessionId: 'phone-runtime' }),
-      approval({ stale: true }), approval({ wireId: 'wire-2', requestId: 'request-2', seq: 2 }), approval({ wireId: 'wire-3', requestId: 'request-3', seq: 3 })];
+      approval({ stale: true }),
+      approval({ wireId: 'batch-wire', requestId: 'batch-request', seq: 1, approvalKind: 'schedule', jobs: [{ index: 1, name: '아침 요약', summary: '매일' }] }),
+      approval({ wireId: 'wire-2', requestId: 'request-2', seq: 2 }), approval({ wireId: 'wire-3', requestId: 'request-3', seq: 3 })];
     const result = watchState(value, 'watch', true, 'epoch');
     expect(result).toMatchObject({ face: 'AWAITING', approval: { requestId: 'request-2', choices: ['once', 'deny'] } });
     expect(JSON.stringify(result)).not.toContain('phone-request');
+    expect(JSON.stringify(result)).not.toContain('batch-request');
   });
   it('대화의 출력 단계에 맞는 표정과 말풍선을 보여 준다', () => {
     const value = snapshot();

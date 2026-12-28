@@ -81,7 +81,7 @@ export interface HermesApi {
   interrupt(storedId: string): Promise<void>;
   leave(storedId: string): void;
   // 거절하면 Korean Error를 던진다. 자동 재시도는 하지 않는다.
-  respondApproval(wireId: string, choice: ApprovalChoice): Promise<void>;
+  respondApproval(wireId: string, choice: ApprovalChoice, include?: number[]): Promise<void>;
   respondClarify(wireId: string, answers: Record<string, string>): Promise<void>;
   list: ListState;
   refreshList(): Promise<void>;

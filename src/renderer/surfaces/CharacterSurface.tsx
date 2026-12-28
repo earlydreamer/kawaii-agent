@@ -56,7 +56,7 @@ export function CharacterSurface({
   onSend: (text: string, image?: ImageAttachment | ImageAttachment[], file?: FileAttachment | FileAttachment[]) => Promise<{ runId: string } | void>;
   onStop: () => void;
   onSteer: (text: string) => Promise<SteerResult>;
-  onResolveAction?: (choice: ApprovalChoice, action: ActionReference) => Promise<void>;
+  onResolveAction?: (choice: ApprovalChoice, action: ActionReference, include?: number[]) => Promise<void>;
   onClarifyAction?: (action: ActionReference, answers: Record<string, string>) => Promise<void>;
 }) {
   const [settingsOpen, setSettingsOpen] = useState(false);

@@ -10,7 +10,7 @@ import type { ApprovalChoice, HermesMessage, MessageImage } from "../../shared/p
 import type { GatewayImage } from "./gateway-image";
 import type { GatewayFile } from "./gateway-file";
 import { GatewayRpcError, serverRequestEvent, type GatewayEvent } from "./gateway-rpc";
-import { approvalNamesNothing, approvalTarget } from "../../shared/approval-target";
+import { approvalNamesNothing, approvalTarget, normalizeApprovalInclude, parseApprovalJobs, parseApprovalKind } from "../../shared/approval-target";
 import { sessionFileLinks } from "../../shared/session-file-links";
 import { userMessageDisplayText } from "../../shared/user-message-text";
 import { durableRowId, lastReplyTarget, rebindSurvivors, type LastReplyTarget } from "../../shared/session-rewrite";
@@ -184,8 +184,12 @@ export class GatewayConversation {
       sessionId: this.identity!.storedId, runId: this.runId!,
       actionId: string(action.payload.request_id), kind: action.kind, order: action.order,
       submission: action.submission,
-      ...(action.kind === "approval" ? { command: string(action.payload.command), choices: approvalChoices(action.payload.choices),
-        ...withTarget(action.payload) }
+      ...(action.kind === "approval" ? {
+        command: string(action.payload.command),
+        choices: approvalChoices(action.payload.choices),
+        ...withTarget(action.payload),
+        ...withApprovalExtras(action.payload),
+      }
         : { questions: clarifyQuestions(action.payload), choices: [] }),
     }));
   }
@@ -1112,22 +1116,24 @@ export class GatewayConversation {
     return "queued";
   }
 
-  async respondApproval(requestId: string, choice: ApprovalChoice): Promise<void> {
+  async respondApproval(requestId: string, choice: ApprovalChoice, include?: number[]): Promise<void> {
     const action = this.requireAction(requestId, "approval");
     if (!approvalChoices(action.payload.choices).includes(choice)) throw new Error("허용되지 않은 승인 선택이에요.");
+    const normalizedInclude = normalizeApprovalInclude(parseApprovalJobs(action.payload.jobs), choice, include);
     await this.respond(requestId, "approval", async (liveId, current) => {
       if (action.serverRequestId) {
         if (!this.answerServerRequest) throw new Error("서버 요청 응답 경로가 없어요. 다시 연결해주세요.");
-        await this.answerServerRequest(action.serverRequestId, liveId, { choice, all: false });
+        await this.answerServerRequest(action.serverRequestId, liveId, { choice, all: false, ...(normalizedInclude ? { include: normalizedInclude } : {}) });
         return;
       }
       if (action.source === "canonical-prompt") {
         await this.request("approval.respond", { session_id: liveId, execution_generation: action.executionGeneration,
-          prompt_id: action.promptId, choice });
+          prompt_id: action.promptId, choice, ...(normalizedInclude ? { include: normalizedInclude } : {}) });
         return;
       }
       const result = await this.request<Row>("approval.respond", {
         session_id: liveId, request_id: requestId, choice, all: false,
+        ...(normalizedInclude ? { include: normalizedInclude } : {}),
       });
       current();
       if (result.resolved !== true && !(typeof result.resolved === "number" && result.resolved > 0)) {
@@ -1671,6 +1677,20 @@ function namesNothing(kind: "approval" | "clarify", payload: Row): boolean {
 function withTarget(payload: Row) {
   const target = approvalTarget(payload);
   return target ? { target } : {};
+}
+function withApprovalExtras(payload: Row) {
+  const approvalKind = parseApprovalKind(payload.approval_kind) ?? parseApprovalKind(payload.kind);
+  const description = string(payload.description).trim() || undefined;
+  const jobs = parseApprovalJobs(payload.jobs);
+  const why = string(payload.why).trim() || undefined;
+  const optional = payload.optional === true;
+  return {
+    ...(approvalKind ? { approvalKind } : {}),
+    ...(description ? { description } : {}),
+    ...(jobs ? { jobs } : {}),
+    ...(why ? { why } : {}),
+    ...(optional ? { optional: true } : {}),
+  };
 }
 function approvalChoices(value: unknown): ApprovalChoice[] {
   return Array.isArray(value) ? value.filter((choice): choice is ApprovalChoice => ["once", "session", "always", "deny"].includes(choice)) : ["once", "deny"];

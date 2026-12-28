@@ -1311,8 +1311,8 @@ export class AgentController {
     return conversation.steer(input);
   }
 
-  async resolveApproval(choice: ApprovalChoice, action: ActionReference): Promise<void> {
-    await this.requirePendingAction(action, "approval").respondApproval(action.actionId, choice);
+  async resolveApproval(choice: ApprovalChoice, action: ActionReference, include?: number[]): Promise<void> {
+    await this.requirePendingAction(action, "approval").respondApproval(action.actionId, choice, include);
   }
 
   async resolveClarify(action: ActionReference, answers: Record<string, string>): Promise<void> {

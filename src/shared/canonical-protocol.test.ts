@@ -52,6 +52,28 @@ describe("canonical protocol", () => {
     expect(normalizeCanonicalPrompt("clarify", "s", { ...clarify, question: "" })).toBeUndefined();
     expect(normalizeCanonicalPrompt("approval", "s", { ...approval, kind: "access", path: "" })).toBeUndefined();
     expect(normalizeCanonicalPrompt("approval", "s", { ...approval, kind: "access", path: "/tmp" })).toBeDefined();
+    expect(normalizeCanonicalPrompt("approval", "s", { ...approval, approval_kind: "access", path: "" })).toBeUndefined();
+    expect(normalizeCanonicalPrompt("approval", "s", { ...approval, approval_kind: "network", host: "example.com" }))
+      .toMatchObject({ params: { kind: "network", host: "example.com" } });
+    expect(normalizeCanonicalPrompt("approval", "s", {
+      ...approval,
+      command: "",
+      approval_kind: "schedule",
+      description: "예약 작업 2개",
+      jobs: [{ index: 1, name: "아침 요약", summary: "매일 09:00" }, { index: 2, name: "주간 보고", summary: "금요일 17:00" }],
+      why: "  auto-suggest  ",
+      optional: true,
+    })).toMatchObject({
+      params: {
+        kind: "schedule",
+        description: "예약 작업 2개",
+        jobs: [{ index: 1, name: "아침 요약", summary: "매일 09:00" }, { index: 2, name: "주간 보고", summary: "금요일 17:00" }],
+        why: "auto-suggest",
+        optional: true,
+      },
+    });
+    expect(normalizeCanonicalPrompt("approval", "s", { ...approval, kind: "schedule_edit", description: "시간 변경" }))
+      .toMatchObject({ params: { kind: "schedule_edit", description: "시간 변경" } });
     expect(normalizeCanonicalPrompt("clarify", "s", {
       ...clarify, created_at: 100, deadline_at: 160, remaining_s: 42.5, restored: true,
     })).toMatchObject({ createdAt: 100, deadlineAt: 160, remainingS: 42.5, restored: true });

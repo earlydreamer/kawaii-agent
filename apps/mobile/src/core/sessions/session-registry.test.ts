@@ -3146,6 +3146,51 @@ describe('SessionRegistry canonical authority wire (v1.0.6)', () => {
     expect(snap().requests).toHaveLength(0);
   });
 
+  it('배치 예약 승인 카드는 include를 검증해 전달하고 deny에서는 include를 생략한다', async () => {
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['session.resume'] = () => ({
+      session_id: 'live-s1',
+      stored_session_id: 's1',
+      messages: [],
+      info: {},
+      running: true,
+      revision: 2,
+      execution_generation: 6,
+      replay_epoch: 'ep-2',
+      last_sequence: 1,
+      prompts: [
+        {
+          kind: 'approval',
+          approval_kind: 'schedule',
+          prompt_id: 'sched-1',
+          execution_generation: 6,
+          command: '',
+          jobs: [
+            { index: 1, name: '아침 요약', summary: '매일 09:00' },
+            { index: 2, name: '주간 정리', summary: '월요일 10:00' },
+          ],
+          choices: ['once', 'deny'],
+        },
+      ],
+    });
+    FakeSocket.handlers['approval.respond'] = () => ({ status: 'resolved' });
+    const { registry, snap } = await setupCanonical();
+    emitReady(socket());
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    await registry.open('s1');
+    const wire = snap().requests[0].wireId;
+    await expect(registry.respondApproval(wire, 'once')).rejects.toThrow('하나 이상 선택');
+    expect(callsOf('approval.respond')).toHaveLength(0);
+    await registry.respondApproval(wire, 'once', [2]);
+    expect(callsOf('approval.respond')[0].params).toEqual({
+      session_id: 'live-s1',
+      execution_generation: 6,
+      prompt_id: 'sched-1',
+      choice: 'once',
+      include: [2],
+    });
+  });
+
   it('message.delta null 가드·interrupt execution_generation·leave session.detach·replay_gap 지연·4513 안내를 지킨다', async () => {
     let releaseSubmit!: (value: unknown) => void;
     FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });

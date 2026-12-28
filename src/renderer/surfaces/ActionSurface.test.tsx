@@ -172,3 +172,49 @@ it("opens the menu from the trigger with ArrowDown and moves between items", () 
   fireEvent.keyDown(last, { key: "ArrowDown" });
   expect(document.activeElement).toBe(first);
 });
+
+it("lets users pick batched schedule jobs, disables allow when none selected, and omits include on deny", async () => {
+  const resolve = vi.fn().mockResolvedValue(undefined);
+  const action = {
+    generation: 1,
+    sessionId: "stored",
+    runId: "display-only",
+    actionId: "sched-batch",
+    kind: "approval" as const,
+    approvalKind: "schedule" as const,
+    description: "제안된 예약 작업입니다.",
+    why: "반복 작업 감지",
+    optional: true,
+    jobs: [
+      { index: 1, name: "아침 브리핑", summary: "매일 09:00" },
+      { index: 2, name: "주간 정리", summary: "금요일 18:00" },
+    ],
+    choices: ["once", "deny"] as Array<"once" | "deny">,
+  };
+  const view = render(<ActionSurface action={action} onResolve={resolve} onClarify={vi.fn()} />);
+  expect(screen.getByRole("heading", { name: "예약 작업을 등록할까요?" })).toBeTruthy();
+  expect(screen.getByText("반복 작업 감지")).toBeTruthy();
+  expect(screen.getByText("대화를 이어서 보내면 이 제안은 닫혀요.")).toBeTruthy();
+  const job1 = screen.getByRole("checkbox", { name: /아침 브리핑/ });
+  const job2 = screen.getByRole("checkbox", { name: /주간 정리/ });
+  const allow = screen.getByRole("button", { name: "이번 한 번 허용" });
+  const deny = screen.getByRole("button", { name: "거부" });
+  fireEvent.click(job1);
+  fireEvent.click(job2);
+  expect(allow).toHaveProperty("disabled", true);
+  expect(deny).toHaveProperty("disabled", false);
+  fireEvent.click(job2);
+  expect(allow).toHaveProperty("disabled", false);
+  fireEvent.click(allow);
+  await waitFor(() => expect(resolve).toHaveBeenCalledWith("once", expect.objectContaining({ actionId: "sched-batch" }), [2]));
+  fireEvent.click(deny);
+  await waitFor(() => expect(resolve).toHaveBeenLastCalledWith("deny", expect.objectContaining({ actionId: "sched-batch" })));
+
+  view.rerender(<ActionSurface action={{
+    generation: 1, sessionId: "stored", runId: "display-only", actionId: "sched-edit",
+    kind: "approval", approvalKind: "schedule_edit", description: "실행 시각을 10:00으로 변경", choices: ["once", "deny"],
+  }} onResolve={resolve} onClarify={vi.fn()} />);
+  expect(screen.getByRole("heading", { name: "예약 작업을 변경할까요?" })).toBeTruthy();
+  expect(screen.getByText("실행 시각을 10:00으로 변경")).toBeTruthy();
+  expect(screen.queryByText("세부 명령은 Hermes가 제공하지 않았어요.")).toBeNull();
+});

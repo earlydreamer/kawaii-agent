@@ -1,4 +1,4 @@
-import { approvalNamesNothing } from "./approval-target";
+import { approvalNamesNothing, parseApprovalJobs, parseApprovalKind } from "./approval-target";
 
 export type WireMode = "canonical" | "legacy";
 const record = (value: unknown): value is Record<string, unknown> =>
@@ -68,17 +68,25 @@ export interface CanonicalPrompt {
 const finiteNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 export function normalizeCanonicalPrompt(kind: unknown, sessionId: string, prompt: unknown): CanonicalPrompt | undefined {
   if ((kind !== "approval" && kind !== "clarify") || !nonempty(sessionId) || !record(prompt) ||
-      (prompt.kind !== undefined && prompt.kind !== kind && !(kind === "approval" && (prompt.kind === "access" || prompt.kind === "network"))) ||
+      (prompt.kind !== undefined && prompt.kind !== kind && !(kind === "approval" && (prompt.kind === "access" || prompt.kind === "network" || prompt.kind === "schedule" || prompt.kind === "schedule_edit"))) ||
       !nonempty(prompt.prompt_id) || !integer(prompt.execution_generation)) return;
   if (prompt.choices !== undefined && (!Array.isArray(prompt.choices) || !prompt.choices.every(choice => typeof choice === "string"))) return;
   const choices = (prompt.choices ?? []) as string[];
   let params: Record<string, unknown>;
   if (kind === "approval") {
-    if (approvalNamesNothing(prompt) || (prompt.command !== undefined && typeof prompt.command !== "string") ||
+    const approvalKind = parseApprovalKind(prompt.approval_kind)
+      ?? (prompt.kind !== "approval" ? parseApprovalKind(prompt.kind) : undefined);
+    const kindCheck = approvalKind ? { ...prompt, kind: approvalKind } : prompt;
+    if (approvalNamesNothing(kindCheck) || (prompt.command !== undefined && typeof prompt.command !== "string") ||
         (prompt.description !== undefined && typeof prompt.description !== "string") || !choices.length) return;
+    const jobs = parseApprovalJobs(prompt.jobs);
     params = { session_id: sessionId, request_id: prompt.prompt_id, command: prompt.command, description: prompt.description,
       choices, allow_permanent: choices.includes("always"), ...(prompt.edit !== undefined ? { edit: prompt.edit } : {}) };
-    for (const key of ["kind", "path", "access", "host", "label", "risk"]) if (prompt[key] !== undefined) params[key] = prompt[key];
+    for (const key of ["path", "access", "host", "label", "risk"]) if (prompt[key] !== undefined) params[key] = prompt[key];
+    if (approvalKind) params.kind = approvalKind;
+    if (jobs) params.jobs = jobs;
+    if (typeof prompt.why === "string" && prompt.why.trim()) params.why = prompt.why.trim();
+    if (prompt.optional === true) params.optional = true;
   } else {
     if (prompt.questions !== undefined && (!Array.isArray(prompt.questions) || !prompt.questions.length ||
         !prompt.questions.every(question => record(question) && nonempty(question.question)))) return;

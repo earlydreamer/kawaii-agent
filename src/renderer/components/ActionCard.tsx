@@ -25,11 +25,12 @@ export function ActionCard({
   onClarify,
 }: {
   action?: PendingAction;
-  onResolve: (choice: ApprovalChoice, action: ActionReference) => Promise<void>;
+  onResolve: (choice: ApprovalChoice, action: ActionReference, include?: number[]) => Promise<void>;
   onClarify: (action: ActionReference, answers: Record<string, string>) => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
   const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [selectedJobs, setSelectedJobs] = useState<number[]>(() => action?.jobs?.map((job) => job.index) ?? []);
   const [error, setError] = useState<string>();
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuPos, setMenuPos] = useState<{ left: number; top: number; width: number; maxHeight: number }>();
@@ -41,9 +42,22 @@ export function ActionCard({
   const menuItemRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const disabled = busy || Boolean(action?.submission);
   const isClarify = action?.kind === "clarify";
+  const jobs = !isClarify ? action?.jobs : undefined;
+  const hasJobs = Boolean(jobs?.length);
+  const activeSelectedJobs = jobs
+    ? jobs.map((job) => job.index).filter((index) => selectedJobs.includes(index))
+    : [];
+  const allowDisabled = disabled || !action || (hasJobs && activeSelectedJobs.length === 0);
+  const isScheduleCard = action?.approvalKind === "schedule" || action?.approvalKind === "schedule_edit";
   const menuChoices = (action?.target ? TARGET_DEFERRED_CHOICES : DEFERRED_CHOICES)
     .filter(({ choice }) => action?.choices.includes(choice));
-  useEffect(() => { setAnswers({}); setError(undefined); setBusy(false); setMenuOpen(false); }, [key]);
+  useEffect(() => {
+    setAnswers({});
+    setSelectedJobs(action?.jobs?.map((job) => job.index) ?? []);
+    setError(undefined);
+    setBusy(false);
+    setMenuOpen(false);
+  }, [key]);
   useEffect(() => () => { current.current = undefined; }, []);
   useEffect(() => { if (menuOpen) menuItemRefs.current[0]?.focus(); }, [menuOpen]);
   useLayoutEffect(() => {
@@ -168,7 +182,31 @@ export function ActionCard({
         <button className="primary-button" type="submit" disabled={disabled}>답변 보내기</button>
       </form> : <>
       {action?.target ? <ApprovalTargetView target={action.target} />
+        : hasJobs ? <>
+          {action?.description ? <p className="approval-description">{action.description}</p> : null}
+          <fieldset className="approval-jobs" disabled={disabled}>
+            <legend>등록할 예약 작업</legend>
+            {jobs!.map((job) => (
+              <label key={job.index} className="approval-job-item">
+                <input
+                  type="checkbox"
+                  checked={activeSelectedJobs.includes(job.index)}
+                  onChange={(event) => setSelectedJobs((prev) => event.target.checked
+                    ? (prev.includes(job.index) ? prev : [...prev, job.index])
+                    : prev.filter((item) => item !== job.index))}
+                />
+                <span className="approval-job-text">
+                  <strong>{job.name || `작업 ${job.index}`}</strong>
+                  {job.summary ? <span>{job.summary}</span> : null}
+                </span>
+              </label>
+            ))}
+          </fieldset>
+        </>
+        : isScheduleCard && action?.description ? <p className="approval-description">{action.description}</p>
         : <pre>{action?.command || "세부 명령은 Hermes가 제공하지 않았어요."}</pre>}
+      {action?.why ? <p className="approval-why">{action.why}</p> : null}
+      {action?.optional ? <p className="approval-optional">대화를 이어서 보내면 이 제안은 닫혀요.</p> : null}
       <div className="action-buttons">
         {action?.choices.includes("deny") ? (
           <button
@@ -189,7 +227,7 @@ export function ActionCard({
               aria-haspopup="menu"
               aria-expanded={menuOpen}
               aria-label="다른 선택"
-              disabled={disabled || !action}
+              disabled={allowDisabled}
               onClick={() => setMenuOpen((value) => !value)}
             >
               <span className="action-menu-label">다른 선택</span>
@@ -217,10 +255,10 @@ export function ActionCard({
                     ref={(node) => { menuItemRefs.current[index] = node; }}
                     type="button"
                     role="menuitem"
-                    disabled={disabled || !action}
+                    disabled={allowDisabled}
                     onClick={() => {
                       setMenuOpen(false);
-                      if (action) void respond(() => onResolve(choice, action));
+                      if (action) void respond(() => hasJobs ? onResolve(choice, action, activeSelectedJobs) : onResolve(choice, action));
                     }}
                   >
                     <span>{approvalLabel(choice)}{choice === "always" ? "…" : ""}</span>
@@ -235,8 +273,8 @@ export function ActionCard({
         {action?.choices.includes("once") ? (
           <button
             className="primary-button"
-            disabled={disabled || !action}
-            onClick={() => action && void respond(() => onResolve("once", action))}
+            disabled={allowDisabled}
+            onClick={() => action && void respond(() => hasJobs ? onResolve("once", action, activeSelectedJobs) : onResolve("once", action))}
             title={action?.target ? "샌드박스를 끌 때까지 허용해요" : undefined}
           >
             {action?.target ? "허용" : approvalLabel("once")}

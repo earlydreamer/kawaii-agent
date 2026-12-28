@@ -14,7 +14,7 @@ export function DockedAction({
   onClarify,
 }: {
   action: PendingAction;
-  onResolve: (choice: ApprovalChoice, action: ActionReference) => Promise<void>;
+  onResolve: (choice: ApprovalChoice, action: ActionReference, include?: number[]) => Promise<void>;
   onClarify: (action: ActionReference, answers: Record<string, string>) => Promise<void>;
 }) {
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
@@ -26,7 +26,7 @@ export function DockedAction({
   }, [key]);
   useEffect(() => () => { if (copyTimer.current) clearTimeout(copyTimer.current); }, []);
   const isClarify = action.kind === "clarify";
-  const copy = approvalCopy(action.target);
+  const copy = approvalCopy(action.target, action.approvalKind);
 
   async function copyCommand() {
     if (!action.command) return;

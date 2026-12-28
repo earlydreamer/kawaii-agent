@@ -44,7 +44,8 @@ export function watchApproval(snapshot: RegistrySnapshot, storedId: string): Req
   const runtime = snapshot.sessions[storedId]?.runtimeId;
   if (!runtime || snapshot.connection !== 'open' || !snapshot.auth.authenticated) return undefined;
   return snapshot.requests.find(row => row.kind === 'approval' && row.storedId === storedId
-    && row.runtimeSessionId === runtime && row.generation === snapshot.generation && !row.stale && !row.sending);
+    && row.runtimeSessionId === runtime && row.generation === snapshot.generation && !row.stale && !row.sending
+    && !(row.jobs && row.jobs.length > 0));
 }
 
 export function watchState(snapshot: RegistrySnapshot, storedId: string, ready: boolean, epoch: string, interruptId = '') {
