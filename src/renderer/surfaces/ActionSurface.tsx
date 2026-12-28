@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ApprovalChoice, ConnectionSummary } from "../../shared/protocol";
+import type { ApprovalSelectionState } from "../../shared/ipc";
 import { actionKey, type ActionReference } from "../../shared/surface-state";
 import type { PendingAction } from "../types";
 import { ActionCard } from "../components/ActionCard";
@@ -9,11 +10,13 @@ export function ActionSurface({
   action,
   connection,
   onResolve,
+  onToggleJob,
   onClarify,
 }: {
   action?: PendingAction;
   connection?: ConnectionSummary;
-  onResolve: (choice: ApprovalChoice, action: ActionReference) => Promise<void>;
+  onResolve: (choice: ApprovalChoice, action: ActionReference, include?: number[]) => Promise<void>;
+  onToggleJob?: (action: ActionReference, jobIndex: number, selected: boolean) => Promise<ApprovalSelectionState | void> | ApprovalSelectionState | void;
   onClarify: (action: ActionReference, answers: Record<string, string>) => Promise<void>;
 }) {
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
@@ -28,7 +31,8 @@ export function ActionSurface({
     ? connection?.sessions?.find((session) => session.id === action.sessionId)?.title?.trim() || action.sessionId
     : undefined;
   const isClarify = action?.kind === "clarify";
-  const copy = approvalCopy(action?.target);
+  const isSchedule = action?.approvalKind === "schedule" || action?.approvalKind === "schedule_edit";
+  const copy = approvalCopy(action?.target, action?.approvalKind);
 
   async function copyCommand() {
     if (!action?.command) return;
@@ -51,7 +55,7 @@ export function ActionSurface({
             ? (actionSession ? `'${actionSession}' 세션의 질문` : "Hermes의 질문")
             : (actionSession ? `'${actionSession}' 세션의 ${copy.subject}` : `Hermes의 ${copy.subject}`)}</p>
         </div>
-        {!isClarify && action?.command ? (
+        {!isClarify && !action?.target && !isSchedule && action?.command ? (
           <button
             type="button"
             className="icon-button no-drag"
@@ -83,7 +87,7 @@ export function ActionSurface({
           </svg>
         </button>
       </header>
-      <ActionCard action={action} onResolve={onResolve} onClarify={onClarify} />
+      <ActionCard action={action} onResolve={onResolve} onToggleJob={onToggleJob} onClarify={onClarify} />
     </main>
   );
 }

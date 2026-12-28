@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { approvalCopy, approvalNamesNothing, approvalTarget, approvalTargetRows } from './approval-target';
+import { approvalCopy, approvalNamesNothing, approvalTarget, approvalTargetRows, escapeMultilineWireText, parseApprovalJobs, parseRawApprovalJobs } from './approval-target';
 
 // 숨은 문자와 escape 결과는 코드 포인트로 만들어, 소스 파일에 그려지지 않는 글자를 두지 않는다.
 const RLO = String.fromCodePoint(0x202e);
@@ -42,6 +42,12 @@ describe('approvalTarget', () => {
       .toEqual({ kind: 'access', path: `${OPEN_BOX}/srv${BS}xa0x${OPEN_BOX}` });
     expect(approvalTarget({ kind: 'access', path: `/a${BRAILLE_BLANK}b${OPEN_BOX}` }))
       .toEqual({ kind: 'access', path: `/a${BS}u2800b${BS}u2423` });
+    expect(parseRawApprovalJobs([{ index: 1, name: ' 아침 요약 ', summary: '매일' }]))
+      .toEqual([{ index: 1, name: ' 아침 요약 ', summary: '매일' }]);
+    expect(parseApprovalJobs([{ index: 1, name: ` 아침${RLO} 요약 `, summary: '  매일  ' }]))
+      .toEqual([{ index: 1, name: `아침${BS}u202e 요약`, summary: '매일' }]);
+    expect(escapeMultilineWireText(`첫 줄\r\n둘째${RLO} 줄`)).toBe(`첫 줄\n둘째${BS}u202e 줄`);
+    expect(escapeMultilineWireText(`☀️ 👩‍💻\t첫 줄\r\n둘째${RLO}`)).toBe(`☀️ 👩‍💻\t첫 줄\n둘째${BS}u202e`);
   });
 });
 
@@ -50,6 +56,8 @@ describe('승인 카드 문구', () => {
     expect(approvalCopy()).toEqual({ title: '명령 실행을 허용할까요?', subject: '명령', detail: '명령 실행 허용', pending: '명령 실행 허용이 필요해요' });
     expect(approvalCopy({ kind: 'access', path: '/srv' })).toEqual({ title: '폴더 접근을 허용할까요?', subject: '요청', detail: '폴더 접근: /srv', pending: '폴더 접근 허용이 필요해요' });
     expect(approvalCopy({ kind: 'network', host: 'api.example.com' })).toEqual({ title: '사이트 접속을 허용할까요?', subject: '요청', detail: '사이트 접속: api.example.com', pending: '사이트 접속 허용이 필요해요' });
+    expect(approvalCopy(undefined, 'schedule')).toEqual({ title: '예약 작업을 등록할까요?', subject: '예약 요청', detail: '예약 작업 등록 확인', pending: '예약 작업 등록 확인이 필요해요' });
+    expect(approvalCopy(undefined, 'schedule_edit')).toEqual({ title: '예약 작업을 변경할까요?', subject: '예약 변경 요청', detail: '예약 작업 변경 확인', pending: '예약 작업 변경 확인이 필요해요' });
   });
 
   it('대상 상자에 폴더·권한, 사이트·라벨 줄을 만든다', () => {

@@ -255,9 +255,11 @@ describe("surface snapshot and scoped action IPC", () => {
     const action = { generation: 4, sessionId: "stored", runId: "run", actionId: "same", kind: "approval" as const };
     await electronMock.exposed.api!.getSurfaceSnapshot();
     await electronMock.exposed.api!.resolveApproval("deny", action);
+    await electronMock.exposed.api!.toggleApprovalJob(action, 2, false);
     await electronMock.exposed.api!.resolveClarify({ ...action, kind: "clarify" }, { q: "answer" });
     expect(electronMock.ipcRenderer.invoke.mock.calls).toEqual([
       ["surface:snapshot"], ["run:approval", { choice: "deny", action }],
+      ["run:approval-selection", { action, jobIndex: 2, selected: false }],
       ["run:clarify", { action: { ...action, kind: "clarify" }, answers: { q: "answer" } }],
     ]);
   });

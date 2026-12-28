@@ -1,4 +1,5 @@
 import { CanonicalFenceStore, parseCanonicalRefusal } from "../shared/canonical-protocol";
+import { normalizeApprovalInclude, type ApprovalJob } from "../shared/approval-target";
 import type { ActionReference, PendingAction, SurfaceRuntime, SurfaceSnapshot } from "../shared/surface-state";
 import type { HarnessEvent } from "../shared/events";
 import type { SteerResult } from "../shared/ipc";
@@ -128,6 +129,10 @@ export class AgentController {
   /** 자동 표시된 로그인 창이 결과 없이 닫힌 뒤 재연결 루프에서 다시 띄우지 않는다. 사용자 연결·대상 변경·로그인 성공 시 해제. */
   private autoLoginSuppressed = false;
   private readonly pendingImages = new Map<string, Map<string, string[] | undefined>>();
+  /** Shared job selection for batched schedule approval cards across windows (keyed by sessionId + actionId). */
+  private readonly scheduleSelections = new Map<string, { jobs: number[]; version: number }>();
+  private scheduleSelectionVersion = 0;
+  private scheduleSelectionScope?: string;
   /** `<userData>/avatars`의 사용자 소유 팩 저장소. */
   private readonly avatarPacks = new AvatarPackStore(join(app.getPath("userData"), "avatars"));
 
@@ -265,10 +270,27 @@ export class AgentController {
       : undefined;
   }
 
+  private currentScheduleSelectionEntry(sessionId: string, actionId: string, jobs: readonly ApprovalJob[]): { jobs: number[]; version: number } {
+    const stored = this.scheduleSelections.get(scheduleSelectionKey(sessionId, actionId));
+    const all = jobs.map((job) => job.index);
+    return stored
+      ? { jobs: all.filter((index) => stored.jobs.includes(index)), version: stored.version }
+      : { jobs: all, version: 0 };
+  }
+
   getPendingActions(): PendingAction[] {
     return [...this.ownedConversations].flatMap((conversation) => conversation.getPendingActions())
       .sort((a, b) => a.order - b.order)
-      .map(({ order: _order, ...action }) => ({ ...action, generation: this.connectionGeneration }));
+      .map(({ order: _order, ...action }) => {
+        if (!action.jobs?.length) return { ...action, generation: this.connectionGeneration };
+        const selection = this.currentScheduleSelectionEntry(action.sessionId, action.actionId, action.jobs);
+        return {
+          ...action,
+          generation: this.connectionGeneration,
+          selectedJobs: selection.jobs,
+          selectionVersion: selection.version,
+        };
+      });
   }
 
   getSurfaceRuntime(): SurfaceRuntime {
@@ -412,6 +434,11 @@ export class AgentController {
         this.canonicalFences.clear();
         this.modelConfirmations.clearConnectionState();
         this.canonicalFenceScope = fenceScope;
+      }
+      const selectionScope = connectionScope(target);
+      if (this.scheduleSelectionScope !== selectionScope) {
+        this.scheduleSelections.clear();
+        this.scheduleSelectionScope = selectionScope;
       }
       this.capabilities = { features: {
         run_submission: true, run_stop: true, run_steer: true, run_approval_response: true,
@@ -1311,8 +1338,46 @@ export class AgentController {
     return conversation.steer(input);
   }
 
-  async resolveApproval(choice: ApprovalChoice, action: ActionReference): Promise<void> {
-    await this.requirePendingAction(action, "approval").respondApproval(action.actionId, choice);
+  toggleApprovalJob(action: ActionReference, jobIndex: number, selected: boolean): { selectedJobs: number[]; selectionVersion: number } {
+    const conversation = this.requirePendingAction(action, "approval");
+    const pending = conversation.getPendingActions().find((item) => item.actionId === action.actionId && item.kind === "approval");
+    if (!pending?.jobs?.length) throw new Error("선택할 수 있는 예약 작업이 없어요.");
+    if (pending.submission === "sending") throw new Error("승인 응답을 전송 중이라 선택을 바꿀 수 없어요.");
+    if (pending.submission === "uncertain") throw new Error("응답 접수 여부를 확인하지 못해 선택을 바꿀 수 없어요. 다시 연결해서 확인해주세요.");
+    if (typeof selected !== "boolean") throw new Error("유효하지 않은 선택 상태예요.");
+    if (typeof jobIndex !== "number" || !Number.isSafeInteger(jobIndex) || !pending.jobs.some((job) => job.index === jobIndex)) {
+      throw new Error("유효하지 않은 예약 작업이에요.");
+    }
+    const key = scheduleSelectionKey(action.sessionId, action.actionId);
+    const current = this.currentScheduleSelectionEntry(action.sessionId, action.actionId, pending.jobs);
+    const nextJobs = selected
+      ? pending.jobs.map((job) => job.index).filter((idx) => idx === jobIndex || current.jobs.includes(idx))
+      : current.jobs.filter((idx) => idx !== jobIndex);
+    const unchanged = nextJobs.length === current.jobs.length && nextJobs.every((idx, pos) => idx === current.jobs[pos]);
+    const version = unchanged && this.scheduleSelections.has(key) ? current.version : ++this.scheduleSelectionVersion;
+    this.scheduleSelections.set(key, { jobs: nextJobs, version });
+    this.broadcast({ type: "conversation.progress", sessionId: action.sessionId });
+    return { selectedJobs: nextJobs, selectionVersion: version };
+  }
+
+  async resolveApproval(choice: ApprovalChoice, action: ActionReference, include?: number[]): Promise<void> {
+    const conversation = this.requirePendingAction(action, "approval");
+    const pending = conversation.getPendingActions().find((item) => item.actionId === action.actionId && item.kind === "approval");
+    if (pending?.submission === "sending") throw new Error("응답을 전송 중이에요.");
+    if (pending?.submission === "uncertain") throw new Error("응답 접수 여부가 불확실해요. 다시 연결해서 확인해주세요.");
+    if (choice !== "deny" && pending?.jobs?.length) {
+      const normalized = normalizeApprovalInclude(pending.jobs, choice, include);
+      const expected = this.currentScheduleSelectionEntry(action.sessionId, action.actionId, pending.jobs).jobs;
+      const matches = Boolean(normalized)
+        && expected.length === normalized!.length
+        && expected.every((index, pos) => index === normalized![pos]);
+      if (!matches) {
+        this.broadcast({ type: "conversation.progress", sessionId: action.sessionId });
+        throw new Error("선택한 예약 작업이 변경됐어요. 최신 선택을 확인한 뒤 다시 눌러주세요.");
+      }
+    }
+    await conversation.respondApproval(action.actionId, choice, include);
+    this.scheduleSelections.delete(scheduleSelectionKey(action.sessionId, action.actionId));
   }
 
   async resolveClarify(action: ActionReference, answers: Record<string, string>): Promise<void> {
@@ -1989,6 +2054,15 @@ export class AgentController {
     const stamped = storedId !== undefined && event.sessionId === undefined
       ? ({ ...event, sessionId: storedId } as HarnessEvent)
       : event;
+    if (event.type === "action.resolved" && event.actionId && storedId) {
+      this.scheduleSelections.delete(scheduleSelectionKey(storedId, event.actionId));
+    }
+    if (storedId && (event.type === "run.completed" || event.type === "run.failed" || event.type === "run.cancelled")) {
+      const prefix = `${storedId}\0`;
+      for (const key of this.scheduleSelections.keys()) {
+        if (key.startsWith(prefix)) this.scheduleSelections.delete(key);
+      }
+    }
     if (event.type === "session.ready" && conversation.identity) this.publishIdentity(conversation, conversation.identity);
     this.syncSessionRuntimeFlags();
     this.broadcast(stamped);
@@ -2268,6 +2342,10 @@ export class AgentController {
       || (this.settings.connection.profileId ?? "") !== (profileId ?? "");
   }
 
+}
+
+function scheduleSelectionKey(sessionId: string, actionId: string): string {
+  return `${sessionId}\0${actionId}`;
 }
 
 function connectionScope(target: ResolvedConnection): string {

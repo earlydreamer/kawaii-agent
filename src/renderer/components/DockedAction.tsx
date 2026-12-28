@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ApprovalChoice } from "../../shared/protocol";
+import type { ApprovalSelectionState } from "../../shared/ipc";
 import { actionKey, type ActionReference, type PendingAction } from "../../shared/surface-state";
 import { ActionCard } from "./ActionCard";
 import { approvalCopy } from "../lib/format";
@@ -11,10 +12,12 @@ import { approvalCopy } from "../lib/format";
 export function DockedAction({
   action,
   onResolve,
+  onToggleJob,
   onClarify,
 }: {
   action: PendingAction;
-  onResolve: (choice: ApprovalChoice, action: ActionReference) => Promise<void>;
+  onResolve: (choice: ApprovalChoice, action: ActionReference, include?: number[]) => Promise<void>;
+  onToggleJob?: (action: ActionReference, jobIndex: number, selected: boolean) => Promise<ApprovalSelectionState | void> | ApprovalSelectionState | void;
   onClarify: (action: ActionReference, answers: Record<string, string>) => Promise<void>;
 }) {
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
@@ -26,7 +29,8 @@ export function DockedAction({
   }, [key]);
   useEffect(() => () => { if (copyTimer.current) clearTimeout(copyTimer.current); }, []);
   const isClarify = action.kind === "clarify";
-  const copy = approvalCopy(action.target);
+  const isSchedule = action.approvalKind === "schedule" || action.approvalKind === "schedule_edit";
+  const copy = approvalCopy(action.target, action.approvalKind);
 
   async function copyCommand() {
     if (!action.command) return;
@@ -49,7 +53,7 @@ export function DockedAction({
           <circle cx="8" cy="11.6" r="0.9" fill="currentColor" />
         </svg>
         <b>{isClarify ? "질문에 답해주세요" : copy.docked}</b>
-        {!isClarify && action.command ? (
+        {!isClarify && !action.target && !isSchedule && action.command ? (
           <button
             type="button"
             className="icon-button docked-action-copy"
@@ -70,7 +74,7 @@ export function DockedAction({
           </button>
         ) : null}
       </div>
-      <ActionCard action={action} onResolve={onResolve} onClarify={onClarify} />
+      <ActionCard action={action} onResolve={onResolve} onToggleJob={onToggleJob} onClarify={onClarify} />
     </section>
   );
 }

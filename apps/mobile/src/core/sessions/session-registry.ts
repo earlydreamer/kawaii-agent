@@ -22,7 +22,7 @@ import { parseGatewaySessionList } from '../../../../../src/shared/session-list'
 import type { FileAccess } from '../attachments/file-preview';
 import { type PendingRequest, RequestBook } from '../requests/request-book';
 import { type ApprovalChoice, approvalResult, canonicalClarifyAnswer, clarifyResult, type ParsedRequest, parseServerRequest } from '../requests/server-request';
-import { approvalCopy } from '../requests/approval-target';
+import { approvalCopy, normalizeApprovalInclude } from '../requests/approval-target';
 import { CronAuthority } from './cron-authority';
 import { clearScope, loadScope, type SessionScope, saveScope } from './persisted';
 import { parseCurrentProfile } from './profile-resolve';
@@ -64,6 +64,9 @@ export type RegistryNotice = { kind: 'request'; storedId: string; wireId: string
 /** 활동 기록용 요청 문구. 승인은 명령(폴더·사이트는 대상), 질문은 첫 질문을 120자까지 쓴다. */
 function requestDetail(entry: ParsedRequest): string {
   if (entry.kind === 'approval' && entry.target) return approvalCopy(entry.target).detail.slice(0, 120);
+  if (entry.kind === 'approval' && (entry.approvalKind === 'schedule' || entry.approvalKind === 'schedule_edit')) {
+    return (entry.description || approvalCopy(undefined, entry.approvalKind).detail).slice(0, 120);
+  }
   if (entry.kind === 'approval') return entry.command ? entry.command.slice(0, 120) : approvalCopy().detail;
   const first = entry.questions[0]?.question;
   return first ? first.slice(0, 120) : '질문';
@@ -912,9 +915,10 @@ export class SessionRegistry {
   }
 
   /** 허용·질문 요청에 답한다. 전송 전 검사와 거절 문구는 RequestBook이 정한다. */
-  async respondApproval(wireId: string, choice: ApprovalChoice): Promise<void> {
+  async respondApproval(wireId: string, choice: ApprovalChoice, include?: number[]): Promise<void> {
     const entry = this.requests.list().find(candidate => candidate.wireId === wireId);
     if (!entry || entry.kind !== 'approval') throw new Error('이미 처리된 요청이에요.');
+    const normalizedInclude = normalizeApprovalInclude(entry.jobs, choice, include);
     const linkOpen = this.authState.authenticated && this.link?.state === 'open';
     if (entry.source === 'canonical-prompt') {
       const client = this.host.client();
@@ -928,12 +932,13 @@ export class SessionRegistry {
           execution_generation: executionGeneration,
           prompt_id: promptId,
           choice,
+          ...(normalizedInclude ? { include: normalizedInclude } : {}),
         }, APPROVAL_RESPOND_TIMEOUT_MS);
       });
       this.logAnswered(entry);
       return;
     }
-    await this.requests.respond(wireId, approvalResult(choice), this.generation, linkOpen);
+    await this.requests.respond(wireId, approvalResult(choice, normalizedInclude), this.generation, linkOpen);
     this.logAnswered(entry);
   }
 

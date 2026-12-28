@@ -17,7 +17,7 @@ export function makeHermesActions(registry: SessionRegistry) {
     sessionFileAccess: (storedId: string, path: string) => registry.sessionFileAccess(storedId, path),
     interrupt: (storedId: string) => registry.interrupt(storedId),
     leave: (storedId: string) => registry.leave(storedId),
-    respondApproval: (wireId: string, choice: ApprovalChoice) => registry.respondApproval(wireId, choice),
+    respondApproval: (wireId: string, choice: ApprovalChoice, include?: number[]) => registry.respondApproval(wireId, choice, include),
     respondClarify: (wireId: string, answers: Record<string, string>) => registry.respondClarify(wireId, answers),
   };
 }

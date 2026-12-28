@@ -16,7 +16,7 @@ export function deriveStage(snap: RegistrySnapshot, nowMs: number): { face: Face
   if (pre) return { ...pre, runningCount, waitingCount };
 
   if (waiting.length === 1) {
-    const line = waiting[0].kind === 'approval' ? approvalCopy(waiting[0].target).pending : '질문에 답해주세요';
+    const line = waiting[0].kind === 'approval' ? approvalCopy(waiting[0].target, waiting[0].approvalKind).pending : '질문에 답해주세요';
     return { face: 'awaiting', line, runningCount, waitingCount };
   }
   if (waiting.length >= 2) return { face: 'awaiting', line: `허용 대기 ${waitingCount}건`, runningCount, waitingCount };

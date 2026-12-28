@@ -1,5 +1,5 @@
 import type { ApprovalChoice } from "../../shared/protocol";
-import type { ApprovalTarget } from "../../shared/approval-target";
+import type { ApprovalKind, ApprovalTarget } from "../../shared/approval-target";
 import type { WindowRole } from "../types";
 
 export function resolveWindowRole(): WindowRole {
@@ -71,12 +71,16 @@ export function connectionStateLabel(state: string): string {
   );
 }
 
-/** 승인 카드 종류별 문구. 대상이 없으면 명령 카드다. */
-export function approvalCopy(target?: ApprovalTarget) {
+/** 승인 카드 종류별 문구. 대상이나 예약 종류가 없으면 명령 카드다. */
+export function approvalCopy(target?: ApprovalTarget, approvalKind?: ApprovalKind) {
   if (target?.kind === "access") return { title: "폴더 접근을 허용할까요?", docked: "이 폴더에 접근해도 될까요?",
     group: "폴더 접근 허용 요청", subject: "요청", pending: "폴더 접근 허용이 필요해요" };
   if (target?.kind === "network") return { title: "사이트 접속을 허용할까요?", docked: "이 사이트에 접속해도 될까요?",
     group: "사이트 접속 허용 요청", subject: "요청", pending: "사이트 접속 허용이 필요해요" };
+  if (approvalKind === "schedule") return { title: "예약 작업을 등록할까요?", docked: "이 예약 작업을 등록할까요?",
+    group: "예약 작업 등록 요청", subject: "예약 요청", pending: "예약 작업 등록 확인이 필요해요" };
+  if (approvalKind === "schedule_edit") return { title: "예약 작업을 변경할까요?", docked: "이 예약 작업을 변경할까요?",
+    group: "예약 작업 변경 요청", subject: "예약 변경 요청", pending: "예약 작업 변경 확인이 필요해요" };
   return { title: "명령 실행을 허용할까요?", docked: "이 명령을 실행할까요?",
     group: "명령 실행 허용 요청", subject: "명령", pending: "명령 실행 허용이 필요해요" };
 }

@@ -46,13 +46,40 @@ describe('워치 계약과 범위', () => {
     expect(speechPayloadFits('힌트', ['고유어'])).toBe(true);
     expect(speechPayloadFits('', Array(300).fill('한'.repeat(200)))).toBe(false);
   });
-  it('다른 세션은 무대와 승인에 섞지 않고 현재 워치의 가장 오래된 승인만 보여 준다', () => {
+  it('다른 세션은 무대와 승인에 섞지 않고 현재 워치의 가장 오래된 승인만 보여 준다', async () => {
     const value = snapshot();
     value.requests = [approval({ wireId: 'phone-wire', requestId: 'phone-request', storedId: 'phone', runtimeSessionId: 'phone-runtime' }),
-      approval({ stale: true }), approval({ wireId: 'wire-2', requestId: 'request-2', seq: 2 }), approval({ wireId: 'wire-3', requestId: 'request-3', seq: 3 })];
+      approval({ stale: true }),
+      approval({ wireId: 'batch-wire', requestId: 'batch-request', seq: 1, approvalKind: 'schedule', jobs: [{ index: 1, name: '아침 요약', summary: '매일' }] }),
+      approval({ wireId: 'wire-2', requestId: 'request-2', seq: 2 }), approval({ wireId: 'wire-3', requestId: 'request-3', seq: 3 })];
     const result = watchState(value, 'watch', true, 'epoch');
     expect(result).toMatchObject({ face: 'AWAITING', approval: { requestId: 'request-2', choices: ['once', 'deny'] } });
     expect(JSON.stringify(result)).not.toContain('phone-request');
+    expect(JSON.stringify(result)).not.toContain('batch-request');
+
+    const batchOnly = snapshot();
+    batchOnly.requests = [approval({ wireId: 'batch-only', requestId: 'batch-only-req', approvalKind: 'schedule', jobs: [{ index: 1, name: '아침 요약', summary: '매일' }] })];
+    const batchResult = watchState(batchOnly, 'watch', true, 'epoch');
+    expect(batchResult).toMatchObject({ face: 'AWAITING', status: '휴대폰에서 예약 확인' });
+    expect(batchResult).not.toHaveProperty('approval');
+
+    const singleSchedule = snapshot();
+    singleSchedule.requests = [approval({ wireId: 'sched-single', requestId: 'sched-single-req', approvalKind: 'schedule', command: '<cronjob_manage> (schedule "아침")', description: '매일 아침 요약', choices: ['once', 'session', 'always', 'deny'] })];
+    const singleResult = watchState(singleSchedule, 'watch', true, 'epoch');
+    expect(singleResult.approval).toEqual({ requestId: 'sched-single-req', text: '매일 아침 요약', choices: ['once', 'deny'] });
+
+    let bridgeSnap = singleSchedule;
+    const bridgeRegistry = { notificationOwner: 'owner', createWatch: vi.fn(async () => 'watch'), retainWatch: vi.fn(async () => undefined),
+      releaseWatch: vi.fn(), watchReady: () => true, respondApproval: vi.fn(async () => undefined),
+      send: vi.fn(async () => 'sent'), interrupt: vi.fn(), reconnect: vi.fn() };
+    const bridge = new WatchBridge(bridgeRegistry as unknown as SessionRegistry, () => bridgeSnap, () => true, vi.fn());
+    await bridge.setScope(scope); await bridge.start(scope);
+    await bridge.command(JSON.stringify({ contractVersion: 1, type: 'approve', seq: 's-always', bridgeEpoch: 'epoch-1', requestId: 'sched-single-req', choice: 'always' }));
+    await bridge.command(JSON.stringify({ contractVersion: 1, type: 'approve', seq: 's-session', bridgeEpoch: 'epoch-1', requestId: 'sched-single-req', choice: 'session' }));
+    expect(bridgeRegistry.respondApproval).not.toHaveBeenCalled();
+    await bridge.command(JSON.stringify({ contractVersion: 1, type: 'approve', seq: 's-once', bridgeEpoch: 'epoch-1', requestId: 'sched-single-req', choice: 'once' }));
+    expect(bridgeRegistry.respondApproval).toHaveBeenCalledWith('sched-single', 'once');
+    bridge.stop(true);
   });
   it('대화의 출력 단계에 맞는 표정과 말풍선을 보여 준다', () => {
     const value = snapshot();

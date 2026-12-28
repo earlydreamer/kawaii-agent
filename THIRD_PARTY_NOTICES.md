@@ -5,8 +5,8 @@
 ## 1. 공식 공유 클라이언트 벤더 모듈 (`vendor/hermes-shared/`)
 
 - 출처 저장소: https://github.com/NousResearch/hermes-agent
-- 태그: `v1.0.8`
-- 소스 커밋: `a6a705983d77be85fa50121eb5f7768f4f6c321d`
+- 태그: `v1.1.2`
+- 소스 커밋: `d8778557d325ba4ad5c7da02ec9717c7e7b72e66`
 - 매니페스트 파일 수: 20개 (원본: [`vendor/hermes-shared/LICENSE`](vendor/hermes-shared/LICENSE))
 
 ```text

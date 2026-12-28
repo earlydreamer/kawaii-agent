@@ -38,6 +38,7 @@ export function CharacterSurface({
   onStop,
   onSteer,
   onResolveAction,
+  onToggleActionJob,
   onClarifyAction,
 }: {
   messages: ChatMessage[];
@@ -56,7 +57,8 @@ export function CharacterSurface({
   onSend: (text: string, image?: ImageAttachment | ImageAttachment[], file?: FileAttachment | FileAttachment[]) => Promise<{ runId: string } | void>;
   onStop: () => void;
   onSteer: (text: string) => Promise<SteerResult>;
-  onResolveAction?: (choice: ApprovalChoice, action: ActionReference) => Promise<void>;
+  onResolveAction?: (choice: ApprovalChoice, action: ActionReference, include?: number[]) => Promise<void>;
+  onToggleActionJob?: (action: ActionReference, jobIndex: number, selected: boolean) => Promise<import("../../shared/ipc").ApprovalSelectionState | void> | import("../../shared/ipc").ApprovalSelectionState | void;
   onClarifyAction?: (action: ActionReference, answers: Record<string, string>) => Promise<void>;
 }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -322,6 +324,7 @@ export function CharacterSurface({
                   key={actionKey(action)}
                   action={action}
                   onResolve={onResolveAction ?? (async () => undefined)}
+                  onToggleJob={onToggleActionJob}
                   onClarify={onClarifyAction ?? (async () => undefined)}
                 />
               ))}

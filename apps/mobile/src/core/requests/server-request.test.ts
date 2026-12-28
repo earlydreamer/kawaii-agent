@@ -103,6 +103,22 @@ describe('parseServerRequest', () => {
     expect(parseServerRequest('w', 'approval', approval({ kind: 'access' }))).toBeUndefined();
     expect(parseServerRequest('w', 'approval', approval({ kind: 'access', path: '   ' }))).toBeUndefined();
     expect(parseServerRequest('w', 'approval', approval({ kind: 'network', path: '/srv' }))).toBeUndefined();
+    expect(parseServerRequest('w', 'approval', approval({ approval_kind: 'access', path: '' }))).toBeUndefined();
+  });
+
+  it('배치 예약 approval의 approvalKind·jobs·why·optional을 보존한다', () => {
+    expect(parseServerRequest('w', 'approval', approval({
+      command: '',
+      approval_kind: 'schedule',
+      jobs: [{ index: 2, name: '주간 보고', summary: '월요일' }],
+      why: '자동 제안',
+      optional: true,
+    }))).toMatchObject({
+      approvalKind: 'schedule',
+      jobs: [{ index: 2, name: '주간 보고', summary: '월요일' }],
+      why: '자동 제안',
+      optional: true,
+    });
   });
 
   it('clarify의 questions가 배열이 아니면 undefined다', () => {
@@ -148,6 +164,9 @@ describe('parseServerRequest', () => {
 describe('approvalResult', () => {
   it('선택을 { choice, all: false } 형태로 만든다', () => {
     expect(approvalResult('session')).toEqual({ choice: 'session', all: false });
+    expect(approvalResult('once', [1, 3])).toEqual({ choice: 'once', all: false, include: [1, 3] });
+    expect(approvalResult('deny', [1])).toEqual({ choice: 'deny', all: false });
+    expect(approvalResult('once', [])).toEqual({ choice: 'once', all: false });
   });
 });
 

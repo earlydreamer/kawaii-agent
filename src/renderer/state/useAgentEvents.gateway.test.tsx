@@ -1,12 +1,17 @@
 /** @vitest-environment jsdom */
-import { act, cleanup, renderHook } from "@testing-library/react";
+import { act, cleanup, render, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { PendingAction, SurfaceEvent, SurfaceRuntime, SurfaceSnapshot } from "../../shared/surface-state";
 import type { HarnessEvent } from "../../shared/events";
 import type { ConnectionSummary } from "../../shared/protocol";
+import { ActionCard } from "../components/ActionCard";
+import { getScheduleSelectionsSnapshot, resetScheduleSelections } from "../lib/schedule-selection";
 import { useAgentEvents } from "./useAgentEvents";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  resetScheduleSelections();
+});
 
 function client(connection: ConnectionSummary = { state: "connected", sessionId: "one" }, snapshot?: Promise<SurfaceSnapshot>) {
   let runtime: SurfaceRuntime = { generation: 1, connection, activeRuns: [], pendingActions: [] };
@@ -420,5 +425,45 @@ it("does not reset the sleep countdown for another session's events", async () =
     expect(result.current.characterState).toBe("sleepy");
   } finally {
     vi.useRealTimers();
+  }
+});
+
+it("prunes removed schedule selections in an effect without cross-component setState warnings", async () => {
+  const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  try {
+    const schedAction: PendingAction = {
+      generation: 1,
+      sessionId: "one",
+      runId: "r1",
+      actionId: "sched-prune",
+      kind: "approval",
+      approvalKind: "schedule",
+      jobs: [{ index: 1, name: "아침 요약", summary: "매일 09:00" }],
+      selectedJobs: [1],
+      selectionVersion: 0,
+      choices: ["once", "deny"],
+    };
+    const { emit } = client();
+    function Harness() {
+      const state = useAgentEvents("action");
+      return <ActionCard action={state.pendingAction} onResolve={async () => undefined} onClarify={async () => undefined} />;
+    }
+    render(<Harness />);
+    await act(async () => { await Promise.resolve(); });
+    act(() => {
+      emit({ type: "action.required", sessionId: "one", runId: "r1", actionId: "sched-prune", kind: "approval", choices: ["once", "deny"] }, { pendingActions: [schedAction] });
+    });
+    expect(Object.keys(getScheduleSelectionsSnapshot())).toContain("one\0sched-prune");
+    act(() => {
+      emit({ type: "conversation.progress", sessionId: "one" }, { pendingActions: [schedAction] });
+      emit({ type: "action.resolved", sessionId: "one", runId: "r1", actionId: "sched-prune", kind: "approval" }, { pendingActions: [] });
+    });
+    expect(Object.keys(getScheduleSelectionsSnapshot())).toHaveLength(0);
+    const crossUpdateWarnings = errorSpy.mock.calls.filter((args) =>
+      args.some((arg) => typeof arg === "string" && arg.includes("Cannot update a component")),
+    );
+    expect(crossUpdateWarnings).toHaveLength(0);
+  } finally {
+    errorSpy.mockRestore();
   }
 });

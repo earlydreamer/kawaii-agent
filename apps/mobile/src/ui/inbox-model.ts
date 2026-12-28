@@ -316,7 +316,10 @@ export interface HomeCard {
 /** 허용 대기 카드: 부제는 승인이면 명령(폴더·사이트는 대상), 질문이면 첫 질문의 앞 80자다. storedId가 없으면 id는 빈 문자열이다. */
 function requestCard(request: RequestView, list: readonly SessionListItem[]): HomeCard {
   const text = request.kind === 'approval'
-    ? (request.target ? approvalCopy(request.target).detail : request.command || approvalCopy().pending)
+    ? (request.target ? approvalCopy(request.target).detail
+      : (request.approvalKind === 'schedule' || request.approvalKind === 'schedule_edit')
+        ? (request.description || approvalCopy(undefined, request.approvalKind).pending)
+        : request.command || approvalCopy().pending)
     : request.questions[0]?.question || '질문에 답해주세요';
   return {
     kind: 'request', heading: '허용 대기', id: request.storedId ?? '', wireId: request.wireId,

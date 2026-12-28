@@ -2332,6 +2332,23 @@ describe('SessionRegistry 허용·질문 요청', () => {
     expect(snap().requests[0].stale).toBe(false);
   });
 
+  it('같은 연결 세대에서 응답 후 resume의 open_requests가 다시 열어주면 카드를 복구한다', async () => {
+    const { registry, snap } = await setup();
+    await registry.open('s1');
+    sendRequest('srq-reopen', 'approval', approvalParams('live-s1', 'req-reopen'));
+    await vi.waitFor(() => expect(snap().requests.map(entry => entry.wireId)).toEqual(['srq-reopen']));
+    await registry.respondApproval('srq-reopen', 'once');
+    expect(snap().requests).toEqual([]);
+
+    const generationBefore = snap().generation;
+    FakeSocket.handlers['session.resume'] = params =>
+      resumeResult(params, [{ id: 'srq-reopen', method: 'approval', params: approvalParams('live-s1', 'req-reopen') }]);
+    registry.leave('s1');
+    await registry.open('s1');
+    expect(snap().generation).toBe(generationBefore);
+    await vi.waitFor(() => expect(snap().requests.map(entry => entry.wireId)).toEqual(['srq-reopen']));
+  });
+
   it('재연결: 이전 요청 R1은 stale로 남았다가 open_requests에 있으면 살아남고 R2가 더해진다', async () => {
     const { registry, snap } = await setup();
     await registry.open('s1');
@@ -3144,6 +3161,71 @@ describe('SessionRegistry canonical authority wire (v1.0.6)', () => {
     await expect(registry.respondClarify(clWire, { 'cl-1': 'yes' }))
       .rejects.toThrow('이 요청은 이미 만료됐어요. 다시 연결해 상태를 확인해주세요.');
     expect(snap().requests).toHaveLength(0);
+  });
+
+  it('배치 예약 승인 카드는 include를 검증해 전달하고 deny에서는 include를 생략한다', async () => {
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['session.resume'] = () => ({
+      session_id: 'live-s1',
+      stored_session_id: 's1',
+      messages: [],
+      info: {},
+      running: true,
+      revision: 2,
+      execution_generation: 6,
+      replay_epoch: 'ep-2',
+      last_sequence: 1,
+      prompts: [
+        {
+          kind: 'approval',
+          approval_kind: 'schedule',
+          prompt_id: 'sched-1',
+          execution_generation: 6,
+          command: '',
+          jobs: [
+            { index: 1, name: '아침 요약', summary: '매일 09:00' },
+            { index: 2, name: '주간 정리', summary: '월요일 10:00' },
+          ],
+          choices: ['once', 'deny'],
+        },
+        {
+          kind: 'approval',
+          approval_kind: 'schedule',
+          prompt_id: 'sched-2',
+          execution_generation: 6,
+          command: '',
+          jobs: [
+            { index: 1, name: '저녁 요약', summary: '매일 21:00' },
+          ],
+          choices: ['once', 'deny'],
+        },
+      ],
+    });
+    FakeSocket.handlers['approval.respond'] = () => ({ status: 'resolved' });
+    const { registry, snap } = await setupCanonical();
+    emitReady(socket());
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    await registry.open('s1');
+    const wire = snap().requests.find(item => item.promptId === 'sched-1')!.wireId;
+    const wire2 = snap().requests.find(item => item.promptId === 'sched-2')!.wireId;
+    await expect(registry.respondApproval(wire, 'once')).rejects.toThrow('하나 이상 선택');
+    expect(callsOf('approval.respond')).toHaveLength(0);
+    await registry.respondApproval(wire, 'once', [2]);
+    expect(callsOf('approval.respond')[0].params).toEqual({
+      session_id: 'live-s1',
+      execution_generation: 6,
+      prompt_id: 'sched-1',
+      choice: 'once',
+      include: [2],
+    });
+    await registry.respondApproval(wire2, 'deny', [1]);
+    expect(callsOf('approval.respond')[1].params).toEqual({
+      session_id: 'live-s1',
+      execution_generation: 6,
+      prompt_id: 'sched-2',
+      choice: 'deny',
+    });
+    expect(callsOf('approval.respond')[1].params).not.toHaveProperty('include');
   });
 
   it('message.delta null 가드·interrupt execution_generation·leave session.detach·replay_gap 지연·4513 안내를 지킨다', async () => {

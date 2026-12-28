@@ -4,7 +4,16 @@
  * 화면·연결·전송은 이 모듈을 쓰는 쪽이 맡고, 여기서는 순수 변환만 한다.
  */
 import { type CanonicalPrompt } from '../../../../../src/shared/canonical-protocol';
-import { approvalNamesNothing, approvalTarget, type ApprovalTarget } from './approval-target';
+import {
+  approvalNamesNothing,
+  approvalTarget,
+  escapeMultilineWireText,
+  parseApprovalJobs,
+  parseApprovalKind,
+  type ApprovalJob,
+  type ApprovalKind,
+  type ApprovalTarget,
+} from './approval-target';
 
 export type ApprovalChoice = 'once' | 'session' | 'always' | 'deny';
 
@@ -25,8 +34,12 @@ export interface ParsedRequest {
   requestId: string;
   command?: string;
   description?: string;
-  /** approval만. 폴더(`access`)·사이트(`network`) 요청의 대상. 없으면 명령 카드다. */
+  /** approval만. 폴더(`access`)·사이트(`network`) 요청의 대상. 없으면 명령/예약 카드다. */
   target?: ApprovalTarget;
+  approvalKind?: ApprovalKind;
+  jobs?: ApprovalJob[];
+  why?: string;
+  optional?: boolean;
   /** approval만. 알려진 값만, 서버 순서 유지. clarify는 []. */
   choices: ApprovalChoice[];
   /** clarify만. approval은 []. */
@@ -83,15 +96,20 @@ export function parseServerRequest(id: string, method: string, params: Record<st
   if (!isNonEmptyString(params.session_id)) return undefined;
   const runtimeSessionId = params.session_id;
   const command = typeof params.command === 'string' ? params.command : undefined;
-  const description = typeof params.description === 'string' ? params.description : undefined;
+  const description = escapeMultilineWireText(params.description);
 
   if (method === 'approval') {
     if (!isNonEmptyString(params.request_id)) return undefined;
     const choices = parseApprovalChoices(params.choices);
     if (!choices) return undefined;
     // 대상을 밝히지 않은 폴더·사이트 요청은 카드 없이 거절한다(공식 v0.23.4 계약).
-    if (approvalNamesNothing(params)) return undefined;
-    const target = approvalTarget(params);
+    const approvalKind = parseApprovalKind(params.approval_kind) ?? parseApprovalKind(params.kind);
+    const kindCheck = approvalKind ? { ...params, kind: approvalKind } : params;
+    if (approvalNamesNothing(kindCheck)) return undefined;
+    const target = approvalTarget(kindCheck);
+    const jobs = parseApprovalJobs(params.jobs);
+    const why = escapeMultilineWireText(params.why);
+    const optional = params.optional === true;
     return {
       wireId: id,
       kind: 'approval',
@@ -100,6 +118,10 @@ export function parseServerRequest(id: string, method: string, params: Record<st
       ...(command !== undefined ? { command } : {}),
       ...(description !== undefined ? { description } : {}),
       ...(target ? { target } : {}),
+      ...(approvalKind ? { approvalKind } : {}),
+      ...(jobs ? { jobs } : {}),
+      ...(why ? { why } : {}),
+      ...(optional ? { optional: true } : {}),
       choices,
       questions: [],
     };
@@ -119,8 +141,8 @@ export function parseServerRequest(id: string, method: string, params: Record<st
   };
 }
 
-export function approvalResult(choice: ApprovalChoice): { choice: ApprovalChoice; all: false } {
-  return { choice, all: false };
+export function approvalResult(choice: ApprovalChoice, include?: readonly number[]): { choice: ApprovalChoice; all: false; include?: number[] } {
+  return { choice, all: false, ...(include && include.length > 0 && choice !== 'deny' ? { include: [...include] } : {}) };
 }
 
 /**

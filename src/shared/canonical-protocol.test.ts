@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildCanonicalCreateParams, buildCanonicalResumeParams, buildCanonicalSubmitParams, CanonicalFenceStore,
   classifyCanonicalAdmission, createWireId, normalizeCanonicalPrompt, parseCanonicalRefusal, synthesizeSnapshotPrompts, wireModeFromReady } from "./canonical-protocol";
+import { escapeMultilineWireText, parseApprovalJobs } from "./approval-target";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -52,6 +53,35 @@ describe("canonical protocol", () => {
     expect(normalizeCanonicalPrompt("clarify", "s", { ...clarify, question: "" })).toBeUndefined();
     expect(normalizeCanonicalPrompt("approval", "s", { ...approval, kind: "access", path: "" })).toBeUndefined();
     expect(normalizeCanonicalPrompt("approval", "s", { ...approval, kind: "access", path: "/tmp" })).toBeDefined();
+    expect(normalizeCanonicalPrompt("approval", "s", { ...approval, approval_kind: "access", path: "" })).toBeUndefined();
+    expect(normalizeCanonicalPrompt("approval", "s", { ...approval, approval_kind: "network", host: "example.com" }))
+      .toMatchObject({ params: { kind: "network", host: "example.com" } });
+    const schedulePrompt = normalizeCanonicalPrompt("approval", "s", {
+      ...approval,
+      command: "",
+      approval_kind: "schedule",
+      description: "예약 작업 2개\r\n확인\u202e 필요",
+      jobs: [{ index: 1, name: " 아침 요약 ", summary: "매일 09:00\u200b" }, { index: 2, name: "주간 보고", summary: "금요일 17:00" }],
+      why: "  auto-suggest\u200b  ",
+      optional: true,
+    })!;
+    expect(schedulePrompt).toMatchObject({
+      params: {
+        kind: "schedule",
+        description: "예약 작업 2개\r\n확인\u202e 필요",
+        jobs: [{ index: 1, name: " 아침 요약 ", summary: "매일 09:00\u200b" }, { index: 2, name: "주간 보고", summary: "금요일 17:00" }],
+        why: "  auto-suggest\u200b  ",
+        optional: true,
+      },
+    });
+    expect(parseApprovalJobs(schedulePrompt.params.jobs)).toEqual([
+      { index: 1, name: "아침 요약", summary: "매일 09:00\\u200b" },
+      { index: 2, name: "주간 보고", summary: "금요일 17:00" },
+    ]);
+    expect(escapeMultilineWireText(schedulePrompt.params.description)).toBe("예약 작업 2개\n확인\\u202e 필요");
+    expect(escapeMultilineWireText(schedulePrompt.params.why)).toBe("auto-suggest\\u200b");
+    expect(normalizeCanonicalPrompt("approval", "s", { ...approval, kind: "schedule_edit", description: "시간 변경" }))
+      .toMatchObject({ params: { kind: "schedule_edit", description: "시간 변경" } });
     expect(normalizeCanonicalPrompt("clarify", "s", {
       ...clarify, created_at: 100, deadline_at: 160, remaining_s: 42.5, restored: true,
     })).toMatchObject({ createdAt: 100, deadlineAt: 160, remainingS: 42.5, restored: true });

@@ -6,6 +6,7 @@ import { applyDisplayEvent } from "../../shared/display-messages";
 import type { GatewayNotice, SessionProgress } from "../../shared/session-progress";
 import type { ActivityItem, ActivityLogStatus, ChatMessage, PendingAction, WindowRole } from "../types";
 import { sanitizePreview } from "../lib/format";
+import { pruneScheduleSelections, scheduleSelectionKey } from "../lib/schedule-selection";
 
 export interface AgentSurfaceState {
   progress?: SessionProgress;
@@ -257,6 +258,13 @@ export function useAgentEvents(role: WindowRole) {
       if (foreground) armSleepTimer();
     }
   }, [role]);
+
+  useEffect(() => {
+    if (state.connection.state !== "connected") return;
+    pruneScheduleSelections(new Set(
+      state.pendingActions.filter((action) => action.jobs?.length).map(scheduleSelectionKey),
+    ));
+  }, [state.connection.state, state.pendingActions]);
 
   return state;
 }

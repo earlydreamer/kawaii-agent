@@ -5260,3 +5260,156 @@ it("injects canonical context and clears connection subscriptions on close", asy
     await controller.disconnect();
   } finally { mocks.wireMode = "legacy"; }
 });
+
+it("guards batched schedule approvals with atomic toggle revisions, main CAS selection, reconnect port preservation, and run cleanup", async () => {
+  mocks.wireMode = "canonical";
+  const broadcasted: unknown[] = [];
+  try {
+    const base = mocks.request.getMockImplementation()!;
+    mocks.request.mockImplementation(async (method, params) => {
+      if (method === "session.create" || method === "session.resume") {
+        return { session_id: "sched-live", stored_session_id: "sched-live", messages: [], info: {}, revision: 2, execution_generation: 8, subscription_id: "sub" };
+      }
+      if (method === "approval.respond") return { status: "resolved" };
+      return base(method, params);
+    });
+    let currentConnectTarget = { baseUrl: "http://127.0.0.1:32123", profileId: "charlotte", source: "active-profile" as const, localTargetId: "local-a" };
+    mocks.connect.mockImplementation(async () => currentConnectTarget);
+
+    const controller = new AgentController((event) => broadcasted.push(event));
+    await controller.initialize();
+    await controller.connect();
+    await controller.createSession();
+    const emitBatch = (promptId: string) => mocks.event({
+      type: "approval.request",
+      session_id: "sched-live",
+      execution_generation: 8,
+      payload: {
+        prompt_id: promptId,
+        execution_generation: 8,
+        approval_kind: "schedule",
+        command: "",
+        jobs: [
+          { index: 1, name: "아침 요약", summary: "매일 09:00" },
+          { index: 2, name: "주간 정리", summary: "금요일 18:00" },
+          { index: 3, name: "월간 점검", summary: "매월 1일" },
+        ],
+        choices: ["once", "session", "always", "deny"],
+      },
+    } as never);
+    emitBatch("sched-cas");
+    const getAction = () => controller.getPendingActions().find((item) => item.actionId === "sched-cas")!;
+    expect(getAction().selectedJobs).toEqual([1, 2, 3]);
+    expect(getAction().selectionVersion).toBe(0);
+
+    // Invalid job index must throw without mutating selection.
+    expect(() => controller.toggleApprovalJob(getAction(), 99, false)).toThrow("유효하지 않은 예약 작업");
+    expect(getAction().selectedJobs).toEqual([1, 2, 3]);
+
+    // Reproduce Codex A: Window A unchecks 3, delayed Window B tries stale [1,2,3] approval (rejected),
+    // then Window B unchecks 2 via atomic toggle -> main merges to [1] without resurrecting 3.
+    broadcasted.length = 0;
+    const staleB = getAction();
+    const afterA = controller.toggleApprovalJob(getAction(), 3, false);
+    expect(afterA.selectedJobs).toEqual([1, 2]);
+    expect(afterA.selectionVersion).toBeGreaterThan(0);
+    expect(getAction().selectedJobs).toEqual([1, 2]);
+    expect(broadcasted.length).toBeGreaterThan(0);
+
+    mocks.request.mockClear();
+    for (const choice of ["once", "session", "always"] as const) {
+      await expect(controller.resolveApproval(choice, staleB, [1, 2, 3])).rejects.toThrow("변경됐어요");
+    }
+    expect(mocks.request.mock.calls.filter(([method]) => method === "approval.respond")).toHaveLength(0);
+
+    const afterB = controller.toggleApprovalJob(staleB, 2, false);
+    expect(afterB.selectedJobs).toEqual([1]);
+    expect(afterB.selectionVersion).toBeGreaterThan(afterA.selectionVersion);
+    expect(getAction().selectedJobs).toEqual([1]);
+
+    // Zero selection keeps allow rejected while deny succeeds without include.
+    const afterZero = controller.toggleApprovalJob(getAction(), 1, false);
+    expect(afterZero.selectedJobs).toEqual([]);
+    await expect(controller.resolveApproval("once", getAction(), [1])).rejects.toThrow("변경됐어요");
+    expect(mocks.request.mock.calls.filter(([method]) => method === "approval.respond")).toHaveLength(0);
+
+    const afterRestore1 = controller.toggleApprovalJob(getAction(), 1, true);
+    expect(afterRestore1.selectedJobs).toEqual([1]);
+
+    // Disconnect and reconnect to the SAME localTargetId on a different port -> selection preserved.
+    await controller.disconnect();
+    currentConnectTarget = { baseUrl: "http://127.0.0.1:45678", profileId: "charlotte", source: "active-profile", localTargetId: "local-a" };
+    await controller.connect();
+    emitBatch("sched-cas");
+    const restoredSameTarget = getAction();
+    expect(restoredSameTarget.selectedJobs).toEqual([1]);
+
+    // Disconnect and switch to a DIFFERENT localTargetId -> selection cleared back to all jobs.
+    await controller.disconnect();
+    currentConnectTarget = { baseUrl: "http://127.0.0.1:49999", profileId: "other", source: "active-profile", localTargetId: "local-b" };
+    await controller.connect();
+    emitBatch("sched-cas");
+    const switchedTarget = getAction();
+    expect(switchedTarget.selectedJobs).toEqual([1, 2, 3]);
+
+    controller.toggleApprovalJob(switchedTarget, 3, false);
+    controller.toggleApprovalJob(switchedTarget, 2, false);
+    await controller.resolveApproval("once", getAction(), [1]);
+    expect(mocks.request).toHaveBeenCalledWith("approval.respond", expect.objectContaining({ prompt_id: "sched-cas", choice: "once", include: [1] }));
+
+    emitBatch("sched-cas-deny");
+    const denyAction = controller.getPendingActions().find((item) => item.actionId === "sched-cas-deny")!;
+    controller.toggleApprovalJob(denyAction, 1, false);
+    controller.toggleApprovalJob(denyAction, 2, false);
+    controller.toggleApprovalJob(denyAction, 3, false);
+    await controller.resolveApproval("deny", denyAction);
+    expect(mocks.request).toHaveBeenCalledWith("approval.respond", expect.objectContaining({ prompt_id: "sched-cas-deny", choice: "deny" }));
+
+    // Run termination clears any lingering scheduleSelections entry even without action.resolved.
+    emitBatch("sched-run-end");
+    const runEndAction = controller.getPendingActions().find((item) => item.actionId === "sched-run-end")!;
+    controller.toggleApprovalJob(runEndAction, 3, false);
+    const selectionsMap = (controller as unknown as { scheduleSelections: Map<string, unknown> }).scheduleSelections;
+    expect(selectionsMap.size).toBeGreaterThan(0);
+    mocks.event({ type: "message.complete", session_id: "sched-live", execution_generation: 8, payload: { text: "done" } } as never);
+    expect(selectionsMap.size).toBe(0);
+
+    // R4-01: Reject toggles while approval submission is sending or uncertain without advancing version.
+    emitBatch("sched-inflight");
+    const inflightAction = () => controller.getPendingActions().find((item) => item.actionId === "sched-inflight")!;
+    const v1Inflight = controller.toggleApprovalJob(inflightAction(), 3, false);
+    let resolveInflight!: (value: unknown) => void;
+    let rejectInflight!: (reason: Error) => void;
+    const prevImpl = mocks.request.getMockImplementation()!;
+    mocks.request.mockImplementation(async (method, params) => {
+      if (method === "approval.respond") {
+        return new Promise((resolve, reject) => {
+          resolveInflight = resolve;
+          rejectInflight = reject;
+        });
+      }
+      return prevImpl(method, params);
+    });
+    const sendPromise = controller.resolveApproval("once", inflightAction(), [1, 2]);
+    expect(inflightAction().submission).toBe("sending");
+    expect(() => controller.toggleApprovalJob(inflightAction(), 2, false)).toThrow("전송 중");
+    expect(inflightAction().selectedJobs).toEqual([1, 2]);
+    expect(inflightAction().selectionVersion).toBe(v1Inflight.selectionVersion);
+    resolveInflight({ status: "resolved" });
+    await sendPromise;
+
+    emitBatch("sched-uncertain");
+    const uncertainAction = () => controller.getPendingActions().find((item) => item.actionId === "sched-uncertain")!;
+    const v1Uncertain = controller.toggleApprovalJob(uncertainAction(), 3, false);
+    const uncertainPromise = controller.resolveApproval("once", uncertainAction(), [1, 2]);
+    rejectInflight(new Error("socket dropped"));
+    await expect(uncertainPromise).rejects.toThrow("socket dropped");
+    expect(uncertainAction().submission).toBe("uncertain");
+    expect(() => controller.toggleApprovalJob(uncertainAction(), 2, false)).toThrow("확인하지 못해");
+    expect(uncertainAction().selectedJobs).toEqual([1, 2]);
+    expect(uncertainAction().selectionVersion).toBe(v1Uncertain.selectionVersion);
+    mocks.request.mockImplementation(prevImpl);
+
+    await controller.disconnect();
+  } finally { mocks.wireMode = "legacy"; }
+});

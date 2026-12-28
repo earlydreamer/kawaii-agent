@@ -1,7 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { approvalLabel, type ApprovalChoice } from '../../core/requests/server-request';
 import { approvalCopy, approvalTargetRows } from '../../core/requests/approval-target';
+import {
+  getMobileScheduleSelectionsSnapshot,
+  readMobileScheduleSelection,
+  subscribeMobileScheduleSelections,
+  toggleMobileScheduleJob,
+} from '../../core/requests/schedule-selection';
 import type { RequestView } from '../../core/sessions/session-registry';
 import { toUserMessage } from '../error-message';
 import { accentForeground, typography } from '../theme';
@@ -19,6 +25,17 @@ const TARGET_MORE_DESCRIPTION: Partial<Record<ApprovalChoice, string>> = {
   session: '이 세션에서는 다시 묻지 않아요',
   always: '규칙으로 저장돼 샌드박스를 다시 켜도 유지돼요',
 };
+// 예약 카드의 session·always는 앞으로 Hermes가 제안하는 새 예약 생성 승인을 생략한다(공식 v1.1.2 계약, 데스크톱 카드와 같은 문구).
+const SCHEDULE_MORE_LABEL: Partial<Record<ApprovalChoice, string>> = {
+  session: '이 대화 동안 허용',
+  always: '새 예약 항상 허용…',
+};
+const SCHEDULE_MORE_DESCRIPTION: Partial<Record<ApprovalChoice, string>> = {
+  session: '이 대화에서는 Hermes가 제안하는 새 예약 작업을 다시 묻지 않고 저장해요',
+  always: '나에게만 알리는 새 예약은 묻지 않고 저장해요. 외부 게시와 기존 예약 변경은 계속 물어요.',
+};
+const SCHEDULE_ALWAYS_TITLE = '새 예약 작업을 항상 허용할까요?';
+const SCHEDULE_ALWAYS_DESCRIPTION = 'Hermes가 제안하는 작업 중 나에게만 메시지를 보내는 새 예약은 앞으로 묻지 않고 저장해요. 다른 곳으로 게시하는 작업과 기존 예약 변경은 계속 물어요. 다시 확인을 받으려면 config.yaml의 command_allowlist에서 cron_create를 제거하세요.';
 
 // 첫 탭 직후 다음 요청이 같은 자리에 그려질 수 있어, 새로 나타난 카드는 잠깐 눌림을 무시해 연속 탭이 다음 요청에 닿지 않게 한다.
 const DOUBLE_TAP_GUARD_MS = 600;
@@ -33,7 +50,7 @@ interface Props {
   request: RequestView;
   /** 부제에 쓰는 세션 이름. `sessionDisplayName`이 정한 값이다. */
   sessionName: string;
-  respondApproval(wireId: string, choice: ApprovalChoice): Promise<void>;
+  respondApproval(wireId: string, choice: ApprovalChoice, include?: number[]): Promise<void>;
   respondClarify(wireId: string, answers: Record<string, string>): Promise<void>;
   /** 있으면 본문만 이 높이까지 스크롤하고 버튼 행은 아래에 고정한다. */
   maxBodyHeight?: number;
@@ -48,6 +65,8 @@ export function RequestCard({ request, sessionName, respondApproval, respondClar
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [more, setMore] = useState(false);
+  const [confirmAlways, setConfirmAlways] = useState(false);
+  const selectionSnapshot = useSyncExternalStore(subscribeMobileScheduleSelections, getMobileScheduleSelectionsSnapshot);
   const readyAt = useRef(Date.now() + DOUBLE_TAP_GUARD_MS);
   const live = useRef({ mounted: true, wireId: request.wireId });
   live.current.wireId = request.wireId;
@@ -57,13 +76,18 @@ export function RequestCard({ request, sessionName, respondApproval, respondClar
   }, []);
   useEffect(() => {
     readyAt.current = Date.now() + DOUBLE_TAP_GUARD_MS;
-    setAnswers({}); setBusy(false); setError(''); setMore(false);
+    setAnswers({}); setBusy(false); setError(''); setMore(false); setConfirmAlways(false);
   }, [request.wireId]);
 
   const locked = busy || request.sending || request.stale;
   const isApproval = request.kind === 'approval';
   const target = isApproval ? request.target : undefined;
-  const copy = approvalCopy(target);
+  const jobs = isApproval ? request.jobs : undefined;
+  const hasJobs = Boolean(jobs?.length);
+  const activeSelectedJobs = hasJobs ? readMobileScheduleSelection(request.wireId, jobs, selectionSnapshot) : [];
+  const allowLocked = locked || (hasJobs && activeSelectedJobs.length === 0);
+  const isScheduleCard = isApproval && (request.approvalKind === 'schedule' || request.approvalKind === 'schedule_edit');
+  const copy = approvalCopy(target, request.approvalKind);
 
   const run = async (operation: () => Promise<void>) => {
     if (locked || Date.now() < readyAt.current || (lock && Date.now() < lock.current)) return;
@@ -85,17 +109,32 @@ export function RequestCard({ request, sessionName, respondApproval, respondClar
     });
   };
 
-  const button = (label: string, onPress: () => void, kind: 'primary' | 'quiet' | 'outline', extra?: { description?: string; expanded?: boolean }) =>
-    <Pressable key={label} accessibilityRole="button" accessibilityLabel={label}
-      accessibilityState={{ disabled: locked, ...(extra?.expanded !== undefined ? { expanded: extra.expanded } : {}) }}
-      disabled={locked} onPress={onPress}
+  const button = (label: string, onPress: () => void, kind: 'primary' | 'quiet' | 'outline', extra?: { description?: string; expanded?: boolean; disabled?: boolean }) => {
+    const isDisabled = extra?.disabled ?? locked;
+    return <Pressable key={label} accessibilityRole="button" accessibilityLabel={label}
+      accessibilityState={{ disabled: isDisabled, ...(extra?.expanded !== undefined ? { expanded: extra.expanded } : {}) }}
+      disabled={isDisabled} onPress={onPress}
       style={[styles.button,
         kind === 'primary' ? { backgroundColor: palette.accentFill, borderColor: palette.accentFill } : { backgroundColor: palette.surface1, borderColor: palette.surface2 },
-        locked && styles.disabled]}>
+        isDisabled && styles.disabled]}>
       <Text style={[typography.secondary, { color: kind === 'primary' ? accentForeground(theme) : kind === 'quiet' ? palette.ink2 : palette.accentText }]}>{label}</Text>
     </Pressable>;
+  };
 
-  const choose = (choice: ApprovalChoice) => void run(() => respondApproval(request.wireId, choice));
+  const toggleJob = (index: number) => {
+    if (!jobs) return;
+    toggleMobileScheduleJob(request.wireId, jobs, index);
+  };
+  const choose = (choice: ApprovalChoice) => {
+    const latest = choice !== 'deny' && hasJobs ? readMobileScheduleSelection(request.wireId, jobs) : undefined;
+    if (choice !== 'deny' && hasJobs && (!latest || latest.length === 0)) return;
+    void run(async () => {
+      await (choice !== 'deny' && hasJobs
+        ? respondApproval(request.wireId, choice, latest)
+        : respondApproval(request.wireId, choice));
+      if (live.current.mounted && live.current.wireId === request.wireId) setConfirmAlways(false);
+    });
+  };
   const has = (choice: ApprovalChoice) => request.choices.includes(choice);
   const extras = (['session', 'always'] as const).filter(has);
 
@@ -106,7 +145,16 @@ export function RequestCard({ request, sessionName, respondApproval, respondClar
     {request.stale && <Text accessibilityRole="alert" style={[typography.secondary, { color: palette.warn }]}>{STALE_TEXT}</Text>}
   </>;
 
-  const approvalBody = <>
+  const selectedSummary = hasJobs
+    ? `선택한 예약 작업 ${activeSelectedJobs.length}개: ${jobs!.filter(job => activeSelectedJobs.includes(job.index)).map(job => job.name || `작업 ${job.index}`).join(', ')}`
+    : '';
+  const approvalBody = confirmAlways
+    ? <View accessibilityRole="summary" style={[styles.target, { backgroundColor: palette.surface1, borderColor: palette.surface2 }]}>
+      <Text style={[typography.secondary, { color: palette.ink1 }]}>{SCHEDULE_ALWAYS_TITLE}</Text>
+      <Text style={[typography.caption, { color: palette.ink2 }]}>{SCHEDULE_ALWAYS_DESCRIPTION}</Text>
+      {!!selectedSummary && <Text style={[typography.caption, { color: palette.ink1 }]}>{selectedSummary}</Text>}
+    </View>
+    : <>
     {target
       // 폴더·사이트 이름은 숨은 문자를 escape한 그대로 그린다.
       ? <View style={[styles.target, { backgroundColor: palette.surface1, borderColor: palette.surface2 }]}>
@@ -116,15 +164,47 @@ export function RequestCard({ request, sessionName, respondApproval, respondClar
         </View>)}
         {!!target.risk && <Text style={[typography.secondary, { color: palette.warn }]}>{target.risk}</Text>}
       </View>
+      : hasJobs
+      ? <View style={[styles.target, { backgroundColor: palette.surface1, borderColor: palette.surface2 }]}>
+        {jobs!.map(job => {
+          const checked = activeSelectedJobs.includes(job.index);
+          const label = `${job.index}. ${job.name || `작업 ${job.index}`}${job.summary ? `, ${job.summary}` : ''}`;
+          return <Pressable key={job.index} accessibilityRole="checkbox" accessibilityLabel={label}
+            accessibilityState={{ checked, disabled: locked }} disabled={locked} onPress={() => toggleJob(job.index)}
+            style={[styles.jobRow, { borderColor: checked ? palette.accent : palette.surface2, backgroundColor: checked ? palette.accentTint : palette.canvas }, locked && styles.disabled]}>
+            <Text style={[typography.secondary, { color: checked ? palette.accentText : palette.ink3 }]}>{checked ? '☑' : '☐'}</Text>
+            <View style={styles.jobText}>
+              <Text style={[typography.secondary, { color: palette.ink1 }]}>{job.name || `작업 ${job.index}`}</Text>
+              {!!job.summary && <Text style={[typography.caption, { color: palette.ink2 }]}>{job.summary}</Text>}
+            </View>
+          </Pressable>;
+        })}
+      </View>
+      : isScheduleCard && request.description
+      ? null
       : request.command
       ? <ScrollView nestedScrollEnabled style={[styles.command, { backgroundColor: palette.surface1, borderColor: palette.surface2 }]}>
         <Text selectable style={[styles.mono, { color: palette.ink1 }]}>{request.command}</Text>
       </ScrollView>
       : <Text style={[typography.secondary, { color: palette.ink3 }]}>{NO_COMMAND}</Text>}
     {!!request.description && <Text style={[typography.secondary, { color: palette.ink2 }]}>{request.description}</Text>}
+    {!!request.why && <Text style={[typography.caption, { color: palette.ink2 }]}>{request.why}</Text>}
+    {request.optional && <Text style={[typography.caption, { color: palette.ink3 }]}>선택 제안이에요. 원하지 않으면 거부로 닫을 수 있어요.</Text>}
     {more && extras.map(choice => <View key={choice} style={styles.extra}>
-      {button(labelOf(choice), () => choose(choice), 'outline')}
-      <Text style={[typography.caption, { color: palette.ink3 }]}>{(target ? TARGET_MORE_DESCRIPTION : MORE_DESCRIPTION)[choice]}</Text>
+      {button(
+        (isScheduleCard ? SCHEDULE_MORE_LABEL[choice] : undefined) ?? labelOf(choice),
+        () => {
+          if (isScheduleCard && choice === 'always') {
+            setMore(false);
+            setConfirmAlways(true);
+            return;
+          }
+          choose(choice);
+        },
+        'outline',
+        { disabled: allowLocked },
+      )}
+      <Text style={[typography.caption, { color: palette.ink3 }]}>{(target ? TARGET_MORE_DESCRIPTION : isScheduleCard ? SCHEDULE_MORE_DESCRIPTION : MORE_DESCRIPTION)[choice]}</Text>
     </View>)}
   </>;
 
@@ -159,12 +239,18 @@ export function RequestCard({ request, sessionName, respondApproval, respondClar
   </>;
 
   const footer = isApproval
-    ? <View style={styles.row}>
-      {has('deny') && button(approvalLabel.deny, () => choose('deny'), 'quiet')}
-      <View style={styles.spacer} />
-      {extras.length > 0 && button('다른 선택', () => setMore(value => !value), 'outline', { expanded: more })}
-      {has('once') && button(target ? '허용' : approvalLabel.once, () => choose('once'), 'primary')}
-    </View>
+    ? confirmAlways
+      ? <View style={styles.row}>
+        {button('취소', () => setConfirmAlways(false), 'quiet')}
+        <View style={styles.spacer} />
+        {button('항상 허용', () => choose('always'), 'primary', { disabled: allowLocked })}
+      </View>
+      : <View style={styles.row}>
+        {has('deny') && button(approvalLabel.deny, () => choose('deny'), 'quiet')}
+        <View style={styles.spacer} />
+        {extras.length > 0 && button('다른 선택', () => setMore(value => !value), 'outline', { expanded: more, disabled: allowLocked })}
+        {has('once') && button(target || isScheduleCard ? '허용' : approvalLabel.once, () => choose('once'), 'primary', { disabled: allowLocked })}
+      </View>
     : <View style={styles.row}>
       <View style={styles.spacer} />
       {button('답변 보내기', () => void run(() => respondClarify(request.wireId, answers)), 'primary')}
@@ -188,6 +274,8 @@ const styles = StyleSheet.create({
   targetRow: { flexDirection: 'row', gap: 8, alignItems: 'baseline' },
   targetLabel: { minWidth: 36 },
   targetValue: { flexShrink: 1 },
+  jobRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, borderWidth: 1, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, minHeight: 44 },
+  jobText: { flex: 1, gap: 2 },
   row: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
   spacer: { flexGrow: 1 },
   extra: { gap: 4, alignItems: 'flex-start' },
