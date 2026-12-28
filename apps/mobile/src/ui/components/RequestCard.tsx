@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View, type ScrollViewInstance } from 'react-native';
 import { approvalLabel, type ApprovalChoice } from '../../core/requests/server-request';
 import { approvalCopy, approvalTargetRows } from '../../core/requests/approval-target';
 import {
@@ -68,6 +68,8 @@ export function RequestCard({ request, sessionName, respondApproval, respondClar
   const [confirmAlways, setConfirmAlways] = useState(false);
   const selectionSnapshot = useSyncExternalStore(subscribeMobileScheduleSelections, getMobileScheduleSelectionsSnapshot);
   const readyAt = useRef(Date.now() + DOUBLE_TAP_GUARD_MS);
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  const pendingScrollToEndRef = useRef(false);
   const live = useRef({ mounted: true, wireId: request.wireId });
   live.current.wireId = request.wireId;
   useEffect(() => {
@@ -76,6 +78,7 @@ export function RequestCard({ request, sessionName, respondApproval, respondClar
   }, []);
   useEffect(() => {
     readyAt.current = Date.now() + DOUBLE_TAP_GUARD_MS;
+    pendingScrollToEndRef.current = false;
     setAnswers({}); setBusy(false); setError(''); setMore(false); setConfirmAlways(false);
   }, [request.wireId]);
 
@@ -85,6 +88,24 @@ export function RequestCard({ request, sessionName, respondApproval, respondClar
   const jobs = isApproval ? request.jobs : undefined;
   const hasJobs = Boolean(jobs?.length);
   const activeSelectedJobs = hasJobs ? readMobileScheduleSelection(request.wireId, jobs, selectionSnapshot) : [];
+  const selectionKey = hasJobs ? activeSelectedJobs.join(',') : '';
+  const prevSelectionRef = useRef({ wireId: request.wireId, selectionKey });
+  // Close the always-allow confirmation when another mounted screen changes or clears selected jobs.
+  useEffect(() => {
+    if (
+      (prevSelectionRef.current.wireId === request.wireId && prevSelectionRef.current.selectionKey !== selectionKey)
+      || (hasJobs && activeSelectedJobs.length === 0)
+    ) {
+      setConfirmAlways(false);
+    }
+    prevSelectionRef.current = { wireId: request.wireId, selectionKey };
+  }, [request.wireId, selectionKey, hasJobs, activeSelectedJobs.length]);
+  // Reset scroll to the top when entering the always-allow confirmation view.
+  useEffect(() => {
+    if (!confirmAlways) return;
+    pendingScrollToEndRef.current = false;
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
+  }, [confirmAlways]);
   const allowLocked = locked || (hasJobs && activeSelectedJobs.length === 0);
   const isScheduleCard = isApproval && (request.approvalKind === 'schedule' || request.approvalKind === 'schedule_edit');
   const copy = approvalCopy(target, request.approvalKind);
@@ -149,7 +170,7 @@ export function RequestCard({ request, sessionName, respondApproval, respondClar
     ? `선택한 예약 작업 ${activeSelectedJobs.length}개: ${jobs!.filter(job => activeSelectedJobs.includes(job.index)).map(job => job.name || `작업 ${job.index}`).join(', ')}`
     : '';
   const approvalBody = confirmAlways
-    ? <View accessibilityRole="summary" style={[styles.target, { backgroundColor: palette.surface1, borderColor: palette.surface2 }]}>
+    ? <View accessibilityRole="summary" accessibilityLiveRegion="polite" style={[styles.target, { backgroundColor: palette.surface1, borderColor: palette.surface2 }]}>
       <Text style={[typography.secondary, { color: palette.ink1 }]}>{SCHEDULE_ALWAYS_TITLE}</Text>
       <Text style={[typography.caption, { color: palette.ink2 }]}>{SCHEDULE_ALWAYS_DESCRIPTION}</Text>
       {!!selectedSummary && <Text style={[typography.caption, { color: palette.ink1 }]}>{selectedSummary}</Text>}
@@ -195,6 +216,8 @@ export function RequestCard({ request, sessionName, respondApproval, respondClar
         (isScheduleCard ? SCHEDULE_MORE_LABEL[choice] : undefined) ?? labelOf(choice),
         () => {
           if (isScheduleCard && choice === 'always') {
+            readyAt.current = Date.now() + DOUBLE_TAP_GUARD_MS;
+            pendingScrollToEndRef.current = false;
             setMore(false);
             setConfirmAlways(true);
             return;
@@ -248,7 +271,11 @@ export function RequestCard({ request, sessionName, respondApproval, respondClar
       : <View style={styles.row}>
         {has('deny') && button(approvalLabel.deny, () => choose('deny'), 'quiet')}
         <View style={styles.spacer} />
-        {extras.length > 0 && button('다른 선택', () => setMore(value => !value), 'outline', { expanded: more, disabled: allowLocked })}
+        {extras.length > 0 && button('다른 선택', () => setMore(value => {
+          const next = !value;
+          pendingScrollToEndRef.current = next;
+          return next;
+        }), 'outline', { expanded: more, disabled: allowLocked })}
         {has('once') && button(target || isScheduleCard ? '허용' : approvalLabel.once, () => choose('once'), 'primary', { disabled: allowLocked })}
       </View>
     : <View style={styles.row}>
@@ -259,7 +286,11 @@ export function RequestCard({ request, sessionName, respondApproval, respondClar
   const body = <>{head}{isApproval ? approvalBody : clarifyBody}</>;
   return <View style={[styles.card, { backgroundColor: palette.surface3, borderColor: palette.surface2 }]}>
     {maxBodyHeight
-      ? <ScrollView style={{ maxHeight: maxBodyHeight }} contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled" nestedScrollEnabled>{body}</ScrollView>
+      ? <ScrollView ref={scrollRef} onContentSizeChange={() => {
+        if (!pendingScrollToEndRef.current) return;
+        pendingScrollToEndRef.current = false;
+        scrollRef.current?.scrollToEnd({ animated: false });
+      }} style={{ maxHeight: maxBodyHeight }} contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled" nestedScrollEnabled>{body}</ScrollView>
       : <View style={styles.body}>{body}</View>}
     {footer}
   </View>;
