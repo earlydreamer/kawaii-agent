@@ -80,7 +80,7 @@ function AgentApp({ role }: { role: WindowRole }) {
         action={state.pendingAction}
         connection={state.connection}
         onResolve={(choice, action, include) => window.agentClient.resolveApproval(choice, action, include)}
-        onSelectJobs={(action, selectedJobs) => window.agentClient.setApprovalSelection(action, selectedJobs)}
+        onToggleJob={(action, jobIndex, selected) => window.agentClient.toggleApprovalJob(action, jobIndex, selected)}
         onClarify={(action, answers) => window.agentClient.resolveClarify(action, answers)}
       />
     );
@@ -105,7 +105,7 @@ function AgentApp({ role }: { role: WindowRole }) {
       onSteer={(text) => window.agentClient.steerActiveRun(text, state.connection.sessionId)}
       onStop={() => void window.agentClient.stopActiveRun(state.connection.sessionId)}
       onResolveAction={(choice, action, include) => window.agentClient.resolveApproval(choice, action, include)}
-      onSelectActionJobs={(action, selectedJobs) => window.agentClient.setApprovalSelection(action, selectedJobs)}
+      onToggleActionJob={(action, jobIndex, selected) => window.agentClient.toggleApprovalJob(action, jobIndex, selected)}
       onClarifyAction={(action, answers) => window.agentClient.resolveClarify(action, answers)}
     />
   );

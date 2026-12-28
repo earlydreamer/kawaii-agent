@@ -38,10 +38,19 @@ const STALE_PROMPT = '이 요청은 이미 만료됐어요. 다시 연결해 상
 const SEND_FAILED = '응답을 보내지 못했어요. 연결 상태를 확인한 뒤 다시 시도해주세요.';
 const EXPIRED_PROMPT_REASONS = new Set(['approval_not_pending', 'stale_generation', 'stale_epoch', 'unknown_execution', 'not_found']);
 
+interface AnsweredMeta {
+  runtimeSessionId: string;
+  requestId: string;
+  seq: number;
+  source: ParsedRequest['source'];
+}
+
 export class RequestBook {
   private readonly items = new Map<string, Stored>();
   /** Wire IDs answered in this generation; authoritative replay may re-open them. */
-  private readonly answered = new Set<string>();
+  private readonly answered = new Map<string, AnsweredMeta>();
+  /** Server-request wire IDs answered before a disconnect; cleared on reconcile/dropStale unless replayed. */
+  private readonly staleAnswered = new Map<string, string>();
   /** Wire IDs cancelled or settled by the server in this generation. */
   private readonly cancelled = new Set<string>();
   private seq = 0;
@@ -55,6 +64,7 @@ export class RequestBook {
       if (!request.replayed) return false;
       this.answered.delete(parsed.wireId);
     }
+    this.staleAnswered.delete(parsed.wireId);
     const existing = this.items.get(parsed.wireId);
     if (existing) {
       existing.request = request;
@@ -102,6 +112,7 @@ export class RequestBook {
       // 목록에 없어도 같은 세대의 뒤늦은 복사본을 무시하도록 기억한다(데스크톱 cancelledRequests와 같음).
       this.cancelled.add(wireId);
       this.answered.delete(wireId);
+      this.staleAnswered.delete(wireId);
       clearMobileScheduleSelection(wireId);
       return undefined;
     }
@@ -109,6 +120,7 @@ export class RequestBook {
     this.items.delete(wireId);
     this.cancelled.add(wireId);
     this.answered.delete(wireId);
+    this.staleAnswered.delete(wireId);
     clearMobileScheduleSelection(wireId);
     this.deps.changed();
     return { ...stored.entry };
@@ -121,6 +133,13 @@ export class RequestBook {
       stored.entry.kind === 'approval'
       && stored.entry.runtimeSessionId === runtimeSessionId
       && ids.has(stored.entry.requestId), true);
+    for (const [wireId, meta] of this.answered) {
+      if (meta.runtimeSessionId !== runtimeSessionId || !ids.has(meta.requestId)) continue;
+      this.answered.delete(wireId);
+      this.staleAnswered.delete(wireId);
+      this.cancelled.add(wireId);
+      clearMobileScheduleSelection(wireId);
+    }
     return removed;
   }
 
@@ -132,6 +151,7 @@ export class RequestBook {
   /** canonical approval.request / clarify.request 이벤트를 등록한다. */
   addPrompt(parsed: ParsedRequest, generation: number): boolean {
     if (this.cancelled.has(parsed.wireId) || this.answered.has(parsed.wireId)) return false;
+    this.staleAnswered.delete(parsed.wireId);
     const existing = this.items.get(parsed.wireId);
     if (existing) {
       existing.entry = {
@@ -178,6 +198,7 @@ export class RequestBook {
       // A resume snapshot is authoritative for prompts still open on the server.
       this.cancelled.delete(parsed.wireId);
       this.answered.delete(parsed.wireId);
+      this.staleAnswered.delete(parsed.wireId);
       const existing = this.items.get(parsed.wireId);
       if (existing) {
         existing.entry = {
@@ -213,6 +234,7 @@ export class RequestBook {
     if (!stored) {
       this.cancelled.add(wireId);
       this.answered.delete(wireId);
+      this.staleAnswered.delete(wireId);
       clearMobileScheduleSelection(wireId);
       return undefined;
     }
@@ -222,6 +244,7 @@ export class RequestBook {
     this.items.delete(wireId);
     this.cancelled.add(wireId);
     this.answered.delete(wireId);
+    this.staleAnswered.delete(wireId);
     clearMobileScheduleSelection(wireId);
     this.deps.changed();
     return { ...stored.entry };
@@ -231,10 +254,25 @@ export class RequestBook {
   reconcile(runtimeSessionId: string, openIds: string[] | undefined, mark: number): PendingRequest[] {
     if (openIds === undefined) return [];
     const open = new Set(openIds);
-    return this.removeWhere((stored) =>
+    const removed = this.removeWhere((stored) =>
       stored.entry.runtimeSessionId === runtimeSessionId
       && stored.entry.source !== 'canonical-prompt'
       && (stored.entry.stale || (stored.entry.seq <= mark && !open.has(stored.entry.wireId))), false);
+    for (const [wireId, meta] of this.answered) {
+      if (meta.runtimeSessionId !== runtimeSessionId || meta.source === 'canonical-prompt') continue;
+      if (meta.seq <= mark && !open.has(wireId)) {
+        this.answered.delete(wireId);
+        this.cancelled.add(wireId);
+        clearMobileScheduleSelection(wireId);
+      }
+    }
+    for (const [wireId, sessionId] of this.staleAnswered) {
+      if (sessionId === runtimeSessionId && !open.has(wireId)) {
+        this.staleAnswered.delete(wireId);
+        clearMobileScheduleSelection(wireId);
+      }
+    }
+    return removed;
   }
 
   /** 새 연결 세대: 이전 세대 요청을 stale로, 응답·종료 기억을 비운다. */
@@ -245,6 +283,9 @@ export class RequestBook {
       stored.entry.stale = true;
       flipped = true;
     }
+    for (const [wireId, meta] of this.answered) {
+      if (meta.source !== 'canonical-prompt') this.staleAnswered.set(wireId, meta.runtimeSessionId);
+    }
     this.answered.clear();
     this.cancelled.clear();
     if (flipped) this.deps.changed();
@@ -252,7 +293,14 @@ export class RequestBook {
 
   /** stale이고 지정한 세션 집합에 없는 요청을 내린다(restoreAll 뒤). */
   dropStale(keepSessions: Set<string>): PendingRequest[] {
-    return this.removeWhere((stored) => stored.entry.stale && !keepSessions.has(stored.entry.runtimeSessionId), false);
+    const removed = this.removeWhere((stored) => stored.entry.stale && !keepSessions.has(stored.entry.runtimeSessionId), false);
+    for (const [wireId, sessionId] of this.staleAnswered) {
+      if (!keepSessions.has(sessionId)) {
+        this.staleAnswered.delete(wireId);
+        clearMobileScheduleSelection(wireId);
+      }
+    }
+    return removed;
   }
 
   // Keep validation synchronous so existing server-request callers/tests keep throwing synchronously.
@@ -276,7 +324,14 @@ export class RequestBook {
       return sendCanonical().then(() => {
         if (this.items.get(wireId) === stored) {
           this.items.delete(wireId);
-          if (stored.entry.generation === generation) this.answered.add(wireId);
+          if (stored.entry.generation === generation) {
+            this.answered.set(wireId, {
+              runtimeSessionId: stored.entry.runtimeSessionId,
+              requestId: stored.entry.requestId,
+              seq: stored.entry.seq,
+              source: stored.entry.source,
+            });
+          }
           clearMobileScheduleSelection(wireId);
           this.deps.changed();
         }
@@ -316,7 +371,12 @@ export class RequestBook {
       throw new Error(SEND_FAILED);
     }
     this.items.delete(wireId);
-    this.answered.add(wireId);
+    this.answered.set(wireId, {
+      runtimeSessionId: stored.entry.runtimeSessionId,
+      requestId: stored.entry.requestId,
+      seq: stored.entry.seq,
+      source: stored.entry.source,
+    });
     // Keep selection until server settlement/reconcile drops it so an unacknowledged replay preserves unchecked jobs.
     this.deps.changed();
     return Promise.resolve();
@@ -325,9 +385,10 @@ export class RequestBook {
   clear(): void {
     // Always reset selection store even if RequestBook sets are already empty.
     resetMobileScheduleSelections();
-    if (this.items.size === 0 && this.answered.size === 0 && this.cancelled.size === 0) return;
+    if (this.items.size === 0 && this.answered.size === 0 && this.staleAnswered.size === 0 && this.cancelled.size === 0) return;
     this.items.clear();
     this.answered.clear();
+    this.staleAnswered.clear();
     this.cancelled.clear();
     this.deps.changed();
   }

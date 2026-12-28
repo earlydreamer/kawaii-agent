@@ -259,6 +259,13 @@ export function useAgentEvents(role: WindowRole) {
     }
   }, [role]);
 
+  useEffect(() => {
+    if (state.connection.state !== "connected") return;
+    pruneScheduleSelections(new Set(
+      state.pendingActions.filter((action) => action.jobs?.length).map(scheduleSelectionKey),
+    ));
+  }, [state.connection.state, state.pendingActions]);
+
   return state;
 }
 
@@ -271,9 +278,6 @@ function applyRuntime(
   const connection = runtime.connection;
   const changedSession = current.connection.sessionId !== connection.sessionId;
   const connected = connection.state === "connected";
-  if (connected) {
-    pruneScheduleSelections(new Set(runtime.pendingActions.filter((action) => action.jobs?.length).map(scheduleSelectionKey)));
-  }
   const activeRunId = runtime.activeRuns.find((run) => run.sessionId === connection.sessionId)?.runId;
   const selected = runtime.pendingActions.find((action) => current.pendingAction && actionKey(action) === actionKey(current.pendingAction));
   const pendingAction = (selected && !selected.submission ? selected : runtime.pendingActions.find((action) => !action.submission))

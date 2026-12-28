@@ -478,4 +478,37 @@ describe('RequestBook 전송 실패와 권위 있는 재전달', () => {
     book.clear();
     expect(readMobileScheduleSelection('w-orphan', jobs)).toEqual([1, 2]);
   });
+
+  it('응답 후 재전달 없이 reconcile되거나 새 세대 dropStale로 내려가면 선택을 정리하고, 새 세대 재전달은 보존한다', async () => {
+    const { book } = setup();
+    const jobs = [
+      { index: 1, name: '아침', summary: '매일' },
+      { index: 2, name: '저녁', summary: '매일' },
+    ];
+    const req1 = makeRequest('w-no-replay', 'approval', { ...approvalParams('rt-1', 'r-1'), kind: 'schedule', jobs });
+    book.add(req1.request, req1.parsed, 1);
+    toggleMobileScheduleJob('w-no-replay', jobs, 2);
+    await book.respond('w-no-replay', { choice: 'once', all: false, include: [1] }, 1, true);
+    book.reconcile('rt-1', [], book.mark());
+    expect(readMobileScheduleSelection('w-no-replay', jobs)).toEqual([1, 2]);
+
+    const req2 = makeRequest('w-stale-drop', 'approval', { ...approvalParams('rt-1', 'r-2'), kind: 'schedule', jobs });
+    book.add(req2.request, req2.parsed, 1);
+    toggleMobileScheduleJob('w-stale-drop', jobs, 2);
+    await book.respond('w-stale-drop', { choice: 'once', all: false, include: [1] }, 1, true);
+    book.newGeneration(2);
+    book.dropStale(new Set());
+    expect(readMobileScheduleSelection('w-stale-drop', jobs)).toEqual([1, 2]);
+
+    const req3 = makeRequest('w-gen-replay', 'approval', { ...approvalParams('rt-1', 'r-3'), kind: 'schedule', jobs });
+    book.add(req3.request, req3.parsed, 1);
+    toggleMobileScheduleJob('w-gen-replay', jobs, 2);
+    await book.respond('w-gen-replay', { choice: 'once', all: false, include: [1] }, 1, true);
+    book.newGeneration(2);
+    expect(readMobileScheduleSelection('w-gen-replay', jobs)).toEqual([1]);
+    expect(book.add(req3.request, req3.parsed, 2)).toBe(true);
+    expect(readMobileScheduleSelection('w-gen-replay', jobs)).toEqual([1]);
+    book.reconcile('rt-1', [], book.mark());
+    expect(readMobileScheduleSelection('w-gen-replay', jobs)).toEqual([1, 2]);
+  });
 });

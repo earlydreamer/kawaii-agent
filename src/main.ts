@@ -291,8 +291,9 @@ function registerIpcHandlers(): void {
   }) => controller.resolveApproval(payload.choice, payload.action, payload.include));
   ipcMain.handle("run:approval-selection", (_event, payload: {
     action: ActionReference;
-    selectedJobs: number[];
-  }) => controller.setApprovalSelection(payload.action, payload.selectedJobs));
+    jobIndex: number;
+    selected: boolean;
+  }) => controller.toggleApprovalJob(payload.action, payload.jobIndex, payload.selected));
   ipcMain.handle("run:clarify", (_event, payload: { action: ActionReference; answers: Record<string, string> }) =>
     controller.resolveClarify(payload.action, payload.answers));
   ipcMain.handle("external:open", async (_event, url: string) => {

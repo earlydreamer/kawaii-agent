@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ApprovalChoice } from "../../shared/protocol";
+import type { ApprovalSelectionState } from "../../shared/ipc";
 import { actionKey, type ActionReference, type PendingAction } from "../../shared/surface-state";
 import { ActionCard } from "./ActionCard";
 import { approvalCopy } from "../lib/format";
@@ -11,12 +12,12 @@ import { approvalCopy } from "../lib/format";
 export function DockedAction({
   action,
   onResolve,
-  onSelectJobs,
+  onToggleJob,
   onClarify,
 }: {
   action: PendingAction;
   onResolve: (choice: ApprovalChoice, action: ActionReference, include?: number[]) => Promise<void>;
-  onSelectJobs?: (action: ActionReference, selectedJobs: number[]) => Promise<void> | void;
+  onToggleJob?: (action: ActionReference, jobIndex: number, selected: boolean) => Promise<ApprovalSelectionState | void> | ApprovalSelectionState | void;
   onClarify: (action: ActionReference, answers: Record<string, string>) => Promise<void>;
 }) {
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
@@ -73,7 +74,7 @@ export function DockedAction({
           </button>
         ) : null}
       </div>
-      <ActionCard action={action} onResolve={onResolve} onSelectJobs={onSelectJobs} onClarify={onClarify} />
+      <ActionCard action={action} onResolve={onResolve} onToggleJob={onToggleJob} onClarify={onClarify} />
     </section>
   );
 }

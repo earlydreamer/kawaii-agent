@@ -1,12 +1,15 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import type { ApprovalChoice } from "../../shared/protocol";
+import type { ApprovalSelectionState } from "../../shared/ipc";
 import { actionKey, type ActionReference, type PendingAction } from "../../shared/surface-state";
 import { approvalLabel } from "../lib/format";
 import {
+  applyServerScheduleSelection,
   clearScheduleSelection,
   getScheduleSelectionsSnapshot,
   readScheduleSelection,
+  readScheduleSelectionEntry,
   setScheduleSelection,
   subscribeScheduleSelections,
 } from "../lib/schedule-selection";
@@ -42,14 +45,15 @@ const SCHEDULE_ALWAYS_DESCRIPTION = "Hermes가 제안하는 작업 중 나에게
 export function ActionCard({
   action,
   onResolve,
-  onSelectJobs,
+  onToggleJob,
   onClarify,
 }: {
   action?: PendingAction;
   onResolve: (choice: ApprovalChoice, action: ActionReference, include?: number[]) => Promise<void>;
-  onSelectJobs?: (action: ActionReference, selectedJobs: number[]) => Promise<void> | void;
+  onToggleJob?: (action: ActionReference, jobIndex: number, selected: boolean) => Promise<ApprovalSelectionState | void> | ApprovalSelectionState | void;
   onClarify: (action: ActionReference, answers: Record<string, string>) => Promise<void>;
 }) {
+  const confirmId = useId();
   const [busy, setBusy] = useState(false);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [error, setError] = useState<string>();
@@ -61,7 +65,9 @@ export function ActionCard({
   const key = action ? actionKey(action) : undefined;
   const selectionKey = action ? `${action.sessionId}\0${action.actionId}` : undefined;
   const serverSelectionKey = action?.selectedJobs ? action.selectedJobs.join(",") : undefined;
-  const lastSyncedSelection = useRef<string | undefined>(undefined);
+  const confirmedSelectionRef = useRef<{ key: string; jobs: number[]; version: number } | undefined>(undefined);
+  const lastAppliedPropRef = useRef<string | undefined>(undefined);
+  const hasRpcResultRef = useRef(false);
   const pendingSelectCount = useRef(0);
   const selectSeq = useRef(0);
   const current = useRef(key);
@@ -86,23 +92,40 @@ export function ActionCard({
     setBusy(false);
     setMenuOpen(false);
     setConfirmAlways(false);
+    confirmedSelectionRef.current = undefined;
+    lastAppliedPropRef.current = undefined;
+    hasRpcResultRef.current = false;
     pendingSelectCount.current = 0;
     selectSeq.current += 1;
     setSyncingSelection(false);
   }, [key]);
   useEffect(() => {
     if (!action || !hasJobs || serverSelectionKey === undefined) {
-      lastSyncedSelection.current = undefined;
+      lastAppliedPropRef.current = undefined;
       return;
     }
     if (pendingSelectCount.current > 0) return;
-    const token = `${selectionKey}\u0001${serverSelectionKey}`;
-    if (lastSyncedSelection.current === token) return;
-    const hadPrevious = lastSyncedSelection.current !== undefined && lastSyncedSelection.current.startsWith(`${selectionKey}\u0001`);
-    lastSyncedSelection.current = token;
-    setScheduleSelection(action, action.selectedJobs!);
-    if (hadPrevious) setConfirmAlways(false);
-  }, [selectionKey, serverSelectionKey, hasJobs, syncingSelection]);
+    const incomingVersion = action.selectionVersion ?? 0;
+    const propToken = `${selectionKey}\u0001${incomingVersion}\u0001${serverSelectionKey}`;
+    const prevEntry = readScheduleSelectionEntry(action);
+    if (prevEntry && incomingVersion < prevEntry.version) return;
+    const confirmed = confirmedSelectionRef.current?.key === selectionKey ? confirmedSelectionRef.current : undefined;
+    if (confirmed && incomingVersion < confirmed.version) return;
+    if (lastAppliedPropRef.current === propToken && prevEntry !== undefined) return;
+    const sameJobs = prevEntry !== undefined
+      && prevEntry.jobs.length === action.selectedJobs!.length
+      && prevEntry.jobs.every((idx, pos) => idx === action.selectedJobs![pos]);
+    const hadConfirmed = prevEntry !== undefined && prevEntry.version >= 0;
+    applyServerScheduleSelection(action, action.selectedJobs!, incomingVersion);
+    confirmedSelectionRef.current = { key: selectionKey!, jobs: [...action.selectedJobs!], version: incomingVersion };
+    lastAppliedPropRef.current = propToken;
+    if (hadConfirmed && !sameJobs) {
+      setConfirmAlways((wasOpen) => {
+        if (wasOpen) requestAnimationFrame(() => menuTriggerRef.current?.focus());
+        return false;
+      });
+    }
+  }, [selectionKey, serverSelectionKey, action?.selectionVersion, hasJobs, syncingSelection]);
   useEffect(() => {
     if (!confirmAlways) return;
     if (bodyRef.current) bodyRef.current.scrollTop = 0;
@@ -160,11 +183,19 @@ export function ActionCard({
         setConfirmAlways(false);
       }
     }
+    function onConfirmKeyDown(event: globalThis.KeyboardEvent) {
+      if (!confirmAlways || event.key !== "Escape") return;
+      event.preventDefault();
+      setConfirmAlways(false);
+      requestAnimationFrame(() => menuTriggerRef.current?.focus());
+    }
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("visibilitychange", onVisibilityChange);
+    document.addEventListener("keydown", onConfirmKeyDown);
     return () => {
       document.removeEventListener("pointerdown", onPointerDown);
       document.removeEventListener("visibilitychange", onVisibilityChange);
+      document.removeEventListener("keydown", onConfirmKeyDown);
     };
   }, [menuOpen, confirmAlways]);
   async function respond(send: () => Promise<void>) {
@@ -242,17 +273,11 @@ export function ActionCard({
             className="approval-confirm"
             tabIndex={-1}
             role="alertdialog"
-            aria-labelledby="schedule-always-title"
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                event.preventDefault();
-                setConfirmAlways(false);
-                requestAnimationFrame(() => menuTriggerRef.current?.focus());
-              }
-            }}
+            aria-labelledby={`${confirmId}-title`}
+            aria-describedby={`${confirmId}-desc`}
           >
-            <strong id="schedule-always-title">{SCHEDULE_ALWAYS_TITLE}</strong>
-            <p>{SCHEDULE_ALWAYS_DESCRIPTION}</p>
+            <strong id={`${confirmId}-title`}>{SCHEDULE_ALWAYS_TITLE}</strong>
+            <p id={`${confirmId}-desc`}>{SCHEDULE_ALWAYS_DESCRIPTION}</p>
             {hasJobs ? (
               <p className="approval-confirm-summary">
                 선택한 예약 작업 {activeSelectedJobs.length}개: {jobs!.filter((job) => activeSelectedJobs.includes(job.index)).map((job) => job.name || `작업 ${job.index}`).join(", ")}
@@ -272,27 +297,53 @@ export function ActionCard({
                     checked={activeSelectedJobs.includes(job.index)}
                     onChange={(event) => {
                       if (!action) return;
+                      const checked = event.target.checked;
                       const currentPicked = readScheduleSelection(action);
-                      const next = event.target.checked
+                      const next = checked
                         ? jobs!.map((item) => item.index).filter((idx) => idx === job.index || currentPicked.includes(idx))
                         : currentPicked.filter((idx) => idx !== job.index);
                       setScheduleSelection(action, next);
-                      if (onSelectJobs) {
+                      if (onToggleJob) {
                         const submittedKey = key;
+                        const submittedSelectionKey = selectionKey!;
                         const seq = ++selectSeq.current;
                         pendingSelectCount.current += 1;
                         setSyncingSelection(true);
                         setError(undefined);
-                        Promise.resolve(onSelectJobs(action, next)).then(() => {
+                        Promise.resolve(onToggleJob(action, job.index, checked)).then((result) => {
                           if (current.current !== submittedKey) return;
+                          const hasResult = Boolean(result && Array.isArray(result.selectedJobs) && typeof result.selectionVersion === "number");
+                          if (hasResult) {
+                            hasRpcResultRef.current = true;
+                            const prev = confirmedSelectionRef.current?.key === submittedSelectionKey ? confirmedSelectionRef.current : undefined;
+                            if (!prev || result!.selectionVersion >= prev.version) {
+                              confirmedSelectionRef.current = {
+                                key: submittedSelectionKey,
+                                jobs: [...result!.selectedJobs],
+                                version: result!.selectionVersion,
+                              };
+                            }
+                          }
                           pendingSelectCount.current = Math.max(0, pendingSelectCount.current - 1);
-                          if (pendingSelectCount.current === 0) setSyncingSelection(false);
+                          if (pendingSelectCount.current === 0) {
+                            const shouldApply = hasRpcResultRef.current;
+                            hasRpcResultRef.current = false;
+                            const latest = confirmedSelectionRef.current?.key === submittedSelectionKey ? confirmedSelectionRef.current : undefined;
+                            if (shouldApply && latest) applyServerScheduleSelection(action, latest.jobs, latest.version);
+                            setSyncingSelection(false);
+                          }
                         }, (reason) => {
                           if (current.current !== submittedKey) return;
                           pendingSelectCount.current = Math.max(0, pendingSelectCount.current - 1);
-                          if (pendingSelectCount.current === 0) setSyncingSelection(false);
+                          if (pendingSelectCount.current === 0) {
+                            hasRpcResultRef.current = false;
+                            const fallback = confirmedSelectionRef.current?.key === submittedSelectionKey
+                              ? confirmedSelectionRef.current
+                              : (action.selectedJobs ? { jobs: action.selectedJobs, version: action.selectionVersion ?? 0 } : undefined);
+                            if (fallback) applyServerScheduleSelection(action, fallback.jobs, fallback.version);
+                            setSyncingSelection(false);
+                          }
                           if (seq === selectSeq.current) {
-                            if (action.selectedJobs) setScheduleSelection(action, action.selectedJobs);
                             setError(reason instanceof Error ? reason.message : String(reason));
                           }
                         });

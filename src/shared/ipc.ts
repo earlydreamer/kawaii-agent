@@ -62,6 +62,11 @@ import type {
 export type ActivityWindowState = "hidden" | "visible" | "closed";
 /** `session.steer` 접수 결과. 공식 계약의 `SteerStatus`와 같다. */
 export type SteerResult = "queued" | "rejected";
+/** main이 확정한 배치 예약 승인 카드의 선택 상태와 단조 증가 리비전. */
+export interface ApprovalSelectionState {
+  selectedJobs: number[];
+  selectionVersion: number;
+}
 
 export interface PetAttachment {
   image?: ImageAttachment | ImageAttachment[];
@@ -206,7 +211,7 @@ export interface AgentClientApi {
   /** `rejected`: 서버에 실행 중인 턴이 없어 지시가 전달되지 않았다. 입력은 호출자가 보관한다. */
   steerActiveRun(input: string, sessionId?: string): Promise<SteerResult>;
   resolveApproval(choice: ApprovalChoice, action: ActionReference, include?: number[]): Promise<void>;
-  setApprovalSelection(action: ActionReference, selectedJobs: number[]): Promise<void>;
+  toggleApprovalJob(action: ActionReference, jobIndex: number, selected: boolean): Promise<ApprovalSelectionState>;
   resolveClarify(action: ActionReference, answers: Record<string, string>): Promise<void>;
   openExternal(url: string): Promise<void>;
   getActivityWindowState(): Promise<ActivityWindowState>;

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ApprovalChoice, ConnectionSummary } from "../../shared/protocol";
+import type { ApprovalSelectionState } from "../../shared/ipc";
 import { actionKey, type ActionReference } from "../../shared/surface-state";
 import type { PendingAction } from "../types";
 import { ActionCard } from "../components/ActionCard";
@@ -9,13 +10,13 @@ export function ActionSurface({
   action,
   connection,
   onResolve,
-  onSelectJobs,
+  onToggleJob,
   onClarify,
 }: {
   action?: PendingAction;
   connection?: ConnectionSummary;
   onResolve: (choice: ApprovalChoice, action: ActionReference, include?: number[]) => Promise<void>;
-  onSelectJobs?: (action: ActionReference, selectedJobs: number[]) => Promise<void> | void;
+  onToggleJob?: (action: ActionReference, jobIndex: number, selected: boolean) => Promise<ApprovalSelectionState | void> | ApprovalSelectionState | void;
   onClarify: (action: ActionReference, answers: Record<string, string>) => Promise<void>;
 }) {
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
@@ -86,7 +87,7 @@ export function ActionSurface({
           </svg>
         </button>
       </header>
-      <ActionCard action={action} onResolve={onResolve} onSelectJobs={onSelectJobs} onClarify={onClarify} />
+      <ActionCard action={action} onResolve={onResolve} onToggleJob={onToggleJob} onClarify={onClarify} />
     </main>
   );
 }

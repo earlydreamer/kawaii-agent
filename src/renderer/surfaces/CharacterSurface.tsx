@@ -38,7 +38,7 @@ export function CharacterSurface({
   onStop,
   onSteer,
   onResolveAction,
-  onSelectActionJobs,
+  onToggleActionJob,
   onClarifyAction,
 }: {
   messages: ChatMessage[];
@@ -58,7 +58,7 @@ export function CharacterSurface({
   onStop: () => void;
   onSteer: (text: string) => Promise<SteerResult>;
   onResolveAction?: (choice: ApprovalChoice, action: ActionReference, include?: number[]) => Promise<void>;
-  onSelectActionJobs?: (action: ActionReference, selectedJobs: number[]) => Promise<void> | void;
+  onToggleActionJob?: (action: ActionReference, jobIndex: number, selected: boolean) => Promise<import("../../shared/ipc").ApprovalSelectionState | void> | import("../../shared/ipc").ApprovalSelectionState | void;
   onClarifyAction?: (action: ActionReference, answers: Record<string, string>) => Promise<void>;
 }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -324,7 +324,7 @@ export function CharacterSurface({
                   key={actionKey(action)}
                   action={action}
                   onResolve={onResolveAction ?? (async () => undefined)}
-                  onSelectJobs={onSelectActionJobs}
+                  onToggleJob={onToggleActionJob}
                   onClarify={onClarifyAction ?? (async () => undefined)}
                 />
               ))}

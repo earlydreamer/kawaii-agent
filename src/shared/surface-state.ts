@@ -21,6 +21,8 @@ export interface PendingAction extends ActionReference {
   jobs?: ApprovalJob[];
   /** 배치 예약 승인 카드의 현재 선택된 1-based 작업 번호 목록(모든 창 공유). */
   selectedJobs?: number[];
+  /** 배치 예약 승인 카드의 main 확정 선택 리비전. */
+  selectionVersion?: number;
   /** 승인이 필요한 정책 근거 문구. */
   why?: string;
   /** 대화를 이어서 보내면 자동으로 닫히는 선택 제안 카드 여부. */
