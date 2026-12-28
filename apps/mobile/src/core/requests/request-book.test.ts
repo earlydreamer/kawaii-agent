@@ -511,4 +511,42 @@ describe('RequestBook 전송 실패와 권위 있는 재전달', () => {
     book.reconcile('rt-1', [], book.mark());
     expect(readMobileScheduleSelection('w-gen-replay', jobs)).toEqual([1, 2]);
   });
+
+  it('응답 후 같은 세대 reconcile은 선택을 지우되 replayed 재전달을 허용하고, 새 세대 approval.cancelled도 정리·차단한다', async () => {
+    const { book } = setup();
+    const jobs = [
+      { index: 1, name: '아침', summary: '매일' },
+      { index: 2, name: '저녁', summary: '매일' },
+    ];
+    const req1 = makeRequest('w-rec-replay', 'approval', { ...approvalParams('rt-1', 'r-rr'), kind: 'schedule', jobs });
+    book.add(req1.request, req1.parsed, 1);
+    toggleMobileScheduleJob('w-rec-replay', jobs, 2);
+    await book.respond('w-rec-replay', { choice: 'once', all: false, include: [1] }, 1, true);
+    book.reconcile('rt-1', [], book.mark());
+    expect(readMobileScheduleSelection('w-rec-replay', jobs)).toEqual([1, 2]);
+    expect(book.add(req1.request, req1.parsed, 1)).toBe(false);
+    expect(book.add({ ...req1.request, replayed: true }, req1.parsed, 1)).toBe(true);
+    expect(book.list().map((item) => item.wireId)).toEqual(['w-rec-replay']);
+
+    // R4-04: cancelApprovals after newGeneration clears held selection and blocks replay (both alone and after open reconcile).
+    const req2 = makeRequest('w-gen-cancel', 'approval', { ...approvalParams('rt-1', 'r-gc'), kind: 'schedule', jobs });
+    book.add(req2.request, req2.parsed, 1);
+    toggleMobileScheduleJob('w-gen-cancel', jobs, 2);
+    await book.respond('w-gen-cancel', { choice: 'once', all: false, include: [1] }, 1, true);
+    book.newGeneration(2);
+    book.cancelApprovals('rt-1', ['r-gc']);
+    expect(readMobileScheduleSelection('w-gen-cancel', jobs)).toEqual([1, 2]);
+    expect(book.add({ ...req2.request, replayed: true }, req2.parsed, 2)).toBe(false);
+
+    const req3 = makeRequest('w-gen-open-cancel', 'approval', { ...approvalParams('rt-1', 'r-goc'), kind: 'schedule', jobs });
+    book.add(req3.request, req3.parsed, 1);
+    toggleMobileScheduleJob('w-gen-open-cancel', jobs, 2);
+    await book.respond('w-gen-open-cancel', { choice: 'once', all: false, include: [1] }, 1, true);
+    book.newGeneration(2);
+    book.reconcile('rt-1', ['w-gen-open-cancel'], book.mark());
+    expect(readMobileScheduleSelection('w-gen-open-cancel', jobs)).toEqual([1]);
+    book.cancelApprovals('rt-1', ['r-goc']);
+    expect(readMobileScheduleSelection('w-gen-open-cancel', jobs)).toEqual([1, 2]);
+    expect(book.add({ ...req3.request, replayed: true }, req3.parsed, 2)).toBe(false);
+  });
 });

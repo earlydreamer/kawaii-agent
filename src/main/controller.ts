@@ -1342,6 +1342,8 @@ export class AgentController {
     const conversation = this.requirePendingAction(action, "approval");
     const pending = conversation.getPendingActions().find((item) => item.actionId === action.actionId && item.kind === "approval");
     if (!pending?.jobs?.length) throw new Error("선택할 수 있는 예약 작업이 없어요.");
+    if (pending.submission === "sending") throw new Error("승인 응답을 전송 중이라 선택을 바꿀 수 없어요.");
+    if (pending.submission === "uncertain") throw new Error("응답 접수 여부를 확인하지 못해 선택을 바꿀 수 없어요. 다시 연결해서 확인해주세요.");
     if (typeof selected !== "boolean") throw new Error("유효하지 않은 선택 상태예요.");
     if (typeof jobIndex !== "number" || !Number.isSafeInteger(jobIndex) || !pending.jobs.some((job) => job.index === jobIndex)) {
       throw new Error("유효하지 않은 예약 작업이에요.");
@@ -1361,6 +1363,8 @@ export class AgentController {
   async resolveApproval(choice: ApprovalChoice, action: ActionReference, include?: number[]): Promise<void> {
     const conversation = this.requirePendingAction(action, "approval");
     const pending = conversation.getPendingActions().find((item) => item.actionId === action.actionId && item.kind === "approval");
+    if (pending?.submission === "sending") throw new Error("응답을 전송 중이에요.");
+    if (pending?.submission === "uncertain") throw new Error("응답 접수 여부가 불확실해요. 다시 연결해서 확인해주세요.");
     if (choice !== "deny" && pending?.jobs?.length) {
       const normalized = normalizeApprovalInclude(pending.jobs, choice, include);
       const expected = this.currentScheduleSelectionEntry(action.sessionId, action.actionId, pending.jobs).jobs;

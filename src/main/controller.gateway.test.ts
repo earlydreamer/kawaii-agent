@@ -5374,6 +5374,42 @@ it("guards batched schedule approvals with atomic toggle revisions, main CAS sel
     mocks.event({ type: "message.complete", session_id: "sched-live", execution_generation: 8, payload: { text: "done" } } as never);
     expect(selectionsMap.size).toBe(0);
 
+    // R4-01: Reject toggles while approval submission is sending or uncertain without advancing version.
+    emitBatch("sched-inflight");
+    const inflightAction = () => controller.getPendingActions().find((item) => item.actionId === "sched-inflight")!;
+    const v1Inflight = controller.toggleApprovalJob(inflightAction(), 3, false);
+    let resolveInflight!: (value: unknown) => void;
+    let rejectInflight!: (reason: Error) => void;
+    const prevImpl = mocks.request.getMockImplementation()!;
+    mocks.request.mockImplementation(async (method, params) => {
+      if (method === "approval.respond") {
+        return new Promise((resolve, reject) => {
+          resolveInflight = resolve;
+          rejectInflight = reject;
+        });
+      }
+      return prevImpl(method, params);
+    });
+    const sendPromise = controller.resolveApproval("once", inflightAction(), [1, 2]);
+    expect(inflightAction().submission).toBe("sending");
+    expect(() => controller.toggleApprovalJob(inflightAction(), 2, false)).toThrow("전송 중");
+    expect(inflightAction().selectedJobs).toEqual([1, 2]);
+    expect(inflightAction().selectionVersion).toBe(v1Inflight.selectionVersion);
+    resolveInflight({ status: "resolved" });
+    await sendPromise;
+
+    emitBatch("sched-uncertain");
+    const uncertainAction = () => controller.getPendingActions().find((item) => item.actionId === "sched-uncertain")!;
+    const v1Uncertain = controller.toggleApprovalJob(uncertainAction(), 3, false);
+    const uncertainPromise = controller.resolveApproval("once", uncertainAction(), [1, 2]);
+    rejectInflight(new Error("socket dropped"));
+    await expect(uncertainPromise).rejects.toThrow("socket dropped");
+    expect(uncertainAction().submission).toBe("uncertain");
+    expect(() => controller.toggleApprovalJob(uncertainAction(), 2, false)).toThrow("확인하지 못해");
+    expect(uncertainAction().selectedJobs).toEqual([1, 2]);
+    expect(uncertainAction().selectionVersion).toBe(v1Uncertain.selectionVersion);
+    mocks.request.mockImplementation(prevImpl);
+
     await controller.disconnect();
   } finally { mocks.wireMode = "legacy"; }
 });

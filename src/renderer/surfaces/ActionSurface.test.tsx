@@ -478,3 +478,131 @@ it("shows schedule-specific session copy, focuses always confirm dialog, handles
   fireEvent.click(screen.getByRole("button", { name: "항상 허용" }));
   await waitFor(() => expect(resolve).toHaveBeenCalledWith("always", expect.objectContaining({ actionId: "sched-confirm" }), [2]));
 });
+
+it.each(["first-then-second", "second-then-first"] as const)("keeps error banner when one toggle in a batch fails and the other succeeds (%s)", async (order) => {
+  const resolvers: Array<{ resolve: (state: { selectedJobs: number[]; selectionVersion: number }) => void; reject: (err: Error) => void }> = [];
+  const toggle = vi.fn(() => new Promise<{ selectedJobs: number[]; selectionVersion: number }>((resolve, reject) => {
+    resolvers.push({ resolve, reject });
+  }));
+  const base = {
+    generation: 1,
+    sessionId: "stored",
+    runId: "run-1",
+    actionId: `sched-mixed-${order}`,
+    kind: "approval" as const,
+    approvalKind: "schedule" as const,
+    jobs: [
+      { index: 1, name: "작업 1", summary: "매일 09:00" },
+      { index: 2, name: "작업 2", summary: "매일 10:00" },
+      { index: 3, name: "작업 3", summary: "매일 11:00" },
+    ],
+    selectedJobs: [1, 2, 3],
+    selectionVersion: 0,
+    choices: ["once", "deny"] as Array<"once" | "deny">,
+  };
+  render(<ActionSurface action={base} onResolve={vi.fn()} onToggleJob={toggle} onClarify={vi.fn()} />);
+  fireEvent.click(screen.getByRole("checkbox", { name: /작업 3/ }));
+  fireEvent.click(screen.getByRole("checkbox", { name: /작업 2/ }));
+  await act(async () => {
+    if (order === "first-then-second") {
+      resolvers[0].reject(new Error("job 3 toggle failed"));
+      resolvers[1].resolve({ selectedJobs: [1, 3], selectionVersion: 1 });
+    } else {
+      resolvers[1].resolve({ selectedJobs: [1, 3], selectionVersion: 1 });
+      resolvers[0].reject(new Error("job 3 toggle failed"));
+    }
+  });
+  expect(screen.getByRole("checkbox", { name: /작업 1/ })).toHaveProperty("checked", true);
+  expect(screen.getByRole("checkbox", { name: /작업 2/ })).toHaveProperty("checked", false);
+  expect(screen.getByRole("checkbox", { name: /작업 3/ })).toHaveProperty("checked", true);
+  expect(await screen.findByRole("alert")).toHaveProperty("textContent", "job 3 toggle failed");
+});
+
+it("recovers immediately to newer local confirmed selection after remount with stale props and a failed toggle", async () => {
+  const resolvers: Array<{ resolve: (state: { selectedJobs: number[]; selectionVersion: number }) => void; reject: (err: Error) => void }> = [];
+  const toggle = vi.fn(() => new Promise<{ selectedJobs: number[]; selectionVersion: number }>((resolve, reject) => {
+    resolvers.push({ resolve, reject });
+  }));
+  const base = {
+    generation: 1,
+    sessionId: "stored",
+    runId: "run-1",
+    actionId: "sched-remount-fail",
+    kind: "approval" as const,
+    approvalKind: "schedule" as const,
+    jobs: [
+      { index: 1, name: "작업 1", summary: "매일 09:00" },
+      { index: 2, name: "작업 2", summary: "매일 10:00" },
+      { index: 3, name: "작업 3", summary: "매일 11:00" },
+    ],
+    selectedJobs: [1, 2, 3],
+    selectionVersion: 0,
+    choices: ["once", "deny"] as Array<"once" | "deny">,
+  };
+  const first = render(<ActionSurface action={base} onResolve={vi.fn()} onToggleJob={toggle} onClarify={vi.fn()} />);
+  fireEvent.click(screen.getByRole("checkbox", { name: /작업 3/ }));
+  await act(async () => {
+    resolvers[0].resolve({ selectedJobs: [1, 2], selectionVersion: 1 });
+  });
+  first.unmount();
+
+  // Remount while props are still stale v0 ([1, 2, 3]); local store already holds confirmed v1 ([1, 2]).
+  render(<ActionSurface action={base} onResolve={vi.fn()} onToggleJob={toggle} onClarify={vi.fn()} />);
+  expect(screen.getByRole("checkbox", { name: /작업 3/ })).toHaveProperty("checked", false);
+  fireEvent.click(screen.getByRole("checkbox", { name: /작업 2/ }));
+  await act(async () => {
+    resolvers[1].reject(new Error("job 2 failed"));
+  });
+  expect(await screen.findByRole("alert")).toHaveProperty("textContent", "job 2 failed");
+  expect(screen.getByRole("checkbox", { name: /작업 1/ })).toHaveProperty("checked", true);
+  expect(screen.getByRole("checkbox", { name: /작업 2/ })).toHaveProperty("checked", true);
+  expect(screen.getByRole("checkbox", { name: /작업 3/ })).toHaveProperty("checked", false);
+});
+
+it("moves focus to the first checkbox when external selection drops to zero and ignores unrelated Escape events", async () => {
+  const action = {
+    generation: 1,
+    sessionId: "stored",
+    runId: "run-1",
+    actionId: "sched-focus-zero",
+    kind: "approval" as const,
+    approvalKind: "schedule" as const,
+    jobs: [
+      { index: 1, name: "작업 1", summary: "매일 09:00" },
+      { index: 2, name: "작업 2", summary: "매일 10:00" },
+    ],
+    selectedJobs: [1, 2],
+    selectionVersion: 0,
+    choices: ["once", "session", "always", "deny"] as Array<"once" | "session" | "always" | "deny">,
+  };
+  const view = render(
+    <div>
+      <button type="button">외부 모달 버튼</button>
+      <ActionSurface action={action} onResolve={vi.fn()} onClarify={vi.fn()} />
+    </div>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "다른 선택" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: /새 예약 항상 허용/ }));
+  const dialog = screen.getByRole("alertdialog");
+
+  // Escape focused inside another modal/control or already defaultPrevented must not close the confirmation.
+  const externalBtn = screen.getByRole("button", { name: "외부 모달 버튼" });
+  externalBtn.focus();
+  fireEvent.keyDown(externalBtn, { key: "Escape" });
+  expect(screen.getByRole("alertdialog")).toBeTruthy();
+
+  const prevented = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  prevented.preventDefault();
+  act(() => { dialog.dispatchEvent(prevented); });
+  expect(screen.getByRole("alertdialog")).toBeTruthy();
+
+  // External drop to zero closes confirm and moves focus to the first enabled checkbox instead of document.body.
+  view.rerender(
+    <div>
+      <button type="button">외부 모달 버튼</button>
+      <ActionSurface action={{ ...action, selectedJobs: [], selectionVersion: 1 }} onResolve={vi.fn()} onClarify={vi.fn()} />
+    </div>,
+  );
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("checkbox", { name: /작업 1/ })));
+});

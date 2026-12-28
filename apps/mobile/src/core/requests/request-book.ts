@@ -43,14 +43,20 @@ interface AnsweredMeta {
   requestId: string;
   seq: number;
   source: ParsedRequest['source'];
+  selectionHeld: boolean;
+}
+
+interface StaleAnsweredMeta {
+  runtimeSessionId: string;
+  requestId: string;
 }
 
 export class RequestBook {
   private readonly items = new Map<string, Stored>();
   /** Wire IDs answered in this generation; authoritative replay may re-open them. */
   private readonly answered = new Map<string, AnsweredMeta>();
-  /** Server-request wire IDs answered before a disconnect; cleared on reconcile/dropStale unless replayed. */
-  private readonly staleAnswered = new Map<string, string>();
+  /** Server-request wire IDs answered before a disconnect; cleared on reconcile/cancelApprovals/dropStale unless replayed. */
+  private readonly staleAnswered = new Map<string, StaleAnsweredMeta>();
   /** Wire IDs cancelled or settled by the server in this generation. */
   private readonly cancelled = new Set<string>();
   private seq = 0;
@@ -136,6 +142,12 @@ export class RequestBook {
     for (const [wireId, meta] of this.answered) {
       if (meta.runtimeSessionId !== runtimeSessionId || !ids.has(meta.requestId)) continue;
       this.answered.delete(wireId);
+      this.staleAnswered.delete(wireId);
+      this.cancelled.add(wireId);
+      clearMobileScheduleSelection(wireId);
+    }
+    for (const [wireId, meta] of this.staleAnswered) {
+      if (meta.runtimeSessionId !== runtimeSessionId || !ids.has(meta.requestId)) continue;
       this.staleAnswered.delete(wireId);
       this.cancelled.add(wireId);
       clearMobileScheduleSelection(wireId);
@@ -260,14 +272,14 @@ export class RequestBook {
       && (stored.entry.stale || (stored.entry.seq <= mark && !open.has(stored.entry.wireId))), false);
     for (const [wireId, meta] of this.answered) {
       if (meta.runtimeSessionId !== runtimeSessionId || meta.source === 'canonical-prompt') continue;
-      if (meta.seq <= mark && !open.has(wireId)) {
-        this.answered.delete(wireId);
-        this.cancelled.add(wireId);
+      // Clear held selection once absent from open_requests without marking cancelled, so authoritative replay stays allowed.
+      if (meta.seq <= mark && !open.has(wireId) && meta.selectionHeld) {
         clearMobileScheduleSelection(wireId);
+        meta.selectionHeld = false;
       }
     }
-    for (const [wireId, sessionId] of this.staleAnswered) {
-      if (sessionId === runtimeSessionId && !open.has(wireId)) {
+    for (const [wireId, meta] of this.staleAnswered) {
+      if (meta.runtimeSessionId === runtimeSessionId && !open.has(wireId)) {
         this.staleAnswered.delete(wireId);
         clearMobileScheduleSelection(wireId);
       }
@@ -284,7 +296,9 @@ export class RequestBook {
       flipped = true;
     }
     for (const [wireId, meta] of this.answered) {
-      if (meta.source !== 'canonical-prompt') this.staleAnswered.set(wireId, meta.runtimeSessionId);
+      if (meta.source !== 'canonical-prompt' && meta.selectionHeld) {
+        this.staleAnswered.set(wireId, { runtimeSessionId: meta.runtimeSessionId, requestId: meta.requestId });
+      }
     }
     this.answered.clear();
     this.cancelled.clear();
@@ -294,8 +308,8 @@ export class RequestBook {
   /** stale이고 지정한 세션 집합에 없는 요청을 내린다(restoreAll 뒤). */
   dropStale(keepSessions: Set<string>): PendingRequest[] {
     const removed = this.removeWhere((stored) => stored.entry.stale && !keepSessions.has(stored.entry.runtimeSessionId), false);
-    for (const [wireId, sessionId] of this.staleAnswered) {
-      if (!keepSessions.has(sessionId)) {
+    for (const [wireId, meta] of this.staleAnswered) {
+      if (!keepSessions.has(meta.runtimeSessionId)) {
         this.staleAnswered.delete(wireId);
         clearMobileScheduleSelection(wireId);
       }
@@ -330,6 +344,7 @@ export class RequestBook {
               requestId: stored.entry.requestId,
               seq: stored.entry.seq,
               source: stored.entry.source,
+              selectionHeld: false,
             });
           }
           clearMobileScheduleSelection(wireId);
@@ -376,6 +391,7 @@ export class RequestBook {
       requestId: stored.entry.requestId,
       seq: stored.entry.seq,
       source: stored.entry.source,
+      selectionHeld: true,
     });
     // Keep selection until server settlement/reconcile drops it so an unacknowledged replay preserves unchecked jobs.
     this.deps.changed();

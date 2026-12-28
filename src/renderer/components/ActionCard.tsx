@@ -68,11 +68,14 @@ export function ActionCard({
   const confirmedSelectionRef = useRef<{ key: string; jobs: number[]; version: number } | undefined>(undefined);
   const lastAppliedPropRef = useRef<string | undefined>(undefined);
   const hasRpcResultRef = useRef(false);
+  const batchErrorRef = useRef<string | undefined>(undefined);
   const pendingSelectCount = useRef(0);
   const selectSeq = useRef(0);
   const current = useRef(key);
   current.current = key;
   const bodyRef = useRef<HTMLDivElement>(null);
+  const buttonsRef = useRef<HTMLDivElement>(null);
+  const denyButtonRef = useRef<HTMLButtonElement>(null);
   const confirmRef = useRef<HTMLDivElement>(null);
   const menuTriggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -95,6 +98,7 @@ export function ActionCard({
     confirmedSelectionRef.current = undefined;
     lastAppliedPropRef.current = undefined;
     hasRpcResultRef.current = false;
+    batchErrorRef.current = undefined;
     pendingSelectCount.current = 0;
     selectSeq.current += 1;
     setSyncingSelection(false);
@@ -108,7 +112,12 @@ export function ActionCard({
     const incomingVersion = action.selectionVersion ?? 0;
     const propToken = `${selectionKey}\u0001${incomingVersion}\u0001${serverSelectionKey}`;
     const prevEntry = readScheduleSelectionEntry(action);
-    if (prevEntry && incomingVersion < prevEntry.version) return;
+    if (prevEntry && incomingVersion < prevEntry.version) {
+      if (prevEntry.version >= 0 && confirmedSelectionRef.current?.key !== selectionKey) {
+        confirmedSelectionRef.current = { key: selectionKey!, jobs: [...prevEntry.jobs], version: prevEntry.version };
+      }
+      return;
+    }
     const confirmed = confirmedSelectionRef.current?.key === selectionKey ? confirmedSelectionRef.current : undefined;
     if (confirmed && incomingVersion < confirmed.version) return;
     if (lastAppliedPropRef.current === propToken && prevEntry !== undefined) return;
@@ -121,7 +130,7 @@ export function ActionCard({
     lastAppliedPropRef.current = propToken;
     if (hadConfirmed && !sameJobs) {
       setConfirmAlways((wasOpen) => {
-        if (wasOpen) requestAnimationFrame(() => menuTriggerRef.current?.focus());
+        if (wasOpen) focusAfterConfirmClose();
         return false;
       });
     }
@@ -184,10 +193,15 @@ export function ActionCard({
       }
     }
     function onConfirmKeyDown(event: globalThis.KeyboardEvent) {
-      if (!confirmAlways || event.key !== "Escape") return;
+      if (!confirmAlways || event.key !== "Escape" || event.defaultPrevented) return;
+      const active = document.activeElement;
+      const insideCard = Boolean(active && (bodyRef.current?.contains(active) || buttonsRef.current?.contains(active)));
+      const onDocumentRoot = !active || active === document.body || active === document.documentElement;
+      if (!insideCard && !onDocumentRoot) return;
       event.preventDefault();
+      event.stopPropagation();
       setConfirmAlways(false);
-      requestAnimationFrame(() => menuTriggerRef.current?.focus());
+      focusAfterConfirmClose();
     }
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("visibilitychange", onVisibilityChange);
@@ -198,6 +212,23 @@ export function ActionCard({
       document.removeEventListener("keydown", onConfirmKeyDown);
     };
   }, [menuOpen, confirmAlways]);
+  function focusAfterConfirmClose() {
+    requestAnimationFrame(() => {
+      if (menuTriggerRef.current && !menuTriggerRef.current.disabled) {
+        menuTriggerRef.current.focus();
+        return;
+      }
+      const firstCheckbox = bodyRef.current?.querySelector<HTMLInputElement>('input[type="checkbox"]:not(:disabled)');
+      if (firstCheckbox) {
+        firstCheckbox.focus();
+        return;
+      }
+      if (denyButtonRef.current && !denyButtonRef.current.disabled) {
+        denyButtonRef.current.focus();
+      }
+    });
+  }
+
   async function respond(send: () => Promise<void>) {
     const submitted = key;
     setBusy(true);
@@ -302,14 +333,23 @@ export function ActionCard({
                       const next = checked
                         ? jobs!.map((item) => item.index).filter((idx) => idx === job.index || currentPicked.includes(idx))
                         : currentPicked.filter((idx) => idx !== job.index);
+                      if (pendingSelectCount.current === 0 && confirmedSelectionRef.current?.key !== selectionKey) {
+                        const prevEntry = readScheduleSelectionEntry(action);
+                        if (prevEntry && prevEntry.version >= 0) {
+                          confirmedSelectionRef.current = { key: selectionKey!, jobs: [...prevEntry.jobs], version: prevEntry.version };
+                        }
+                      }
                       setScheduleSelection(action, next);
                       if (onToggleJob) {
                         const submittedKey = key;
                         const submittedSelectionKey = selectionKey!;
-                        const seq = ++selectSeq.current;
+                        const startingBatch = pendingSelectCount.current === 0;
                         pendingSelectCount.current += 1;
                         setSyncingSelection(true);
-                        setError(undefined);
+                        if (startingBatch) {
+                          batchErrorRef.current = undefined;
+                          setError(undefined);
+                        }
                         Promise.resolve(onToggleJob(action, job.index, checked)).then((result) => {
                           if (current.current !== submittedKey) return;
                           const hasResult = Boolean(result && Array.isArray(result.selectedJobs) && typeof result.selectionVersion === "number");
@@ -330,10 +370,14 @@ export function ActionCard({
                             hasRpcResultRef.current = false;
                             const latest = confirmedSelectionRef.current?.key === submittedSelectionKey ? confirmedSelectionRef.current : undefined;
                             if (shouldApply && latest) applyServerScheduleSelection(action, latest.jobs, latest.version);
+                            if (batchErrorRef.current) setError(batchErrorRef.current);
                             setSyncingSelection(false);
                           }
                         }, (reason) => {
                           if (current.current !== submittedKey) return;
+                          const message = reason instanceof Error ? reason.message : String(reason);
+                          batchErrorRef.current = message;
+                          setError(message);
                           pendingSelectCount.current = Math.max(0, pendingSelectCount.current - 1);
                           if (pendingSelectCount.current === 0) {
                             hasRpcResultRef.current = false;
@@ -342,9 +386,6 @@ export function ActionCard({
                               : (action.selectedJobs ? { jobs: action.selectedJobs, version: action.selectionVersion ?? 0 } : undefined);
                             if (fallback) applyServerScheduleSelection(action, fallback.jobs, fallback.version);
                             setSyncingSelection(false);
-                          }
-                          if (seq === selectSeq.current) {
-                            setError(reason instanceof Error ? reason.message : String(reason));
                           }
                         });
                       }
@@ -364,7 +405,7 @@ export function ActionCard({
         {action?.optional ? <p className="approval-optional">대화를 이어서 보내면 이 제안은 닫혀요.</p> : null}
         </>}
       </div>
-      <div className="action-buttons">
+      <div className="action-buttons" ref={buttonsRef}>
         {confirmAlways ? (
           <>
             <button
@@ -373,7 +414,7 @@ export function ActionCard({
               disabled={disabled || !action}
               onClick={() => {
                 setConfirmAlways(false);
-                requestAnimationFrame(() => menuTriggerRef.current?.focus());
+                focusAfterConfirmClose();
               }}
             >
               취소
@@ -401,6 +442,7 @@ export function ActionCard({
           <>
             {action?.choices.includes("deny") ? (
               <button
+                ref={denyButtonRef}
                 className="quiet-button"
                 disabled={disabled || !action}
                 onClick={() => action && void respond(async () => {
