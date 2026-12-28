@@ -54,6 +54,7 @@ it("parses schedule kinds, jobs and include selection strictly", () => {
     { index: 2, name: "주간 점검", summary: "월요일 10:00" },
   ]);
   expect(escapeMultilineWireText("  첫 줄\r\n둘째\u202e 줄\u200b  ")).toBe("첫 줄\n둘째\\u202e 줄\\u200b");
+  expect(escapeMultilineWireText("☀️ 👩‍💻\t첫 줄\r\n둘째\u202e\u200b")).toBe("☀️ 👩‍💻\t첫 줄\n둘째\\u202e\\u200b");
   expect(escapeMultilineWireText("   \n  ")).toBeUndefined();
   expect(normalizeApprovalInclude(jobs, "once", [2, 1, 2])).toEqual([1, 2]);
   expect(normalizeApprovalInclude(jobs, "deny", [])).toBeUndefined();

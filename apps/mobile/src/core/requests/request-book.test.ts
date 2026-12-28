@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { JsonRpcGatewayError, type ServerRequest } from '../../../../../vendor/hermes-shared/src/json-rpc-channel';
 import { normalizeCanonicalPrompt } from '../../../../../src/shared/canonical-protocol';
 import { RequestBook } from './request-book';
+import { readMobileScheduleSelection, toggleMobileScheduleJob } from './schedule-selection';
 import { canonicalPromptWireId, parseServerRequest, parsedRequestFromCanonicalPrompt, type ParsedRequest } from './server-request';
 
 const approvalParams = (sessionId: string, requestId: string) => ({
@@ -449,5 +450,32 @@ describe('RequestBook 전송 실패와 권위 있는 재전달', () => {
     book.cancel('w-replay', 'approval', 'rt-1');
     expect(book.add({ ...req.request, replayed: true }, req.parsed, 1)).toBe(false);
     expect(book.list()).toHaveLength(0);
+  });
+
+  it('replayed 재전달 시 이전 배치 선택을 보존하고 reconcile·clear(빈 상태 포함)에서 비운다', async () => {
+    const { book } = setup();
+    const jobs = [
+      { index: 1, name: '아침', summary: '매일' },
+      { index: 2, name: '저녁', summary: '매일' },
+    ];
+    const req = makeRequest('w-sel', 'approval', { ...approvalParams('rt-1', 'r-sel'), kind: 'schedule', jobs });
+    book.add(req.request, req.parsed, 1);
+    toggleMobileScheduleJob('w-sel', jobs, 2);
+    expect(readMobileScheduleSelection('w-sel', jobs)).toEqual([1]);
+
+    await book.respond('w-sel', { choice: 'once', all: false, include: [1] }, 1, true);
+    expect(book.add({ ...req.request, replayed: true }, req.parsed, 1)).toBe(true);
+    expect(readMobileScheduleSelection('w-sel', jobs)).toEqual([1]);
+
+    book.reconcile('rt-1', [], book.mark());
+    expect(readMobileScheduleSelection('w-sel', jobs)).toEqual([1, 2]);
+
+    book.add(req.request, req.parsed, 1);
+    toggleMobileScheduleJob('w-sel', jobs, 1);
+    book.reconcile('rt-1', [], book.mark());
+    toggleMobileScheduleJob('w-orphan', jobs, 2);
+    expect(readMobileScheduleSelection('w-orphan', jobs)).toEqual([1]);
+    book.clear();
+    expect(readMobileScheduleSelection('w-orphan', jobs)).toEqual([1, 2]);
   });
 });

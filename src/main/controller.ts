@@ -1,4 +1,5 @@
 import { CanonicalFenceStore, parseCanonicalRefusal } from "../shared/canonical-protocol";
+import { normalizeApprovalInclude, type ApprovalJob } from "../shared/approval-target";
 import type { ActionReference, PendingAction, SurfaceRuntime, SurfaceSnapshot } from "../shared/surface-state";
 import type { HarnessEvent } from "../shared/events";
 import type { SteerResult } from "../shared/ipc";
@@ -130,6 +131,7 @@ export class AgentController {
   private readonly pendingImages = new Map<string, Map<string, string[] | undefined>>();
   /** Shared job selection for batched schedule approval cards across windows (keyed by sessionId + actionId). */
   private readonly scheduleSelections = new Map<string, number[]>();
+  private scheduleSelectionScope?: string;
   /** `<userData>/avatars`의 사용자 소유 팩 저장소. */
   private readonly avatarPacks = new AvatarPackStore(join(app.getPath("userData"), "avatars"));
 
@@ -267,14 +269,18 @@ export class AgentController {
       : undefined;
   }
 
+  private currentScheduleSelection(sessionId: string, actionId: string, jobs: readonly ApprovalJob[]): number[] {
+    const stored = this.scheduleSelections.get(scheduleSelectionKey(sessionId, actionId));
+    const all = jobs.map((job) => job.index);
+    return stored ? all.filter((index) => stored.includes(index)) : all;
+  }
+
   getPendingActions(): PendingAction[] {
     return [...this.ownedConversations].flatMap((conversation) => conversation.getPendingActions())
       .sort((a, b) => a.order - b.order)
       .map(({ order: _order, ...action }) => {
         if (!action.jobs?.length) return { ...action, generation: this.connectionGeneration };
-        const stored = this.scheduleSelections.get(scheduleSelectionKey(action.sessionId, action.actionId));
-        const all = action.jobs.map((job) => job.index);
-        const selectedJobs = stored ? all.filter((index) => stored.includes(index)) : all;
+        const selectedJobs = this.currentScheduleSelection(action.sessionId, action.actionId, action.jobs);
         return { ...action, generation: this.connectionGeneration, selectedJobs };
       });
   }
@@ -421,6 +427,10 @@ export class AgentController {
         this.modelConfirmations.clearConnectionState();
         this.canonicalFenceScope = fenceScope;
       }
+      if (this.scheduleSelectionScope !== fenceScope) {
+        this.scheduleSelections.clear();
+        this.scheduleSelectionScope = fenceScope;
+      }
       this.capabilities = { features: {
         run_submission: true, run_stop: true, run_steer: true, run_approval_response: true,
         session_resources: true, skills_api: true, session_fork: true,
@@ -531,7 +541,6 @@ export class AgentController {
     this.canonicalFences.clearConnectionState();
     this.modelConfirmations.clearConnectionState();
     this.detachAllConversations();
-    if (!preserveProcess) this.scheduleSelections.clear();
     this.currentPendingImages = undefined;
     this.resumeFailures.clear();
     this.externalActiveStoredIds.clear();
@@ -1331,7 +1340,20 @@ export class AgentController {
   }
 
   async resolveApproval(choice: ApprovalChoice, action: ActionReference, include?: number[]): Promise<void> {
-    await this.requirePendingAction(action, "approval").respondApproval(action.actionId, choice, include);
+    const conversation = this.requirePendingAction(action, "approval");
+    const pending = conversation.getPendingActions().find((item) => item.actionId === action.actionId && item.kind === "approval");
+    if (choice !== "deny" && pending?.jobs?.length) {
+      const normalized = normalizeApprovalInclude(pending.jobs, choice, include);
+      const expected = this.currentScheduleSelection(action.sessionId, action.actionId, pending.jobs);
+      const matches = Boolean(normalized)
+        && expected.length === normalized!.length
+        && expected.every((index, pos) => index === normalized![pos]);
+      if (!matches) {
+        this.broadcast({ type: "conversation.progress", sessionId: action.sessionId });
+        throw new Error("선택한 예약 작업이 변경됐어요. 최신 선택을 확인한 뒤 다시 눌러주세요.");
+      }
+    }
+    await conversation.respondApproval(action.actionId, choice, include);
     this.scheduleSelections.delete(scheduleSelectionKey(action.sessionId, action.actionId));
   }
 

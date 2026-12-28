@@ -5,7 +5,7 @@ import { scopeKey } from '../notifications/secure-config';
 import { service } from '../notifications/native-service';
 import type { ApprovalChoice } from '../requests/server-request';
 import type { RegistrySnapshot, SessionRegistry } from '../sessions/session-registry';
-import { parseWatchCommand, speechPayloadFits, watchApproval, watchState } from './projection';
+import { parseWatchCommand, speechPayloadFits, watchApproval, watchApprovalChoices, watchState } from './projection';
 import { saveWatchSettings } from './storage';
 
 export interface WatchSettings { sessionId?: string; hints: string; dictionary: string[] }
@@ -259,7 +259,7 @@ export class WatchBridge {
     const shown = this.published;
     if (!row || !shown || shown.requestId !== command.requestId || shown.wireId !== row.wireId
       || shown.requestId !== row.requestId || shown.runtimeId !== row.runtimeSessionId || shown.generation !== row.generation
-      || shown.seq !== row.seq || !row.choices.includes(command.choice as ApprovalChoice) || !admitted()) {
+      || shown.seq !== row.seq || !watchApprovalChoices(row).includes(command.choice as ApprovalChoice) || !admitted()) {
       this.publish(true);
       return;
     }

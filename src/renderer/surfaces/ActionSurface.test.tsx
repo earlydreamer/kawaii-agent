@@ -226,7 +226,7 @@ it("lets users pick batched schedule jobs, disables allow when none selected, an
   expect(screen.queryByText("세부 명령은 Hermes가 제공하지 않았어요.")).toBeNull();
 });
 
-it("shares schedule selection across docked/action cards, remounts, and reconnects including zero selection", async () => {
+it("shares schedule selection within one renderer, across remounts and reconnects, including zero selection", async () => {
   const resolve = vi.fn().mockResolvedValue(undefined);
   const select = vi.fn();
   const action = {
@@ -270,13 +270,50 @@ it("shares schedule selection across docked/action cards, remounts, and reconnec
   expect(screen.getByRole("button", { name: "허용" })).toHaveProperty("disabled", true);
 
   fireEvent.click(screen.getByRole("checkbox", { name: /아침 브리핑/ }));
-  expect(screen.getByRole("button", { name: "허용" })).toHaveProperty("disabled", false);
+  await waitFor(() => expect(screen.getByRole("button", { name: "허용" })).toHaveProperty("disabled", false));
   fireEvent.click(screen.getByRole("button", { name: "허용" }));
   await waitFor(() => expect(resolve).toHaveBeenCalledWith("once", expect.objectContaining({ generation: 2, actionId: "sched-shared" }), [1]));
   remounted.unmount();
 });
 
-it("shows schedule-specific session copy and requires confirmation before sending always", async () => {
+it("ignores stale server echo while selection IPC is pending and rolls back on IPC failure", async () => {
+  const resolvers: Array<{ resolve: () => void; reject: (err: Error) => void }> = [];
+  const select = vi.fn(() => new Promise<void>((resolve, reject) => { resolvers.push({ resolve, reject }); }));
+  const base = {
+    generation: 1,
+    sessionId: "stored",
+    runId: "run-1",
+    actionId: "sched-echo",
+    kind: "approval" as const,
+    approvalKind: "schedule" as const,
+    jobs: [
+      { index: 1, name: "아침 브리핑", summary: "매일 09:00" },
+      { index: 2, name: "주간 정리", summary: "금요일 18:00" },
+    ],
+    selectedJobs: [1, 2],
+    choices: ["once", "deny"] as Array<"once" | "deny">,
+  };
+  const view = render(<ActionSurface action={base} onResolve={vi.fn()} onSelectJobs={select} onClarify={vi.fn()} />);
+  fireEvent.click(screen.getByRole("checkbox", { name: /주간 정리/ }));
+  fireEvent.click(screen.getByRole("checkbox", { name: /아침 브리핑/ }));
+  expect(screen.getByRole("button", { name: "허용" })).toHaveProperty("disabled", true);
+
+  // First echo arrives late while second click is still in flight; local [] must stay intact.
+  view.rerender(<ActionSurface action={{ ...base, selectedJobs: [1] }} onResolve={vi.fn()} onSelectJobs={select} onClarify={vi.fn()} />);
+  expect(screen.getByRole("checkbox", { name: /아침 브리핑/ })).toHaveProperty("checked", false);
+  expect(screen.getByRole("checkbox", { name: /주간 정리/ })).toHaveProperty("checked", false);
+  expect(screen.getByRole("button", { name: "허용" })).toHaveProperty("disabled", true);
+
+  await act(async () => { resolvers[0].resolve(); });
+  expect(screen.getByRole("checkbox", { name: /아침 브리핑/ })).toHaveProperty("checked", false);
+  expect(screen.getByRole("button", { name: "허용" })).toHaveProperty("disabled", true);
+
+  await act(async () => { resolvers[1].reject(new Error("selection failed")); });
+  expect(await screen.findByRole("alert")).toHaveProperty("textContent", "selection failed");
+  expect(screen.getByRole("checkbox", { name: /아침 브리핑/ })).toHaveProperty("checked", true);
+});
+
+it("shows schedule-specific session copy, focuses always confirm dialog, and resets on cancel, hide, or external selection change", async () => {
   const resolve = vi.fn().mockResolvedValue(undefined);
   const action = {
     generation: 1,
@@ -289,24 +326,45 @@ it("shows schedule-specific session copy and requires confirmation before sendin
       { index: 1, name: "아침 브리핑", summary: "매일 09:00" },
       { index: 2, name: "주간 정리", summary: "금요일 18:00" },
     ],
+    selectedJobs: [1, 2],
     choices: ["once", "session", "always", "deny"] as Array<"once" | "session" | "always" | "deny">,
   };
-  render(<ActionSurface action={action} onResolve={resolve} onClarify={vi.fn()} />);
+  const view = render(<ActionSurface action={action} onResolve={resolve} onClarify={vi.fn()} />);
   fireEvent.click(screen.getByRole("checkbox", { name: /주간 정리/ }));
-  fireEvent.click(screen.getByRole("button", { name: "다른 선택" }));
+  const trigger = screen.getByRole("button", { name: "다른 선택" });
+  fireEvent.click(trigger);
   expect(screen.getByRole("menuitem", { name: /이 대화 동안 허용/ }).textContent).toContain("새 예약 작업을 다시 묻지 않고 저장해요");
   fireEvent.click(screen.getByRole("menuitem", { name: /새 예약 항상 허용/ }));
   expect(resolve).not.toHaveBeenCalled();
-  expect(screen.getByText("새 예약 작업을 항상 허용할까요?")).toBeTruthy();
+  const dialog = screen.getByRole("alertdialog", { name: "새 예약 작업을 항상 허용할까요?" });
+  expect(document.activeElement).toBe(dialog);
+  expect(dialog.textContent).toContain("선택한 예약 작업 1개: 아침 브리핑");
 
   fireEvent.click(screen.getByRole("button", { name: "취소" }));
   expect(resolve).not.toHaveBeenCalled();
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "다른 선택" })));
+
+  // Hide resets confirmation back to the normal approval step.
+  fireEvent.click(screen.getByRole("button", { name: "다른 선택" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: /새 예약 항상 허용/ }));
+  expect(screen.getByRole("alertdialog")).toBeTruthy();
+  const prevState = Object.getOwnPropertyDescriptor(document, "visibilityState");
+  Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+  act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+  if (prevState) Object.defineProperty(document, "visibilityState", prevState);
+  else Reflect.deleteProperty(document, "visibilityState");
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+
+  // External selection change resets confirmation.
+  fireEvent.click(screen.getByRole("button", { name: "다른 선택" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: /새 예약 항상 허용/ }));
+  expect(screen.getByRole("alertdialog")).toBeTruthy();
+  view.rerender(<ActionSurface action={{ ...action, selectedJobs: [2] }} onResolve={resolve} onClarify={vi.fn()} />);
+  expect(screen.queryByRole("alertdialog")).toBeNull();
 
   fireEvent.click(screen.getByRole("button", { name: "다른 선택" }));
   fireEvent.click(screen.getByRole("menuitem", { name: /새 예약 항상 허용/ }));
-  fireEvent.click(screen.getByRole("checkbox", { name: /아침 브리핑/ }));
-  expect(screen.getByRole("button", { name: "항상 허용" })).toHaveProperty("disabled", true);
-  fireEvent.click(screen.getByRole("checkbox", { name: /아침 브리핑/ }));
+  expect(screen.getByRole("alertdialog").textContent).toContain("선택한 예약 작업 1개: 주간 정리");
   fireEvent.click(screen.getByRole("button", { name: "항상 허용" }));
-  await waitFor(() => expect(resolve).toHaveBeenCalledWith("always", expect.objectContaining({ actionId: "sched-confirm" }), [1]));
+  await waitFor(() => expect(resolve).toHaveBeenCalledWith("always", expect.objectContaining({ actionId: "sched-confirm" }), [2]));
 });

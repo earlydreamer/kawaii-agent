@@ -2,6 +2,7 @@ import type { RegistrySnapshot, RequestView } from '../sessions/session-registry
 import { visibleMessages } from '../../ui/inbox-model';
 import { deriveStage } from '../../ui/stage-status';
 import { approvalCopy } from '../requests/approval-target';
+import type { ApprovalChoice } from '../requests/server-request';
 
 /** JSON 직렬화 뒤 UTF-8 크기를 계산한다. DataItem 상한보다 충분히 작은 64 KiB를 쓴다. */
 export function speechPayloadFits(hints: string, dictionary: string[]): boolean {
@@ -40,12 +41,21 @@ export function parseWatchCommand(text: string): WatchCommand | undefined {
   return row as unknown as WatchCommand;
 }
 
+/** Choices allowed on the watch; schedule cards omit session/always because the watch cannot explain or confirm them. */
+export function watchApprovalChoices(row: Pick<RequestView, 'approvalKind' | 'choices'>): ApprovalChoice[] {
+  if (row.approvalKind === 'schedule' || row.approvalKind === 'schedule_edit') {
+    return row.choices.filter((choice) => choice === 'once' || choice === 'deny');
+  }
+  return row.choices;
+}
+
 export function watchApproval(snapshot: RegistrySnapshot, storedId: string): RequestView | undefined {
   const runtime = snapshot.sessions[storedId]?.runtimeId;
   if (!runtime || snapshot.connection !== 'open' || !snapshot.auth.authenticated) return undefined;
   return snapshot.requests.find(row => row.kind === 'approval' && row.storedId === storedId
     && row.runtimeSessionId === runtime && row.generation === snapshot.generation && !row.stale && !row.sending
-    && !(row.jobs && row.jobs.length > 0));
+    && !(row.jobs && row.jobs.length > 0)
+    && watchApprovalChoices(row).length > 0);
 }
 
 export function watchState(snapshot: RegistrySnapshot, storedId: string, ready: boolean, epoch: string, interruptId = '') {
@@ -75,6 +85,6 @@ export function watchState(snapshot: RegistrySnapshot, storedId: string, ready: 
     ...(bubble ? { bubble: bubble.slice(0, 2000) } : {}),
     ...(approval ? { approval: { requestId: approval.requestId,
       text: approval.target ? approvalCopy(approval.target).detail : approval.description || approvalCopy(undefined, approval.approvalKind).detail,
-      ...(!isScheduleApproval && approval.command ? { command: approval.command } : {}), choices: approval.choices } } : {}),
+      ...(!isScheduleApproval && approval.command ? { command: approval.command } : {}), choices: watchApprovalChoices(approval) } } : {}),
   };
 }

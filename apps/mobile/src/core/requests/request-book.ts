@@ -317,21 +317,22 @@ export class RequestBook {
     }
     this.items.delete(wireId);
     this.answered.add(wireId);
-    clearMobileScheduleSelection(wireId);
+    // Keep selection until server settlement/reconcile drops it so an unacknowledged replay preserves unchecked jobs.
     this.deps.changed();
     return Promise.resolve();
   }
 
   clear(): void {
+    // Always reset selection store even if RequestBook sets are already empty.
+    resetMobileScheduleSelections();
     if (this.items.size === 0 && this.answered.size === 0 && this.cancelled.size === 0) return;
     this.items.clear();
     this.answered.clear();
     this.cancelled.clear();
-    resetMobileScheduleSelections();
     this.deps.changed();
   }
 
-  /** Mark wire ids cancelled only when the server withdrew them; reconcile drops must allow redelivery. */
+  /** Mark wire ids cancelled only when the server withdrew them; reconcile drops still clear selections. */
   private removeWhere(predicate: (stored: Stored) => boolean, settle: boolean): PendingRequest[] {
     const removed: PendingRequest[] = [];
     for (const [wireId, stored] of this.items) {
@@ -340,8 +341,8 @@ export class RequestBook {
       if (settle) {
         this.cancelled.add(wireId);
         this.answered.delete(wireId);
-        clearMobileScheduleSelection(wireId);
       }
+      clearMobileScheduleSelection(wireId);
       removed.push({ ...stored.entry });
     }
     if (removed.length > 0) this.deps.changed();

@@ -3,7 +3,6 @@ import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-n
 import { approvalLabel, type ApprovalChoice } from '../../core/requests/server-request';
 import { approvalCopy, approvalTargetRows } from '../../core/requests/approval-target';
 import {
-  clearMobileScheduleSelection,
   getMobileScheduleSelectionsSnapshot,
   readMobileScheduleSelection,
   subscribeMobileScheduleSelections,
@@ -133,7 +132,6 @@ export function RequestCard({ request, sessionName, respondApproval, respondClar
       await (choice !== 'deny' && hasJobs
         ? respondApproval(request.wireId, choice, latest)
         : respondApproval(request.wireId, choice));
-      clearMobileScheduleSelection(request.wireId);
       if (live.current.mounted && live.current.wireId === request.wireId) setConfirmAlways(false);
     });
   };
@@ -147,7 +145,16 @@ export function RequestCard({ request, sessionName, respondApproval, respondClar
     {request.stale && <Text accessibilityRole="alert" style={[typography.secondary, { color: palette.warn }]}>{STALE_TEXT}</Text>}
   </>;
 
-  const approvalBody = <>
+  const selectedSummary = hasJobs
+    ? `선택한 예약 작업 ${activeSelectedJobs.length}개: ${jobs!.filter(job => activeSelectedJobs.includes(job.index)).map(job => job.name || `작업 ${job.index}`).join(', ')}`
+    : '';
+  const approvalBody = confirmAlways
+    ? <View accessibilityRole="summary" style={[styles.target, { backgroundColor: palette.surface1, borderColor: palette.surface2 }]}>
+      <Text style={[typography.secondary, { color: palette.ink1 }]}>{SCHEDULE_ALWAYS_TITLE}</Text>
+      <Text style={[typography.caption, { color: palette.ink2 }]}>{SCHEDULE_ALWAYS_DESCRIPTION}</Text>
+      {!!selectedSummary && <Text style={[typography.caption, { color: palette.ink1 }]}>{selectedSummary}</Text>}
+    </View>
+    : <>
     {target
       // 폴더·사이트 이름은 숨은 문자를 escape한 그대로 그린다.
       ? <View style={[styles.target, { backgroundColor: palette.surface1, borderColor: palette.surface2 }]}>
@@ -183,11 +190,7 @@ export function RequestCard({ request, sessionName, respondApproval, respondClar
     {!!request.description && <Text style={[typography.secondary, { color: palette.ink2 }]}>{request.description}</Text>}
     {!!request.why && <Text style={[typography.caption, { color: palette.ink2 }]}>{request.why}</Text>}
     {request.optional && <Text style={[typography.caption, { color: palette.ink3 }]}>선택 제안이에요. 원하지 않으면 거부로 닫을 수 있어요.</Text>}
-    {confirmAlways && <View accessibilityRole="summary" style={[styles.target, { backgroundColor: palette.surface1, borderColor: palette.surface2 }]}>
-      <Text style={[typography.secondary, { color: palette.ink1 }]}>{SCHEDULE_ALWAYS_TITLE}</Text>
-      <Text style={[typography.caption, { color: palette.ink2 }]}>{SCHEDULE_ALWAYS_DESCRIPTION}</Text>
-    </View>}
-    {more && !confirmAlways && extras.map(choice => <View key={choice} style={styles.extra}>
+    {more && extras.map(choice => <View key={choice} style={styles.extra}>
       {button(
         (isScheduleCard ? SCHEDULE_MORE_LABEL[choice] : undefined) ?? labelOf(choice),
         () => {

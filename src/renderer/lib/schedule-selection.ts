@@ -13,6 +13,10 @@ function keyOf(action: Pick<ActionReference, "sessionId" | "actionId">): string 
   return `${action.sessionId}\0${action.actionId}`;
 }
 
+export function scheduleSelectionKey(action: Pick<ActionReference, "sessionId" | "actionId">): string {
+  return `${action.sessionId}\0${action.actionId}`;
+}
+
 export function subscribeScheduleSelections(listener: () => void): () => void {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
@@ -47,6 +51,18 @@ export function clearScheduleSelection(
   if (!(key in selections)) return;
   const { [key]: _removed, ...rest } = selections;
   selections = rest;
+  notify();
+}
+
+export function pruneScheduleSelections(activeKeys: ReadonlySet<string>): void {
+  let changed = false;
+  const next: Record<string, readonly number[]> = {};
+  for (const [key, value] of Object.entries(selections)) {
+    if (activeKeys.has(key)) next[key] = value;
+    else changed = true;
+  }
+  if (!changed) return;
+  selections = next;
   notify();
 }
 

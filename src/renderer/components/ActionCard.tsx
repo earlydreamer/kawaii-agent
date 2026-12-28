@@ -55,14 +55,19 @@ export function ActionCard({
   const [error, setError] = useState<string>();
   const [menuOpen, setMenuOpen] = useState(false);
   const [confirmAlways, setConfirmAlways] = useState(false);
+  const [syncingSelection, setSyncingSelection] = useState(false);
   const [menuPos, setMenuPos] = useState<{ left: number; top: number; width: number; maxHeight: number }>();
   const localSelections = useSyncExternalStore(subscribeScheduleSelections, getScheduleSelectionsSnapshot);
   const key = action ? actionKey(action) : undefined;
   const selectionKey = action ? `${action.sessionId}\0${action.actionId}` : undefined;
   const serverSelectionKey = action?.selectedJobs ? action.selectedJobs.join(",") : undefined;
   const lastSyncedSelection = useRef<string | undefined>(undefined);
+  const pendingSelectCount = useRef(0);
+  const selectSeq = useRef(0);
   const current = useRef(key);
   current.current = key;
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const confirmRef = useRef<HTMLDivElement>(null);
   const menuTriggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const menuItemRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -71,7 +76,7 @@ export function ActionCard({
   const jobs = !isClarify ? action?.jobs : undefined;
   const hasJobs = Boolean(jobs?.length);
   const activeSelectedJobs = hasJobs && action ? readScheduleSelection(action, localSelections) : [];
-  const allowDisabled = disabled || !action || (hasJobs && activeSelectedJobs.length === 0);
+  const allowDisabled = disabled || syncingSelection || !action || (hasJobs && activeSelectedJobs.length === 0);
   const isScheduleCard = action?.approvalKind === "schedule" || action?.approvalKind === "schedule_edit";
   const menuChoices = (action?.target ? TARGET_DEFERRED_CHOICES : isScheduleCard ? SCHEDULE_DEFERRED_CHOICES : DEFERRED_CHOICES)
     .filter(({ choice }) => action?.choices.includes(choice));
@@ -81,17 +86,28 @@ export function ActionCard({
     setBusy(false);
     setMenuOpen(false);
     setConfirmAlways(false);
+    pendingSelectCount.current = 0;
+    selectSeq.current += 1;
+    setSyncingSelection(false);
   }, [key]);
   useEffect(() => {
     if (!action || !hasJobs || serverSelectionKey === undefined) {
       lastSyncedSelection.current = undefined;
       return;
     }
+    if (pendingSelectCount.current > 0) return;
     const token = `${selectionKey}\u0001${serverSelectionKey}`;
     if (lastSyncedSelection.current === token) return;
+    const hadPrevious = lastSyncedSelection.current !== undefined && lastSyncedSelection.current.startsWith(`${selectionKey}\u0001`);
     lastSyncedSelection.current = token;
     setScheduleSelection(action, action.selectedJobs!);
-  }, [selectionKey, serverSelectionKey, hasJobs]);
+    if (hadPrevious) setConfirmAlways(false);
+  }, [selectionKey, serverSelectionKey, hasJobs, syncingSelection]);
+  useEffect(() => {
+    if (!confirmAlways) return;
+    if (bodyRef.current) bodyRef.current.scrollTop = 0;
+    confirmRef.current?.focus();
+  }, [confirmAlways]);
   useEffect(() => () => { current.current = undefined; }, []);
   useEffect(() => { if (menuOpen) menuItemRefs.current[0]?.focus(); }, [menuOpen]);
   useLayoutEffect(() => {
@@ -130,15 +146,19 @@ export function ActionCard({
     };
   }, [menuOpen, menuChoices.length]);
   useEffect(() => {
-    if (!menuOpen) return;
+    if (!menuOpen && !confirmAlways) return;
     function onPointerDown(event: PointerEvent) {
+      if (!menuOpen) return;
       const target = event.target as Node | null;
       if (!target) return;
       if (menuRef.current?.contains(target) || menuTriggerRef.current?.contains(target)) return;
       setMenuOpen(false);
     }
     function onVisibilityChange() {
-      if (document.visibilityState === "hidden") setMenuOpen(false);
+      if (document.visibilityState === "hidden") {
+        setMenuOpen(false);
+        setConfirmAlways(false);
+      }
     }
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("visibilitychange", onVisibilityChange);
@@ -146,7 +166,7 @@ export function ActionCard({
       document.removeEventListener("pointerdown", onPointerDown);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [menuOpen]);
+  }, [menuOpen, confirmAlways]);
   async function respond(send: () => Promise<void>) {
     const submitted = key;
     setBusy(true);
@@ -215,7 +235,31 @@ export function ActionCard({
         </fieldset>)}
         <button className="primary-button" type="submit" disabled={disabled}>답변 보내기</button>
       </form> : <>
-      <div className="approval-body">
+      <div className="approval-body" ref={bodyRef}>
+        {confirmAlways ? (
+          <div
+            ref={confirmRef}
+            className="approval-confirm"
+            tabIndex={-1}
+            role="alertdialog"
+            aria-labelledby="schedule-always-title"
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.preventDefault();
+                setConfirmAlways(false);
+                requestAnimationFrame(() => menuTriggerRef.current?.focus());
+              }
+            }}
+          >
+            <strong id="schedule-always-title">{SCHEDULE_ALWAYS_TITLE}</strong>
+            <p>{SCHEDULE_ALWAYS_DESCRIPTION}</p>
+            {hasJobs ? (
+              <p className="approval-confirm-summary">
+                선택한 예약 작업 {activeSelectedJobs.length}개: {jobs!.filter((job) => activeSelectedJobs.includes(job.index)).map((job) => job.name || `작업 ${job.index}`).join(", ")}
+              </p>
+            ) : null}
+          </div>
+        ) : <>
         {action?.target ? <ApprovalTargetView target={action.target} />
           : hasJobs ? <>
             {action?.description ? <p className="approval-description">{action.description}</p> : null}
@@ -233,7 +277,26 @@ export function ActionCard({
                         ? jobs!.map((item) => item.index).filter((idx) => idx === job.index || currentPicked.includes(idx))
                         : currentPicked.filter((idx) => idx !== job.index);
                       setScheduleSelection(action, next);
-                      void onSelectJobs?.(action, next);
+                      if (onSelectJobs) {
+                        const submittedKey = key;
+                        const seq = ++selectSeq.current;
+                        pendingSelectCount.current += 1;
+                        setSyncingSelection(true);
+                        setError(undefined);
+                        Promise.resolve(onSelectJobs(action, next)).then(() => {
+                          if (current.current !== submittedKey) return;
+                          pendingSelectCount.current = Math.max(0, pendingSelectCount.current - 1);
+                          if (pendingSelectCount.current === 0) setSyncingSelection(false);
+                        }, (reason) => {
+                          if (current.current !== submittedKey) return;
+                          pendingSelectCount.current = Math.max(0, pendingSelectCount.current - 1);
+                          if (pendingSelectCount.current === 0) setSyncingSelection(false);
+                          if (seq === selectSeq.current) {
+                            if (action.selectedJobs) setScheduleSelection(action, action.selectedJobs);
+                            setError(reason instanceof Error ? reason.message : String(reason));
+                          }
+                        });
+                      }
                     }}
                   />
                   <span className="approval-job-text">
@@ -248,12 +311,7 @@ export function ActionCard({
           : <pre>{action?.command || "세부 명령은 Hermes가 제공하지 않았어요."}</pre>}
         {action?.why ? <p className="approval-why">{action.why}</p> : null}
         {action?.optional ? <p className="approval-optional">대화를 이어서 보내면 이 제안은 닫혀요.</p> : null}
-        {confirmAlways ? (
-          <div className="approval-confirm" role="region" aria-label={SCHEDULE_ALWAYS_TITLE}>
-            <strong>{SCHEDULE_ALWAYS_TITLE}</strong>
-            <p>{SCHEDULE_ALWAYS_DESCRIPTION}</p>
-          </div>
-        ) : null}
+        </>}
       </div>
       <div className="action-buttons">
         {confirmAlways ? (
@@ -262,7 +320,10 @@ export function ActionCard({
               type="button"
               className="quiet-button"
               disabled={disabled || !action}
-              onClick={() => setConfirmAlways(false)}
+              onClick={() => {
+                setConfirmAlways(false);
+                requestAnimationFrame(() => menuTriggerRef.current?.focus());
+              }}
             >
               취소
             </button>

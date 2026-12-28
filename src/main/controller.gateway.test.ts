@@ -5260,3 +5260,100 @@ it("injects canonical context and clears connection subscriptions on close", asy
     await controller.disconnect();
   } finally { mocks.wireMode = "legacy"; }
 });
+
+it("guards batched schedule approvals with main CAS selection, preserves across reconnect, and clears after settle", async () => {
+  mocks.wireMode = "canonical";
+  const broadcasted: unknown[] = [];
+  try {
+    const base = mocks.request.getMockImplementation()!;
+    mocks.request.mockImplementation(async (method, params) => {
+      if (method === "session.create" || method === "session.resume") {
+        return { session_id: "sched-live", stored_session_id: "sched-live", messages: [], info: {}, revision: 2, execution_generation: 8, subscription_id: "sub" };
+      }
+      if (method === "approval.respond") return { status: "resolved" };
+      return base(method, params);
+    });
+    const controller = new AgentController((event) => broadcasted.push(event));
+    await controller.initialize();
+    await controller.connect();
+    await controller.createSession();
+    mocks.event({
+      type: "approval.request",
+      session_id: "sched-live",
+      execution_generation: 8,
+      payload: {
+        prompt_id: "sched-cas",
+        execution_generation: 8,
+        approval_kind: "schedule",
+        command: "",
+        jobs: [
+          { index: 1, name: "아침 요약", summary: "매일 09:00" },
+          { index: 2, name: "주간 정리", summary: "금요일 18:00" },
+        ],
+        choices: ["once", "session", "always", "deny"],
+      },
+    } as never);
+    const getAction = () => controller.getPendingActions().find((item) => item.actionId === "sched-cas")!;
+    expect(getAction().selectedJobs).toEqual([1, 2]);
+
+    broadcasted.length = 0;
+    controller.setApprovalSelection(getAction(), [1, 99, 1]);
+    expect(getAction().selectedJobs).toEqual([1]);
+    expect(broadcasted.length).toBeGreaterThan(0);
+
+    mocks.request.mockClear();
+    for (const choice of ["once", "session", "always"] as const) {
+      await expect(controller.resolveApproval(choice, getAction(), [1, 2])).rejects.toThrow("변경됐어요");
+    }
+    expect(mocks.request.mock.calls.filter(([method]) => method === "approval.respond")).toHaveLength(0);
+
+    controller.setApprovalSelection(getAction(), []);
+    expect(getAction().selectedJobs).toEqual([]);
+    await expect(controller.resolveApproval("once", getAction(), [1])).rejects.toThrow("변경됐어요");
+    expect(mocks.request.mock.calls.filter(([method]) => method === "approval.respond")).toHaveLength(0);
+
+    controller.setApprovalSelection(getAction(), [1]);
+    await controller.disconnect();
+    await controller.connect();
+    mocks.event({
+      type: "approval.request",
+      session_id: "sched-live",
+      execution_generation: 8,
+      payload: {
+        prompt_id: "sched-cas",
+        execution_generation: 8,
+        approval_kind: "schedule",
+        command: "",
+        jobs: [
+          { index: 1, name: "아침 요약", summary: "매일 09:00" },
+          { index: 2, name: "주간 정리", summary: "금요일 18:00" },
+        ],
+        choices: ["once", "session", "always", "deny"],
+      },
+    } as never);
+    const restored = getAction();
+    expect(restored.selectedJobs).toEqual([1]);
+
+    await controller.resolveApproval("once", restored, [1]);
+    expect(mocks.request).toHaveBeenCalledWith("approval.respond", expect.objectContaining({ prompt_id: "sched-cas", choice: "once", include: [1] }));
+
+    mocks.event({
+      type: "approval.request",
+      session_id: "sched-live",
+      execution_generation: 8,
+      payload: {
+        prompt_id: "sched-cas-deny",
+        execution_generation: 8,
+        approval_kind: "schedule",
+        command: "",
+        jobs: [{ index: 1, name: "아침 요약", summary: "매일 09:00" }],
+        choices: ["once", "deny"],
+      },
+    } as never);
+    const denyAction = controller.getPendingActions().find((item) => item.actionId === "sched-cas-deny")!;
+    controller.setApprovalSelection(denyAction, []);
+    await controller.resolveApproval("deny", denyAction);
+    expect(mocks.request).toHaveBeenCalledWith("approval.respond", expect.objectContaining({ prompt_id: "sched-cas-deny", choice: "deny" }));
+    await controller.disconnect();
+  } finally { mocks.wireMode = "legacy"; }
+});

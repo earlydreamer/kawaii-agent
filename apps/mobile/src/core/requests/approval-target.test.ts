@@ -47,6 +47,7 @@ describe('approvalTarget', () => {
     expect(parseApprovalJobs([{ index: 1, name: ` 아침${RLO} 요약 `, summary: '  매일  ' }]))
       .toEqual([{ index: 1, name: `아침${BS}u202e 요약`, summary: '매일' }]);
     expect(escapeMultilineWireText(`첫 줄\r\n둘째${RLO} 줄`)).toBe(`첫 줄\n둘째${BS}u202e 줄`);
+    expect(escapeMultilineWireText(`☀️ 👩‍💻\t첫 줄\r\n둘째${RLO}`)).toBe(`☀️ 👩‍💻\t첫 줄\n둘째${BS}u202e`);
   });
 });
 

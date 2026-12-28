@@ -30,8 +30,8 @@ export function parseApprovalKind(value: unknown): ApprovalKind | undefined {
 
 // 그려지지 않거나 줄을 끝내거나 주변 글자 순서를 바꾸는 코드 포인트. 공식 Desktop처럼 escape로 보여 준다.
 const HIDDEN_CHARS = /[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}⠀]/gu;
-// 여러 줄 설명·근거 문장은 정상 줄바꿈(\n)은 유지하고 BiDi·비가시 제어 문자만 escape한다.
-const HIDDEN_CHARS_KEEP_NEWLINE = /(?![\n])[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}⠀]/gu;
+// Preserve normal newlines, tabs, and emoji joiner/presentation code points while escaping hidden BiDi/control chars.
+const HIDDEN_CHARS_KEEP_NEWLINE = /(?![\n\t\u200d\ufe0f])[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}⠀]/gu;
 // U+0020이 아닌 공백류와 U+2423은 이름 안에서 escape로 보여, 공백만 다른 두 이름이 같아 보이지 않게 한다.
 const LOOKALIKE_SPACES = /(?! )[\p{Zs}␣]/gu;
 
