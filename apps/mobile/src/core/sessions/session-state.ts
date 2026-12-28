@@ -120,6 +120,22 @@ export interface SessionHost {
 const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' ? value as Record<string, unknown> : {};
 
+// Match desktop toolCompleteError: SessionRelay emits `is_error` boolean alongside a JSON result string.
+function toolCompleteError(payload: Record<string, unknown>): boolean {
+  if (typeof payload.is_error === 'boolean') return payload.is_error;
+  const direct = record(payload.result);
+  if (direct.error === true || Boolean(direct.error)) return true;
+  if (typeof payload.result === 'string' && payload.result.trim().startsWith('{')) {
+    try {
+      const parsed = record(JSON.parse(payload.result));
+      return parsed.error === true || Boolean(parsed.error);
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 export class SessionState {
   private snap: SessionSnapshot;
   private hints: SessionHints;
@@ -639,7 +655,7 @@ export class SessionState {
     } else if (event.type === 'tool.start' && this.snap.running) {
       this.set({ watchPhase: 'working' });
     } else if (event.type === 'tool.complete' && this.snap.running) {
-      this.set({ watchPhase: record(payload.result).error ? 'tool-error' : 'working' });
+      this.set({ watchPhase: toolCompleteError(payload) ? 'tool-error' : 'working' });
     } else if (event.type === 'message.complete') {
       const status = typeof payload.status === 'string' && payload.status ? payload.status : 'complete';
       const warning = typeof payload.warning === 'string' ? payload.warning.trim() : '';
@@ -710,7 +726,7 @@ export class SessionState {
         const durationS = typeof payload.duration_s === 'number' && Number.isFinite(payload.duration_s) ? payload.duration_s : undefined;
         this.host.activity({ key: `${runtimeId}:${toolId}:complete`, kind: 'tool.complete', runtimeSessionId: runtimeId,
           ...(tool ? { tool } : {}), ...(durationS !== undefined ? { durationS } : {}),
-          failed: Boolean(record(payload.result).error) });
+          failed: toolCompleteError(payload) });
       }
     } else if (event.type === 'message.complete') {
       const status = typeof payload.status === 'string' && payload.status ? payload.status : 'complete';

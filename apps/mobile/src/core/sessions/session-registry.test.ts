@@ -2518,6 +2518,32 @@ describe('SessionRegistry 최근 활동', () => {
     expect(JSON.stringify(activity)).not.toContain('result-secret');
   });
 
+  it('tool.complete는 is_error boolean을 최우선으로 삼고 없을 때만 JSON 문자열 result.error로 판정한다', async () => {
+    const { registry, snap, session } = await setup();
+    await registry.open('s1');
+    socket().emit('message.start', 'live-s1', { turn_id: 'turn-err' });
+
+    socket().emit('tool.complete', 'live-s1', { tool_id: 't-is-error', name: 'terminal', is_error: true, result: '{}' });
+    await vi.waitFor(() => expect(snap().activity.find(entry => entry.key === 'live-s1:t-is-error:complete')).toMatchObject({ failed: true }));
+    expect(session('s1').watchPhase).toBe('tool-error');
+
+    socket().emit('tool.complete', 'live-s1', { tool_id: 't-is-false', name: 'terminal', is_error: false, result: { error: 'ignored' } });
+    await vi.waitFor(() => expect(snap().activity.find(entry => entry.key === 'live-s1:t-is-false:complete')).toMatchObject({ failed: false }));
+    expect(session('s1').watchPhase).toBe('working');
+
+    socket().emit('tool.complete', 'live-s1', { tool_id: 't-legacy-json', name: 'terminal', result: '{"error":"BLOCKED"}' });
+    await vi.waitFor(() => expect(snap().activity.find(entry => entry.key === 'live-s1:t-legacy-json:complete')).toMatchObject({ failed: true }));
+    expect(session('s1').watchPhase).toBe('tool-error');
+
+    socket().emit('tool.complete', 'live-s1', { tool_id: 't-bad-json', name: 'terminal', result: '{invalid' });
+    await vi.waitFor(() => expect(snap().activity.find(entry => entry.key === 'live-s1:t-bad-json:complete')).toMatchObject({ failed: false }));
+    expect(session('s1').watchPhase).toBe('working');
+
+    socket().emit('tool.complete', 'live-s1', { tool_id: 't-is-error-empty', name: 'terminal', is_error: true, result: '' });
+    await vi.waitFor(() => expect(snap().activity.find(entry => entry.key === 'live-s1:t-is-error-empty:complete')).toMatchObject({ failed: true }));
+    expect(session('s1').watchPhase).toBe('tool-error');
+  });
+
   it('턴 결과는 turn_id로 기록하고 중복은 무시하며, 서버 error 이벤트는 실패 항목으로 남긴다', async () => {
     const { registry, snap } = await setup();
     await registry.open('s1');

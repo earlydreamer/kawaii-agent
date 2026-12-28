@@ -39,7 +39,7 @@
       [
         "expo-image-picker",
         {
-          "cameraPermission": "대화에 사진을 붙이려고 카메라를 사용해.",
+          "cameraPermission": "대화에 사진을 붙이려고 카메라를 사용해요.",
           "microphonePermission": false
         }
       ],
