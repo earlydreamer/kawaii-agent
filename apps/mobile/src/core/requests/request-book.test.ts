@@ -549,4 +549,34 @@ describe('RequestBook 전송 실패와 권위 있는 재전달', () => {
     expect(readMobileScheduleSelection('w-gen-open-cancel', jobs)).toEqual([1, 2]);
     expect(book.add({ ...req3.request, replayed: true }, req3.parsed, 2)).toBe(false);
   });
+
+  it('빈 reconcile과 세대 교체를 거쳐도 후속 approval.cancelled가 재등록을 차단하고 선택을 정리한다', async () => {
+    const { book } = setup();
+    const jobs = [
+      { index: 1, name: '아침', summary: '매일' },
+      { index: 2, name: '저녁', summary: '매일' },
+    ];
+
+    // Order 1: newGeneration -> empty reconcile -> cancelApprovals -> replayed add blocked.
+    const req1 = makeRequest('w-gen-empty-cancel', 'approval', { ...approvalParams('rt-1', 'r-gec'), kind: 'schedule', jobs });
+    book.add(req1.request, req1.parsed, 1);
+    toggleMobileScheduleJob('w-gen-empty-cancel', jobs, 2);
+    await book.respond('w-gen-empty-cancel', { choice: 'once', all: false, include: [1] }, 1, true);
+    book.newGeneration(2);
+    book.reconcile('rt-1', [], book.mark());
+    expect(readMobileScheduleSelection('w-gen-empty-cancel', jobs)).toEqual([1, 2]);
+    book.cancelApprovals('rt-1', ['r-gec']);
+    expect(book.add({ ...req1.request, replayed: true }, req1.parsed, 2)).toBe(false);
+
+    // Order 2: empty reconcile -> newGeneration -> cancelApprovals -> replayed add blocked.
+    const req2 = makeRequest('w-empty-gen-cancel', 'approval', { ...approvalParams('rt-1', 'r-egc'), kind: 'schedule', jobs });
+    book.add(req2.request, req2.parsed, 1);
+    toggleMobileScheduleJob('w-empty-gen-cancel', jobs, 2);
+    await book.respond('w-empty-gen-cancel', { choice: 'once', all: false, include: [1] }, 1, true);
+    book.reconcile('rt-1', [], book.mark());
+    expect(readMobileScheduleSelection('w-empty-gen-cancel', jobs)).toEqual([1, 2]);
+    book.newGeneration(2);
+    book.cancelApprovals('rt-1', ['r-egc']);
+    expect(book.add({ ...req2.request, replayed: true }, req2.parsed, 2)).toBe(false);
+  });
 });

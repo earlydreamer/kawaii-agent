@@ -7,7 +7,7 @@ import { GatewayAuthError, GatewayLoginError } from "./transport/gateway-auth";
 
 const mocks = vi.hoisted(() => ({
   connect: vi.fn(), disconnect: vi.fn(), closeSocket: vi.fn(), load: vi.fn(), save: vi.fn(),
-  request: vi.fn(), readImage: vi.fn(), readFile: vi.fn(), downloadFile: vi.fn(), listProfiles: vi.fn(), createProfile: vi.fn(),
+  request: vi.fn(), respondToServerRequest: vi.fn(), readImage: vi.fn(), readFile: vi.fn(), downloadFile: vi.fn(), listProfiles: vi.fn(), createProfile: vi.fn(),
   renameProfile: vi.fn(), deleteProfile: vi.fn(), listToolsets: vi.fn(), setToolsetEnabled: vi.fn(),
   getToolsetConfig: vi.fn(), getToolsetModels: vi.fn(), selectToolsetProvider: vi.fn(),
   selectToolsetModel: vi.fn(), runToolsetPostSetup: vi.fn(), setToolsetEnv: vi.fn(),
@@ -59,6 +59,7 @@ vi.mock("./transport/gateway-connection", () => ({ GatewayConnection: class {
   connect = mocks.connect; disconnect = mocks.disconnect;
   closeSocket = mocks.closeSocket;
   request = mocks.request;
+  respondToServerRequest = mocks.respondToServerRequest;
   readImage = mocks.readImage;
   readFile = mocks.readFile;
   downloadFile = mocks.downloadFile;
@@ -5412,4 +5413,107 @@ it("guards batched schedule approvals with atomic toggle revisions, main CAS sel
 
     await controller.disconnect();
   } finally { mocks.wireMode = "legacy"; }
+});
+
+it("handles global approval.cancelled and retains server-request selections across reconnect replays until dropped or cancelled", async () => {
+  const prevConnect = mocks.connect.getMockImplementation();
+  const prevRequest = mocks.request.getMockImplementation();
+  try {
+    mocks.wireMode = "legacy";
+    mocks.respondToServerRequest.mockReset();
+    let resumeOpenRequests: Array<Record<string, unknown>> = [];
+    mocks.connect.mockResolvedValue({ baseUrl: "http://127.0.0.1:32123", profileId: "charlotte", source: "active-profile" as const, localTargetId: "local-srq" });
+    mocks.request.mockImplementation(async (method) => {
+      if (method === "session.create" || method === "session.resume") {
+        return {
+          session_id: "srq-live",
+          stored_session_id: "srq-live",
+          messages: [],
+          running: resumeOpenRequests.length > 0,
+          open_requests: resumeOpenRequests,
+          info: {},
+        };
+      }
+      if (method === "session.list") return { sessions: [] };
+      if (method === "active.sessions") return { sessions: [] };
+      if (method === "model.options") return { options: [] };
+      return {};
+    });
+
+    const controller = new AgentController(() => undefined);
+    await controller.initialize();
+    await controller.connect();
+
+    const batchJobs = [
+      { index: 1, name: "아침 요약", summary: "매일 09:00" },
+      { index: 2, name: "주간 정리", summary: "금요일 18:00" },
+    ];
+    const selectionsMap = (controller as unknown as { scheduleSelections: Map<string, unknown> }).scheduleSelections;
+
+    // R5-01: global approval.cancelled (empty outer session_id) removes legacy approval and clears scheduleSelections.
+    mocks.event({
+      type: "approval.request",
+      session_id: "srq-live",
+      payload: { request_id: "leg-global-cancel", approval_kind: "schedule", command: "", jobs: batchJobs, choices: ["once", "deny"] },
+    } as never);
+    const legAction = controller.getPendingActions().find((item) => item.actionId === "leg-global-cancel")!;
+    controller.toggleApprovalJob(legAction, 2, false);
+    expect(selectionsMap.size).toBe(1);
+    mocks.event({
+      type: "approval.cancelled",
+      session_id: "",
+      payload: { session_id: "srq-live", stored_session_id: "srq-live", reason: "timeout", cancelled_count: 1, request_ids: ["leg-global-cancel"] },
+    } as never);
+    expect(controller.getPendingActions()).toEqual([]);
+    expect(selectionsMap.size).toBe(0);
+
+    // P3-1: server-request approval keeps held selection across reconnect when re-opened in open_requests,
+    // and clears it when absent from open_requests or cancelled by request.cancel.
+    const emitServerRequest = (wireId: string, requestId: string) => mocks.event({
+      type: "approval.request",
+      session_id: "srq-live",
+      serverRequestId: wireId,
+      payload: { request_id: requestId, approval_kind: "schedule", command: "", jobs: batchJobs, choices: ["once", "deny"] },
+    } as never);
+
+    emitServerRequest("wire-replay", "srq-replay");
+    const srqAction = () => controller.getPendingActions().find((item) => item.actionId === "srq-replay")!;
+    controller.toggleApprovalJob(srqAction(), 2, false);
+    await controller.resolveApproval("once", srqAction(), [1]);
+    expect(mocks.respondToServerRequest).toHaveBeenCalledWith("wire-replay", "srq-live", { choice: "once", all: false, include: [1] });
+    expect(selectionsMap.size).toBe(1);
+
+    // Reconnect with same request still present in open_requests -> unchecked job 2 stays unchecked.
+    resumeOpenRequests = [{
+      id: "wire-replay",
+      method: "approval",
+      params: { session_id: "srq-live", request_id: "srq-replay", approval_kind: "schedule", command: "", jobs: batchJobs, choices: ["once", "deny"] },
+    }];
+    await controller.disconnect();
+    await controller.connect();
+    expect(srqAction().selectedJobs).toEqual([1]);
+
+    // Answer again, then reconnect with empty open_requests -> held selection is cleared.
+    await controller.resolveApproval("once", srqAction(), [1]);
+    resumeOpenRequests = [];
+    await controller.disconnect();
+    await controller.connect();
+    expect(controller.getPendingActions()).toEqual([]);
+    expect(selectionsMap.size).toBe(0);
+
+    // request.cancel clears held server-request selection immediately.
+    emitServerRequest("wire-cancel", "srq-cancel");
+    const cancelAction = () => controller.getPendingActions().find((item) => item.actionId === "srq-cancel")!;
+    controller.toggleApprovalJob(cancelAction(), 2, false);
+    await controller.resolveApproval("once", cancelAction(), [1]);
+    expect(selectionsMap.size).toBe(1);
+    mocks.event({ type: "request.cancel", session_id: "srq-live", payload: { id: "wire-cancel", method: "approval", reason: "answered" } } as never);
+    expect(selectionsMap.size).toBe(0);
+
+    await controller.disconnect();
+  } finally {
+    mocks.wireMode = "legacy";
+    if (prevConnect) mocks.connect.mockImplementation(prevConnect);
+    if (prevRequest) mocks.request.mockImplementation(prevRequest);
+  }
 });

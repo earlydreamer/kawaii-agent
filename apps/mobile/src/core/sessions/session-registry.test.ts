@@ -2290,6 +2290,21 @@ describe('SessionRegistry 허용·질문 요청', () => {
     await vi.waitFor(() => expect(snap().requests.map(entry => entry.wireId)).toEqual(['srq-2', 'srq-3']));
   });
 
+  it('전역 approval.cancelled(빈 바깥 session_id)도 payload.session_id로 같은 세션 approval만 내린다', async () => {
+    const { registry, snap } = await setup();
+    await registry.open('s1');
+    sendRequest('srq-1', 'approval', approvalParams('live-s1', 'req-1'));
+    sendRequest('srq-2', 'approval', approvalParams('live-s1', 'req-2'));
+    sendRequest('srq-3', 'clarify', clarifyParams('live-s1'));
+    await vi.waitFor(() => expect(snap().requests).toHaveLength(3));
+    socket().emit('approval.cancelled', '', { session_id: 'live-s1', stored_session_id: 's1', reason: 'timeout', cancelled_count: 1, request_ids: ['req-1'] });
+    await vi.waitFor(() => expect(snap().requests.map(entry => entry.wireId)).toEqual(['srq-2', 'srq-3']));
+    // Ignore global event targeting another session.
+    socket().emit('approval.cancelled', '', { session_id: 'live-other', stored_session_id: 'other', reason: 'timeout', cancelled_count: 1, request_ids: ['req-2'] });
+    await frames();
+    expect(snap().requests.map(entry => entry.wireId)).toEqual(['srq-2', 'srq-3']);
+  });
+
   it('폰 응답은 approval {choice, all:false} frame을 보내고 목록에서 내리며 같은 세대의 같은 wire id는 무시한다', async () => {
     const { registry, snap } = await setup();
     await registry.open('s1');

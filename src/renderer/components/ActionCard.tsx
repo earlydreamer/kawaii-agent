@@ -6,7 +6,11 @@ import { actionKey, type ActionReference, type PendingAction } from "../../share
 import { approvalLabel } from "../lib/format";
 import {
   applyServerScheduleSelection,
+  beginScheduleToggle,
   clearScheduleSelection,
+  clearScheduleToggleError,
+  completeScheduleToggle,
+  failScheduleToggle,
   getScheduleSelectionsSnapshot,
   readScheduleSelection,
   readScheduleSelectionEntry,
@@ -14,6 +18,15 @@ import {
   subscribeScheduleSelections,
 } from "../lib/schedule-selection";
 import type { ApprovalTarget } from "../../shared/approval-target";
+
+function hasCoveringModalDialog(...ownRoots: Array<HTMLElement | null>): boolean {
+  const modals = document.querySelectorAll<HTMLElement>('[aria-modal="true"]');
+  for (const modal of modals) {
+    if (ownRoots.some((root) => root && (root.contains(modal) || modal.contains(root)))) continue;
+    return true;
+  }
+  return false;
+}
 
 interface DeferredChoiceItem {
   choice: ApprovalChoice;
@@ -59,18 +72,12 @@ export function ActionCard({
   const [error, setError] = useState<string>();
   const [menuOpen, setMenuOpen] = useState(false);
   const [confirmAlways, setConfirmAlways] = useState(false);
-  const [syncingSelection, setSyncingSelection] = useState(false);
   const [menuPos, setMenuPos] = useState<{ left: number; top: number; width: number; maxHeight: number }>();
   const localSelections = useSyncExternalStore(subscribeScheduleSelections, getScheduleSelectionsSnapshot);
   const key = action ? actionKey(action) : undefined;
   const selectionKey = action ? `${action.sessionId}\0${action.actionId}` : undefined;
   const serverSelectionKey = action?.selectedJobs ? action.selectedJobs.join(",") : undefined;
-  const confirmedSelectionRef = useRef<{ key: string; jobs: number[]; version: number } | undefined>(undefined);
   const lastAppliedPropRef = useRef<string | undefined>(undefined);
-  const hasRpcResultRef = useRef(false);
-  const batchErrorRef = useRef<string | undefined>(undefined);
-  const pendingSelectCount = useRef(0);
-  const selectSeq = useRef(0);
   const current = useRef(key);
   current.current = key;
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -84,6 +91,9 @@ export function ActionCard({
   const isClarify = action?.kind === "clarify";
   const jobs = !isClarify ? action?.jobs : undefined;
   const hasJobs = Boolean(jobs?.length);
+  const localEntry = hasJobs && action ? readScheduleSelectionEntry(action, localSelections) : undefined;
+  const syncingSelection = (localEntry?.pendingCount ?? 0) > 0;
+  const visibleError = error ?? localEntry?.lastError;
   const activeSelectedJobs = hasJobs && action ? readScheduleSelection(action, localSelections) : [];
   const allowDisabled = disabled || syncingSelection || !action || (hasJobs && activeSelectedJobs.length === 0);
   const isScheduleCard = action?.approvalKind === "schedule" || action?.approvalKind === "schedule_edit";
@@ -95,42 +105,32 @@ export function ActionCard({
     setBusy(false);
     setMenuOpen(false);
     setConfirmAlways(false);
-    confirmedSelectionRef.current = undefined;
     lastAppliedPropRef.current = undefined;
-    hasRpcResultRef.current = false;
-    batchErrorRef.current = undefined;
-    pendingSelectCount.current = 0;
-    selectSeq.current += 1;
-    setSyncingSelection(false);
   }, [key]);
   useEffect(() => {
     if (!action || !hasJobs || serverSelectionKey === undefined) {
       lastAppliedPropRef.current = undefined;
       return;
     }
-    if (pendingSelectCount.current > 0) return;
+    const prevEntry = readScheduleSelectionEntry(action);
+    if ((prevEntry?.pendingCount ?? 0) > 0) return;
     const incomingVersion = action.selectionVersion ?? 0;
     const propToken = `${selectionKey}\u0001${incomingVersion}\u0001${serverSelectionKey}`;
-    const prevEntry = readScheduleSelectionEntry(action);
-    if (prevEntry && incomingVersion < prevEntry.version) {
-      if (prevEntry.version >= 0 && confirmedSelectionRef.current?.key !== selectionKey) {
-        confirmedSelectionRef.current = { key: selectionKey!, jobs: [...prevEntry.jobs], version: prevEntry.version };
-      }
-      return;
-    }
-    const confirmed = confirmedSelectionRef.current?.key === selectionKey ? confirmedSelectionRef.current : undefined;
-    if (confirmed && incomingVersion < confirmed.version) return;
-    if (lastAppliedPropRef.current === propToken && prevEntry !== undefined) return;
-    const sameJobs = prevEntry !== undefined
-      && prevEntry.jobs.length === action.selectedJobs!.length
-      && prevEntry.jobs.every((idx, pos) => idx === action.selectedJobs![pos]);
-    const hadConfirmed = prevEntry !== undefined && prevEntry.version >= 0;
+    if (prevEntry && prevEntry.version >= 0 && incomingVersion < prevEntry.version) return;
+    if (lastAppliedPropRef.current === propToken && prevEntry?.confirmedJobs !== undefined) return;
+    const prevConfirmed = prevEntry?.confirmedJobs ?? prevEntry?.jobs;
+    const sameJobs = prevConfirmed !== undefined
+      && prevConfirmed.length === action.selectedJobs!.length
+      && prevConfirmed.every((idx, pos) => idx === action.selectedJobs![pos]);
+    const hadConfirmed = prevEntry !== undefined && prevEntry.version >= 0 && prevEntry.confirmedJobs !== undefined;
     applyServerScheduleSelection(action, action.selectedJobs!, incomingVersion);
-    confirmedSelectionRef.current = { key: selectionKey!, jobs: [...action.selectedJobs!], version: incomingVersion };
     lastAppliedPropRef.current = propToken;
     if (hadConfirmed && !sameJobs) {
+      const active = document.activeElement;
+      const cardOwnedFocus = Boolean(active && (bodyRef.current?.contains(active) || buttonsRef.current?.contains(active)));
+      const shouldRestoreFocus = cardOwnedFocus && !hasCoveringModalDialog(bodyRef.current, buttonsRef.current);
       setConfirmAlways((wasOpen) => {
-        if (wasOpen) focusAfterConfirmClose();
+        if (wasOpen && shouldRestoreFocus) focusAfterConfirmClose({ onlyIfCardOwned: true });
         return false;
       });
     }
@@ -194,6 +194,7 @@ export function ActionCard({
     }
     function onConfirmKeyDown(event: globalThis.KeyboardEvent) {
       if (!confirmAlways || event.key !== "Escape" || event.defaultPrevented) return;
+      if (hasCoveringModalDialog(bodyRef.current, buttonsRef.current)) return;
       const active = document.activeElement;
       const insideCard = Boolean(active && (bodyRef.current?.contains(active) || buttonsRef.current?.contains(active)));
       const onDocumentRoot = !active || active === document.body || active === document.documentElement;
@@ -212,8 +213,15 @@ export function ActionCard({
       document.removeEventListener("keydown", onConfirmKeyDown);
     };
   }, [menuOpen, confirmAlways]);
-  function focusAfterConfirmClose() {
+  function focusAfterConfirmClose(options?: { onlyIfCardOwned?: boolean }) {
     requestAnimationFrame(() => {
+      if (hasCoveringModalDialog(bodyRef.current, buttonsRef.current)) return;
+      if (options?.onlyIfCardOwned) {
+        const active = document.activeElement;
+        const onDocumentRoot = !active || active === document.body || active === document.documentElement;
+        const insideCard = Boolean(active && (bodyRef.current?.contains(active) || buttonsRef.current?.contains(active)));
+        if (!onDocumentRoot && !insideCard) return;
+      }
       if (menuTriggerRef.current && !menuTriggerRef.current.disabled) {
         menuTriggerRef.current.focus();
         return;
@@ -233,6 +241,7 @@ export function ActionCard({
     const submitted = key;
     setBusy(true);
     setError(undefined);
+    if (action) clearScheduleToggleError(action);
     try {
       await send();
     } catch (reason) {
@@ -271,7 +280,7 @@ export function ActionCard({
 
   return (
     <>
-      {error && <p className="error-banner" role="alert">{error}</p>}
+      {visibleError && <p className="error-banner" role="alert">{visibleError}</p>}
       {action?.submission === "uncertain" && <p className="muted" role="status">응답 접수 여부를 확인하지 못했어요. 다시 연결해서 현재 요청을 확인해주세요. 자동으로 재전송하지 않았어요.</p>}
       {isClarify ? <form className="clarify-form" onSubmit={(event) => {
         event.preventDefault();
@@ -333,61 +342,23 @@ export function ActionCard({
                       const next = checked
                         ? jobs!.map((item) => item.index).filter((idx) => idx === job.index || currentPicked.includes(idx))
                         : currentPicked.filter((idx) => idx !== job.index);
-                      if (pendingSelectCount.current === 0 && confirmedSelectionRef.current?.key !== selectionKey) {
-                        const prevEntry = readScheduleSelectionEntry(action);
-                        if (prevEntry && prevEntry.version >= 0) {
-                          confirmedSelectionRef.current = { key: selectionKey!, jobs: [...prevEntry.jobs], version: prevEntry.version };
-                        }
-                      }
-                      setScheduleSelection(action, next);
                       if (onToggleJob) {
-                        const submittedKey = key;
-                        const submittedSelectionKey = selectionKey!;
-                        const startingBatch = pendingSelectCount.current === 0;
-                        pendingSelectCount.current += 1;
-                        setSyncingSelection(true);
-                        if (startingBatch) {
-                          batchErrorRef.current = undefined;
-                          setError(undefined);
-                        }
+                        const fallbackConfirmed = action.selectedJobs ?? jobs!.map((item) => item.index);
+                        const fallbackVersion = action.selectionVersion ?? 0;
+                        setError(undefined);
+                        beginScheduleToggle(action, next, fallbackConfirmed, fallbackVersion);
                         Promise.resolve(onToggleJob(action, job.index, checked)).then((result) => {
-                          if (current.current !== submittedKey) return;
-                          const hasResult = Boolean(result && Array.isArray(result.selectedJobs) && typeof result.selectionVersion === "number");
-                          if (hasResult) {
-                            hasRpcResultRef.current = true;
-                            const prev = confirmedSelectionRef.current?.key === submittedSelectionKey ? confirmedSelectionRef.current : undefined;
-                            if (!prev || result!.selectionVersion >= prev.version) {
-                              confirmedSelectionRef.current = {
-                                key: submittedSelectionKey,
-                                jobs: [...result!.selectedJobs],
-                                version: result!.selectionVersion,
-                              };
-                            }
-                          }
-                          pendingSelectCount.current = Math.max(0, pendingSelectCount.current - 1);
-                          if (pendingSelectCount.current === 0) {
-                            const shouldApply = hasRpcResultRef.current;
-                            hasRpcResultRef.current = false;
-                            const latest = confirmedSelectionRef.current?.key === submittedSelectionKey ? confirmedSelectionRef.current : undefined;
-                            if (shouldApply && latest) applyServerScheduleSelection(action, latest.jobs, latest.version);
-                            if (batchErrorRef.current) setError(batchErrorRef.current);
-                            setSyncingSelection(false);
-                          }
+                          const confirmed = result && Array.isArray(result.selectedJobs) && typeof result.selectionVersion === "number"
+                            ? result
+                            : undefined;
+                          // Always settle the module store so remounted cards converge even if this instance unmounted.
+                          completeScheduleToggle(action, confirmed);
                         }, (reason) => {
-                          if (current.current !== submittedKey) return;
                           const message = reason instanceof Error ? reason.message : String(reason);
-                          batchErrorRef.current = message;
-                          setError(message);
-                          pendingSelectCount.current = Math.max(0, pendingSelectCount.current - 1);
-                          if (pendingSelectCount.current === 0) {
-                            hasRpcResultRef.current = false;
-                            const fallback = confirmedSelectionRef.current?.key === submittedSelectionKey
-                              ? confirmedSelectionRef.current
-                              : (action.selectedJobs ? { jobs: action.selectedJobs, version: action.selectionVersion ?? 0 } : undefined);
-                            if (fallback) applyServerScheduleSelection(action, fallback.jobs, fallback.version);
-                            setSyncingSelection(false);
-                          }
+                          failScheduleToggle(action, message);
                         });
+                      } else {
+                        setScheduleSelection(action, next);
                       }
                     }}
                   />

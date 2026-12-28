@@ -178,6 +178,10 @@ export class GatewayConversation {
     if (current()) this.emit({ type: "conversation.progress" });
   }
 
+  getServerRequestId(requestId: string, kind: "approval" | "clarify"): string | undefined {
+    return this.actions.get(actionId(kind, requestId))?.serverRequestId;
+  }
+
   getPendingActions(): Array<Omit<PendingAction, "generation"> & { order: number }> {
     if (this.disposed || !this.identity || !this.runId) return [];
     return [...this.actions.values()].map((action) => ({
@@ -1260,8 +1264,27 @@ export class GatewayConversation {
   }
 
   private handle(event: GatewayEvent): void {
-    if (!this.identity || event.session_id !== this.identity.liveId) return;
+    if (!this.identity) return;
     const payload = record(event.payload);
+    // Official v1.1.2 broadcasts approval.cancelled globally with empty outer session_id.
+    if (event.type === "approval.cancelled" && !event.session_id) {
+      if (string(payload.session_id) !== this.identity.liveId && string(payload.stored_session_id) !== this.identity.storedId) return;
+      ++this.revision;
+      const ids = Array.isArray(payload.request_ids)
+        ? payload.request_ids.filter((id): id is string => typeof id === "string" && id.length > 0)
+        : [];
+      for (const id of ids) {
+        const key = actionId("approval", id);
+        const existing = this.actions.get(key);
+        if (existing?.serverRequestId) this.cancelledServerRequests.add(existing.serverRequestId);
+        this.resolvedActions.add(key);
+        if (this.actions.delete(key) && this.runId) {
+          this.emit({ type: "action.resolved", runId: this.runId, actionId: id, kind: "approval" });
+        }
+      }
+      return;
+    }
+    if (event.session_id !== this.identity.liveId) return;
     if (this.isCanonical) {
       const frame = event as unknown as Row;
       const generation = frame.execution_generation ?? payload.execution_generation;
@@ -1409,6 +1432,21 @@ export class GatewayConversation {
       this.resolvedActions.add(key);
       if (this.actions.delete(key) && this.runId) {
         this.emit({ type: "action.resolved", runId: this.runId, actionId: id, kind });
+      }
+      return;
+    }
+    if (event.type === "approval.cancelled") {
+      const ids = Array.isArray(payload.request_ids)
+        ? payload.request_ids.filter((id): id is string => typeof id === "string" && id.length > 0)
+        : [];
+      for (const id of ids) {
+        const key = actionId("approval", id);
+        const existing = this.actions.get(key);
+        if (existing?.serverRequestId) this.cancelledServerRequests.add(existing.serverRequestId);
+        this.resolvedActions.add(key);
+        if (this.actions.delete(key) && this.runId) {
+          this.emit({ type: "action.resolved", runId: this.runId, actionId: id, kind: "approval" });
+        }
       }
       return;
     }
