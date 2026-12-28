@@ -695,9 +695,16 @@ export class SessionRegistry {
         const removed = this.requests.cancel(payload.id, payload.method, event.session_id);
         if (removed) this.logEnded([removed]);
       }
-    } else if (event.type === 'approval.cancelled' && event.session_id) {
-      const ids = Array.isArray(payload.request_ids) ? payload.request_ids.filter((id): id is string => typeof id === 'string') : [];
-      this.logEnded(this.requests.cancelApprovals(event.session_id, ids));
+    } else if (event.type === 'approval.cancelled') {
+      const payloadSessionId = typeof payload.session_id === 'string' ? payload.session_id : '';
+      const payloadStoredId = typeof payload.stored_session_id === 'string' ? payload.stored_session_id : '';
+      const targetRuntimeId = event.session_id
+        || payloadSessionId
+        || (payloadStoredId ? this.states.get(payloadStoredId)?.runtimeId ?? '' : '');
+      if (targetRuntimeId) {
+        const ids = Array.isArray(payload.request_ids) ? payload.request_ids.filter((id): id is string => typeof id === 'string') : [];
+        this.logEnded(this.requests.cancelApprovals(targetRuntimeId, ids));
+      }
     }
     for (const state of this.states.values()) state.receive(event);
   }

@@ -131,6 +131,8 @@ export class AgentController {
   private readonly pendingImages = new Map<string, Map<string, string[] | undefined>>();
   /** Shared job selection for batched schedule approval cards across windows (keyed by sessionId + actionId). */
   private readonly scheduleSelections = new Map<string, { jobs: number[]; version: number }>();
+  /** Server-request approval selections retained until server settlement or reconnect snapshot drop. */
+  private readonly heldServerRequestSelections = new Map<string, { sessionId: string; actionId: string; serverRequestId: string }>();
   private scheduleSelectionVersion = 0;
   private scheduleSelectionScope?: string;
   /** `<userData>/avatars`의 사용자 소유 팩 저장소. */
@@ -438,6 +440,7 @@ export class AgentController {
       const selectionScope = connectionScope(target);
       if (this.scheduleSelectionScope !== selectionScope) {
         this.scheduleSelections.clear();
+        this.heldServerRequestSelections.clear();
         this.scheduleSelectionScope = selectionScope;
       }
       this.capabilities = { features: {
@@ -1376,8 +1379,24 @@ export class AgentController {
         throw new Error("선택한 예약 작업이 변경됐어요. 최신 선택을 확인한 뒤 다시 눌러주세요.");
       }
     }
-    await conversation.respondApproval(action.actionId, choice, include);
-    this.scheduleSelections.delete(scheduleSelectionKey(action.sessionId, action.actionId));
+    const serverRequestId = conversation.getServerRequestId(action.actionId, "approval");
+    const selKey = scheduleSelectionKey(action.sessionId, action.actionId);
+    if (serverRequestId && this.scheduleSelections.has(selKey)) {
+      this.heldServerRequestSelections.set(selKey, {
+        sessionId: action.sessionId,
+        actionId: action.actionId,
+        serverRequestId,
+      });
+    }
+    try {
+      await conversation.respondApproval(action.actionId, choice, include);
+    } catch (error) {
+      this.heldServerRequestSelections.delete(selKey);
+      throw error;
+    }
+    if (!serverRequestId) {
+      this.scheduleSelections.delete(selKey);
+    }
   }
 
   async resolveClarify(action: ActionReference, answers: Record<string, string>): Promise<void> {
@@ -2007,6 +2026,21 @@ export class AgentController {
     return { wireMode: () => gateway.wireMode, fences: this.canonicalFences, ensureExplicitAttachments: () => gateway.ensureExplicitAttachments(), readImage: (path) => gateway.readImage(path) };
   }
 
+  private reconcileHeldServerRequestSelections(storedId: string, conversation: GatewayConversation): void {
+    const openIds = new Set(
+      conversation.getPendingActions()
+        .filter((item) => item.kind === "approval")
+        .map((item) => item.actionId),
+    );
+    for (const [selKey, held] of this.heldServerRequestSelections) {
+      if (held.sessionId !== storedId) continue;
+      this.heldServerRequestSelections.delete(selKey);
+      if (!openIds.has(held.actionId)) {
+        this.scheduleSelections.delete(selKey);
+      }
+    }
+  }
+
   /** 세션 이벤트를 소유 conversation으로 보낸다. open 진행 중이면 버퍼에 쌓인다. */
   private routeGatewayEvent(event: GatewayEvent): void {
     if (!event.session_id && (event.type === "notification.show" || event.type === "notification.clear")) {
@@ -2017,8 +2051,35 @@ export class AgentController {
       this.broadcast({ type: "conversation.progress" });
       return;
     }
-    const direct = event.session_id ? this.conversations.get(event.session_id) : undefined;
-    const payload = event.payload as Record<string, unknown> | undefined;
+    const payload = event.payload && typeof event.payload === "object" ? event.payload as Record<string, unknown> : undefined;
+    const payloadSessionId = typeof payload?.session_id === "string" ? payload.session_id : "";
+    const payloadStoredId = typeof payload?.stored_session_id === "string" ? payload.stored_session_id : "";
+    const direct = (event.session_id ? this.conversations.get(event.session_id) : undefined)
+      ?? (event.type === "approval.cancelled"
+        ? ((payloadSessionId ? this.conversations.get(payloadSessionId) : undefined)
+          ?? (payloadStoredId ? this.findByStoredId(payloadStoredId) : undefined))
+        : undefined);
+    if (event.type === "request.cancel" && payload?.method === "approval" && typeof payload.id === "string") {
+      for (const [selKey, held] of this.heldServerRequestSelections) {
+        if (held.serverRequestId !== payload.id) continue;
+        this.heldServerRequestSelections.delete(selKey);
+        this.scheduleSelections.delete(selKey);
+      }
+    } else if (event.type === "approval.expire" && direct?.identity?.storedId && typeof payload?.request_id === "string") {
+      const selKey = scheduleSelectionKey(direct.identity.storedId, payload.request_id);
+      this.heldServerRequestSelections.delete(selKey);
+      this.scheduleSelections.delete(selKey);
+    } else if (event.type === "approval.cancelled" && Array.isArray(payload?.request_ids)) {
+      const targetStoredId = direct?.identity?.storedId || payloadStoredId;
+      if (targetStoredId) {
+        for (const id of payload.request_ids) {
+          if (typeof id !== "string" || !id) continue;
+          const selKey = scheduleSelectionKey(targetStoredId, id);
+          this.heldServerRequestSelections.delete(selKey);
+          this.scheduleSelections.delete(selKey);
+        }
+      }
+    }
     if (this.gateway?.wireMode === "canonical" && event.type === "session.updated" && payload?.operation === "model"
       && payload.status === "confirmation_required" && typeof payload.confirm === "string" && direct?.identity
       && payload.payload && typeof payload.payload === "object") {
@@ -2055,15 +2116,24 @@ export class AgentController {
       ? ({ ...event, sessionId: storedId } as HarnessEvent)
       : event;
     if (event.type === "action.resolved" && event.actionId && storedId) {
-      this.scheduleSelections.delete(scheduleSelectionKey(storedId, event.actionId));
+      const selKey = scheduleSelectionKey(storedId, event.actionId);
+      if (!this.heldServerRequestSelections.has(selKey)) {
+        this.scheduleSelections.delete(selKey);
+      }
     }
     if (storedId && (event.type === "run.completed" || event.type === "run.failed" || event.type === "run.cancelled")) {
       const prefix = `${storedId}\0`;
       for (const key of this.scheduleSelections.keys()) {
         if (key.startsWith(prefix)) this.scheduleSelections.delete(key);
       }
+      for (const key of this.heldServerRequestSelections.keys()) {
+        if (key.startsWith(prefix)) this.heldServerRequestSelections.delete(key);
+      }
     }
-    if (event.type === "session.ready" && conversation.identity) this.publishIdentity(conversation, conversation.identity);
+    if (event.type === "session.ready" && conversation.identity) {
+      this.reconcileHeldServerRequestSelections(conversation.identity.storedId, conversation);
+      this.publishIdentity(conversation, conversation.identity);
+    }
     this.syncSessionRuntimeFlags();
     this.broadcast(stamped);
     if (["run.completed", "run.failed", "run.cancelled"].includes(event.type)) void this.refreshGatewaySessions();

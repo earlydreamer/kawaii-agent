@@ -3,11 +3,13 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, expect, it, vi } from "vitest";
 import { ActionSurface } from "./ActionSurface";
 import { DockedAction } from "../components/DockedAction";
+import { SettingsModal } from "../components/SettingsModal";
 import { resetScheduleSelections } from "../lib/schedule-selection";
 
 afterEach(() => {
   cleanup();
   resetScheduleSelections();
+  delete (window as unknown as { agentClient?: unknown }).agentClient;
 });
 
 it("shows restored locked answers as read-only and submits only editable questions", async () => {
@@ -596,7 +598,9 @@ it("moves focus to the first checkbox when external selection drops to zero and 
   act(() => { dialog.dispatchEvent(prevented); });
   expect(screen.getByRole("alertdialog")).toBeTruthy();
 
-  // External drop to zero closes confirm and moves focus to the first enabled checkbox instead of document.body.
+  // External drop to zero closes confirm and moves focus to the first enabled checkbox instead of document.body
+  // when focus was owned by the confirmation dialog.
+  dialog.focus();
   view.rerender(
     <div>
       <button type="button">외부 모달 버튼</button>
@@ -605,4 +609,127 @@ it("moves focus to the first checkbox when external selection drops to zero and 
   );
   expect(screen.queryByRole("alertdialog")).toBeNull();
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("checkbox", { name: /작업 1/ })));
+});
+
+it("keeps SettingsModal focus on external zero-selection drop and lets modal handle first Escape on body focus", async () => {
+  (window as unknown as { agentClient: unknown }).agentClient = {
+    listAvatarPacks: vi.fn().mockResolvedValue({ packs: [], directory: "C:/avatars" }),
+    selectAvatarPack: vi.fn().mockResolvedValue({}),
+    saveConnection: vi.fn().mockResolvedValue(undefined),
+    showManagementWindow: vi.fn().mockResolvedValue(undefined),
+  };
+  const onClose = vi.fn();
+  const settings = {
+    alwaysOnTop: false,
+    clickThrough: false,
+    characterState: "idle",
+    closeBehavior: "tray" as const,
+    connection: { baseUrl: "http://127.0.0.1:8000", mode: "local-attach" as const, routing: "follow-active" as const, closeBehavior: "tray" as const },
+  };
+  const action = {
+    generation: 1,
+    sessionId: "stored",
+    runId: "run-1",
+    actionId: "sched-modal-coexist",
+    kind: "approval" as const,
+    approvalKind: "schedule" as const,
+    jobs: [
+      { index: 1, name: "작업 1", summary: "매일 09:00" },
+      { index: 2, name: "작업 2", summary: "매일 10:00" },
+    ],
+    selectedJobs: [1, 2],
+    selectionVersion: 0,
+    choices: ["once", "session", "always", "deny"] as Array<"once" | "session" | "always" | "deny">,
+  };
+
+  const view = render(
+    <div>
+      <DockedAction action={action} onResolve={vi.fn()} onClarify={vi.fn()} />
+    </div>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "다른 선택" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: /새 예약 항상 허용/ }));
+  expect(screen.getByRole("alertdialog")).toBeTruthy();
+
+  // Open SettingsModal over the confirmation dialog; focus lands in baseUrl input.
+  view.rerender(
+    <div>
+      <DockedAction action={action} onResolve={vi.fn()} onClarify={vi.fn()} />
+      <SettingsModal settings={settings} onClose={onClose} onSaved={vi.fn()} />
+    </div>,
+  );
+  const baseUrlInput = screen.getByLabelText("Hermes 주소");
+  expect(document.activeElement).toBe(baseUrlInput);
+
+  // Claude P3: When focus is on document.body while modal is open, Escape closes modal only (confirm stays open).
+  baseUrlInput.blur();
+  expect(document.activeElement).toBe(document.body);
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  expect(onClose).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("alertdialog")).toBeTruthy();
+
+  // R5-02: Refocus modal input; external selection drop to zero closes confirm without stealing focus from modal.
+  baseUrlInput.focus();
+  view.rerender(
+    <div>
+      <DockedAction action={{ ...action, selectedJobs: [], selectionVersion: 1 }} onResolve={vi.fn()} onClarify={vi.fn()} />
+      <SettingsModal settings={settings} onClose={onClose} onSaved={vi.fn()} />
+    </div>,
+  );
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  await act(async () => {
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  expect(document.activeElement).toBe(baseUrlInput);
+});
+
+it("recovers to confirmed v1 selection when an in-flight toggle fails after remounting with stale v0 props", async () => {
+  const resolvers: Array<{ resolve: (state: { selectedJobs: number[]; selectionVersion: number }) => void; reject: (err: Error) => void }> = [];
+  const toggle = vi.fn(() => new Promise<{ selectedJobs: number[]; selectionVersion: number }>((resolve, reject) => {
+    resolvers.push({ resolve, reject });
+  }));
+  const base = {
+    generation: 1,
+    sessionId: "stored",
+    runId: "run-1",
+    actionId: "sched-inflight-remount",
+    kind: "approval" as const,
+    approvalKind: "schedule" as const,
+    jobs: [
+      { index: 1, name: "작업 1", summary: "매일 09:00" },
+      { index: 2, name: "작업 2", summary: "매일 10:00" },
+      { index: 3, name: "작업 3", summary: "매일 11:00" },
+    ],
+    selectedJobs: [1, 2, 3],
+    selectionVersion: 0,
+    choices: ["once", "deny"] as Array<"once" | "deny">,
+  };
+
+  const first = render(<ActionSurface action={base} onResolve={vi.fn()} onToggleJob={toggle} onClarify={vi.fn()} />);
+  fireEvent.click(screen.getByRole("checkbox", { name: /작업 3/ }));
+  await act(async () => {
+    resolvers[0].resolve({ selectedJobs: [1, 2], selectionVersion: 1 });
+  });
+  // Uncheck job 2, unmount before IPC settles, then remount with stale v0 props.
+  fireEvent.click(screen.getByRole("checkbox", { name: /작업 2/ }));
+  first.unmount();
+
+  render(<ActionSurface action={base} onResolve={vi.fn()} onToggleJob={toggle} onClarify={vi.fn()} />);
+  expect(screen.getByRole("checkbox", { name: /작업 2/ })).toHaveProperty("checked", false);
+  await act(async () => {
+    resolvers[1].reject(new Error("job 2 inflight failed"));
+  });
+  expect(await screen.findByRole("alert")).toHaveProperty("textContent", "job 2 inflight failed");
+  expect(screen.getByRole("checkbox", { name: /작업 1/ })).toHaveProperty("checked", true);
+  expect(screen.getByRole("checkbox", { name: /작업 2/ })).toHaveProperty("checked", true);
+  expect(screen.getByRole("checkbox", { name: /작업 3/ })).toHaveProperty("checked", false);
+
+  fireEvent.click(screen.getByRole("checkbox", { name: /작업 2/ }));
+  await act(async () => {
+    resolvers[2].reject(new Error("job 2 retry failed"));
+  });
+  expect(await screen.findByRole("alert")).toHaveProperty("textContent", "job 2 retry failed");
+  expect(screen.getByRole("checkbox", { name: /작업 1/ })).toHaveProperty("checked", true);
+  expect(screen.getByRole("checkbox", { name: /작업 2/ })).toHaveProperty("checked", true);
+  expect(screen.getByRole("checkbox", { name: /작업 3/ })).toHaveProperty("checked", false);
 });

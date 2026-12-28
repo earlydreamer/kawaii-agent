@@ -701,6 +701,27 @@ describe("Gateway conversation contract", () => {
     expect(request).toHaveBeenLastCalledWith("clarify.respond", { session_id: "live-1", request_id: "q", question_id: "second", answer: "because" });
   });
 
+  it("consumes global approval.cancelled events with empty outer session_id for legacy approvals", async () => {
+    const legacy = setup();
+    await legacy.conversation.open();
+    legacy.conversation.event({ type: "approval.request", session_id: "live-1", payload: { request_id: "leg-cancel", command: "ls", choices: ["once", "deny"] } });
+    legacy.conversation.event({
+      type: "approval.cancelled",
+      session_id: "",
+      payload: { session_id: "live-1", stored_session_id: "stored-1", reason: "timeout", cancelled_count: 1, request_ids: ["leg-cancel"] },
+    });
+    expect(legacy.conversation.getPendingActions()).toEqual([]);
+    expect(legacy.events).toContainEqual(expect.objectContaining({ type: "action.resolved", actionId: "leg-cancel", kind: "approval" }));
+    // Ignore global cancellation targeting a different session.
+    legacy.conversation.event({ type: "approval.request", session_id: "live-1", payload: { request_id: "leg-other", command: "pwd", choices: ["once", "deny"] } });
+    legacy.conversation.event({
+      type: "approval.cancelled",
+      session_id: "",
+      payload: { session_id: "other-live", stored_session_id: "other-stored", reason: "timeout", cancelled_count: 1, request_ids: ["leg-other"] },
+    });
+    expect(legacy.conversation.getPendingActions().map((a) => a.actionId)).toEqual(["leg-other"]);
+  });
+
   it("separates interrupt and steer acknowledgement from terminal effects", async () => {
     const { conversation, request, events } = setup();
     await conversation.open();
@@ -1527,6 +1548,33 @@ describe("canonical conversation wire", () => {
     await conversation.respondApproval("canonical", "once");
     expect(answer).toHaveBeenCalledWith("wire", "s1", { choice: "once", all: false });
     expect(f.request).toHaveBeenCalledWith("approval.respond", { session_id: "s1", execution_generation: 4, prompt_id: "canonical", choice: "once", profile: "profile" });
+  });
+
+  it("consumes global approval.cancelled events with empty outer session_id for server-request approvals", async () => {
+    const f = canonicalSetup();
+    const answer = vi.fn(async () => undefined);
+    const conversation = new GatewayConversation(f.request as GatewayRequest, (e) => f.events.push(e), async () => undefined,
+      "profile", undefined, undefined, undefined, answer, undefined,
+      { wireMode: () => "canonical", fences: f.fences, ensureExplicitAttachments: f.ensure });
+    f.request.mockResolvedValueOnce({
+      session_id: "s1", stored_session_id: "s1", messages: [], execution_generation: 4,
+      open_requests: [
+        { id: "srq-cancel", method: "approval", params: { session_id: "s1", request_id: "req-srq", command: "ls", choices: ["once", "deny"] } },
+      ],
+    });
+    await conversation.open("s1");
+    conversation.event({ type: "approval.request", session_id: "s1", serverRequestId: "srq-keep", payload: { request_id: "req-keep", command: "pwd", choices: ["once", "deny"] } });
+    // Global v1.1.2 broadcast carries empty outer session_id and actual session IDs inside payload.
+    conversation.event({
+      type: "approval.cancelled",
+      session_id: "",
+      payload: { session_id: "s1", stored_session_id: "s1", reason: "timeout", cancelled_count: 1, request_ids: ["req-srq"] },
+    });
+    expect(conversation.getPendingActions().map((a) => a.actionId)).toEqual(["req-keep"]);
+    expect(f.events).toContainEqual(expect.objectContaining({ type: "action.resolved", actionId: "req-srq", kind: "approval" }));
+    // Cancelled server request must not re-open even if replayed.
+    conversation.event({ type: "approval.request", session_id: "s1", serverRequestId: "srq-cancel", payload: { request_id: "req-srq", command: "ls", choices: ["once", "deny"] } });
+    expect(conversation.getPendingActions().map((a) => a.actionId)).toEqual(["req-keep"]);
   });
 
   it("handles batched schedule approval cards with validated include and omits include on deny", async () => {

@@ -49,6 +49,7 @@ interface AnsweredMeta {
 interface StaleAnsweredMeta {
   runtimeSessionId: string;
   requestId: string;
+  selectionHeld: boolean;
 }
 
 export class RequestBook {
@@ -279,9 +280,9 @@ export class RequestBook {
       }
     }
     for (const [wireId, meta] of this.staleAnswered) {
-      if (meta.runtimeSessionId === runtimeSessionId && !open.has(wireId)) {
-        this.staleAnswered.delete(wireId);
+      if (meta.runtimeSessionId === runtimeSessionId && !open.has(wireId) && meta.selectionHeld) {
         clearMobileScheduleSelection(wireId);
+        meta.selectionHeld = false;
       }
     }
     return removed;
@@ -296,8 +297,12 @@ export class RequestBook {
       flipped = true;
     }
     for (const [wireId, meta] of this.answered) {
-      if (meta.source !== 'canonical-prompt' && meta.selectionHeld) {
-        this.staleAnswered.set(wireId, { runtimeSessionId: meta.runtimeSessionId, requestId: meta.requestId });
+      if (meta.source !== 'canonical-prompt') {
+        this.staleAnswered.set(wireId, {
+          runtimeSessionId: meta.runtimeSessionId,
+          requestId: meta.requestId,
+          selectionHeld: meta.selectionHeld,
+        });
       }
     }
     this.answered.clear();
