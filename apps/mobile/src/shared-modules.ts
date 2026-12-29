@@ -13,4 +13,5 @@ export const MOBILE_SHARED_ENTRIES: readonly string[] = [
   'canonical-protocol',
   'approval-target',
   'session-display',
+  'tailnet-discovery',
 ];
