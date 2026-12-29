@@ -2511,6 +2511,57 @@ button { cursor: pointer; }
 }
 .settings-manage { align-items: center; }
 .settings-manage p { margin: 0; }
+.tailnet-discovery {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+.tailnet-discovery-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.tailnet-discovery-head strong { font-size: var(--text-sm); color: var(--ink-1); }
+.tailnet-discovery p { margin: 0; font-size: var(--text-xs); }
+.tailnet-server-list { display: grid; gap: 6px; }
+.tailnet-server-item {
+  display: grid;
+  gap: 3px;
+  width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+  color: var(--ink-1);
+  cursor: pointer;
+}
+.tailnet-server-item:hover { border-color: var(--accent); }
+.tailnet-server-item[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.tailnet-server-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-sm);
+}
+.tailnet-server-badge {
+  font-size: var(--text-xs);
+  color: var(--ink-2);
+  padding: 1px 6px;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+}
+.tailnet-server-url {
+  font-size: var(--text-xs);
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
 
 /* ── action 창 ───────────────────────────────────────────────────────── */
 .message-file { margin-top: var(--space-2); padding: var(--space-2); border: 1px solid var(--hairline); border-radius: var(--radius-md); background: var(--surface-2); }

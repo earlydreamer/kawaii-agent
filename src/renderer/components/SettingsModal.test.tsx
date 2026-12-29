@@ -321,4 +321,181 @@ describe("SettingsModal", () => {
     await screen.findByRole("alert");
     expect(select).toHaveProperty("value", "gone");
   });
+
+  it("hides tailnet discovery in local mode and fills remote URL without auto-saving", async () => {
+    const saveConnection = vi.fn(async () => undefined);
+    const discoverTailnetServers = vi.fn(async () => ({
+      status: "ok" as const,
+      backendState: "Running",
+      magicDnsEnabled: true,
+      scannedPeers: 2,
+      servers: [
+        {
+          baseUrl: "https://nas.example.ts.net",
+          hostName: "nas",
+          dnsName: "nas.example.ts.net",
+          scheme: "https" as const,
+          version: "1.1.2",
+          authRequired: true,
+          gatewayRunning: true,
+        },
+      ],
+    }));
+    Object.defineProperty(window, "agentClient", {
+      configurable: true,
+      value: {
+        saveConnection,
+        discoverTailnetServers,
+        listAvatarPacks: async () => ({ packs: [], directory: "avatars" }),
+      },
+    });
+    render(
+      <SettingsModal
+        settings={settings}
+        onClose={() => undefined}
+        onSaved={async () => undefined}
+      />,
+    );
+
+    expect(screen.queryByRole("region", { name: "Tailnet 서버 자동 감지" })).toBeNull();
+    expect(discoverTailnetServers).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByRole("combobox", { name: "연결 모드" }), { target: { value: "remote" } });
+    fireEvent.click(screen.getByRole("button", { name: "Tailnet에서 찾기" }));
+
+    const item = await screen.findByRole("button", { name: /nas.*https:\/\/nas\.example\.ts\.net/ });
+    expect(discoverTailnetServers).toHaveBeenCalledWith({ extraPorts: [] });
+    expect(saveConnection).not.toHaveBeenCalled();
+
+    fireEvent.click(item);
+    expect(screen.getByLabelText("Hermes 주소")).toHaveProperty("value", "https://nas.example.ts.net");
+    expect(item.getAttribute("aria-pressed")).toBe("true");
+    expect(saveConnection).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "저장하고 연결" }));
+    await waitFor(() => expect(saveConnection).toHaveBeenCalledWith(
+      expect.objectContaining({ baseUrl: "https://nas.example.ts.net", mode: "remote" }),
+      undefined,
+    ));
+  });
+
+  it("validates extra ports, scans on Enter instead of submitting, and passes ports to IPC", async () => {
+    const saveConnection = vi.fn(async () => undefined);
+    const discoverTailnetServers = vi.fn(async () => ({
+      status: "ok" as const,
+      backendState: "Running",
+      magicDnsEnabled: true,
+      scannedPeers: 1,
+      servers: [],
+    }));
+    Object.defineProperty(window, "agentClient", {
+      configurable: true,
+      value: {
+        saveConnection,
+        discoverTailnetServers,
+        listAvatarPacks: async () => ({ packs: [], directory: "avatars" }),
+      },
+    });
+    render(
+      <SettingsModal
+        settings={{ ...settings, connection: { ...settings.connection, mode: "remote" } }}
+        onClose={() => undefined}
+        onSaved={async () => undefined}
+      />,
+    );
+
+    const extraPorts = screen.getByLabelText("추가 포트 (선택)");
+    fireEvent.change(extraPorts, { target: { value: "99999" } });
+    fireEvent.click(screen.getByRole("button", { name: "Tailnet에서 찾기" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("1~65535");
+    expect(discoverTailnetServers).not.toHaveBeenCalled();
+
+    fireEvent.change(extraPorts, { target: { value: "8443, 10000" } });
+    fireEvent.keyDown(extraPorts, { key: "Enter" });
+    await waitFor(() => expect(discoverTailnetServers).toHaveBeenCalledWith({ extraPorts: [8443, 10000] }));
+    expect(saveConnection).not.toHaveBeenCalled();
+    expect(await screen.findByText(/온라인 Tailnet 기기 1대를 확인했지만/)).toBeTruthy();
+  });
+
+  it("shows status guidance for not-installed and not-running Tailscale states", async () => {
+    const discoverTailnetServers = vi.fn()
+      .mockResolvedValueOnce({ status: "not-installed", scannedPeers: 0, servers: [] })
+      .mockResolvedValueOnce({ status: "not-running", backendState: "Stopped", scannedPeers: 0, servers: [] });
+    Object.defineProperty(window, "agentClient", {
+      configurable: true,
+      value: {
+        discoverTailnetServers,
+        listAvatarPacks: async () => ({ packs: [], directory: "avatars" }),
+      },
+    });
+    render(
+      <SettingsModal
+        settings={{ ...settings, connection: { ...settings.connection, mode: "remote" } }}
+        onClose={() => undefined}
+        onSaved={async () => undefined}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Tailnet에서 찾기" }));
+    expect(await screen.findByText(/Tailscale이 설치되어 있지 않거나/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Tailnet에서 찾기" }));
+    expect(await screen.findByText(/Tailscale에 연결되어 있지 않아요 \(Stopped\)/)).toBeTruthy();
+  });
+
+  it("ignores stale tailnet discovery responses after switching back to local or rescanning", async () => {
+    let resolveFirst!: (value: unknown) => void;
+    let resolveSecond!: (value: unknown) => void;
+    let resolveThird!: (value: unknown) => void;
+    const discoverTailnetServers = vi.fn()
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve; }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveSecond = resolve; }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveThird = resolve; }));
+    Object.defineProperty(window, "agentClient", {
+      configurable: true,
+      value: {
+        discoverTailnetServers,
+        listAvatarPacks: async () => ({ packs: [], directory: "avatars" }),
+      },
+    });
+    render(
+      <SettingsModal
+        settings={{ ...settings, connection: { ...settings.connection, mode: "remote" } }}
+        onClose={() => undefined}
+        onSaved={async () => undefined}
+      />,
+    );
+
+    const modeSelect = screen.getByRole("combobox", { name: "연결 모드" });
+    fireEvent.click(screen.getByRole("button", { name: "Tailnet에서 찾기" }));
+    fireEvent.change(modeSelect, { target: { value: "local-attach" } });
+    resolveFirst({
+      status: "ok",
+      scannedPeers: 1,
+      servers: [{ baseUrl: "https://stale.example.ts.net", hostName: "stale", scheme: "https", authRequired: true }],
+    });
+    await Promise.resolve();
+    fireEvent.change(modeSelect, { target: { value: "remote" } });
+    expect(screen.queryByText(/stale\.example\.ts\.net/)).toBeNull();
+
+    // Start a second scan, cancel it via mode toggle, then start a third scan before the second resolves.
+    fireEvent.click(screen.getByRole("button", { name: "Tailnet에서 찾기" }));
+    fireEvent.change(modeSelect, { target: { value: "local-attach" } });
+    fireEvent.change(modeSelect, { target: { value: "remote" } });
+    fireEvent.click(screen.getByRole("button", { name: "Tailnet에서 찾기" }));
+    resolveSecond({
+      status: "ok",
+      scannedPeers: 1,
+      servers: [{ baseUrl: "https://old.example.ts.net", hostName: "old", scheme: "https", authRequired: true }],
+    });
+    await Promise.resolve();
+    expect(screen.queryByText(/old\.example\.ts\.net/)).toBeNull();
+
+    resolveThird({
+      status: "ok",
+      scannedPeers: 1,
+      servers: [{ baseUrl: "https://fresh.example.ts.net", hostName: "fresh", scheme: "https", authRequired: true }],
+    });
+    expect(await screen.findByText(/https:\/\/fresh\.example\.ts\.net/)).toBeTruthy();
+  });
 });

@@ -3,6 +3,7 @@ import type { ConnectionDraft, ConnectionSummary, StoredSettings } from "../../s
 import { toErrorMessage } from "../lib/format";
 import { getTheme, storeTheme, type Theme } from "../theme";
 import type { AvatarPackInfo } from "../../shared/avatar-pack";
+import { parseExtraPortsInput, type TailnetDiscoveryResult } from "../../shared/tailnet-discovery";
 
 /** 아바타 팩 선택 — 선택 즉시 저장되며 목록은 `<userData>/avatars`를 열거한 결과다. */
 function AvatarPackField({ selected }: { selected?: string }) {
@@ -79,6 +80,60 @@ export function SettingsModal({
   const [baseUrl, setBaseUrl] = useState(unconfirmedRemote ? "" : settings.connection.baseUrl);
   const [routing, setRouting] = useState(settings.connection.routing);
   const [profileId, setProfileId] = useState(settings.connection.profileId ?? "");
+  const [extraPortsInput, setExtraPortsInput] = useState("");
+  const [tailnetScanning, setTailnetScanning] = useState(false);
+  const [tailnetResult, setTailnetResult] = useState<TailnetDiscoveryResult | null>(null);
+  const [tailnetError, setTailnetError] = useState<string | null>(null);
+  const tailnetRequestRef = useRef(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      tailnetRequestRef.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (mode === "local-attach") {
+      tailnetRequestRef.current += 1;
+      setTailnetScanning(false);
+    }
+  }, [mode]);
+
+  async function scanTailnet() {
+    const parsed = parseExtraPortsInput(extraPortsInput);
+    if (!parsed.ok) {
+      setTailnetError(parsed.message);
+      setTailnetResult(null);
+      return;
+    }
+    const discover = window.agentClient?.discoverTailnetServers;
+    if (!discover) {
+      setTailnetError("Tailnet 자동 감지를 사용할 수 없어요. 주소를 직접 입력해주세요.");
+      setTailnetResult(null);
+      return;
+    }
+    const requestId = ++tailnetRequestRef.current;
+    setTailnetScanning(true);
+    setTailnetError(null);
+    try {
+      const result = await discover({ extraPorts: parsed.ports });
+      if (!mountedRef.current || tailnetRequestRef.current !== requestId) return;
+      setTailnetResult(result);
+    } catch (reason) {
+      if (!mountedRef.current || tailnetRequestRef.current !== requestId) return;
+      setTailnetError(toErrorMessage(reason));
+      setTailnetResult(null);
+    } finally {
+      if (mountedRef.current && tailnetRequestRef.current === requestId) {
+        setTailnetScanning(false);
+      }
+    }
+  }
+
+  const normalizedBaseUrl = baseUrl.trim().replace(/\/+$/, "");
 
   useEffect(() => {
     const opener = document.activeElement;
@@ -176,6 +231,99 @@ export function SettingsModal({
             <option value="remote">Remote</option>
           </select>
         </label>
+        {mode === "remote" ? (
+          <section className="tailnet-discovery" aria-label="Tailnet 서버 자동 감지">
+            <div className="tailnet-discovery-head">
+              <strong>Tailnet 서버 찾기</strong>
+              <button
+                className="quiet-button"
+                type="button"
+                disabled={tailnetScanning}
+                onClick={() => void scanTailnet()}
+              >
+                {tailnetScanning ? "찾는 중…" : "Tailnet에서 찾기"}
+              </button>
+            </div>
+            <label>
+              추가 포트 (선택)
+              <input
+                type="text"
+                value={extraPortsInput}
+                onChange={(event) => {
+                  setExtraPortsInput(event.target.value);
+                  setTailnetError(null);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    void scanTailnet();
+                  }
+                }}
+                placeholder="예: 9443, 18443"
+                spellCheck={false}
+                disabled={tailnetScanning}
+              />
+            </label>
+            <p className="muted">
+              Tailnet HTTPS(443·8443·10000)를 우선 확인하고, 9120·9119와 추가 포트도 함께 살펴봐요.
+            </p>
+            {tailnetError !== null ? (
+              <p className="error-banner" role="alert">
+                {tailnetError}
+              </p>
+            ) : null}
+            {tailnetResult?.status === "not-installed" ? (
+              <p className="muted" role="status">
+                Tailscale이 설치되어 있지 않거나 실행 파일을 찾지 못했어요. 주소를 직접 입력할 수 있어요.
+              </p>
+            ) : tailnetResult?.status === "not-running" ? (
+              <p className="muted" role="status">
+                Tailscale에 연결되어 있지 않아요{tailnetResult.backendState ? ` (${tailnetResult.backendState})` : ""}. Tailscale을 켠 뒤 다시 찾아보세요.
+              </p>
+            ) : tailnetResult?.status === "error" ? (
+              <p className="muted" role="status">
+                Tailnet 서버를 확인하지 못했어요.{tailnetResult.message ? ` ${tailnetResult.message}` : ""}
+              </p>
+            ) : tailnetResult?.status === "ok" && tailnetResult.servers.length === 0 ? (
+              <p className="muted" role="status">
+                온라인 Tailnet 기기 {tailnetResult.scannedPeers}대를 확인했지만 Hermes 서버를 찾지 못했어요. 다른 포트를 쓰고 있다면 추가 포트에 입력해보세요.
+              </p>
+            ) : tailnetResult?.status === "ok" ? (
+              <>
+                <p className="muted" role="status">
+                  Tailnet 기기 {tailnetResult.scannedPeers}대에서 Hermes 서버 {tailnetResult.servers.length}개를 찾았어요. 선택하면 주소 입력란에 채워져요.
+                </p>
+                <div className="tailnet-server-list" role="list">
+                  {tailnetResult.servers.map((server) => (
+                    <div key={server.baseUrl} role="listitem">
+                      <button
+                        type="button"
+                        className="tailnet-server-item"
+                        aria-pressed={normalizedBaseUrl === server.baseUrl}
+                        onClick={() => setBaseUrl(server.baseUrl)}
+                      >
+                        <span className="tailnet-server-row">
+                          <strong>{server.hostName}</strong>
+                          <span className="tailnet-server-badge">{server.scheme.toUpperCase()}</span>
+                          {server.version ? (
+                            <span className="tailnet-server-badge">v{server.version}</span>
+                          ) : null}
+                          <span className="tailnet-server-badge">
+                            {server.authRequired ? "로그인 필요" : "토큰"}
+                          </span>
+                          {server.gatewayRunning === false ? (
+                            <span className="tailnet-server-badge">게이트웨이 중지</span>
+                          ) : null}
+                        </span>
+                        <span className="tailnet-server-url">{server.baseUrl}</span>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </>
+            ) : null}
+          </section>
+        ) : null}
         <label>
           프로필 연결 방식
           <select name="routing" value={routing} onChange={(event) => setRouting(event.target.value as "follow-active" | "pinned")}>

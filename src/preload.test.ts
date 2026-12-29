@@ -73,6 +73,14 @@ describe("management window preload IPC", () => {
   });
 });
 
+describe("tailnet discovery preload IPC", () => {
+  it("forwards discovery requests to connection:discover-tailnet", async () => {
+    await electronMock.exposed.api?.discoverTailnetServers({ extraPorts: [8443] });
+
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenCalledWith("connection:discover-tailnet", { extraPorts: [8443] });
+  });
+});
+
 describe("toolset preload IPC", () => {
   it("forwards a scoped toolset toggle", async () => {
     const target = { baseUrl: "https://nas.example", profileId: "charlotte" };
