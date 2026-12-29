@@ -6,6 +6,7 @@ import {
   Menu,
   net,
   protocol,
+  session,
   shell,
   Tray,
 } from "electron";
@@ -19,6 +20,8 @@ import { ActivityLogStore, buildActivityRecord } from "./main/activity-log";
 import { hasUndockableAction, needsActionWindow } from "./main/action-window-policy";
 import { createTrayIcon, createWindowIcon } from "./main/app-icon";
 import { isAllowedExternalUrl } from "./main/external-url";
+import { discoverTailnetServers } from "./main/transport/tailnet-discovery";
+import { normalizeExtraPorts } from "./shared/tailnet-discovery";
 import { installStdioGuard } from "./main/stdio-guard";
 import { WindowManager } from "./main/windows";
 import { join } from "node:path";
@@ -39,9 +42,19 @@ let tray: Tray | undefined;
 const recentEvents: SurfaceEvent[] = [];
 let surfaceEvents: SurfaceEvents;
 let activityLog: ActivityLogStore;
+let tailnetProbePartition: Electron.Session | undefined;
 let quitConfirmationPending = false;
 let quitFlushPending = false;
 let quitFlushComplete = false;
+
+function getTailnetProbeFetch(): typeof fetch {
+  if (!tailnetProbePartition) {
+    tailnetProbePartition = session.fromPartition("tailnet-discovery-probe");
+    tailnetProbePartition.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  }
+  const partition = tailnetProbePartition;
+  return (input, init) => partition.fetch(String(input), init);
+}
 
 void app.whenReady().then(async () => {
   windows = new WindowManager(
@@ -162,6 +175,11 @@ function registerIpcHandlers(): void {
     await controller.saveConnection(payload.connection, payload.apiKey);
     windows.setCloseBehavior(controller.getSettings().closeBehavior);
   });
+  ipcMain.handle("connection:discover-tailnet", (_event, request?: { extraPorts?: unknown }) =>
+    discoverTailnetServers(
+      { extraPorts: normalizeExtraPorts(request?.extraPorts) },
+      { fetchImpl: getTailnetProbeFetch() },
+    ));
   ipcMain.handle("connection:connect", () => controller.connect(true));
   ipcMain.handle("connection:disconnect", () => controller.disconnect());
   ipcMain.handle("run:send", (_event, text: string, image, sessionId?: string, file?) => controller.sendMessage(text, image, sessionId, file));

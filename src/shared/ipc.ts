@@ -1,6 +1,7 @@
 import type { ActionReference, SurfaceEvent, SurfaceSnapshot } from "./surface-state";
 import type { SessionFilePreview, SessionFileSaveResult } from "./session-file-links";
 import type { SessionMessagePage, SessionRequestDetail, SessionTimelinePage } from "./session-history";
+import type { TailnetDiscoveryRequest, TailnetDiscoveryResult } from "./tailnet-discovery";
 import type {
   ApprovalChoice,
   ConnectionDraft,
@@ -89,6 +90,8 @@ export interface AgentClientApi {
   /** 앱이 수집한 최근 활동 기록. 파일 끝의 제한된 범위만 읽고, 권한·IO 실패는 reject한다(빈 기록과 구분). */
   getActivityLog(sessionId?: string): Promise<import("./activity-log").ActivityLogSnapshot>;
   saveConnection(connection: ConnectionDraft, apiKey?: string): Promise<void>;
+  /** 로컬 Tailscale CLI로 온라인 피어를 조회하고 비인증 /api/status로 Hermes 서버를 찾는다. */
+  discoverTailnetServers(request?: TailnetDiscoveryRequest): Promise<TailnetDiscoveryResult>;
   getConnectionSummary(): Promise<ConnectionSummary>;
   getSkills(): Promise<HermesSkill[]>;
   getProfiles(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<string[]>;

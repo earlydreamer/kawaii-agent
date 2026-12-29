@@ -14,6 +14,8 @@ const api: AgentClientApi = {
   getActivityLog: (sessionId?: string) => ipcRenderer.invoke("activity:list", sessionId),
   saveConnection: (connection: ConnectionDraft, apiKey) =>
     ipcRenderer.invoke("connection:save", { connection, apiKey }),
+  discoverTailnetServers: (request) =>
+    ipcRenderer.invoke("connection:discover-tailnet", request),
   getConnectionSummary: () => ipcRenderer.invoke("connection:summary"),
   getSkills: () => ipcRenderer.invoke("skills:list"),
   getProfiles: (target) => ipcRenderer.invoke("profiles:list", target),
