@@ -500,7 +500,7 @@ Windows 데스크톱 앱은 `electron@43.8.1`(MIT) 런타임 위에서 실행됩
 | `nanoid` | `3.3.20` | 전이 | MIT |
 | `negotiator` | `0.6.5` | 전이 | MIT |
 | `negotiator` | `1.1.0` | 전이 | MIT |
-| `node-forge` | `1.4.5` | 전이 | (BSD-3-Clause OR GPL-2.0) |
+| `node-forge` | `1.6.0` | 전이 | (BSD-3-Clause OR GPL-2.0) |
 | `node-int64` | `0.4.0` | 전이 | MIT |
 | `node-releases` | `2.0.70` | 전이 | MIT |
 | `noxcturnal` | `0.2.3` | 전이 | MIT |
@@ -5584,9 +5584,9 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-#### 121. `node-forge@1.4.5`
+#### 121. `node-forge@1.6.0`
 
-- 적용 패키지: `node-forge@1.4.5`
+- 적용 패키지: `node-forge@1.6.0`
 
 ```text
 You may use the Forge project under the terms of either the BSD License or the
