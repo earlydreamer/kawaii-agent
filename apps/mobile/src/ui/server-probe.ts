@@ -60,6 +60,73 @@ function utf8ByteLength(text: string): number {
   return text.length * 3;
 }
 
+function decodeUtf8Bytes(bytes: Uint8Array): string {
+  if (typeof TextDecoder === 'function') {
+    return new TextDecoder('utf-8').decode(bytes);
+  }
+  let encoded = '';
+  for (let index = 0; index < bytes.length; index += 1) {
+    encoded += `%${bytes[index].toString(16).padStart(2, '0')}`;
+  }
+  return decodeURIComponent(encoded);
+}
+
+function cancelResponseBody(response: Response): void {
+  void response.body?.cancel?.().catch(() => undefined);
+}
+
+function isDisallowedContentType(contentType: string | null | undefined): boolean {
+  const trimmed = contentType?.trim();
+  if (!trimmed) return false;
+  return !/(?:^|[;,\s])(?:application\/(?:[\w.+-]+\+)?json|text\/json)(?:\s*;|$)/i.test(trimmed);
+}
+
+// Enforce the byte limit incrementally so chunked or compressed responses cannot buffer unbounded data.
+async function readBoundedResponseText(
+  response: Response,
+  maxBytes: number,
+  controller: AbortController,
+): Promise<string | undefined> {
+  const body = response.body;
+  if (body && typeof body.getReader === 'function') {
+    const reader = body.getReader();
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value || value.byteLength === 0) continue;
+        totalBytes += value.byteLength;
+        if (totalBytes > maxBytes) {
+          await reader.cancel().catch(() => undefined);
+          controller.abort();
+          return undefined;
+        }
+        chunks.push(value);
+      }
+    } finally {
+      try {
+        reader.releaseLock();
+      } catch {
+        // Ignore lock release failures after cancellation or abort.
+      }
+    }
+
+    const merged = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      merged.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return decodeUtf8Bytes(merged);
+  }
+
+  const text = await response.text();
+  if (utf8ByteLength(text) > maxBytes) return undefined;
+  return text;
+}
+
 /** Build ordered HTTPS probe targets for a single host without auto-adding ports 80 or 443. */
 export function buildMobileProbeTargets(
   rawServer: string,
@@ -146,16 +213,31 @@ async function probeSingleTarget(
       headers: { Accept: 'application/json' },
       signal: controller.signal,
     });
-    if (!response.ok) return undefined;
+    if (!response.ok) {
+      cancelResponseBody(response);
+      return undefined;
+    }
     // Reject cross-port or cross-host redirects to avoid misidentifying unrelated services.
-    if (response.redirected) return undefined;
-    if (response.url && !response.url.startsWith(probeUrl)) return undefined;
+    if (response.redirected || (response.url && !response.url.startsWith(probeUrl))) {
+      cancelResponseBody(response);
+      return undefined;
+    }
 
     const declaredLength = response.headers?.get?.('content-length');
-    if (declaredLength && Number(declaredLength) > MAX_STATUS_BODY_BYTES) return undefined;
+    const parsedLength = declaredLength ? Number(declaredLength) : NaN;
+    if (Number.isFinite(parsedLength) && parsedLength > MAX_STATUS_BODY_BYTES) {
+      cancelResponseBody(response);
+      controller.abort();
+      return undefined;
+    }
+    if (isDisallowedContentType(response.headers?.get?.('content-type'))) {
+      cancelResponseBody(response);
+      controller.abort();
+      return undefined;
+    }
 
-    const text = await response.text();
-    if (utf8ByteLength(text) > MAX_STATUS_BODY_BYTES) return undefined;
+    const text = await readBoundedResponseText(response, MAX_STATUS_BODY_BYTES, controller);
+    if (text === undefined) return undefined;
 
     const body = JSON.parse(text) as unknown;
     const status = parseHermesStatusResponse(body);

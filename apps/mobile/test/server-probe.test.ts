@@ -157,4 +157,153 @@ describe('probeMobileServerPorts', () => {
     });
     expect(fetchImpl).not.toHaveBeenCalled();
   });
+
+  it('Content-Length가 없거나 작은 스트림 응답이 256KiB를 넘으면 즉시 취소하고 중단한다', async () => {
+    const chunk = new Uint8Array(100 * 1024).fill(0x61);
+    let pulls = 0;
+    let cancelled = false;
+    let seenSignal: AbortSignal | undefined;
+    const textSpy = vi.fn(async () => {
+      throw new Error('response.text() must not buffer streaming bodies');
+    });
+
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulls += 1;
+        if (pulls <= 10) {
+          controller.enqueue(chunk);
+        } else {
+          controller.close();
+        }
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === 'https://hermes.example.ts.net:9120/api/status') {
+        seenSignal = init?.signal as AbortSignal;
+        return {
+          ok: true,
+          redirected: false,
+          url,
+          headers: new Headers({ 'content-type': 'application/json', 'content-length': '128' }),
+          body: stream,
+          text: textSpy,
+        } as unknown as Response;
+      }
+      return statusResponse('', { ok: false, status: 404 });
+    });
+
+    const result = await probeMobileServerPorts({
+      serverInput: 'hermes.example.ts.net',
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+
+    expect(result).toEqual({
+      ok: true,
+      host: 'hermes.example.ts.net',
+      scannedPorts: [9120, 9119, 8443, 10000],
+      servers: [],
+    });
+    expect(textSpy).not.toHaveBeenCalled();
+    expect(cancelled).toBe(true);
+    expect(seenSignal?.aborted).toBe(true);
+    expect(pulls).toBeLessThan(10);
+  });
+
+  it('청크 경계에 걸친 멀티바이트 UTF-8 스트림 JSON을 정상 디코딩한다', async () => {
+    const encoded = new TextEncoder().encode(JSON.stringify({
+      auth_required: true,
+      gateway_running: true,
+      gateway_state: '준비됨',
+    }));
+    // Split directly inside a 3-byte Hangul character sequence.
+    const splitAt = encoded.indexOf(0xec) + 1;
+    expect(splitAt).toBeGreaterThan(0);
+
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoded.subarray(0, splitAt));
+        controller.enqueue(encoded.subarray(splitAt));
+        controller.close();
+      },
+    });
+
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === 'https://hermes.example.ts.net:9120/api/status') {
+        return {
+          ok: true,
+          redirected: false,
+          url,
+          headers: new Headers({ 'content-type': 'application/json; charset=utf-8' }),
+          body: stream,
+          text: async () => {
+            throw new Error('response.text() must not be called');
+          },
+        } as unknown as Response;
+      }
+      return statusResponse('', { ok: false, status: 404 });
+    });
+
+    const result = await probeMobileServerPorts({
+      serverInput: 'hermes.example.ts.net',
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.servers).toEqual([
+      {
+        baseUrl: 'https://hermes.example.ts.net:9120',
+        port: 9120,
+        source: 'hermes-default',
+        authRequired: true,
+        gatewayRunning: true,
+        gatewayState: '준비됨',
+      },
+    ]);
+  });
+
+  it('비-JSON Content-Type 응답은 본문을 읽기 전에 취소하고 거절한다', async () => {
+    const cancelSpy = vi.fn(async () => undefined);
+    const getReaderSpy = vi.fn();
+    const textSpy = vi.fn(async () => '{"auth_required":true,"gateway_running":true}');
+    let seenSignal: AbortSignal | undefined;
+
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === 'https://hermes.example.ts.net:9120/api/status') {
+        seenSignal = init?.signal as AbortSignal;
+        return {
+          ok: true,
+          redirected: false,
+          url,
+          headers: new Headers({ 'content-type': 'text/html; charset=utf-8' }),
+          body: { cancel: cancelSpy, getReader: getReaderSpy },
+          text: textSpy,
+        } as unknown as Response;
+      }
+      return statusResponse('', { ok: false, status: 404 });
+    });
+
+    const result = await probeMobileServerPorts({
+      serverInput: 'hermes.example.ts.net',
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+
+    expect(result).toEqual({
+      ok: true,
+      host: 'hermes.example.ts.net',
+      scannedPorts: [9120, 9119, 8443, 10000],
+      servers: [],
+    });
+    expect(cancelSpy).toHaveBeenCalledTimes(1);
+    expect(getReaderSpy).not.toHaveBeenCalled();
+    expect(textSpy).not.toHaveBeenCalled();
+    expect(seenSignal?.aborted).toBe(true);
+  });
 });
