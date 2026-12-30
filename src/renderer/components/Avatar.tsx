@@ -34,6 +34,8 @@ const EMOTES: Record<string, string> = {
   celebrating: doneArt,
   ok: okArt,
   greeting: greetingArt,
+  typing: greetingArt,
+  dragging: awaitingArt,
   sleepy: sleepyArt,
 };
 
@@ -53,7 +55,13 @@ function useAvatarManifest(pack: string | undefined): AvatarPackManifest | undef
 }
 
 /** 팩마다 별도 수명으로 레이어 조회와 실패를 보관한다. */
-function AvatarArt({ state, pack, mini, paused }: { state: string; pack?: string; mini: boolean; paused: boolean }) {
+function AvatarArt({ state, pack, mini, paused, gazeHint }: {
+  state: string;
+  pack?: string;
+  mini: boolean;
+  paused: boolean;
+  gazeHint?: { nx: number; ny: number };
+}) {
   const manifest = useAvatarManifest(pack);
   const [layerError, setLayerError] = useState(false);
   if (pack && manifest && !layerError && isKeshinAvatarManifest(manifest)) {
@@ -67,7 +75,7 @@ function AvatarArt({ state, pack, mini, paused }: { state: string; pack?: string
         onError={manifest.preview ? () => setLayerError(true) : undefined}
       />;
     }
-    return <KeshinAvatar pack={pack} state={state} paused={paused} onError={() => setLayerError(true)} />;
+    return <KeshinAvatar pack={pack} state={state} paused={paused} gazeHint={gazeHint} onError={() => setLayerError(true)} />;
   }
   const layers = pack && manifest && !layerError && !isKeshinAvatarManifest(manifest)
     ? resolveStateLayers(manifest, state)
@@ -94,11 +102,13 @@ function AvatarArt({ state, pack, mini, paused }: { state: string; pack?: string
     : <img className="avatar-image" src={EMOTES[state] ?? idleArt} alt="" draggable={false} />;
 }
 
-export function Avatar({ state, pack, size, reaction }: {
+export function Avatar({ state, pack, size, reaction, gazeHint, lifted }: {
   state: string;
   pack?: string;
   size?: "mini";
   reaction?: { name: string; seq: number };
+  gazeHint?: { nx: number; ny: number };
+  lifted?: boolean;
 }) {
   // 한 번만 재생되는 몸 움직임 — seq가 바뀌면 속성을 비웠다 다시 채워 같은 반응도 재생한다.
   const [liveReaction, setLiveReaction] = useState<string>();
@@ -129,6 +139,7 @@ export function Avatar({ state, pack, size, reaction }: {
       className={`avatar avatar-${state}`}
       aria-label={`캐릭터 상태: ${characterStateLabel(state)}`}
       data-reaction={liveReaction}
+      data-lifted={lifted || undefined}
       data-paused={paused || undefined}
       onAnimationEnd={(event) => {
         if (event.animationName.startsWith("avatar-react-")) setLiveReaction(undefined);
@@ -140,7 +151,7 @@ export function Avatar({ state, pack, size, reaction }: {
       </div>
       <div className="avatar-glow" aria-hidden="true" />
       <div className="avatar-image-frame" aria-hidden="true">
-        <AvatarArt key={pack ?? ""} state={state} pack={pack} mini={false} paused={paused} />
+        <AvatarArt key={pack ?? ""} state={state} pack={pack} mini={false} paused={paused} gazeHint={gazeHint} />
       </div>
       <div className="avatar-orbit" aria-hidden="true">
         <span className="avatar-particle" />

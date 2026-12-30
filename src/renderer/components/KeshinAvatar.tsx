@@ -11,21 +11,25 @@ export function KeshinAvatar({
   pack,
   state,
   paused,
+  gazeHint,
   onError,
 }: {
   pack: string;
   state: string;
   paused: boolean;
+  gazeHint?: { nx: number; ny: number };
   onError: () => void;
 }) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const readyRef = useRef(false);
   const latestStateRef = useRef(state);
   const latestPausedRef = useRef(paused);
+  const latestGazeHintRef = useRef(gazeHint);
   const onErrorRef = useRef(onError);
 
   latestStateRef.current = state;
   latestPausedRef.current = paused;
+  latestGazeHintRef.current = gazeHint;
   onErrorRef.current = onError;
 
   const post = (message: Record<string, unknown>) => {
@@ -55,7 +59,11 @@ export function KeshinAvatar({
         readyRef.current = true;
         const directive = mapCharacterStateToKeshin(latestStateRef.current);
         post({ type: "kawaii:keshin:pause", paused: latestPausedRef.current });
-        post({ type: "kawaii:keshin:state", ...directive });
+        post({
+          type: "kawaii:keshin:state",
+          ...directive,
+          ...(latestGazeHintRef.current ? { pointerHint: latestGazeHintRef.current } : {}),
+        });
       } else if (data.type === "kawaii:keshin:error") {
         window.clearTimeout(timeout);
         onErrorRef.current();
@@ -77,8 +85,22 @@ export function KeshinAvatar({
 
   useEffect(() => {
     if (!readyRef.current) return;
-    post({ type: "kawaii:keshin:state", ...mapCharacterStateToKeshin(state) });
+    post({
+      type: "kawaii:keshin:state",
+      ...mapCharacterStateToKeshin(state),
+      ...(latestGazeHintRef.current ? { pointerHint: latestGazeHintRef.current } : {}),
+    });
   }, [state]);
+
+  useEffect(() => {
+    if (!readyRef.current || !gazeHint) return;
+    post({
+      type: "kawaii:keshin:pointer",
+      nx: clampUnit(gazeHint.nx),
+      ny: clampUnit(gazeHint.ny),
+      source: "hint",
+    });
+  }, [gazeHint?.nx, gazeHint?.ny]);
 
   useEffect(() => {
     if (!readyRef.current) return;
@@ -104,7 +126,7 @@ export function KeshinAvatar({
         if (rect.width <= 0 || rect.height <= 0) return;
         const nx = clampUnit(((coords.clientX - rect.left) / rect.width) * 2 - 1);
         const ny = clampUnit(((coords.clientY - rect.top) / rect.height) * 2 - 1);
-        post({ type: "kawaii:keshin:pointer", nx, ny });
+        post({ type: "kawaii:keshin:pointer", nx, ny, source: "manual" });
       });
     };
 

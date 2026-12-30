@@ -120,6 +120,8 @@ const STATE_ALIASES: Record<string, string> = {
   "connection-error": "error",
   // 팩이 done 레이어를 갖고 있으면 완료 반응에도 그 아트를 재사용한다.
   celebrating: "done",
+  dragging: "awaiting-action",
+  typing: "greeting",
   ok: "idle",
   greeting: "idle",
   sleepy: "idle",

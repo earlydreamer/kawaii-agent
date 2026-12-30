@@ -92,6 +92,10 @@ export function CharacterSurface({
   const [plusOpen, setPlusOpen] = useState(false);
   const [composerCommand, setComposerCommand] = useState<{ target: string; value: ComposerCommand }>();
   const [composerState, setComposerState] = useState({ hasDraft: false, sending: false });
+  const [typingSignal, setTypingSignal] = useState<{ active: boolean; seq: number; caretRatio: number }>();
+  const [typingReaction, setTypingReaction] = useState<{ name: string; seq: number }>();
+  const lastTypingNodAtRef = useRef(0);
+  const typingNodSeqRef = useRef(0);
   const [lastSubmitted, setLastSubmitted] = useState<{ runId: string; text: string; image?: ImageAttachment | ImageAttachment[]; file?: FileAttachment | FileAttachment[] }>();
   const [activityWindowState, setActivityWindowState] = useState<ActivityWindowState>("closed");
   const composerCommandNonce = useRef(0);
@@ -170,6 +174,27 @@ export function CharacterSurface({
     setComposerState((prev) => (prev.hasDraft === next.hasDraft && prev.sending === next.sending ? prev : next));
   }, []);
 
+  const onTypingActivity = useCallback((signal: { active: boolean; seq: number; caretRatio: number }) => {
+    setTypingSignal(signal);
+    window.agentClient.notifyUserTyping?.(signal);
+    if (signal.active) {
+      const now = Date.now();
+      if (now - lastTypingNodAtRef.current >= 550) {
+        lastTypingNodAtRef.current = now;
+        setTypingReaction({ name: "typing-nod", seq: ++typingNodSeqRef.current });
+      }
+    }
+  }, []);
+
+  const canShowTyping = !detached
+    && Boolean(typingSignal?.active)
+    && (characterState === "idle" || characterState === "sleepy" || characterState === "greeting");
+  const effectiveAvatarState = canShowTyping ? "typing" : characterState;
+  const effectiveReaction = canShowTyping && typingReaction ? typingReaction : reaction;
+  const effectiveGazeHint = canShowTyping && typingSignal
+    ? { nx: (typingSignal.caretRatio - 0.5) * 0.55, ny: 0.34 }
+    : undefined;
+
   const emitComposerCommand = useCallback((command: ComposerCommandBody) => {
     setComposerCommand({ target: targetKeyRef.current, value: { ...command, n: ++composerCommandNonce.current } });
   }, []);
@@ -219,7 +244,9 @@ export function CharacterSurface({
         <div className={hasConversation ? "backstage" : "backstage backstage-empty"}>
           <CharacterStage
             characterState={characterState}
-            reaction={reaction}
+            avatarState={effectiveAvatarState}
+            reaction={effectiveReaction}
+            gazeHint={effectiveGazeHint}
             connection={connection}
             settings={settings}
             companionName={companionName}
@@ -342,6 +369,7 @@ export function CharacterSurface({
             plusOpen={plusOpen}
             onPlusOpenChange={setPlusOpen}
             onDraftState={onDraftState}
+            onTypingActivity={onTypingActivity}
             onSubmitted={setLastSubmitted}
             onLocalError={setLocalError}
             onSend={onSend}

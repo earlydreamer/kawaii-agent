@@ -143,6 +143,23 @@ describe("mapCharacterStateToKeshin", () => {
     expect(mapCharacterStateToKeshin("error").expressions[0]).toBe("青ざめ");
     expect(mapCharacterStateToKeshin("connection-error").expressions[0]).toBe("青ざめ");
     expect(mapCharacterStateToKeshin("tool-error").expressions[0]).toBe("困り");
+    expect(mapCharacterStateToKeshin("typing")).toEqual({
+      expressions: ["にこ", "通常"],
+      speaking: false,
+      fpsMode: "active",
+      ambient: "typing",
+    });
+    expect(mapCharacterStateToKeshin("dragging")).toEqual({
+      expressions: ["びっくり", "ぽかん", "にこ", "通常"],
+      speaking: false,
+      fpsMode: "active",
+      ambient: "dragging",
+    });
+    expect(mapCharacterStateToKeshin("working").ambient).toBe("working");
+    expect(mapCharacterStateToKeshin("thinking").ambient).toBe("thinking");
+    expect(mapCharacterStateToKeshin("done").ambient).toBe("celebrating");
+    expect(mapCharacterStateToKeshin("celebrating").ambient).toBe("celebrating");
+    expect(mapCharacterStateToKeshin("sleepy").ambient).toBe("sleepy");
     expect(mapCharacterStateToKeshin("unknown")).toEqual({
       expressions: ["通常"],
       speaking: false,

@@ -398,6 +398,19 @@ function registerIpcHandlers(): void {
     windows.showCharacterWindow();
     window.webContents.send("pet:attach", attachment);
   });
+  ipcMain.on("companion:user-typing", (_event, payload: { active?: unknown; seq?: unknown; caretRatio?: unknown }) => {
+    if (!payload || typeof payload !== "object" || typeof payload.active !== "boolean" || typeof payload.seq !== "number") return;
+    const petWindow = windows.getPetWindow();
+    if (!petWindow || petWindow.isDestroyed()) return;
+    const caretRatio = typeof payload.caretRatio === "number" && Number.isFinite(payload.caretRatio)
+      ? Math.max(0, Math.min(1, payload.caretRatio))
+      : undefined;
+    petWindow.webContents.send("companion:user-typing", {
+      active: payload.active,
+      seq: payload.seq,
+      ...(caretRatio !== undefined ? { caretRatio } : {}),
+    });
+  });
   ipcMain.handle("window:close-current", (event) => {
     const window = BrowserWindow.fromWebContents(event.sender);
     if (window) {

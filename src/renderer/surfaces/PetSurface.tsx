@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
+import type { UserTypingSignal } from "../../shared/ipc";
 import type { ConnectionSummary, StoredSettings } from "../../shared/protocol";
 import type { PendingAction } from "../types";
 import { Avatar } from "../components/Avatar";
@@ -6,6 +7,9 @@ import { characterStateLabel } from "../lib/format";
 import { PET_DONE_BUBBLE_MS, derivePetStatus, droppedFilesToAttachments } from "../lib/pet";
 
 const DRAG_THRESHOLD_PX = 4;
+const LANDING_DURATION_MS = 440;
+const TILT_SETTLE_MS = 140;
+const TYPING_NOD_COOLDOWN_MS = 550;
 
 export function PetSurface({
   connection,
@@ -32,20 +36,44 @@ export function PetSurface({
   const [menuOpen, setMenuOpen] = useState(false);
   const [dropActive, setDropActive] = useState(false);
   const [notice, setNotice] = useState<string>();
+  const [dragPhase, setDragPhase] = useState<"idle" | "lifted" | "landing">("idle");
+  const [dragTilt, setDragTilt] = useState(0);
+  const [localReaction, setLocalReaction] = useState<{ name: string; seq: number }>();
+  const [typingSignal, setTypingSignal] = useState<UserTypingSignal>();
   const status = derivePetStatus({
     connection, pendingActions, activeRuns, characterState, error, petFailure, lastDoneAt, now,
   });
-  const drag = useRef<{ pointerId: number; offsetX: number; offsetY: number; moved: boolean } | undefined>(undefined);
+  const drag = useRef<{ pointerId: number; offsetX: number; offsetY: number; lastScreenX: number; moved: boolean } | undefined>(undefined);
   const latestPos = useRef<{ screenX: number; screenY: number } | undefined>(undefined);
   const frame = useRef(0);
+  const landingTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const tiltTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const localReactionSeq = useRef(0);
+  const lastTypingNodAt = useRef(0);
 
   useEffect(() => () => {
     if (frame.current) {
       cancelAnimationFrame(frame.current);
       frame.current = 0;
     }
+    if (landingTimer.current) clearTimeout(landingTimer.current);
+    if (tiltTimer.current) clearTimeout(tiltTimer.current);
     drag.current = undefined;
     latestPos.current = undefined;
+  }, []);
+
+  useEffect(() => {
+    const unsubscribe = window.agentClient.onUserTyping?.((signal) => {
+      setTypingSignal(signal);
+      if (signal.active) {
+        const currentTime = Date.now();
+        if (currentTime - lastTypingNodAt.current >= TYPING_NOD_COOLDOWN_MS) {
+          lastTypingNodAt.current = currentTime;
+          setLocalReaction({ name: "typing-nod", seq: ++localReactionSeq.current });
+        }
+      }
+    });
+    return () => { unsubscribe?.(); };
   }, []);
 
   // 완료 버블이 끝나는 시점에 다시 계산해 조용한 상태로 돌아간다.
@@ -80,10 +108,31 @@ export function PetSurface({
   function onPointerDown(event: React.PointerEvent) {
     if (event.button !== 0) return;
     if ((event.target as HTMLElement).closest("button, .pet-bubble, .pet-menu")) return;
-    drag.current = { pointerId: event.pointerId, offsetX: event.clientX, offsetY: event.clientY, moved: false };
+    drag.current = {
+      pointerId: event.pointerId,
+      offsetX: event.clientX,
+      offsetY: event.clientY,
+      lastScreenX: event.screenX,
+      moved: false,
+    };
     latestPos.current = undefined;
     // jsdom 등 capture를 지원하지 않는 환경에서는 건너뛴다 — 드래그 자체는 move 이벤트로 충분하다.
     (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
+  }
+
+  function finishDragLanding() {
+    if (tiltTimer.current) {
+      clearTimeout(tiltTimer.current);
+      tiltTimer.current = undefined;
+    }
+    if (landingTimer.current) clearTimeout(landingTimer.current);
+    setDragTilt(0);
+    setDragPhase("landing");
+    setLocalReaction({ name: "land", seq: ++localReactionSeq.current });
+    landingTimer.current = setTimeout(() => {
+      landingTimer.current = undefined;
+      setDragPhase("idle");
+    }, LANDING_DURATION_MS);
   }
 
   function onPointerMove(event: React.PointerEvent) {
@@ -94,6 +143,22 @@ export function PetSurface({
       if (Math.hypot(event.clientX - active.offsetX, event.clientY - active.offsetY) < DRAG_THRESHOLD_PX) return;
       active.moved = true;
       setMenuOpen(false);
+      if (landingTimer.current) {
+        clearTimeout(landingTimer.current);
+        landingTimer.current = undefined;
+      }
+      setDragPhase("lifted");
+    }
+    const dx = event.screenX - active.lastScreenX;
+    active.lastScreenX = event.screenX;
+    if (dx !== 0) {
+      const nextTilt = Math.max(-8, Math.min(8, dx * 0.45));
+      setDragTilt(nextTilt);
+      if (tiltTimer.current) clearTimeout(tiltTimer.current);
+      tiltTimer.current = setTimeout(() => {
+        tiltTimer.current = undefined;
+        setDragTilt(0);
+      }, TILT_SETTLE_MS);
     }
     latestPos.current = { screenX: event.screenX, screenY: event.screenY };
     if (frame.current) return;
@@ -122,16 +187,22 @@ export function PetSurface({
     }
     drag.current = undefined;
     latestPos.current = undefined;
-    if (!active.moved) void window.agentClient.toggleCharacterWindow();
+    if (active.moved) {
+      finishDragLanding();
+    } else {
+      void window.agentClient.toggleCharacterWindow();
+    }
   }
 
   function onPointerCancel() {
+    const active = drag.current;
     if (frame.current) {
       cancelAnimationFrame(frame.current);
       frame.current = 0;
     }
     drag.current = undefined;
     latestPos.current = undefined;
+    if (active?.moved) finishDragLanding();
   }
 
   function onContextMenu(event: React.MouseEvent) {
@@ -165,10 +236,23 @@ export function PetSurface({
     : dropActive ? { kind: "drop" as const, text: "여기에 놓으면 첨부해요" }
     : status.bubble;
 
+  const showTyping = dragPhase === "idle" && status.status === "idle" && Boolean(typingSignal?.active);
+  const effectiveFace = dragPhase === "lifted" ? "dragging" : showTyping ? "typing" : status.face;
+  const effectiveReaction = dragPhase === "landing"
+    ? localReaction
+    : showTyping && localReaction?.name === "typing-nod"
+      ? localReaction
+      : reaction;
+  const effectiveGazeHint = showTyping
+    ? { nx: ((typingSignal?.caretRatio ?? 0.5) - 0.5) * 0.55, ny: 0.34 }
+    : undefined;
+  const dragPhaseClass = dragPhase === "lifted" ? " pet-lifted" : dragPhase === "landing" ? " pet-landing" : "";
+  const frameStyle = { "--pet-drag-tilt": `${dragTilt.toFixed(2)}deg` } as CSSProperties;
+
   return (
     <main
-      className={`pet-surface pet-${status.status}${dropActive ? " pet-drop" : ""}`}
-      aria-label={`컴패니언 상태: ${characterStateLabel(status.face)}`}
+      className={`pet-surface pet-${status.status}${dropActive ? " pet-drop" : ""}${dragPhaseClass}`}
+      aria-label={`컴패니언 상태: ${characterStateLabel(effectiveFace)}`}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
@@ -195,8 +279,14 @@ export function PetSurface({
           ) : null}
         </div>
       ) : null}
-      <div className="pet-avatar-frame">
-        <Avatar state={status.face} pack={settings?.avatarPack} reaction={reaction} />
+      <div className="pet-avatar-frame" style={frameStyle}>
+        <Avatar
+          state={effectiveFace}
+          pack={settings?.avatarPack}
+          reaction={effectiveReaction}
+          gazeHint={effectiveGazeHint}
+          lifted={dragPhase === "lifted"}
+        />
       </div>
       {status.badge ? <span className="pet-badge" aria-label={`대기 ${status.badge}건`}>{status.badge}</span> : null}
       {menuOpen ? (

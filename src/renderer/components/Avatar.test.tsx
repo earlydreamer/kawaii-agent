@@ -193,9 +193,10 @@ describe("Keshin2D avatar pack", () => {
     expect(postMessage).toHaveBeenCalledWith({ type: "kawaii:keshin:pause", paused: false }, "*");
     expect(postMessage).toHaveBeenCalledWith({
       type: "kawaii:keshin:state",
-      expressions: ["通常"],
+      expressions: ["にやり", "ジト目", "通常"],
       speaking: false,
       fpsMode: "active",
+      ambient: "working",
     }, "*");
 
     rerender(<Avatar state="speaking" pack="k-pack" />);
@@ -204,6 +205,15 @@ describe("Keshin2D avatar pack", () => {
       expressions: ["にこ", "通常"],
       speaking: true,
       fpsMode: "active",
+      ambient: "speaking",
+    }, "*"));
+
+    rerender(<Avatar state="typing" pack="k-pack" gazeHint={{ nx: 0.25, ny: 0.34 }} />);
+    await waitFor(() => expect(postMessage).toHaveBeenCalledWith({
+      type: "kawaii:keshin:pointer",
+      nx: 0.25,
+      ny: 0.34,
+      source: "hint",
     }, "*"));
 
     const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
@@ -218,6 +228,7 @@ describe("Keshin2D avatar pack", () => {
         type: "kawaii:keshin:pointer",
         nx: 0.5,
         ny: -0.5,
+        source: "manual",
       }, "*");
     } finally {
       rafSpy.mockRestore();
@@ -258,5 +269,12 @@ describe("Keshin2D avatar pack", () => {
     await waitFor(() =>
       expect(document.querySelector(".avatar-mini-image")?.getAttribute("src")).not.toContain("avatar://"),
     );
+  });
+
+  it("supports lifted attribute and land / typing-nod reactions", async () => {
+    render(<Avatar state="dragging" lifted reaction={{ name: "land", seq: 1 }} />);
+    const avatar = document.querySelector(".avatar")!;
+    expect(avatar.hasAttribute("data-lifted")).toBe(true);
+    await waitFor(() => expect(avatar.getAttribute("data-reaction")).toBe("land"));
   });
 });

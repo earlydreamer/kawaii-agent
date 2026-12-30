@@ -47,6 +47,10 @@ HTMLCanvasElement.prototype.getContext = function wrappedGetContext(type, attrib
 let paused = false;
 let disposed = false;
 let fpsMode = "idle";
+let currentAmbient = null;
+let typingCaretRatio = 0.5;
+let lastManualPointerAt = -Infinity;
+let lastAmbientDispatchAt = 0;
 let lastDispatchTime = 0;
 let nextRafId = 1;
 const pendingCallbacks = new Map();
@@ -57,6 +61,70 @@ const nativeCancelRaf = window.cancelAnimationFrame.bind(window);
 
 function frameIntervalMs() {
   return fpsMode === "active" ? 16 : 33;
+}
+
+function dispatchNormalizedPointer(nx, ny) {
+  const clampedX = Math.max(-1, Math.min(1, nx));
+  const clampedY = Math.max(-1, Math.min(1, ny));
+  const clientX = ((clampedX + 1) / 2) * window.innerWidth;
+  const clientY = ((clampedY + 1) / 2) * window.innerHeight;
+  window.dispatchEvent(new PointerEvent("pointermove", { clientX, clientY }));
+}
+
+function computeAmbientPointer(ambient, tSec) {
+  switch (ambient) {
+    case "thinking":
+      return {
+        nx: Math.sin(tSec * 0.9) * 0.48,
+        ny: -0.42 + Math.cos(tSec * 0.6) * 0.12,
+      };
+    case "working":
+      return {
+        nx: Math.sin(tSec * 1.7) * 0.55,
+        ny: 0.24 + Math.sin(tSec * 0.8) * 0.08,
+      };
+    case "speaking":
+      return {
+        nx: Math.sin(tSec * 1.5) * 0.22,
+        ny: -0.05 + Math.sin(tSec * 3.1) * 0.12,
+      };
+    case "celebrating":
+      return {
+        nx: Math.sin(tSec * 3.2) * 0.42,
+        ny: -0.22 + Math.abs(Math.cos(tSec * 3.2)) * -0.1,
+      };
+    case "dragging":
+      return {
+        nx: Math.sin(tSec * 5.2) * 0.45,
+        ny: -0.18 + Math.cos(tSec * 3.8) * 0.18,
+      };
+    case "typing":
+      return {
+        nx: (typingCaretRatio - 0.5) * 0.55,
+        ny: 0.34,
+      };
+    case "alert":
+      return { nx: 0, ny: -0.12 };
+    case "sleepy":
+      return {
+        nx: Math.sin(tSec * 0.4) * 0.08,
+        ny: 0.52,
+      };
+    case "gloom":
+      return { nx: -0.18, ny: 0.42 };
+    default:
+      return null;
+  }
+}
+
+function stepAmbientPointer(timestamp) {
+  if (!currentAmbient || timestamp - lastAmbientDispatchAt < 50) return;
+  const delayMs = currentAmbient === "dragging" ? 0 : currentAmbient === "typing" ? 600 : 1200;
+  if (performance.now() - lastManualPointerAt < delayMs) return;
+  const pt = computeAmbientPointer(currentAmbient, timestamp / 1000);
+  if (!pt) return;
+  lastAmbientDispatchAt = timestamp;
+  dispatchNormalizedPointer(pt.nx, pt.ny);
 }
 
 function scheduleFlush() {
@@ -71,6 +139,7 @@ function scheduleFlush() {
       return;
     }
     lastDispatchTime = timestamp;
+    stepAmbientPointer(timestamp);
     const batch = Array.from(pendingCallbacks.entries());
     pendingCallbacks.clear();
     for (const [, cb] of batch) {
@@ -146,6 +215,13 @@ function applyState(payload) {
   if (payload.fpsMode === "active" || payload.fpsMode === "idle") {
     fpsMode = payload.fpsMode;
   }
+  const nextAmbient = typeof payload.ambient === "string" && payload.ambient.length > 0
+    ? payload.ambient
+    : null;
+  if (nextAmbient !== currentAmbient) {
+    currentAmbient = nextAmbient;
+    lastAmbientDispatchAt = 0;
+  }
   if (Array.isArray(payload.expressions)) {
     const buttons = Array.from(document.querySelectorAll("#exprs button[data-name]"));
     for (const name of payload.expressions) {
@@ -165,6 +241,16 @@ function applyState(payload) {
       }
     }
   }
+  if (payload.pointerHint && typeof payload.pointerHint === "object") {
+    const hx = Number(payload.pointerHint.nx);
+    const hy = Number(payload.pointerHint.ny);
+    if (Number.isFinite(hx) && Number.isFinite(hy)) {
+      if (nextAmbient === "typing") {
+        typingCaretRatio = Math.max(0, Math.min(1, hx / 0.55 + 0.5));
+      }
+      dispatchNormalizedPointer(hx, hy);
+    }
+  }
 }
 
 function applyPointer(payload) {
@@ -172,11 +258,17 @@ function applyPointer(payload) {
   const nx = Number(payload.nx);
   const ny = Number(payload.ny);
   if (!Number.isFinite(nx) || !Number.isFinite(ny)) return;
-  const clampedX = Math.max(-1, Math.min(1, nx));
-  const clampedY = Math.max(-1, Math.min(1, ny));
-  const clientX = ((clampedX + 1) / 2) * window.innerWidth;
-  const clientY = ((clampedY + 1) / 2) * window.innerHeight;
-  window.dispatchEvent(new PointerEvent("pointermove", { clientX, clientY }));
+  if (payload.source === "hint") {
+    if (currentAmbient === "typing") {
+      typingCaretRatio = Math.max(0, Math.min(1, nx / 0.55 + 0.5));
+    }
+    if (currentAmbient !== "dragging") {
+      dispatchNormalizedPointer(nx, ny);
+    }
+    return;
+  }
+  lastManualPointerAt = performance.now();
+  dispatchNormalizedPointer(nx, ny);
 }
 
 window.addEventListener("message", (event) => {

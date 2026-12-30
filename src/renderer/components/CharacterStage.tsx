@@ -5,7 +5,9 @@ import { characterStateLabel } from "../lib/format";
 
 export function CharacterStage({
   characterState,
+  avatarState,
   reaction,
+  gazeHint,
   connection,
   settings,
   companionName,
@@ -19,7 +21,9 @@ export function CharacterStage({
   onOpenSettings,
 }: {
   characterState: string;
+  avatarState?: string;
   reaction?: { name: string; seq: number };
+  gazeHint?: { nx: number; ny: number };
   connection: ConnectionSummary;
   settings?: StoredSettings;
   companionName: string;
@@ -36,7 +40,7 @@ export function CharacterStage({
   const connecting = connection.state === "connecting" || connection.state === "reconnecting";
   return (
     <section className="char-stage" aria-label="캐릭터">
-      <Avatar state={characterState} pack={settings?.avatarPack} reaction={reaction} />
+      <Avatar state={avatarState ?? characterState} pack={settings?.avatarPack} reaction={reaction} gazeHint={gazeHint} />
       <div className="hero-meta">
         <span className={`state-pill state-${characterState}`} role="status">
           <i className="state-dot" aria-hidden="true" />

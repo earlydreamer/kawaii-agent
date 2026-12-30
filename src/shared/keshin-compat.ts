@@ -13,6 +13,17 @@ export const KESHIN_TOTAL_PARTS_MAX_BYTES = 100 * 1024 * 1024;
 
 export type KeshinDialect = "unlimited" | "upstream";
 
+export type KeshinAmbientMotion =
+  | "thinking"
+  | "working"
+  | "speaking"
+  | "celebrating"
+  | "dragging"
+  | "typing"
+  | "alert"
+  | "sleepy"
+  | "gloom";
+
 export interface KeshinModelInspection {
   dialect: KeshinDialect;
   layerCount: number;
@@ -24,6 +35,7 @@ export interface KeshinStateDirective {
   expressions: string[];
   speaking: boolean;
   fpsMode: "idle" | "active";
+  ambient?: KeshinAmbientMotion;
 }
 
 const UNLIMITED_KEYS = [
@@ -76,18 +88,20 @@ const MOUTH_NAME_MAP: Record<string, Record<string, number>> = {
 
 const STATE_DIRECTIVES: Record<string, KeshinStateDirective> = {
   idle: { expressions: ["通常"], speaking: false, fpsMode: "idle" },
-  greeting: { expressions: ["にこ", "笑顔", "通常"], speaking: false, fpsMode: "active" },
-  thinking: { expressions: ["ジト目", "困り", "通常"], speaking: false, fpsMode: "active" },
-  working: { expressions: ["通常"], speaking: false, fpsMode: "active" },
-  speaking: { expressions: ["にこ", "通常"], speaking: true, fpsMode: "active" },
-  "awaiting-action": { expressions: ["びっくり", "ぽかん", "通常"], speaking: false, fpsMode: "active" },
-  done: { expressions: ["キラキラ", "わーい", "笑顔", "にこ", "通常"], speaking: false, fpsMode: "active" },
-  celebrating: { expressions: ["キラキラ", "わーい", "笑顔", "にこ", "通常"], speaking: false, fpsMode: "active" },
+  typing: { expressions: ["にこ", "通常"], speaking: false, fpsMode: "active", ambient: "typing" },
+  dragging: { expressions: ["びっくり", "ぽかん", "にこ", "通常"], speaking: false, fpsMode: "active", ambient: "dragging" },
+  greeting: { expressions: ["笑顔", "にこ", "通常"], speaking: false, fpsMode: "active" },
+  thinking: { expressions: ["ジト目", "困り", "通常"], speaking: false, fpsMode: "active", ambient: "thinking" },
+  working: { expressions: ["にやり", "ジト目", "通常"], speaking: false, fpsMode: "active", ambient: "working" },
+  speaking: { expressions: ["にこ", "通常"], speaking: true, fpsMode: "active", ambient: "speaking" },
+  "awaiting-action": { expressions: ["びっくり", "ぽかん", "通常"], speaking: false, fpsMode: "active", ambient: "alert" },
+  done: { expressions: ["キラキラ", "わーい", "笑顔", "にこ", "通常"], speaking: false, fpsMode: "active", ambient: "celebrating" },
+  celebrating: { expressions: ["キラキラ", "わーい", "笑顔", "にこ", "通常"], speaking: false, fpsMode: "active", ambient: "celebrating" },
   ok: { expressions: ["ウインク", "にこ", "通常"], speaking: false, fpsMode: "active" },
-  error: { expressions: ["青ざめ", "困り", "通常"], speaking: false, fpsMode: "active" },
-  "connection-error": { expressions: ["青ざめ", "困り", "通常"], speaking: false, fpsMode: "active" },
-  "tool-error": { expressions: ["困り", "怒り", "通常"], speaking: false, fpsMode: "active" },
-  sleepy: { expressions: ["閉じ目", "通常"], speaking: false, fpsMode: "idle" },
+  error: { expressions: ["青ざめ", "困り", "通常"], speaking: false, fpsMode: "active", ambient: "gloom" },
+  "connection-error": { expressions: ["青ざめ", "困り", "通常"], speaking: false, fpsMode: "active", ambient: "gloom" },
+  "tool-error": { expressions: ["困り", "怒り", "通常"], speaking: false, fpsMode: "active", ambient: "gloom" },
+  sleepy: { expressions: ["閉じ目", "通常"], speaking: false, fpsMode: "idle", ambient: "sleepy" },
 };
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

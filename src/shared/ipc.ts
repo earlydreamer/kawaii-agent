@@ -77,6 +77,12 @@ export interface PetAttachment {
   error?: string;
 }
 
+export interface UserTypingSignal {
+  active: boolean;
+  seq: number;
+  caretRatio?: number;
+}
+
 export interface AgentClientApi {
   getSettings(): Promise<StoredSettings>;
   /** `<userData>/avatars` 아래의 아바타 팩 목록과 팩 루트 경로 */
@@ -238,6 +244,8 @@ export interface AgentClientApi {
   /** 펫 위에 끌어 놓은 파일을 대화 창 입력창의 첨부로 넘긴다. sessionId는 드롭 시점의 세션 — 전환됐으면 버린다. */
   attachPetFiles(attachment: PetAttachment): Promise<void>;
   onPetAttach(listener: (payload: PetAttachment) => void): () => void;
+  notifyUserTyping?(payload: UserTypingSignal): void;
+  onUserTyping?(listener: (payload: UserTypingSignal) => void): () => void;
   onHarnessEvent(listener: (event: SurfaceEvent) => void): () => void;
 }
 

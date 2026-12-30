@@ -1,8 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { SurfaceEvent } from "./shared/surface-state";
-import type { ActivityWindowState, AgentClientApi } from "./shared/ipc";
+import type { ActivityWindowState, AgentClientApi, PetAttachment, UserTypingSignal } from "./shared/ipc";
 import type { ConnectionDraft, StoredSettings } from "./shared/protocol";
-import type { PetAttachment } from "./shared/ipc";
 
 const api: AgentClientApi = {
   listAvatarPacks: () => ipcRenderer.invoke("avatar:list"),
@@ -145,6 +144,17 @@ const api: AgentClientApi = {
     ) => listener(payload);
     ipcRenderer.on("pet:attach", handler);
     return () => ipcRenderer.removeListener("pet:attach", handler);
+  },
+  notifyUserTyping: (payload: UserTypingSignal) => {
+    ipcRenderer.send("companion:user-typing", payload);
+  },
+  onUserTyping: (listener) => {
+    const handler = (
+      _event: Electron.IpcRendererEvent,
+      payload: UserTypingSignal,
+    ) => listener(payload);
+    ipcRenderer.on("companion:user-typing", handler);
+    return () => ipcRenderer.removeListener("companion:user-typing", handler);
   },
   onHarnessEvent: (listener) => {
     const handler = (_event: Electron.IpcRendererEvent, payload: SurfaceEvent) => listener(payload);
