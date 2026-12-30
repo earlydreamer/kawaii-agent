@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Profiler } from "react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Avatar } from "./Avatar";
 
 afterEach(() => { cleanup(); Reflect.deleteProperty(window, "agentClient"); });
@@ -158,4 +158,105 @@ it("falls back to built-in when the manifest lookup fails", async () => {
   await waitFor(() => expect(getAvatarManifest).toHaveBeenCalledWith("gone"));
   await waitFor(() => expect(document.querySelector(".avatar-image")).not.toBeNull());
   expect(document.querySelectorAll(".avatar-layer")).toHaveLength(0);
+});
+
+describe("Keshin2D avatar pack", () => {
+  const keshinManifest = {
+    version: 2 as const,
+    kind: "keshin2d" as const,
+    name: "케신 테스트",
+    dialect: "unlimited" as const,
+    layerCount: 120,
+    preview: "preview.png",
+  };
+
+  it("renders sandboxed iframe, bridges state/pause/pointer after ready, and disposes on unmount", async () => {
+    stubManifest(keshinManifest);
+    const { rerender, unmount } = render(<Avatar state="working" pack="k-pack" />);
+    await waitFor(() => expect(document.querySelector("iframe.avatar-keshin-frame")).not.toBeNull());
+    const iframe = document.querySelector<HTMLIFrameElement>("iframe.avatar-keshin-frame")!;
+    expect(iframe.getAttribute("sandbox")).toBe("allow-scripts allow-same-origin");
+    expect(iframe.getAttribute("src")).toBe("avatar://keshin/run/k-pack/host.html?model=m&ui=0&bg=transparent&mode=mouse");
+
+    const postMessage = vi.fn();
+    Object.defineProperty(iframe, "contentWindow", { configurable: true, value: { postMessage } });
+    vi.spyOn(iframe, "getBoundingClientRect").mockReturnValue({
+      left: 100, top: 100, right: 300, bottom: 300, width: 200, height: 200, x: 100, y: 100, toJSON: () => ({}),
+    });
+
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", {
+        source: iframe.contentWindow,
+        data: { type: "kawaii:keshin:ready", expressions: ["通常", "にこ"] },
+      }));
+    });
+    expect(postMessage).toHaveBeenCalledWith({ type: "kawaii:keshin:pause", paused: false }, "*");
+    expect(postMessage).toHaveBeenCalledWith({
+      type: "kawaii:keshin:state",
+      expressions: ["通常"],
+      speaking: false,
+      fpsMode: "active",
+    }, "*");
+
+    rerender(<Avatar state="speaking" pack="k-pack" />);
+    await waitFor(() => expect(postMessage).toHaveBeenCalledWith({
+      type: "kawaii:keshin:state",
+      expressions: ["にこ", "通常"],
+      speaking: true,
+      fpsMode: "active",
+    }, "*"));
+
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      cb(0);
+      return 1;
+    });
+    try {
+      act(() => {
+        window.dispatchEvent(new MouseEvent("pointermove", { clientX: 250, clientY: 150 }));
+      });
+      expect(postMessage).toHaveBeenCalledWith({
+        type: "kawaii:keshin:pointer",
+        nx: 0.5,
+        ny: -0.5,
+      }, "*");
+    } finally {
+      rafSpy.mockRestore();
+    }
+
+    unmount();
+    expect(postMessage).toHaveBeenCalledWith({ type: "kawaii:keshin:dispose" }, "*");
+  });
+
+  it("falls back to built-in PNG on keshin error message", async () => {
+    stubManifest(keshinManifest);
+    render(<Avatar state="idle" pack="k-err" />);
+    await waitFor(() => expect(document.querySelector("iframe.avatar-keshin-frame")).not.toBeNull());
+    const iframe = document.querySelector<HTMLIFrameElement>("iframe.avatar-keshin-frame")!;
+    const source = { postMessage: vi.fn() };
+    Object.defineProperty(iframe, "contentWindow", { configurable: true, value: source });
+
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", {
+        source: iframe.contentWindow,
+        data: { type: "kawaii:keshin:error", message: "boom" },
+      }));
+    });
+    await waitFor(() => expect(document.querySelector(".avatar-image")).not.toBeNull());
+    expect(document.querySelector("iframe.avatar-keshin-frame")).toBeNull();
+  });
+
+  it("uses preview image in mini size and falls back to built-in when preview is absent", async () => {
+    stubManifest(keshinManifest);
+    const { unmount } = render(<Avatar state="idle" pack="k-prev" size="mini" />);
+    await waitFor(() =>
+      expect(document.querySelector(".avatar-mini-image")?.getAttribute("src")).toBe("avatar://pack/k-prev/preview.png"),
+    );
+    unmount();
+
+    stubManifest({ ...keshinManifest, preview: undefined });
+    render(<Avatar state="idle" pack="k-noprev" size="mini" />);
+    await waitFor(() =>
+      expect(document.querySelector(".avatar-mini-image")?.getAttribute("src")).not.toContain("avatar://"),
+    );
+  });
 });

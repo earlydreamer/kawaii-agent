@@ -234,6 +234,16 @@ export class AgentController {
     return this.avatarPacks.resolveAsset(pack, rel);
   }
 
+  /** Keshin2D 호환 프로토콜용 — 정규화된 model.json 문자열을 돌려준다. */
+  readNormalizedKeshinModel(pack: string): Promise<string | undefined> {
+    return this.avatarPacks.readNormalizedKeshinModel(pack);
+  }
+
+  /** Keshin2D 호환 프로토콜용 — 팩의 parts/*.png만 안전한 절대 경로로 해석한다. */
+  resolveKeshinPart(pack: string, rel: string): Promise<string | undefined> {
+    return this.avatarPacks.resolveKeshinPart(pack, rel);
+  }
+
   /** renderer의 팩 매니페스트 조회 — 실패는 undefined로 내려 내장 PNG 폴백을 유도한다. */
   async getAvatarManifest(name: string): Promise<AvatarPackManifest | undefined> {
     try {

@@ -8,7 +8,13 @@ module.exports = {
   packagerConfig: {
     asar: true,
     icon: "./assets/icon",
-    extraResource: ["./LICENSE", "./ASSET_LICENSE.md", "./THIRD_PARTY_NOTICES.md"],
+    extraResource: [
+      "./LICENSE",
+      "./ASSET_LICENSE.md",
+      "./THIRD_PARTY_NOTICES.md",
+      "./vendor/keshin2d-unlimited",
+      "./assets/keshin-host",
+    ],
   },
   rebuildConfig: {},
   makers: [

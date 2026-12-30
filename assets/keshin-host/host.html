@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="stylesheet" href="./host.css" />
+    <title>Keshin2D Host</title>
+  </head>
+  <body class="bg-transparent noui pure">
+    <canvas id="view"></canvas>
+    <video id="cam" playsinline muted></video>
+    <div id="campv">
+      <canvas width="400" height="300"></canvas>
+      <button class="cpvx" type="button"></button>
+    </div>
+    <div id="ui" hidden>
+      <span id="modelname"></span>
+      <select id="modelsel" hidden></select>
+      <button id="hide" type="button"></button>
+      <div id="modes">
+        <button data-mode="mouse" type="button"></button>
+        <button data-mode="camera" type="button"></button>
+        <button data-mode="demo" type="button"></button>
+      </div>
+      <div id="camopts">
+        <div id="trks">
+          <input type="checkbox" data-trk="face" />
+          <input type="checkbox" data-trk="body" />
+          <input type="checkbox" data-trk="hand" />
+        </div>
+        <div id="bodycalrow"><button id="bodycal" type="button"></button></div>
+        <input type="checkbox" id="mirror" checked />
+        <input type="checkbox" id="campvon" />
+      </div>
+      <div id="status"></div>
+      <input type="checkbox" id="mic" />
+      <div id="micmeter"><i></i></div>
+      <span id="micvowel"></span>
+      <div id="demos"></div>
+      <div id="exprs">
+        <div class="row favs"></div>
+        <div class="row more"></div>
+      </div>
+      <button id="exprtoggle" type="button"></button>
+      <div id="bgs">
+        <button class="sw" data-bg="room" type="button"></button>
+        <button class="sw" data-bg="dark" type="button"></button>
+        <button class="sw" data-bg="white" type="button"></button>
+        <button class="sw" data-bg="green" type="button"></button>
+        <button class="sw" data-bg="transparent" type="button"></button>
+      </div>
+      <button id="viewreset" type="button"></button>
+      <div id="pair">
+        <select id="pairsel"><option value=""></option></select>
+        <div id="pairmsg"></div>
+        <div id="pairopts" hidden></div>
+      </div>
+      <div id="prefs">
+        <div id="p_feel"></div>
+        <div id="p_limits"></div>
+        <div id="p_lip"></div>
+        <div id="vowels"><div id="vowelrow"></div></div>
+        <div id="p_reset"></div>
+      </div>
+      <div id="author">
+        <input type="checkbox" id="hair" checked />
+        <div id="sliders"></div>
+        <div id="tune"></div>
+        <div id="sections"></div>
+      </div>
+      <button id="obsurl" type="button"></button>
+      <div id="obsbox" hidden></div>
+      <div id="obsmsg"></div>
+    </div>
+    <button id="showui" type="button"></button>
+    <script type="module" src="./keshin-bridge.js"></script>
+  </body>
+</html>

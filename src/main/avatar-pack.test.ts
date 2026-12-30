@@ -68,4 +68,76 @@ describe("AvatarPackStore", () => {
     await writeFile(big, Buffer.alloc(20 * 1024 * 1024 + 1));
     expect(await store.resolveAsset("p", "big.png")).toBeUndefined();
   });
+
+  it("loads Unlimited and upstream Keshin2D packs, normalizes faceExprs, and validates parts", async () => {
+    const store = new AvatarPackStore(await makeRoot());
+    const makeKeshin = async (name: string, model: object, parts: Record<string, Buffer>, extras: Record<string, Buffer> = {}) => {
+      const dir = join(store.root, name);
+      await mkdir(join(dir, "parts"), { recursive: true });
+      await writeFile(join(dir, "model.json"), JSON.stringify(model));
+      for (const [rel, bytes] of Object.entries(parts)) {
+        const target = join(dir, "parts", rel);
+        await mkdir(dirname(target), { recursive: true });
+        await writeFile(target, bytes);
+      }
+      for (const [rel, bytes] of Object.entries(extras)) {
+        await writeFile(join(dir, rel), bytes);
+      }
+      return dir;
+    };
+
+    const base = {
+      name: "유니 모델",
+      layers: [{ src: "L000.png" }],
+      curves: { face: {}, mouth: {}, eyeR: {}, eyeL: {} },
+      keyEye: { R: {}, L: {} },
+      keyMouth: { keys: {} },
+    };
+    await makeKeshin("unl", { ...base, format: 2 }, { "L000.png": PNG }, { "preview.png": PNG });
+    const upstreamDir = await makeKeshin("orig", {
+      ...base,
+      name: "본가 모델",
+      faceExprs: { 仰天: { mouth: "仰天", irisK: -0.7 } },
+      hands: {},
+      twin: {},
+    }, { "L000.png": PNG });
+    await makeKeshin("missing-part", { ...base, format: 2 }, {});
+    await makeKeshin("legacy-no-keys", { ...base, keyEye: undefined, keyMouth: undefined }, { "L000.png": PNG });
+    await makeKeshin("escape-part", { ...base, layers: [{ src: "../outside.png" }] }, { "L000.png": PNG });
+
+    // v1 avatar.json takes priority over model.json when both exist.
+    await makePack(store.root, "both", {
+      version: 1, name: "레이어 우선", states: { idle: ["a.png"] },
+    }, { "a.png": PNG });
+    await writeFile(join(store.root, "both", "model.json"), JSON.stringify({ ...base, format: 2 }));
+
+    const packs = await store.list();
+    expect(packs.find((p) => p.name === "unl")).toMatchObject({ valid: true, kind: "keshin2d", dialect: "unlimited", displayName: "유니 모델" });
+    expect(packs.find((p) => p.name === "orig")).toMatchObject({ valid: true, kind: "keshin2d", dialect: "upstream", displayName: "본가 모델" });
+    expect(packs.find((p) => p.name === "both")).toMatchObject({ valid: true, kind: "layered", displayName: "레이어 우선" });
+    expect(packs.find((p) => p.name === "missing-part")?.valid).toBe(false);
+    expect(packs.find((p) => p.name === "legacy-no-keys")?.valid).toBe(false);
+    expect(packs.find((p) => p.name === "escape-part")?.valid).toBe(false);
+
+    const unlManifest = await store.manifest("unl");
+    expect(unlManifest).toMatchObject({ version: 2, kind: "keshin2d", dialect: "unlimited", layerCount: 1, preview: "preview.png" });
+
+    const origManifest = await store.manifest("orig");
+    expect(origManifest).toMatchObject({ version: 2, kind: "keshin2d", dialect: "upstream" });
+
+    const normalizedRaw = await store.readNormalizedKeshinModel("orig");
+    expect(normalizedRaw).toBeDefined();
+    const normalized = JSON.parse(normalizedRaw!) as { expr: Record<string, unknown> };
+    expect(normalized.expr.仰天).toEqual({ mouth: { round: 1 }, irisSize: -0.7 });
+
+    expect(await store.resolveKeshinPart("orig", "parts/L000.png")).toBe(join(upstreamDir, "parts", "L000.png"));
+    expect(await store.resolveKeshinPart("orig", "parts/../model.json")).toBeUndefined();
+    expect(await store.resolveKeshinPart("orig", "model.json")).toBeUndefined();
+    expect(await store.resolveKeshinPart("orig", "parts/missing.png")).toBeUndefined();
+
+    // Oversize part rejected.
+    await makeKeshin("oversize-part", { ...base, format: 2 }, { "L000.png": Buffer.alloc(20 * 1024 * 1024 + 1) });
+    await expect(store.manifest("oversize-part")).rejects.toThrow("L000.png");
+    expect(await store.resolveKeshinPart("oversize-part", "parts/L000.png")).toBeUndefined();
+  });
 });

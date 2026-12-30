@@ -12,10 +12,12 @@ import greetingArt from "../assets/char/greeting.png";
 import sleepyArt from "../assets/char/sleepy.png";
 import {
   avatarAssetUrl,
+  isKeshinAvatarManifest,
   resolveStateLayers,
   type AvatarPackManifest,
 } from "../../shared/avatar-pack";
 import { characterStateLabel } from "../lib/format";
+import { KeshinAvatar } from "./KeshinAvatar";
 
 const EMOTES: Record<string, string> = {
   idle: idleArt,
@@ -51,10 +53,25 @@ function useAvatarManifest(pack: string | undefined): AvatarPackManifest | undef
 }
 
 /** 팩마다 별도 수명으로 레이어 조회와 실패를 보관한다. */
-function AvatarArt({ state, pack, mini }: { state: string; pack?: string; mini: boolean }) {
+function AvatarArt({ state, pack, mini, paused }: { state: string; pack?: string; mini: boolean; paused: boolean }) {
   const manifest = useAvatarManifest(pack);
   const [layerError, setLayerError] = useState(false);
-  const layers = pack && manifest && !layerError ? resolveStateLayers(manifest, state) : undefined;
+  if (pack && manifest && !layerError && isKeshinAvatarManifest(manifest)) {
+    if (mini) {
+      const src = manifest.preview ? avatarAssetUrl(pack, manifest.preview) : EMOTES[state] ?? idleArt;
+      return <img
+        className="avatar-mini-image"
+        src={src}
+        alt=""
+        draggable={false}
+        onError={manifest.preview ? () => setLayerError(true) : undefined}
+      />;
+    }
+    return <KeshinAvatar pack={pack} state={state} paused={paused} onError={() => setLayerError(true)} />;
+  }
+  const layers = pack && manifest && !layerError && !isKeshinAvatarManifest(manifest)
+    ? resolveStateLayers(manifest, state)
+    : undefined;
   if (mini) {
     const src = layers && pack ? avatarAssetUrl(pack, layers[0]) : EMOTES[state] ?? idleArt;
     return <img
@@ -102,7 +119,7 @@ export function Avatar({ state, pack, size, reaction }: {
     return (
       <span className={`avatar-mini avatar-${state}`} aria-hidden="true">
         <span className="avatar-mini-clip">
-          <AvatarArt key={pack ?? ""} state={state} pack={pack} mini />
+          <AvatarArt key={pack ?? ""} state={state} pack={pack} mini paused={paused} />
         </span>
       </span>
     );
@@ -123,7 +140,7 @@ export function Avatar({ state, pack, size, reaction }: {
       </div>
       <div className="avatar-glow" aria-hidden="true" />
       <div className="avatar-image-frame" aria-hidden="true">
-        <AvatarArt key={pack ?? ""} state={state} pack={pack} mini={false} />
+        <AvatarArt key={pack ?? ""} state={state} pack={pack} mini={false} paused={paused} />
       </div>
       <div className="avatar-orbit" aria-hidden="true">
         <span className="avatar-particle" />

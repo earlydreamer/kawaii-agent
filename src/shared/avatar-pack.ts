@@ -10,7 +10,9 @@ export const AVATAR_STATE_MAX_LAYERS = 40;
 export const AVATAR_WRAP_MAX_LAYERS = 10;
 export const AVATAR_NAME_MAX_CHARS = 120;
 
-export interface AvatarPackManifest {
+import type { KeshinDialect } from "./keshin-compat";
+
+export interface LayeredAvatarPackManifest {
   version: 1;
   name: string;
   /** characterState → 아래에서 위로 쌓는 레이어 경로 목록 */
@@ -21,6 +23,24 @@ export interface AvatarPackManifest {
   frontLayers?: string[];
 }
 
+export interface KeshinAvatarPackManifest {
+  version: 2;
+  kind: "keshin2d";
+  name: string;
+  dialect: KeshinDialect;
+  layerCount: number;
+  preview?: string;
+  compatNotes?: string[];
+}
+
+export type AvatarPackManifest = LayeredAvatarPackManifest | KeshinAvatarPackManifest;
+
+export function isKeshinAvatarManifest(
+  manifest: AvatarPackManifest | undefined,
+): manifest is KeshinAvatarPackManifest {
+  return manifest !== undefined && "kind" in manifest && manifest.kind === "keshin2d";
+}
+
 export interface AvatarPackInfo {
   /** 디렉터리 이름 — 선택·프로토콜 경로의 식별자 */
   name: string;
@@ -28,6 +48,8 @@ export interface AvatarPackInfo {
   displayName: string;
   valid: boolean;
   error?: string;
+  kind?: "layered" | "keshin2d";
+  dialect?: KeshinDialect;
 }
 
 /** 팩 디렉터리 이름 — 단일 경로 세그먼트만 허용한다. */
@@ -56,7 +78,7 @@ function validateLayerList(value: unknown, limit: number): string[] | undefined 
 }
 
 /** 매니페스트 JSON을 검증한다. 실패 시 한국어 이유를 담은 Error를 던진다. */
-export function parseAvatarPackManifest(value: unknown): AvatarPackManifest {
+export function parseAvatarPackManifest(value: unknown): LayeredAvatarPackManifest {
   if (typeof value !== "object" || value === null) throw new Error("avatar.json이 JSON 객체가 아니에요.");
   const raw = value as Record<string, unknown>;
   if (raw.version !== 1) throw new Error("지원하는 avatar.json 버전(1)이 아니에요.");
@@ -104,7 +126,7 @@ const STATE_ALIASES: Record<string, string> = {
 };
 
 /** 상태에 맞는 전체 레이어 순서(뒤→앞). 없는 상태는 별칭 → idle → undefined 시 내장 팩으로 폴백. */
-export function resolveStateLayers(manifest: AvatarPackManifest, state: string): string[] | undefined {
+export function resolveStateLayers(manifest: LayeredAvatarPackManifest, state: string): string[] | undefined {
   const stateLayers = manifest.states[state]
     ?? manifest.states[STATE_ALIASES[state] ?? ""]
     ?? manifest.states.idle;

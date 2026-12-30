@@ -41,16 +41,21 @@ function AvatarPackField({ selected }: { selected?: string }) {
           }}
         >
           <option value="">기본 캐릭터</option>
-          {packs?.map((pack) => (
-            <option key={pack.name} value={pack.name} disabled={!pack.valid}>
-              {pack.displayName}{pack.valid ? "" : " (오류)"}
-            </option>
-          ))}
+          {packs?.map((pack) => {
+            const kindLabel = pack.kind === "keshin2d"
+              ? (pack.dialect === "upstream" ? " (Keshin2D · 본가 호환)" : " (Keshin2D)")
+              : "";
+            return (
+              <option key={pack.name} value={pack.name} disabled={!pack.valid}>
+                {pack.displayName}{pack.valid ? kindLabel : " (오류)"}
+              </option>
+            );
+          })}
           {selectedMissing ? <option value={selected}>{selected} (없어짐)</option> : null}
         </select>
       </label>
       <p className="muted">
-        사용 권리가 있는 자산만 선택해주세요. <code>{directory}</code> 아래 폴더에 avatar.json과 PNG 레이어를 두면 목록에 나타나요.
+        사용 권리가 있는 자산만 선택해주세요. <code>{directory}</code> 아래 폴더에 avatar.json(레이어 팩) 또는 model.json(Keshin2D / Keshin2D Unlimited)과 PNG 자산을 두면 목록에 나타나요.
       </p>
       {error ? <p className="error-banner" role="alert">아바타 팩을 불러오지 못했어요. {error}</p> : null}
     </>

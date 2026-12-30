@@ -423,6 +423,7 @@ button { cursor: pointer; }
   .backstage-empty .avatar { min-height: 140px; flex: 0 0 auto; }
   .backstage-empty .avatar-image,
   .backstage-empty .avatar-layer { height: 132px; }
+  .backstage-empty .avatar-keshin-frame { width: 148px; height: 132px; }
 }
 .char-stage {
   display: flex;
@@ -446,6 +447,7 @@ button { cursor: pointer; }
   .character-surface[data-snap="half"] .avatar { min-height: 0; }
   .character-surface[data-snap="half"] .avatar-image,
   .character-surface[data-snap="half"] .avatar-layer { height: min(112px, calc(33vh - 62px)); }
+  .character-surface[data-snap="half"] .avatar-keshin-frame { width: min(126px, calc(37vh - 70px)); height: min(112px, calc(33vh - 62px)); }
   .character-surface[data-snap="half"] .avatar-glow,
   .character-surface[data-snap="half"] .avatar-ring { width: 140px; height: 140px; }
 }
@@ -605,6 +607,15 @@ button { cursor: pointer; }
   position: absolute;
   inset: 0;
   margin: auto;
+}
+.avatar-keshin-frame {
+  display: block;
+  width: 220px;
+  height: 196px;
+  max-width: 100%;
+  border: 0;
+  background: transparent;
+  pointer-events: none;
 }
 @keyframes avatar-float {
   0%, 100% { transform: translateY(0); }
@@ -2978,6 +2989,7 @@ button { cursor: pointer; }
   transform-origin: 50% 100%;
 }
 .pet-avatar-frame .avatar { min-height: 260px; }
+.pet-avatar-frame .avatar-keshin-frame { width: 220px; height: 220px; }
 .pet-avatar-frame .avatar-aura { inset: -18px; }
 .pet-avatar-frame .avatar-ring { display: none; }
 .pet-aura-none .avatar-aura { display: none; }
