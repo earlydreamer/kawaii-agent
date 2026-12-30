@@ -423,7 +423,8 @@ button { cursor: pointer; }
   .backstage-empty .avatar { min-height: 140px; flex: 0 0 auto; }
   .backstage-empty .avatar-image,
   .backstage-empty .avatar-layer { height: 132px; }
-  .backstage-empty .avatar-keshin-frame { width: 148px; height: 132px; }
+  .backstage-empty .avatar:has(.avatar-keshin-frame) { min-height: 240px; }
+  .backstage-empty .avatar-keshin-frame { width: 228px; height: 228px; }
 }
 .char-stage {
   display: flex;
@@ -447,7 +448,7 @@ button { cursor: pointer; }
   .character-surface[data-snap="half"] .avatar { min-height: 0; }
   .character-surface[data-snap="half"] .avatar-image,
   .character-surface[data-snap="half"] .avatar-layer { height: min(112px, calc(33vh - 62px)); }
-  .character-surface[data-snap="half"] .avatar-keshin-frame { width: min(126px, calc(37vh - 70px)); height: min(112px, calc(33vh - 62px)); }
+  .character-surface[data-snap="half"] .avatar-keshin-frame { width: min(168px, calc(40vh - 54px)); height: min(168px, calc(40vh - 54px)); }
   .character-surface[data-snap="half"] .avatar-glow,
   .character-surface[data-snap="half"] .avatar-ring { width: 140px; height: 140px; }
 }
@@ -608,10 +609,22 @@ button { cursor: pointer; }
   inset: 0;
   margin: auto;
 }
+:where(.avatar:has(.avatar-keshin-frame)) { min-height: 276px; }
+:where(.avatar:has(.avatar-keshin-frame)) .avatar-image-frame {
+  animation: none;
+  filter: none;
+}
+:where(.avatar:has(.avatar-keshin-frame)) .avatar-shadow {
+  bottom: 8px;
+  width: 120px;
+  height: 14px;
+  margin-left: -60px;
+  filter: blur(4px);
+}
 .avatar-keshin-frame {
   display: block;
-  width: 220px;
-  height: 196px;
+  width: 268px;
+  height: 268px;
   max-width: 100%;
   border: 0;
   background: transparent;
@@ -2935,8 +2948,10 @@ button { cursor: pointer; }
 /* ── 짧은 창 대응: 캐릭터 스케일 축소 ──────────────────────────────── */
 @media (max-height: 560px) {
   .character-surface .avatar { min-height: 176px; }
+  .character-surface .avatar:has(.avatar-keshin-frame) { min-height: 196px; }
   .character-surface .avatar-image,
   .character-surface .avatar-layer { height: 148px; }
+  .character-surface .avatar-keshin-frame { width: 184px; height: 184px; }
   .character-surface .avatar-glow,
   .character-surface .avatar-ring { width: 168px; height: 168px; }
   .character-surface .avatar-shadow { bottom: 10px; width: 100px; margin-left: -50px; }
@@ -2989,7 +3004,35 @@ button { cursor: pointer; }
   transform-origin: 50% 100%;
 }
 .pet-avatar-frame .avatar { min-height: 260px; }
-.pet-avatar-frame .avatar-keshin-frame { width: 220px; height: 220px; }
+.pet-avatar-frame:has(.avatar-keshin-frame) {
+  bottom: 10px;
+  width: 176px;
+  margin-left: -88px;
+  transform: none;
+}
+.pet-avatar-frame:has(.avatar-keshin-frame) .avatar { min-height: 204px; }
+.pet-avatar-frame:has(.avatar-keshin-frame) .avatar-keshin-frame { width: 176px; height: 194px; }
+.pet-avatar-frame:has(.avatar-keshin-frame) .avatar-shadow {
+  bottom: 6px;
+  width: 104px;
+  height: 12px;
+  margin-left: -52px;
+  filter: blur(4px);
+}
+.pet-avatar-frame:has(.avatar-keshin-frame) .avatar-aura { inset: 0; }
+.pet-avatar-frame:has(.avatar-keshin-frame) .aura-blob-a {
+  width: 146px;
+  height: 146px;
+  margin: -73px;
+  filter: blur(22px);
+}
+.pet-avatar-frame:has(.avatar-keshin-frame) .aura-blob-b {
+  width: 124px;
+  height: 124px;
+  margin: -62px;
+  filter: blur(22px);
+}
+.pet-avatar-frame:has(.avatar-keshin-frame) .avatar-glow { width: 148px; height: 148px; }
 .pet-avatar-frame .avatar-aura { inset: -18px; }
 .pet-avatar-frame .avatar-ring { display: none; }
 .pet-aura-none .avatar-aura { display: none; }
