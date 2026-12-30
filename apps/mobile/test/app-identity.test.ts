@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 // 이 파일은 apps/mobile/test에 있으므로 앱 루트는 한 단계 위다.
 const mobileRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const appJson = JSON.parse(readFileSync(resolve(mobileRoot, 'app.json'), 'utf8')) as {
-  expo: { scheme: string; android: { package: string } };
+  expo: { name: string; scheme: string; android: { package: string } };
 };
 const kotlinSource = readFileSync(
   resolve(
@@ -36,6 +36,7 @@ const wearServiceSource = readFileSync(
 
 describe('앱 identity', () => {
   it('Android 제품 ID와 scheme이 설계 값이다', () => {
+    expect(appJson.expo.name).toBe('Kawaii Agent');
     expect(appJson.expo.android.package).toBe('dev.earlydreamer.kawaiihermes');
     expect(appJson.expo.scheme).toBe('kawaiihermes');
   });
