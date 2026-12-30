@@ -25,6 +25,7 @@ export const systemLoginBrowser: LoginBrowser = {
       await loopback.openBrowser(url);
       return;
     }
-    await WebBrowser.openBrowserAsync(url);
+    // Keep the Custom Tab in the app task so the scheme redirect closes it cleanly on return.
+    await WebBrowser.openBrowserAsync(url, { createTask: false });
   },
 };
