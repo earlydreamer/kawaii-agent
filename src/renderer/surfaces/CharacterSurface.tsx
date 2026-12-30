@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ActivityWindowState, SteerResult } from "../../shared/ipc";
 import type { ApprovalChoice, ConnectionSummary, FileAttachment, ImageAttachment, StoredSettings } from "../../shared/protocol";
+import { resolveEffectiveAvatarPack } from "../../shared/avatar-pack";
 import { actionKey, type ActionReference } from "../../shared/surface-state";
 import type { ActivityItem, ChatMessage, PendingAction } from "../types";
 import { profileDisplayName, serverProfileSuffix, toErrorMessage } from "../lib/format";
@@ -217,6 +218,8 @@ export function CharacterSurface({
       .catch((reason) => setLocalError(toErrorMessage(reason)));
   }, [connection]);
 
+  const effectivePack = settings ? resolveEffectiveAvatarPack(settings.avatarPack) : undefined;
+
   return (
     <main className={`character-surface${detached ? " detached" : ""}`} data-snap={detached ? "full" : effectiveSnap}>
       <CharacterHeader
@@ -228,7 +231,7 @@ export function CharacterSurface({
         alwaysOnTop={settings?.alwaysOnTop}
         clickThrough={settings?.clickThrough}
         companionDetached={detached}
-        miniAvatar={detached || effectiveSnap === "full" ? { state: characterState, pack: settings?.avatarPack } : undefined}
+        miniAvatar={detached || effectiveSnap === "full" ? { state: characterState, pack: effectivePack } : undefined}
         onCreateSession={() => {
           setSessionCreating(true);
           setLocalError(undefined);

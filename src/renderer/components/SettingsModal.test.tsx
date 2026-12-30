@@ -309,8 +309,11 @@ describe("SettingsModal", () => {
     const select = await screen.findByRole("combobox", { name: "캐릭터 팩" });
     expect(select).toHaveProperty("value", "gone");
     const options = [...select.querySelectorAll("option")].map((option) => option.textContent);
-    expect(options).toEqual(["기본 캐릭터", "좋은 팩", "bad (오류)", "gone (없어짐)"]);
+    expect(options).toEqual(["기본 캐릭터 (Keshin2D)", "기존 2D 아바타 (폴백)", "좋은 팩", "bad (오류)", "gone (없어짐)"]);
     expect(select.querySelector('option[value="bad"]')).toHaveProperty("disabled", true);
+
+    fireEvent.change(select, { target: { value: "builtin:classic-2d" } });
+    await waitFor(() => expect(selectAvatarPack).toHaveBeenCalledWith("builtin:classic-2d"));
 
     fireEvent.change(select, { target: { value: "good" } });
     await waitFor(() => expect(selectAvatarPack).toHaveBeenCalledWith("good"));
@@ -320,6 +323,21 @@ describe("SettingsModal", () => {
     fireEvent.change(select, { target: { value: "" } });
     await screen.findByRole("alert");
     expect(select).toHaveProperty("value", "gone");
+  });
+
+  it("does not mark builtin:classic-2d as missing", async () => {
+    const listAvatarPacks = vi.fn(async () => ({
+      directory: "C:/userData/avatars",
+      selected: "builtin:classic-2d",
+      packs: [],
+    }));
+    const selectAvatarPack = vi.fn(async () => settings);
+    Object.defineProperty(window, "agentClient", { configurable: true, value: { listAvatarPacks, selectAvatarPack } });
+    render(<SettingsModal settings={{ ...settings, avatarPack: "builtin:classic-2d" }} onClose={() => undefined} onSaved={async () => undefined} />);
+    const select = await screen.findByRole("combobox", { name: "캐릭터 팩" });
+    expect(select).toHaveProperty("value", "builtin:classic-2d");
+    const options = [...select.querySelectorAll("option")].map((option) => option.textContent);
+    expect(options).toEqual(["기본 캐릭터 (Keshin2D)", "기존 2D 아바타 (폴백)"]);
   });
 
   it("hides tailnet discovery in local mode and fills remote URL without auto-saving", async () => {

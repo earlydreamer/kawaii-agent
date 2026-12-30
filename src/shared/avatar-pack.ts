@@ -9,6 +9,20 @@ export const AVATAR_LAYER_MAX_BYTES = 20 * 1024 * 1024;
 export const AVATAR_STATE_MAX_LAYERS = 40;
 export const AVATAR_WRAP_MAX_LAYERS = 10;
 export const AVATAR_NAME_MAX_CHARS = 120;
+export const BUILTIN_KESHIN_AVATAR_PACK = "builtin:charlotte-chibi";
+export const BUILTIN_CLASSIC_2D_AVATAR_PACK = "builtin:classic-2d";
+
+/**
+ * Resolves `settings.avatarPack` to the effective pack identifier passed to `<Avatar>`.
+ * - `undefined` (default): built-in Keshin2D Charlotte pack.
+ * - `BUILTIN_CLASSIC_2D_AVATAR_PACK`: `undefined` (built-in classic 2D PNG fallback).
+ * - any other value: pass through unchanged.
+ */
+export function resolveEffectiveAvatarPack(avatarPack?: string): string | undefined {
+  if (avatarPack === BUILTIN_CLASSIC_2D_AVATAR_PACK) return undefined;
+  if (avatarPack === undefined) return BUILTIN_KESHIN_AVATAR_PACK;
+  return avatarPack;
+}
 
 import type { KeshinDialect } from "./keshin-compat";
 

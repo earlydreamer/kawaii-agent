@@ -33,6 +33,15 @@ function getHostRoot(): string {
     : join(app.getAppPath(), "assets", "keshin-host");
 }
 
+/** Returns the directory holding built-in avatar packs bundled with the app. */
+export function getBuiltinAvatarsRoot(): string {
+  if (app.isPackaged) {
+    return join(process.resourcesPath, "builtin-avatars");
+  }
+  const appPath = typeof app.getAppPath === "function" ? app.getAppPath() : process.cwd();
+  return join(appPath, "assets", "builtin-avatars");
+}
+
 function getAllowedVendorJs(vendorRoot: string): Set<string> {
   if (cachedVendorRoot === vendorRoot && cachedAllowedVendorJs) {
     return cachedAllowedVendorJs;

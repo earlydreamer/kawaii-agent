@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Profiler } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { BUILTIN_KESHIN_AVATAR_PACK } from "../../shared/avatar-pack";
 import { Avatar } from "./Avatar";
 
 afterEach(() => { cleanup(); Reflect.deleteProperty(window, "agentClient"); });
@@ -276,5 +277,25 @@ describe("Keshin2D avatar pack", () => {
     const avatar = document.querySelector(".avatar")!;
     expect(avatar.hasAttribute("data-lifted")).toBe(true);
     await waitFor(() => expect(avatar.getAttribute("data-reaction")).toBe("land"));
+  });
+
+  it("loads the built-in Keshin2D pack URL and falls back to classic 2D on error", async () => {
+    stubManifest(keshinManifest);
+    render(<Avatar state="idle" pack={BUILTIN_KESHIN_AVATAR_PACK} />);
+    await waitFor(() => expect(document.querySelector("iframe.avatar-keshin-frame")).not.toBeNull());
+    const iframe = document.querySelector<HTMLIFrameElement>("iframe.avatar-keshin-frame")!;
+    expect(iframe.getAttribute("src")).toBe(
+      "avatar://keshin/run/builtin%3Acharlotte-chibi/host.html?model=m&ui=0&bg=transparent&mode=mouse",
+    );
+    const source = { postMessage: vi.fn() };
+    Object.defineProperty(iframe, "contentWindow", { configurable: true, value: source });
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", {
+        source: iframe.contentWindow,
+        data: { type: "kawaii:keshin:error", message: "webgl failed" },
+      }));
+    });
+    await waitFor(() => expect(document.querySelector(".avatar-image")).not.toBeNull());
+    expect(document.querySelector("iframe.avatar-keshin-frame")).toBeNull();
   });
 });

@@ -44,7 +44,7 @@ function useAvatarManifest(pack: string | undefined): AvatarPackManifest | undef
   const [manifest, setManifest] = useState<AvatarPackManifest>();
   useEffect(() => {
     setManifest(undefined);
-    if (!pack) return;
+    if (!pack || typeof window.agentClient?.getAvatarManifest !== "function") return;
     let stale = false;
     void Promise.resolve().then(() => window.agentClient.getAvatarManifest(pack))
       .then((value) => { if (!stale) setManifest(value); })

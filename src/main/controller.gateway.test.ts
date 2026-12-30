@@ -4186,6 +4186,15 @@ it("lists avatar packs with the pack root and persists only validated selections
   const cleared = await controller.selectAvatarPack(undefined);
   expect(cleared.avatarPack).toBeUndefined();
   expect(mocks.save).toHaveBeenLastCalledWith(expect.not.objectContaining({ avatarPack: "good" }));
+
+  // 내장 2D 폴백 선택도 파일 검증 없이 저장되고 settings.changed를 브로드캐스트한다.
+  mocks.avatarManifest.mockClear();
+  const emitCountBefore = emit.mock.calls.filter(([event]) => event.type === "settings.changed").length;
+  const fallback = await controller.selectAvatarPack("builtin:classic-2d");
+  expect(fallback.avatarPack).toBe("builtin:classic-2d");
+  expect(mocks.avatarManifest).not.toHaveBeenCalled();
+  expect(mocks.save).toHaveBeenLastCalledWith(expect.objectContaining({ avatarPack: "builtin:classic-2d" }));
+  expect(emit.mock.calls.filter(([event]) => event.type === "settings.changed").length).toBe(emitCountBefore + 1);
 });
 
 it("broadcasts settings.changed after window toggles persist", async () => {

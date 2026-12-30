@@ -14,6 +14,7 @@ module.exports = {
       "./THIRD_PARTY_NOTICES.md",
       "./vendor/keshin2d-unlimited",
       "./assets/keshin-host",
+      "./assets/builtin-avatars",
     ],
   },
   rebuildConfig: {},

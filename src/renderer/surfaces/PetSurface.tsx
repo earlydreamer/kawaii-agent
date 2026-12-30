@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import type { UserTypingSignal } from "../../shared/ipc";
 import type { ConnectionSummary, StoredSettings } from "../../shared/protocol";
+import { resolveEffectiveAvatarPack } from "../../shared/avatar-pack";
 import type { PendingAction } from "../types";
 import { Avatar } from "../components/Avatar";
 import { characterStateLabel } from "../lib/format";
@@ -246,6 +247,7 @@ export function PetSurface({
   const effectiveGazeHint = showTyping
     ? { nx: ((typingSignal?.caretRatio ?? 0.5) - 0.5) * 0.55, ny: 0.34 }
     : undefined;
+  const effectivePack = settings ? resolveEffectiveAvatarPack(settings.avatarPack) : undefined;
   const dragPhaseClass = dragPhase === "lifted" ? " pet-lifted" : dragPhase === "landing" ? " pet-landing" : "";
   const frameStyle = { "--pet-drag-tilt": `${dragTilt.toFixed(2)}deg` } as CSSProperties;
 
@@ -282,7 +284,7 @@ export function PetSurface({
       <div className="pet-avatar-frame" style={frameStyle}>
         <Avatar
           state={effectiveFace}
-          pack={settings?.avatarPack}
+          pack={effectivePack}
           reaction={effectiveReaction}
           gazeHint={effectiveGazeHint}
           lifted={dragPhase === "lifted"}

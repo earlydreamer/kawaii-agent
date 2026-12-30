@@ -4,6 +4,7 @@ import {
   AVATAR_LAYER_MAX_BYTES,
   AVATAR_MANIFEST_FILE,
   AVATAR_NAME_MAX_CHARS,
+  BUILTIN_KESHIN_AVATAR_PACK,
   isKeshinAvatarManifest,
   parseAvatarPackManifest,
   sanitizePackName,
@@ -23,6 +24,12 @@ import {
 } from "../shared/keshin-compat";
 
 const KESHIN_PREVIEW_CANDIDATES = ["preview.png", "thumb.png"] as const;
+const BUILTIN_KESHIN_DIR_NAME = "charlotte-chibi";
+
+interface PackLocation {
+  baseRoot: string;
+  dirName: string;
+}
 
 function isEnoent(error: unknown): boolean {
   return typeof error === "object" && error !== null && "code" in error
@@ -38,11 +45,11 @@ function readModelDisplayName(raw: Record<string, unknown>, fallback: string): s
 }
 
 /**
- * `<userData>/avatars/<팩명>/` 아래의 사용자 소유 아바타 팩을 읽는다.
+ * `<userData>/avatars/<팩명>/` 아래의 사용자 소유 아바타 팩과 번들된 내장 팩을 읽는다.
  * `avatar.json`(v1 레이어 팩)을 우선 확인하고, 없으면 `model.json`(Keshin2D)을 확인한다.
  */
 export class AvatarPackStore {
-  constructor(readonly root: string) {}
+  constructor(readonly root: string, readonly builtinRoot?: string) {}
 
   async list(): Promise<AvatarPackInfo[]> {
     let entries;
@@ -86,10 +93,10 @@ export class AvatarPackStore {
   }
 
   async manifest(pack: string): Promise<AvatarPackManifest | undefined> {
-    const name = sanitizePackName(pack);
-    if (!name) return undefined;
+    const location = this.resolvePackLocation(pack);
+    if (!location) return undefined;
 
-    const layeredRaw = await this.readJsonIfPresent(name, AVATAR_MANIFEST_FILE, AVATAR_LAYER_MAX_BYTES);
+    const layeredRaw = await this.readJsonIfPresent(location, AVATAR_MANIFEST_FILE, AVATAR_LAYER_MAX_BYTES);
     if (layeredRaw !== undefined) {
       const manifest = parseAvatarPackManifest(layeredRaw);
       // 매니페스트가 참조하는 파일이 실제로 존재하는지 전수 확인한다.
@@ -98,14 +105,14 @@ export class AvatarPackStore {
       for (const rel of manifest.backLayers ?? []) referenced.add(rel);
       for (const rel of manifest.frontLayers ?? []) referenced.add(rel);
       for (const rel of referenced) {
-        if (!(await this.resolveAsset(name, rel))) throw new Error(`레이어 파일이 없거나 읽을 수 없어요: ${rel}`);
+        if (!(await this.resolveAsset(pack, rel))) throw new Error(`레이어 파일이 없거나 읽을 수 없어요: ${rel}`);
       }
       return manifest;
     }
 
-    const keshinRaw = await this.readKeshinModelRaw(name);
+    const keshinRaw = await this.readKeshinModelRaw(location);
     if (keshinRaw === undefined) return undefined;
-    return this.buildKeshinManifest(name, keshinRaw);
+    return this.buildKeshinManifest(location, keshinRaw);
   }
 
   /**
@@ -113,12 +120,12 @@ export class AvatarPackStore {
    * Returns `undefined` if the pack or model is missing or invalid.
    */
   async readNormalizedKeshinModel(pack: string): Promise<string | undefined> {
-    const name = sanitizePackName(pack);
-    if (!name) return undefined;
+    const location = this.resolvePackLocation(pack);
+    if (!location) return undefined;
     try {
-      const raw = await this.readKeshinModelRaw(name);
+      const raw = await this.readKeshinModelRaw(location);
       if (raw === undefined) return undefined;
-      await this.buildKeshinManifest(name, raw);
+      await this.buildKeshinManifest(location, raw);
       return JSON.stringify(normalizeKeshinModel(raw as Record<string, unknown>));
     } catch {
       return undefined;
@@ -127,30 +134,39 @@ export class AvatarPackStore {
 
   /** Resolves only `parts/<validPng>` inside a Keshin2D pack with containment and size checks. */
   async resolveKeshinPart(pack: string, rel: string): Promise<string | undefined> {
-    const name = sanitizePackName(pack);
-    if (!name || !rel.startsWith("parts/")) return undefined;
+    const location = this.resolvePackLocation(pack);
+    if (!location || !rel.startsWith("parts/")) return undefined;
     const partSrc = rel.slice("parts/".length);
     if (!validateKeshinPartPath(partSrc)) return undefined;
-    return this.resolveContainedFile(name, rel, KESHIN_PART_MAX_BYTES);
+    return this.resolveContainedFile(location, rel, KESHIN_PART_MAX_BYTES);
   }
 
   /** avatar:// 요청용 — 팩 안의 PNG 또는 avatar.json의 안전한 절대 경로만 돌려준다. */
   async resolveAsset(pack: string, rel: string): Promise<string | undefined> {
-    const name = sanitizePackName(pack);
-    if (!name) return undefined;
+    const location = this.resolvePackLocation(pack);
+    if (!location) return undefined;
     if (rel !== AVATAR_MANIFEST_FILE && !validateLayerPath(rel)) return undefined;
-    return this.resolveContainedFile(name, rel, AVATAR_LAYER_MAX_BYTES);
+    return this.resolveContainedFile(location, rel, AVATAR_LAYER_MAX_BYTES);
   }
 
   async ensureRoot(): Promise<void> {
     await mkdir(this.root, { recursive: true });
   }
 
-  private async readJsonIfPresent(name: string, rel: string, maxBytes: number): Promise<unknown | undefined> {
-    const file = await this.resolveContainedFile(name, rel, maxBytes);
+  private resolvePackLocation(pack: string): PackLocation | undefined {
+    if (pack === BUILTIN_KESHIN_AVATAR_PACK) {
+      return this.builtinRoot ? { baseRoot: this.builtinRoot, dirName: BUILTIN_KESHIN_DIR_NAME } : undefined;
+    }
+    if (pack.startsWith("builtin:")) return undefined;
+    const name = sanitizePackName(pack);
+    return name ? { baseRoot: this.root, dirName: name } : undefined;
+  }
+
+  private async readJsonIfPresent(location: PackLocation, rel: string, maxBytes: number): Promise<unknown | undefined> {
+    const file = await this.resolveContainedFile(location, rel, maxBytes);
     if (!file) {
       // Distinguish ENOENT from invalid/oversize files cleanly.
-      const candidate = resolve(resolve(this.root, name), rel);
+      const candidate = resolve(resolve(location.baseRoot, location.dirName), rel);
       try {
         const info = await stat(candidate);
         if (info.isFile() && info.size > maxBytes) {
@@ -169,16 +185,16 @@ export class AvatarPackStore {
     }
   }
 
-  private async readKeshinModelRaw(name: string): Promise<unknown | undefined> {
-    return this.readJsonIfPresent(name, KESHIN_MODEL_FILE, KESHIN_MODEL_MAX_BYTES);
+  private async readKeshinModelRaw(location: PackLocation): Promise<unknown | undefined> {
+    return this.readJsonIfPresent(location, KESHIN_MODEL_FILE, KESHIN_MODEL_MAX_BYTES);
   }
 
-  private async buildKeshinManifest(name: string, raw: unknown): Promise<KeshinAvatarPackManifest> {
+  private async buildKeshinManifest(location: PackLocation, raw: unknown): Promise<KeshinAvatarPackManifest> {
     const inspection = inspectKeshinModel(raw);
     let totalBytes = 0;
     for (const partSrc of inspection.partPaths) {
       const rel = `parts/${partSrc}`;
-      const resolved = await this.resolveContainedFile(name, rel, KESHIN_PART_MAX_BYTES);
+      const resolved = await this.resolveContainedFile(location, rel, KESHIN_PART_MAX_BYTES);
       if (!resolved) {
         throw new Error(`레이어 파일이 없거나 읽을 수 없어요: ${rel}`);
       }
@@ -190,12 +206,12 @@ export class AvatarPackStore {
     }
     let preview: string | undefined;
     for (const candidate of KESHIN_PREVIEW_CANDIDATES) {
-      if (await this.resolveContainedFile(name, candidate, KESHIN_PART_MAX_BYTES)) {
+      if (await this.resolveContainedFile(location, candidate, KESHIN_PART_MAX_BYTES)) {
         preview = candidate;
         break;
       }
     }
-    const displayName = readModelDisplayName(raw as Record<string, unknown>, name);
+    const displayName = readModelDisplayName(raw as Record<string, unknown>, location.dirName);
     return {
       version: 2,
       kind: "keshin2d",
@@ -207,8 +223,8 @@ export class AvatarPackStore {
     };
   }
 
-  private async resolveContainedFile(name: string, rel: string, maxBytes: number): Promise<string | undefined> {
-    const packRoot = resolve(this.root, name);
+  private async resolveContainedFile(location: PackLocation, rel: string, maxBytes: number): Promise<string | undefined> {
+    const packRoot = resolve(location.baseRoot, location.dirName);
     const target = resolve(packRoot, rel);
     if (target !== packRoot && !target.startsWith(packRoot + sep)) return undefined;
     try {

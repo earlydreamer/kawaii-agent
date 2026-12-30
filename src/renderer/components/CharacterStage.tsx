@@ -1,5 +1,6 @@
 import type { ConnectionSummary, StoredSettings } from "../../shared/protocol";
 import type { SessionListItem } from "../../shared/session-list";
+import { resolveEffectiveAvatarPack } from "../../shared/avatar-pack";
 import { Avatar } from "./Avatar";
 import { characterStateLabel } from "../lib/format";
 
@@ -38,9 +39,10 @@ export function CharacterStage({
 }) {
   const connected = connection.state === "connected";
   const connecting = connection.state === "connecting" || connection.state === "reconnecting";
+  const effectivePack = settings ? resolveEffectiveAvatarPack(settings.avatarPack) : undefined;
   return (
     <section className="char-stage" aria-label="캐릭터">
-      <Avatar state={avatarState ?? characterState} pack={settings?.avatarPack} reaction={reaction} gazeHint={gazeHint} />
+      <Avatar state={avatarState ?? characterState} pack={effectivePack} reaction={reaction} gazeHint={gazeHint} />
       <div className="hero-meta">
         <span className={`state-pill state-${characterState}`} role="status">
           <i className="state-dot" aria-hidden="true" />

@@ -1,7 +1,8 @@
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { BUILTIN_KESHIN_AVATAR_PACK } from "../shared/avatar-pack";
 import { AvatarPackStore } from "./avatar-pack";
 
 const roots: string[] = [];
@@ -139,5 +140,57 @@ describe("AvatarPackStore", () => {
     await makeKeshin("oversize-part", { ...base, format: 2 }, { "L000.png": Buffer.alloc(20 * 1024 * 1024 + 1) });
     await expect(store.manifest("oversize-part")).rejects.toThrow("L000.png");
     expect(await store.resolveKeshinPart("oversize-part", "parts/L000.png")).toBeUndefined();
+  });
+
+  it("resolves built-in Keshin2D pack separately from user packs without listing or collisions", async () => {
+    const userRoot = await makeRoot();
+    const builtinRoot = await makeRoot();
+    const base = {
+      name: "내장 샬럿",
+      layers: [{ src: "L000.png" }],
+      curves: { face: {}, mouth: {}, eyeR: {}, eyeL: {} },
+      keyEye: { R: {}, L: {} },
+      keyMouth: { keys: {} },
+    };
+    const builtinDir = join(builtinRoot, "charlotte-chibi");
+    await mkdir(join(builtinDir, "parts"), { recursive: true });
+    await writeFile(join(builtinDir, "model.json"), JSON.stringify({ ...base, format: 2 }));
+    await writeFile(join(builtinDir, "preview.png"), PNG);
+    await writeFile(join(builtinDir, "parts", "L000.png"), PNG);
+
+    const userDir = join(userRoot, "charlotte-chibi");
+    await mkdir(join(userDir, "parts"), { recursive: true });
+    await writeFile(join(userDir, "model.json"), JSON.stringify({ ...base, name: "사용자 샬럿", format: 2 }));
+    await writeFile(join(userDir, "parts", "L000.png"), PNG);
+
+    const store = new AvatarPackStore(userRoot, builtinRoot);
+    const listed = await store.list();
+    expect(listed.map((p) => [p.name, p.displayName])).toEqual([["charlotte-chibi", "사용자 샬럿"]]);
+
+    expect(await store.manifest(BUILTIN_KESHIN_AVATAR_PACK)).toMatchObject({
+      version: 2,
+      kind: "keshin2d",
+      dialect: "unlimited",
+      name: "내장 샬럿",
+      preview: "preview.png",
+    });
+    expect(await store.manifest("charlotte-chibi")).toMatchObject({ name: "사용자 샬럿" });
+    expect(await store.readNormalizedKeshinModel(BUILTIN_KESHIN_AVATAR_PACK)).toContain("내장 샬럿");
+    expect(await store.resolveKeshinPart(BUILTIN_KESHIN_AVATAR_PACK, "parts/L000.png")).toBe(join(builtinDir, "parts", "L000.png"));
+    expect(await store.resolveAsset(BUILTIN_KESHIN_AVATAR_PACK, "preview.png")).toBe(join(builtinDir, "preview.png"));
+    expect(await store.manifest("builtin:other")).toBeUndefined();
+    expect(await store.resolveAsset("builtin:other", "preview.png")).toBeUndefined();
+  });
+
+  it("loads the bundled assets/builtin-avatars charlotte-chibi manifest cleanly", async () => {
+    const repoBuiltinRoot = resolve(process.cwd(), "assets", "builtin-avatars");
+    const store = new AvatarPackStore(await makeRoot(), repoBuiltinRoot);
+    const manifest = await store.manifest(BUILTIN_KESHIN_AVATAR_PACK);
+    expect(manifest).toMatchObject({
+      version: 2,
+      kind: "keshin2d",
+      dialect: "unlimited",
+      preview: "preview.png",
+    });
   });
 });
