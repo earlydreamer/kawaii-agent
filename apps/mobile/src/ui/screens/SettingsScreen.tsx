@@ -1,6 +1,7 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { parseExtraPortsInput } from '../../../../../src/shared/tailnet-discovery';
 import { appRuntime } from '../../core/app-runtime';
 import { HttpError } from '../../core/auth/auth-owner';
 import { parseProfileNames, parseServedProfiles } from '../../core/sessions/profile-resolve';
@@ -9,7 +10,8 @@ import { NotificationSettings } from '../components/NotificationSettings';
 import { WatchSettings } from '../components/WatchSettings';
 import { KeyboardAvoidingScreen } from '../components/KeyboardAvoidingScreen';
 import { ThemedInput } from '../components/ThemedInput';
-import { normalizeServerInput } from '../server-input';
+import { normalizeServerWithManualPort } from '../server-input';
+import { probeMobileServerPorts, type ProbedMobileServer } from '../server-probe';
 import { typography, type Palette } from '../theme';
 import { useAppTheme } from '../theme-context';
 
@@ -44,6 +46,13 @@ export function SettingsScreen() {
   const { snap, scope, profile: activeProfile, connectionCycle, getConnectionCycle, stage, busy, error, signIn, switchProfile, cancelLogin, logout, reconnect, debugAuth: debugAuthAction,
     serverInput: server, profileInput: profile, setServerInput, setProfileInput } = useHermes();
   const [serverError, setServerError] = useState('');
+  const [portInput, setPortInput] = useState('');
+  const [scanning, setScanning] = useState(false);
+  const [scanResult, setScanResult] = useState<{ host: string; scannedPorts: number[]; servers: ProbedMobileServer[] } | null>(null);
+  const [scanError, setScanError] = useState('');
+  const scanRequestRef = useRef(0);
+  const scanAbortRef = useRef<AbortController | null>(null);
+  const mountedRef = useRef(true);
   const [profiles, setProfiles] = useState<string[] | null>(null);
   const [profileError, setProfileError] = useState('');
   const [profileLoading, setProfileLoading] = useState(false);
@@ -76,13 +85,84 @@ export function SettingsScreen() {
     return () => { live = false; };
   }, [scope, snap.auth.authenticated, snap.connection, snap.generation, connectionCycle, getConnectionCycle, profileRetry]);
 
+  const cancelPortScan = () => {
+    scanRequestRef.current += 1;
+    scanAbortRef.current?.abort();
+    scanAbortRef.current = null;
+    setScanning(false);
+  };
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      scanRequestRef.current += 1;
+      scanAbortRef.current?.abort();
+      scanAbortRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (auth.authenticated) {
+      cancelPortScan();
+      setScanResult(null);
+      setScanError('');
+    }
+  }, [auth.authenticated]);
+
+  const handleScanPorts = async () => {
+    const parsed = parseExtraPortsInput(portInput);
+    if (!parsed.ok) {
+      setScanError(parsed.message);
+      setScanResult(null);
+      return;
+    }
+    cancelPortScan();
+    const controller = new AbortController();
+    scanAbortRef.current = controller;
+    const requestId = scanRequestRef.current;
+    setScanning(true);
+    setScanError('');
+    setServerError('');
+    try {
+      const result = await probeMobileServerPorts({
+        serverInput: server,
+        manualPorts: parsed.ports,
+        signal: controller.signal,
+      });
+      if (!mountedRef.current || scanRequestRef.current !== requestId) return;
+      if (!result.ok) {
+        setScanError(result.message);
+        setScanResult(null);
+        return;
+      }
+      setScanResult({ host: result.host, scannedPorts: result.scannedPorts, servers: result.servers });
+    } catch {
+      if (!mountedRef.current || scanRequestRef.current !== requestId) return;
+      setScanError('유효 포트를 확인하지 못했어요. 주소와 네트워크를 확인해주세요.');
+      setScanResult(null);
+    } finally {
+      if (scanAbortRef.current === controller) scanAbortRef.current = null;
+      if (mountedRef.current && scanRequestRef.current === requestId) {
+        setScanning(false);
+      }
+    }
+  };
+
   // 서버 주소가 잘못되면 로그인 호출 없이 입력칸 아래에 이유를 보인다.
   const login = () => {
-    const result = normalizeServerInput(server);
+    cancelPortScan();
+    const result = normalizeServerWithManualPort(server, portInput);
     if (!result.ok) { setServerError(result.message); return; }
     setServerError('');
+    if (portInput.trim()) {
+      setServerInput(result.url);
+      setPortInput('');
+    }
     void signIn(result.url, profile.trim(), 'login');
   };
+
+  const normalizedServer = server.trim().replace(/\/+$/, '');
 
   return <KeyboardAvoidingScreen style={{ backgroundColor: palette.canvas }}><ScrollView style={{ backgroundColor: palette.canvas }} contentContainerStyle={[styles.content, { paddingBottom: Math.max(insets.bottom, 16) }]}
     keyboardShouldPersistTaps="handled">
@@ -93,11 +173,67 @@ export function SettingsScreen() {
 
     <Field palette={palette} label="서버 주소">
       <ThemedInput accessibilityLabel="서버 주소" value={server} editable={editable}
-        onChangeText={value => { setServerInput(value); setServerError(''); }}
-        autoCapitalize="none" autoCorrect={false} placeholder="https://서버"
+        onChangeText={value => {
+          setServerInput(value);
+          setServerError('');
+          cancelPortScan();
+          setScanResult(null);
+          setScanError('');
+        }}
+        autoCapitalize="none" autoCorrect={false} placeholder="https://서버 또는 호스트명"
         style={[styles.input, { color: palette.ink1, backgroundColor: palette.surface3, borderColor: palette.surface2 }]} />
       {!!serverError && <Text accessibilityRole="alert" style={[typography.caption, { color: palette.error }]}>{serverError}</Text>}
     </Field>
+
+    {!auth.authenticated && <Field palette={palette} label="포트 (선택)">
+      <ThemedInput accessibilityLabel="수동 포트" value={portInput} editable={editable && !scanning}
+        onChangeText={value => { setPortInput(value); setScanError(''); setServerError(''); }}
+        keyboardType="numbers-and-punctuation"
+        autoCapitalize="none" autoCorrect={false}
+        placeholder="비우면 9120·9119·8443·10000 탐색 (예: 9443)"
+        style={[styles.input, { color: palette.ink1, backgroundColor: palette.surface3, borderColor: palette.surface2 }]} />
+      <Text style={[typography.caption, { color: palette.ink3 }]}>
+        80·443은 자동으로 넣지 않아요. 포트 찾기는 Hermes 기본 포트(9120·9119)와 8443·10000을 우선 확인하고, 필요하면 포트를 직접 입력할 수 있어요.
+      </Text>
+      <ActionButton palette={palette} label={scanning ? '유효 포트 찾는 중…' : '유효 포트 찾기'}
+        disabled={!editable || scanning} onPress={() => void handleScanPorts()} />
+      {!!scanError && <Text accessibilityRole="alert" style={[typography.caption, { color: palette.error }]}>{scanError}</Text>}
+      {scanResult && scanResult.servers.length === 0 && <Text style={[typography.caption, { color: palette.ink2 }]}>
+        확인한 포트({scanResult.scannedPorts.join(', ')})에서 Hermes 서버를 찾지 못했어요. 다른 포트를 쓰고 있다면 위 포트 칸에 직접 입력해보세요.
+      </Text>}
+      {scanResult && scanResult.servers.length > 0 && <View style={styles.probeList}>
+        <Text style={[typography.caption, { color: palette.ink2 }]}>
+          유효한 Hermes 서버 {scanResult.servers.length}개를 찾았어요. 선택하면 서버 주소에 채워져요.
+        </Text>
+        {scanResult.servers.map(item => {
+          const selected = normalizedServer === item.baseUrl;
+          return <Pressable key={item.baseUrl} accessibilityRole="button"
+            accessibilityLabel={`${item.baseUrl}, 포트 ${item.port}`}
+            accessibilityState={{ selected }}
+            onPress={() => {
+              setServerInput(item.baseUrl);
+              setPortInput('');
+              setServerError('');
+            }}
+            style={({ pressed }) => [styles.probeItem, {
+              backgroundColor: selected ? palette.accentTint : palette.surface3,
+              borderColor: selected ? palette.accent : palette.surface2,
+            }, pressed && { backgroundColor: palette.accentTint }]}>
+            <View style={styles.probeRow}>
+              <Text style={[typography.secondary, { color: selected ? palette.accentText : palette.ink1 }]}>
+                {selected ? `✓ :${item.port}` : `:${item.port}`}
+              </Text>
+              {item.version ? <Text style={[typography.caption, { color: palette.ink2 }]}>v{item.version}</Text> : null}
+              <Text style={[typography.caption, { color: palette.ink2 }]}>
+                {item.authRequired ? '로그인 필요' : '토큰'}
+              </Text>
+              {item.gatewayRunning === false ? <Text style={[typography.caption, { color: palette.warn }]}>게이트웨이 중지</Text> : null}
+            </View>
+            <Text style={[typography.caption, { color: palette.ink2 }]}>{item.baseUrl}</Text>
+          </Pressable>;
+        })}
+      </View>}
+    </Field>}
 
     <Field palette={palette} label="프로필">
       {auth.authenticated && <Text style={[typography.secondary, { color: palette.ink2 }]}>
@@ -184,5 +320,8 @@ const styles = StyleSheet.create({
   themeChoices: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   themeChoice: { flexGrow: 1, minHeight: 48, minWidth: 72, borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center' },
   button: { borderWidth: 1, borderRadius: 8, paddingVertical: 12, paddingHorizontal: 14, alignItems: 'center' },
+  probeList: { gap: 8 },
+  probeItem: { borderWidth: 1, borderRadius: 8, minHeight: 48, paddingHorizontal: 12, paddingVertical: 10, gap: 4, justifyContent: 'center' },
+  probeRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
   disabled: { opacity: 0.5 },
 });

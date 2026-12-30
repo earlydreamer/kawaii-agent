@@ -5,10 +5,14 @@ import {
   DEFAULT_HERMES_PORTS,
   DEFAULT_TAILNET_HTTPS_PORTS,
   normalizeExtraPorts,
+  parseHermesStatusResponse,
   type DiscoveredHermesServer,
+  type HermesStatusMetadata,
   type TailnetDiscoveryRequest,
   type TailnetDiscoveryResult,
 } from "../../shared/tailnet-discovery";
+
+export { parseHermesStatusResponse, type HermesStatusMetadata };
 
 const STATUS_TIMEOUT_MS = 5_000;
 const STATUS_MAX_BUFFER = 4 * 1024 * 1024;
@@ -44,14 +48,6 @@ export interface ProbeTarget {
   port?: number;
   usesDns: boolean;
   priority: number;
-}
-
-export interface HermesStatusMetadata {
-  version?: string;
-  authRequired: boolean;
-  gatewayRunning?: boolean;
-  gatewayState?: string;
-  installId?: string;
 }
 
 export interface ServerMatch {
@@ -349,35 +345,6 @@ export function buildPeerProbeTargets(
     targets.push(target);
   }
   return targets.sort((left, right) => left.priority - right.priority);
-}
-
-/** Validate official Hermes /api/status shape to reject unrelated HTTP servers. */
-export function parseHermesStatusResponse(body: unknown): HermesStatusMetadata | undefined {
-  if (!isPlainObject(body)) return undefined;
-  if (typeof body.auth_required !== "boolean") return undefined;
-
-  const installId = sanitizeText(body.install_id, 128);
-  const hasSignature =
-    typeof body.gateway_running === "boolean"
-    || typeof body.gateway_state === "string"
-    || typeof body.config_version === "number"
-    || typeof body.nous_session_valid === "boolean"
-    || Boolean(installId)
-    || typeof body.active_sessions === "number"
-    || isPlainObject(body.gateway_platforms);
-
-  if (!hasSignature) return undefined;
-
-  const version = sanitizeText(body.version, 64);
-  const gatewayState = sanitizeText(body.gateway_state, 64);
-
-  return {
-    authRequired: body.auth_required,
-    ...(version ? { version } : {}),
-    ...(typeof body.gateway_running === "boolean" ? { gatewayRunning: body.gateway_running } : {}),
-    ...(gatewayState ? { gatewayState } : {}),
-    ...(installId ? { installId } : {}),
-  };
 }
 
 export async function probeTarget(
