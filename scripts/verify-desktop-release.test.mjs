@@ -4,12 +4,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
+  classifyShellTrayMatches,
   collectProcessTreePids,
   compareSemver,
   countWebglContextLossEvents,
   createMockHermesGateway,
   evaluateE2eTransitions,
   evaluateSoakThresholds,
+  mergeSuiteDiagnostics,
   parseCharacterStateFromClasses,
   parseCliArgs,
   summarizeNumericSeries,
@@ -152,6 +154,38 @@ test("countWebglContextLossEvents detects bridge postMessage loss and soak error
     ),
     { contextLostCount: 0, soakBridgeErrorCount: 0 },
   );
+});
+
+test("mergeSuiteDiagnostics preserves archived pet diagnostics after client release", () => {
+  const archived = mergeSuiteDiagnostics({
+    consoleErrors: [{ source: "pet", text: "pet boom" }],
+    pageExceptions: [{ source: "pet", text: "pet throw" }],
+    externalRequests: [{ source: "pet", url: "https://example.test/ping" }],
+  });
+  const charClient = {
+    consoleErrors: [{ source: "character", text: "char warn" }],
+    pageExceptions: [],
+    externalRequests: [],
+  };
+  assert.deepEqual(mergeSuiteDiagnostics(archived, charClient, undefined), {
+    consoleErrors: [
+      { source: "pet", text: "pet boom" },
+      { source: "character", text: "char warn" },
+    ],
+    pageExceptions: [{ source: "pet", text: "pet throw" }],
+    externalRequests: [{ source: "pet", url: "https://example.test/ping" }],
+  });
+});
+
+test("classifyShellTrayMatches separates taskbar app buttons from pinned notification icons", () => {
+  const result = classifyShellTrayMatches([
+    { name: "Kawaii Agent - 1개의 실행 중인 창", controlType: "ControlType.Button", className: "Taskbar.TaskListButtonAutomationPeer", inNotifyArea: false },
+    { name: "Kawaii Agent", controlType: "ControlType.Button", className: "SystemTray.NormalButton", inNotifyArea: false },
+    { name: "Kawaii Agent", controlType: "ControlType.Button", className: "Button", inNotifyArea: true },
+  ]);
+  assert.equal(result.taskbarMatches.length, 1);
+  assert.equal(result.taskbarMatches[0].className, "Taskbar.TaskListButtonAutomationPeer");
+  assert.equal(result.notifyMatches.length, 2);
 });
 
 test("createMockHermesGateway speaks status, ws-ticket, session, attach, prompt, approval, and completion", async () => {

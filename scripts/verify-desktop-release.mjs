@@ -312,6 +312,32 @@ export function countWebglContextLossEvents(bridgeMessages = [], consoleErrors =
   return { contextLostCount, soakBridgeErrorCount };
 }
 
+export function mergeSuiteDiagnostics(...sources) {
+  const consoleErrors = [];
+  const pageExceptions = [];
+  const externalRequests = [];
+  for (const source of sources) {
+    if (!source) continue;
+    if (Array.isArray(source.consoleErrors)) consoleErrors.push(...source.consoleErrors);
+    if (Array.isArray(source.pageExceptions)) pageExceptions.push(...source.pageExceptions);
+    if (Array.isArray(source.externalRequests)) externalRequests.push(...source.externalRequests);
+  }
+  return { consoleErrors, pageExceptions, externalRequests };
+}
+
+export function classifyShellTrayMatches(elements) {
+  const taskbarMatches = [];
+  const notifyMatches = [];
+  for (const el of Array.isArray(elements) ? elements : []) {
+    if (!el) continue;
+    const isNotifyIcon = Boolean(el.inNotifyArea)
+      || /^(?:SystemTray\.|NotifyIcon|ToolbarWindow32)/i.test(String(el.className ?? ""));
+    if (isNotifyIcon) notifyMatches.push(el);
+    else taskbarMatches.push(el);
+  }
+  return { taskbarMatches, notifyMatches };
+}
+
 export function evaluateE2eTransitions(observedStates, { hasPet = false } = {}) {
   const seen = new Set(observedStates);
   const issues = [];
@@ -1181,14 +1207,25 @@ $mainVisible = if ($hwnd -ne [IntPtr]::Zero) { [WinVis]::IsWindowVisible($hwnd) 
 $root = [System.Windows.Automation.AutomationElement]::RootElement
 $nameCond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ClassNameProperty, "Shell_TrayWnd")
 $trayBar = $root.FindFirst([System.Windows.Automation.TreeScope]::Children, $nameCond)
-$taskbarButtons = @()
+$walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+$shellTrayMatches = @()
 $trayMatches = @()
 if ($trayBar) {
   $all = $trayBar.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
   foreach ($el in $all) {
     $n = $el.Current.Name
     if ($n -like "*Kawaii Agent*") {
-      $taskbarButtons += [PSCustomObject]@{ name = $n; controlType = $el.Current.ControlType.ProgrammaticName; className = $el.Current.ClassName }
+      $inNotifyArea = $false
+      $cursor = $el
+      for ($depth = 0; $depth -lt 6 -and $cursor -ne $null; $depth++) {
+        $cls = [string]$cursor.Current.ClassName
+        if ($cls -match '^(TrayNotifyWnd|ToolbarWindow32|SystemTray|NotificationArea)') {
+          $inNotifyArea = $true
+          break
+        }
+        $cursor = $walker.GetParent($cursor)
+      }
+      $shellTrayMatches += [PSCustomObject]@{ name = $n; controlType = $el.Current.ControlType.ProgrammaticName; className = $el.Current.ClassName; inNotifyArea = $inNotifyArea }
     }
   }
 }
@@ -1211,12 +1248,32 @@ foreach ($cls in $overflowClasses) {
   processCount = @($procs).Count
   mainWindowHandle = $hwnd.ToInt64()
   mainWindowVisible = $mainVisible
-  taskbarMatches = $taskbarButtons
+  shellTrayMatches = $shellTrayMatches
   overflowMatches = $trayMatches
 } | ConvertTo-Json -Depth 5 -Compress
 `;
   const { stdout } = await execFileAsync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 20_000 });
-  return JSON.parse(stdout.trim());
+  const raw = JSON.parse(stdout.trim());
+  const rawShellMatches = Array.isArray(raw.shellTrayMatches)
+    ? raw.shellTrayMatches
+    : raw.shellTrayMatches
+      ? [raw.shellTrayMatches]
+      : [];
+  const rawOverflowMatches = Array.isArray(raw.overflowMatches)
+    ? raw.overflowMatches
+    : raw.overflowMatches
+      ? [raw.overflowMatches]
+      : [];
+  const { taskbarMatches, notifyMatches } = classifyShellTrayMatches(rawShellMatches);
+  return {
+    alive: raw.alive,
+    processCount: raw.processCount,
+    mainWindowHandle: raw.mainWindowHandle,
+    mainWindowVisible: raw.mainWindowVisible,
+    taskbarMatches,
+    notifyMatches,
+    overflowMatches: rawOverflowMatches,
+  };
 }
 
 async function sampleProcessGpuMetrics(rootPid, userDataDir) {
@@ -1956,11 +2013,14 @@ export async function runVerificationSuite(opts) {
     let appProc;
     let charCdp;
     let petCdp;
-    const collectDiagnostics = () => ({
-      consoleErrors: [...(charCdp?.consoleErrors ?? []), ...(petCdp?.consoleErrors ?? [])],
-      pageExceptions: [...(charCdp?.pageExceptions ?? []), ...(petCdp?.pageExceptions ?? [])],
-      externalRequests: [...(charCdp?.externalRequests ?? []), ...(petCdp?.externalRequests ?? [])],
-    });
+    const archivedDiagnostics = { consoleErrors: [], pageExceptions: [], externalRequests: [] };
+    const archiveDiagnostics = (client) => {
+      if (!client) return;
+      archivedDiagnostics.consoleErrors.push(...(client.consoleErrors ?? []));
+      archivedDiagnostics.pageExceptions.push(...(client.pageExceptions ?? []));
+      archivedDiagnostics.externalRequests.push(...(client.externalRequests ?? []));
+    };
+    const collectDiagnostics = () => mergeSuiteDiagnostics(archivedDiagnostics, charCdp, petCdp);
 
     try {
       appProc = await launchIsolatedApp(opts.exe, mockGateway.baseUrl, userDataDir);
@@ -2007,6 +2067,7 @@ export async function runVerificationSuite(opts) {
 
       if (!opts.skip.has("gpuSoak")) {
         if (petCdp) {
+          archiveDiagnostics(petCdp);
           petCdp.close();
           petCdp = undefined;
         }
