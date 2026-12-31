@@ -241,6 +241,16 @@ describe("PetSurface context menu", () => {
 
     fireEvent.contextMenu(container.querySelector(".pet-surface")!);
     expect(screen.getByRole("menuitemcheckbox", { name: "치비로 변신" }).getAttribute("aria-checked")).toBe("false");
+
+    // Hide the twin toggle after the child reports a fatal failure.
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", {
+        source: iframe.contentWindow,
+        data: { type: "kawaii:keshin:twin-state", chibi: false, moving: false, ready: false, failed: true },
+      }));
+    });
+    fireEvent.contextMenu(container.querySelector(".pet-surface")!);
+    expect(screen.queryByRole("menuitemcheckbox", { name: /치비로 변신|원래 모습으로/ })).toBeNull();
   });
 
   it("omits the twin toggle when the pack does not support twin", () => {

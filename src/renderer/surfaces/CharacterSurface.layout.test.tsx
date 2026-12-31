@@ -172,6 +172,17 @@ describe("CharacterSurface 더보기 menu", () => {
     expect(within(screen.getByRole("menu", { name: "더보기" })).getByRole("menuitemcheckbox", { name: /원래 모습으로/ }).getAttribute("aria-checked")).toBe("true");
     fireEvent.keyDown(screen.getByRole("menu", { name: "더보기" }), { key: "Escape" });
 
+    // Hide the twin toggle after the child reports a fatal failure.
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", {
+        source: iframe.contentWindow,
+        data: { type: "kawaii:keshin:twin-state", chibi: false, moving: false, ready: false, failed: true },
+      }));
+    });
+    fireEvent.click(screen.getByRole("button", { name: "더보기" }));
+    expect(within(screen.getByRole("menu", { name: "더보기" })).queryByRole("menuitemcheckbox", { name: /치비로 변신|원래 모습으로/ })).toBeNull();
+    fireEvent.keyDown(screen.getByRole("menu", { name: "더보기" }), { key: "Escape" });
+
     rerender(
       <CharacterSurface
         messages={messages}

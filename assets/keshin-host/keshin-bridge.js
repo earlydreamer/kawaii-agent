@@ -83,6 +83,8 @@ let pendingHandTimer = 0;
 let pendingHandDeadline = 0;
 let desiredTwinTarget = null;
 let desiredTwinBusyDeadline = 0;
+let twinChildFailed = false;
+let twinChildErrorMessage = "";
 let lastReportedTwinJson = "";
 let twinWatchTimer = 0;
 
@@ -304,6 +306,43 @@ function reconcileTwin() {
     emitTwinState(state);
     return;
   }
+  if (twinChildFailed) {
+    if (state.moving) {
+      desiredTwinBusyDeadline = 0;
+      return;
+    }
+    if (state.chibi) {
+      if (typeof ctl.set !== "function") {
+        postError(twinChildErrorMessage || "Twin child WebGL2 failed");
+        disposeEngine();
+        return;
+      }
+      let ok = false;
+      try {
+        ok = Boolean(ctl.set(false));
+      } catch {
+        ok = false;
+      }
+      if (ok) {
+        desiredTwinBusyDeadline = 0;
+        return;
+      }
+      const now = performance.now();
+      if (desiredTwinBusyDeadline === 0) {
+        desiredTwinBusyDeadline = now + 5000;
+        return;
+      }
+      if (now >= desiredTwinBusyDeadline) {
+        postError(twinChildErrorMessage || "Twin child WebGL2 failed");
+        disposeEngine();
+      }
+      return;
+    }
+    desiredTwinTarget = null;
+    desiredTwinBusyDeadline = 0;
+    emitTwinState({ chibi: false, moving: false, ready: false, failed: true });
+    return;
+  }
   if (desiredTwinTarget !== null) {
     if (!state.ready) {
       if (desiredTwinTarget === true && typeof ctl.set === "function") {
@@ -405,6 +444,11 @@ function applyTwin(payload) {
   if (isTwinChild || disposed || typeof payload.chibi !== "boolean") return;
   const ctl = window.__twinCtl;
   if (!ctl || typeof ctl.set !== "function") return;
+  if (twinChildFailed) {
+    desiredTwinTarget = false;
+    reconcileTwin();
+    return;
+  }
   desiredTwinTarget = payload.chibi;
   desiredTwinBusyDeadline = 0;
   reconcileTwin();
@@ -529,19 +573,25 @@ window.addEventListener("message", (event) => {
       postToTwinChild({ type: "kawaii:keshin:pause", paused });
       postToTwinChild({ type: "kawaii:keshin:fps", fpsMode });
     } else if (data.type === "kawaii:keshin:twin-child-error") {
+      twinChildFailed = true;
+      twinChildErrorMessage = typeof data.message === "string" && data.message
+        ? data.message
+        : "Twin child WebGL2 failed";
+      desiredTwinTarget = false;
+      desiredTwinBusyDeadline = 0;
       const ctl = window.__twinCtl;
-      let recovered = false;
+      let readableState = null;
       try {
-        if (ctl && typeof ctl.state === "function" && ctl.state()?.chibi && typeof ctl.set === "function") {
-          recovered = Boolean(ctl.set(false));
-        }
+        readableState = ctl && typeof ctl.state === "function" ? ctl.state() : null;
       } catch {
-        recovered = false;
+        readableState = null;
+      }
+      if (!ctl || !readableState || typeof readableState !== "object") {
+        postError(twinChildErrorMessage);
+        disposeEngine();
+        return;
       }
       reconcileTwin();
-      if (!recovered) {
-        postError(typeof data.message === "string" ? data.message : "Twin child WebGL2 failed");
-      }
     }
     return;
   }

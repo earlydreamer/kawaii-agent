@@ -277,10 +277,12 @@ export function PetSurface({
     : undefined;
   const effectivePack = settings ? resolveEffectiveAvatarPack(settings.avatarPack) : undefined;
   const avatarManifest = useAvatarManifest(effectivePack);
-  const hasTwin = isKeshinAvatarManifest(avatarManifest) && avatarManifest.hasTwin === true;
+  const [twinFailed, setTwinFailed] = useState(false);
+  const hasTwin = isKeshinAvatarManifest(avatarManifest) && avatarManifest.hasTwin === true && !twinFailed;
   const [twinChibi, setTwinChibi] = useState(true);
   useEffect(() => {
     setTwinChibi(true);
+    setTwinFailed(false);
   }, [effectivePack]);
   const waitForManifest = Boolean(effectivePack) && avatarManifest === undefined;
   const dragPhaseClass = dragPhase === "lifted" ? " pet-lifted" : dragPhase === "landing" ? " pet-landing" : "";
@@ -328,6 +330,11 @@ export function PetSurface({
           initialTwinChibi={hasTwin}
           twinChibi={hasTwin ? twinChibi : undefined}
           onTwinStateChange={(state) => {
+            if (state.failed) {
+              setTwinFailed(true);
+              setTwinChibi(false);
+              return;
+            }
             if (!state.moving && state.ready) setTwinChibi(state.chibi);
           }}
         />

@@ -8,7 +8,7 @@ const BRIDGE_SOURCE = readFileSync(
   "utf8",
 );
 
-function createBridgeHarness() {
+function createBridgeHarness(options?: { failRestore?: boolean }) {
   const listeners = new Map<string, Array<(event: unknown) => void>>();
   const intervals = new Map<number, () => void>();
   const timeouts = new Map<number, () => void>();
@@ -21,6 +21,11 @@ function createBridgeHarness() {
       posted.push(payload);
     },
   };
+  const twinChildWindow = {
+    postMessage() {
+      // No-op stub for child iframe target.
+    },
+  };
 
   const twinCalls: boolean[] = [];
   const twinState = { chibi: false, moving: false, ready: false, failed: false };
@@ -29,6 +34,7 @@ function createBridgeHarness() {
     set(target: boolean) {
       twinCalls.push(target);
       if (twinState.moving || twinState.failed) return false;
+      if (options?.failRestore && target === false) return false;
       if (!twinState.ready) {
         // Mimics upstream twin.js returning true when S.chibi === target without clearing S.want.
         return target === twinState.chibi;
@@ -77,7 +83,7 @@ function createBridgeHarness() {
     window: sandboxWindow,
     document: {
       hidden: false,
-      getElementById: () => null,
+      getElementById: (id: string) => (id === "twin" ? { contentWindow: twinChildWindow } : null),
       querySelectorAll: () => [],
       addEventListener: () => undefined,
     },
@@ -101,6 +107,11 @@ function createBridgeHarness() {
     sendFromParent(data: Record<string, unknown>) {
       for (const handler of listeners.get("message") ?? []) {
         handler({ source: parentWindow, data });
+      }
+    },
+    sendFromTwinChild(data: Record<string, unknown>) {
+      for (const handler of listeners.get("message") ?? []) {
+        handler({ source: twinChildWindow, data });
       }
     },
     tickIntervals(advanceMs = 150) {
@@ -137,6 +148,55 @@ describe("keshin-bridge twin reconciliation", () => {
       moving: false,
       ready: true,
       failed: false,
+    });
+  });
+
+  it("permanently invalidates the twin child after recovering from WebGL context loss", async () => {
+    const harness = createBridgeHarness();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    harness.twinState.ready = true;
+    harness.twinState.chibi = true;
+    harness.twinCalls.length = 0;
+
+    harness.sendFromTwinChild({ type: "kawaii:keshin:twin-child-error", message: "WebGL2 context lost" });
+    expect(harness.twinCalls).toEqual([false]);
+    expect(harness.twinState.chibi).toBe(false);
+
+    // Next tick reports failed twin state once parent is restored.
+    harness.tickIntervals();
+    expect(harness.posted.filter((msg) => msg.type === "kawaii:keshin:twin-state").at(-1)).toEqual({
+      type: "kawaii:keshin:twin-state",
+      chibi: false,
+      moving: false,
+      ready: false,
+      failed: true,
+    });
+
+    // Subsequent attempts to enter chibi must be blocked and never call ctl.set(true).
+    harness.twinCalls.length = 0;
+    harness.sendFromParent({ type: "kawaii:keshin:twin", chibi: true });
+    harness.tickIntervals();
+    expect(harness.twinCalls).toEqual([]);
+    expect(harness.posted.some((msg) => msg.type === "kawaii:keshin:error")).toBe(false);
+  });
+
+  it("propagates a fatal error for 2D fallback when restoring parent after child error times out", async () => {
+    const harness = createBridgeHarness({ failRestore: true });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    harness.twinState.ready = true;
+    harness.twinState.chibi = true;
+
+    harness.sendFromTwinChild({ type: "kawaii:keshin:twin-child-error", message: "WebGL2 context lost" });
+    expect(harness.posted.some((msg) => msg.type === "kawaii:keshin:error")).toBe(false);
+
+    harness.tickIntervals(5100);
+    expect(harness.posted.find((msg) => msg.type === "kawaii:keshin:error")).toEqual({
+      type: "kawaii:keshin:error",
+      message: "WebGL2 context lost",
     });
   });
 });

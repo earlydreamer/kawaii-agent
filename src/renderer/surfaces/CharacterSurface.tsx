@@ -229,10 +229,12 @@ export function CharacterSurface({
 
   const effectivePack = settings ? resolveEffectiveAvatarPack(settings.avatarPack) : undefined;
   const avatarManifest = useAvatarManifest(effectivePack);
-  const hasTwin = isKeshinAvatarManifest(avatarManifest) && avatarManifest.hasTwin === true;
+  const [twinFailed, setTwinFailed] = useState(false);
+  const hasTwin = isKeshinAvatarManifest(avatarManifest) && avatarManifest.hasTwin === true && !twinFailed;
   const [twinChibi, setTwinChibi] = useState(false);
   useEffect(() => {
     setTwinChibi(false);
+    setTwinFailed(false);
   }, [effectivePack]);
 
   return (
@@ -271,6 +273,11 @@ export function CharacterSurface({
             avatarManifest={avatarManifest}
             twinChibi={hasTwin ? twinChibi : undefined}
             onTwinStateChange={(state) => {
+              if (state.failed) {
+                setTwinFailed(true);
+                setTwinChibi(false);
+                return;
+              }
               if (!state.moving && state.ready) setTwinChibi(state.chibi);
             }}
             connection={connection}
