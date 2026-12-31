@@ -4,7 +4,9 @@ import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } fr
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { appRuntime } from '../../core/app-runtime';
 import { CharacterStage } from '../components/CharacterStage';
+import { ChevronIcon, SendIcon, SettingsIcon } from '../components/Icons';
 import { KeyboardAvoidingScreen } from '../components/KeyboardAvoidingScreen';
+import { IconButton, NoticeBanner, StatusBadge } from '../components/Primitives';
 import { ThemedInput } from '../components/ThemedInput';
 import { composerInputMaxHeight, currentHomeScope } from '../composer-model';
 import { toUserMessage } from '../error-message';
@@ -12,7 +14,7 @@ import { useHermes } from '../hermes-provider';
 import { finishDraftSend } from '../inflight-drafts';
 import { pickHomeCards, relativeTime, type HomeCard } from '../inbox-model';
 import type { RootStackParamList } from '../navigation';
-import { accentForeground, typography } from '../theme';
+import { cardShadow, quietSurface, radii, spacing, surfaces, typography } from '../theme';
 import { useAppTheme } from '../theme-context';
 
 // 무대의 표정과 한 줄 상태는 HermesProvider가 여러 세션에서 계산한 값이다.
@@ -23,13 +25,14 @@ export function HomeScreen() {
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const [contentHeight, setContentHeight] = useState(windowHeight);
-  const { snap, scope, busy, stage, list, open, create, send, inflightDrafts } = useHermes();
+  const { snap, scope, profile, busy, stage, list, open, create, send, inflightDrafts } = useHermes();
   const savedText = useSyncExternalStore(inflightDrafts.subscribe, inflightDrafts.getHome);
   const text = snap.auth.authenticated && !busy ? savedText : '';
   const setText = (value: string) => inflightDrafts.setHome(value);
   const [sending, setSending] = useState(false);
   const creatingRef = useRef(false);
   const [error, setError] = useState('');
+  const [focused, setFocused] = useState(false);
   const authenticatedRef = useRef(snap.auth.authenticated);
   authenticatedRef.current = snap.auth.authenticated;
   useEffect(() => { setSending(false); setError(''); }, [scope, snap.auth.authenticated]);
@@ -88,62 +91,68 @@ export function HomeScreen() {
   return <KeyboardAvoidingScreen style={[styles.screen, { backgroundColor: palette.canvas, paddingTop: insets.top }]}>
     <View style={styles.content} onLayout={event => setContentHeight(event.nativeEvent.layout.height)}>
     <View style={styles.header}>
-      <Pressable accessibilityRole="button" accessibilityLabel="설정" style={styles.settingsButton}
-        onPress={() => navigation.navigate('Settings')}>
-        <Text style={[typography.secondary, { color: palette.accentText }]}>설정</Text>
+      {snap.auth.authenticated && <View style={[styles.headerPill, styles.nameChip, { backgroundColor: surfaces[theme].pillBg, borderColor: palette.hairline }]}>
+        <Text numberOfLines={1} style={[typography.captionStrong, { color: palette.ink2 }]}>{scope?.profile || profile || 'Hermes'}</Text>
+      </View>}
+      <View style={styles.spacer} />
+      <Pressable accessibilityRole="button" accessibilityLabel="설정" hitSlop={4} onPress={() => navigation.navigate('Settings')}
+        style={({ pressed }) => [styles.headerPill, styles.settings, { backgroundColor: pressed ? palette.accentTint : quietSurface(theme, true), borderColor: palette.hairline }]}>
+        <SettingsIcon size={18} color={palette.ink2} />
+        <Text style={[typography.secondaryStrong, { color: palette.ink1 }]}>설정</Text>
       </Pressable>
     </View>
     <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
     <View style={styles.stage}>
       <CharacterStage face={stage.face} line={stage.line} />
     </View>
-    <Text style={[typography.body, styles.greeting, { color: palette.ink1 }]}>안녕하세요! 오늘은 무엇부터 시작할까요?</Text>
+    <Text style={[typography.title, styles.greeting, { color: palette.ink1 }]}>안녕하세요! 오늘은 무엇부터 시작할까요?</Text>
     {cards.length > 0 && <View style={styles.cards}>
       {cards.map(card => <Pressable key={card.kind === 'request' ? `request:${card.wireId}` : card.kind} accessibilityRole="button"
         accessibilityLabel={[card.heading, card.title, card.preview, relativeTime(card.lastActive, nowMs)].filter(Boolean).join(', ')}
         onPress={() => openCard(card)}
-        style={({ pressed }) => [styles.card, { backgroundColor: pressed ? palette.accentTint : palette.surface3, borderColor: palette.surface2 }]}>
+        style={({ pressed }) => [styles.card, cardShadow(theme), { backgroundColor: pressed ? palette.accentTint : palette.surface3,
+          borderColor: card.kind === 'request' ? surfaces[theme].warnBorder : palette.hairline }]}>
         <View style={styles.cardMeta}>
-          <Text style={[typography.eyebrow, styles.cardHeading, { color: palette.ink3 }]}>{card.heading}</Text>
-          {card.lastActive !== undefined && <Text style={[typography.caption, { color: palette.ink3 }]}>{relativeTime(card.lastActive, nowMs)}</Text>}
+          {card.kind === 'request' ? <StatusBadge label={card.heading} />
+            : <Text style={[typography.captionStrong, styles.cardHeading, { color: palette.ink3 }]}>{card.heading}</Text>}
+          <View style={styles.spacer} />
+          {card.lastActive !== undefined && <Text style={[typography.caption, typography.tabularNums, { color: palette.ink3 }]}>{relativeTime(card.lastActive, nowMs)}</Text>}
+          <ChevronIcon direction="right" size={14} color={palette.ink3} />
         </View>
-        <Text numberOfLines={1} style={[typography.body, { color: palette.ink1 }]}>{card.title}</Text>
+        <Text numberOfLines={1} style={[typography.cardTitle, { color: palette.ink1 }]}>{card.title}</Text>
         {!!card.preview && <Text numberOfLines={1} style={[typography.secondary, { color: palette.ink2 }]}>{card.preview}</Text>}
       </Pressable>)}
     </View>}
-    {!!error && <Text accessibilityRole="alert" style={[typography.secondary, styles.error, { color: palette.error }]}>{error}</Text>}
+    {!!error && <View style={styles.error}><NoticeBanner tone="error" alert message={error} /></View>}
     </ScrollView>
-    <View style={styles.composer}>
-      <ThemedInput accessibilityLabel="새 대화 입력" value={text} onChangeText={setText} multiline editable={snap.auth.authenticated && !sending && !busy}
+    <View style={[styles.composer, { backgroundColor: palette.surface1, borderColor: focused ? palette.accent : palette.hairline }]}>
+      <ThemedInput bare accessibilityLabel="새 대화 입력" value={text} onChangeText={setText} multiline editable={snap.auth.authenticated && !sending && !busy}
+        onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
         placeholder={connected ? '새 대화를 시작해보세요' : '서버에 연결하면 입력할 수 있어요'}
-        style={[styles.input, { color: palette.ink1, backgroundColor: palette.surface3, borderColor: palette.surface2,
-          maxHeight: composerInputMaxHeight(contentHeight) }]} />
-      <Pressable accessibilityRole="button" accessibilityLabel="전송" accessibilityState={{ disabled: !canSend }}
-        disabled={!canSend} onPress={() => void submit()}
-        style={[styles.send, { backgroundColor: palette.accentFill }, !canSend && styles.disabled]}>
-        <Text style={[typography.secondary, { color: accentForeground(theme) }]}>전송</Text>
-      </Pressable>
+        style={[styles.input, { maxHeight: composerInputMaxHeight(contentHeight) }]} />
+      <IconButton accessibilityLabel="전송" variant="primary" disabled={!canSend} onPress={() => void submit()} icon={color => <SendIcon color={color} />} />
     </View>
     </View>
   </KeyboardAvoidingScreen>;
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, paddingHorizontal: 16 },
+  screen: { flex: 1, paddingHorizontal: spacing.lg },
   content: { flex: 1 },
-  header: { flexDirection: 'row', justifyContent: 'flex-end', minHeight: 44, alignItems: 'center' },
-  settingsButton: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  header: { flexDirection: 'row', minHeight: 48, alignItems: 'center', gap: spacing.sm },
+  headerPill: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: radii.full },
+  nameChip: { flexShrink: 1, minHeight: 28, paddingHorizontal: 11 },
+  settings: { minHeight: 40, minWidth: 44, gap: 6, paddingHorizontal: 14 },
+  spacer: { flexGrow: 1 },
   stage: { flex: 1, justifyContent: 'center' },
   scroll: { flex: 1 },
   scrollContent: { flexGrow: 1 },
-  greeting: { textAlign: 'center', paddingVertical: 12 },
-  cards: { gap: 8, paddingBottom: 12 },
-  card: { borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 8, gap: 2 },
-  cardMeta: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  cardHeading: { flex: 1 },
-  error: { paddingBottom: 8 },
-  composer: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, paddingTop: 8, paddingBottom: 8 },
-  input: { flex: 1, minWidth: 0, borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 8, fontSize: 16, textAlignVertical: 'top' },
-  send: { borderRadius: 8, paddingHorizontal: 14, minHeight: 44, justifyContent: 'center' },
-  disabled: { opacity: 0.5 },
+  greeting: { textAlign: 'center', paddingTop: spacing.md, paddingBottom: spacing.lg },
+  cards: { gap: spacing.sm, paddingBottom: spacing.md },
+  card: { borderWidth: 1, borderRadius: radii.md, paddingHorizontal: 14, paddingVertical: 10, gap: 2 },
+  cardMeta: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 20 },
+  cardHeading: { flexShrink: 1 },
+  error: { paddingBottom: spacing.sm },
+  composer: { flexDirection: 'row', alignItems: 'flex-end', gap: spacing.xs, borderWidth: 1, borderRadius: radii.lg, padding: 6, marginVertical: spacing.sm },
+  input: { flex: 1, minWidth: 0, textAlignVertical: 'top' },
 });

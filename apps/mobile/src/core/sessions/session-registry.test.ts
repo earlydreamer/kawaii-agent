@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { JsonRpcGatewayError } from '../../../../../vendor/hermes-shared/src/json-rpc-channel';
 import { JsonRpcGatewayClient } from '../../../../../vendor/hermes-shared/src/json-rpc-gateway';
 import { GatewayReauthRequiredError } from '../../../../../vendor/hermes-shared/src/websocket-url';
 import { HttpError, type AuthOwner } from '../auth/auth-owner';
@@ -11,6 +12,7 @@ import { SessionState, type SessionHost } from './session-state';
 import { TELEGRAM_TAIL_LIMIT } from './telegram-transcript';
 import type { SessionScope } from './persisted';
 import { finishDraftSend, InflightDrafts } from '../../ui/inflight-drafts';
+import { activityMarks } from '../../ui/activity-model';
 
 const store = vi.hoisted(() => new Map<string, string>());
 const storageFault = vi.hoisted(() => ({ imageWrite: false, imageRead: false, imageDelete: false }));
@@ -3485,4 +3487,3552 @@ describe('SessionRegistry canonical authority wire (v1.0.6)', () => {
     expect(callsOf('session.resume')).toHaveLength(0);
     expect(callsOf('session.create')).toHaveLength(0);
   });
+
+  it('같은 wireId가 replay로 재등록되면 이전 seq나 다른 소유자로 보낸 응답을 거절한다', async () => {
+    const handlerSpy = vi.spyOn(ConnectionOwner.prototype, 'setRequestHandler');
+    const { registry, snap } = await setup();
+    await registry.open('s1');
+    sendRequest('w-reopen', 'clarify', clarifyParams('live-s1'));
+    await vi.waitFor(() => expect(snap().requests).toHaveLength(1));
+    const seq1 = snap().requests[0].seq;
+    await expect(registry.respondClarify('w-reopen', { q1: 'other' }, { seq: seq1, owner: 's2' })).rejects.toThrow('이미 처리된 요청이에요.');
+    await registry.respondClarify('w-reopen', { q1: 'first' }, { seq: seq1, owner: 's1' });
+    expect(FakeSocket.replies).toHaveLength(1);
+    const handler = handlerSpy.mock.calls.at(-1)?.[0]!;
+    const respond = vi.fn(), fail = vi.fn();
+    expect(handler({ id: 'w-reopen', method: 'clarify', params: clarifyParams('live-s1'), replayed: true, respond, fail })).toBe(true);
+    await vi.waitFor(() => expect(snap().requests).toHaveLength(1));
+    const seq2 = snap().requests[0].seq;
+    expect(seq2).not.toBe(seq1);
+    await expect(registry.respondClarify('w-reopen', { q1: 'stale-answer' }, { seq: seq1, owner: 's1' })).rejects.toThrow('이미 처리된 요청이에요.');
+    expect(respond).not.toHaveBeenCalled();
+    expect(snap().requests[0].seq).toBe(seq2);
+    await registry.respondClarify('w-reopen', { q1: 'fresh-answer' }, { seq: seq2, owner: 's1' });
+    expect(respond).toHaveBeenCalledTimes(1);
+  });
+
+  it('재연결 중 턴 종료를 놓쳐 유휴 복원된 과거 도구는 다음 턴에서도 다시 실행 중으로 표시되지 않는다', async () => {
+    const { registry, snap } = await setup();
+    await registry.open('s1');
+    socket().emit('tool.start', 'live-s1', { tool_id: 'old-tool', name: 'shell' });
+    await vi.waitFor(() => expect(snap().activity.some(item => item.key === 'live-s1:old-tool:start')).toBe(true));
+
+    // 단절 후 새 소켓에서 running=false 스냅샷 복원을 재현한다.
+    const socketsBefore = FakeSocket.instances.length;
+    socket().dispatchEvent(Object.assign(new Event('close'), { code: 1006, reason: 'drop' }));
+    await vi.waitFor(() => expect(FakeSocket.instances.length).toBeGreaterThan(socketsBefore));
+    await vi.waitFor(() => expect(snap().connection).toBe('open'));
+    await registry.open('s1');
+    await vi.waitFor(() => expect(snap().sessions.s1?.running).toBe(false));
+    await vi.waitFor(() => expect(snap().sessions.s1?.sendReady).toBe(true));
+
+    socket().emit('message.start', 'live-s1', { turn_id: 'next-turn' });
+    socket().emit('tool.start', 'live-s1', { tool_id: 'new-tool', name: 'read_file' });
+    await vi.waitFor(() => expect(snap().activity.some(item => item.key === 'live-s1:new-tool:start')).toBe(true));
+
+    const runningMap = new Map(
+      Object.values(snap().sessions).flatMap(session => session.running && session.runtimeId ? [[session.runtimeId, session.activityTurn] as const] : []),
+    );
+    const result = activityMarks(snap().activity, runningMap);
+    expect(result.get('live-s1:old-tool:start')).toBe('neutral');
+    expect(result.get('live-s1:new-tool:start')).toBe('running');
+  });
+
+  it('실행 중 복원과 같은 턴 재생 시 유효한 진행 중 도구가 neutral로 바뀌지 않는다', async () => {
+    const { registry, snap } = await setup();
+    await registry.open('s1');
+    socket().emit('message.start', 'live-s1', { turn_id: 'turn-live' });
+    socket().emit('tool.start', 'live-s1', { tool_id: 't-live', name: 'shell' });
+    await vi.waitFor(() => expect(snap().activity.some(item => item.key === 'live-s1:t-live:start')).toBe(true));
+
+    // 반례 A: running=true 스냅샷 복원 뒤 같은 turn_id의 message.start·tool.start 재생.
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: true,
+      inflight: { assistant: '', streaming: true, turn_id: 'turn-live' },
+    });
+    const socketsBeforeA = FakeSocket.instances.length;
+    socket().dispatchEvent(Object.assign(new Event('close'), { code: 1006, reason: 'drop' }));
+    await vi.waitFor(() => expect(FakeSocket.instances.length).toBeGreaterThan(socketsBeforeA));
+    await vi.waitFor(() => expect(snap().connection).toBe('open'));
+    await registry.open('s1');
+    await vi.waitFor(() => expect(snap().sessions.s1?.running).toBe(true));
+    socket().emit('message.start', 'live-s1', { turn_id: 'turn-live' });
+    socket().emit('tool.start', 'live-s1', { tool_id: 't-live', name: 'shell' });
+    await frames();
+
+    const mapA = new Map(
+      Object.values(snap().sessions).flatMap(session => session.running && session.runtimeId ? [[session.runtimeId, session.activityTurn] as const] : []),
+    );
+    expect(activityMarks(snap().activity, mapA).get('live-s1:t-live:start')).toBe('running');
+  });
+
+  it('canonical 유휴 복원 뒤 새 실행 세대를 시작하고 같은 세대를 running=true로 복원해도 유효한 도구가 유지된다', async () => {
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      execution_generation: 1,
+    });
+    const { registry, snap } = await setupCanonical();
+    emitReady(socket());
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    await registry.open('s1');
+    await vi.waitFor(() => expect(snap().sessions.s1?.running).toBe(false));
+
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 2, payload: { turn_id: 'turn-gen2', execution_generation: 2 } });
+    emitCanonical(socket(), { type: 'tool.start', session_id: 'live-s1', execution_generation: 2, payload: { tool_id: 't-gen2', name: 'read_file', execution_generation: 2 } });
+    await vi.waitFor(() => expect(snap().activity.some(item => item.key === 'live-s1:t-gen2:start')).toBe(true));
+
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: { running: true },
+      running: true,
+      execution_generation: 2,
+      inflight: { assistant: '', streaming: true, turn_id: 'turn-gen2' },
+    });
+    const socketsBefore = FakeSocket.instances.length;
+    socket().dispatchEvent(Object.assign(new Event('close'), { code: 1006, reason: 'drop' }));
+    await vi.waitFor(() => expect(FakeSocket.instances.length).toBeGreaterThan(socketsBefore));
+    emitReady(socket());
+    await vi.waitFor(() => expect(snap().connection).toBe('open'));
+    await registry.open('s1');
+    await vi.waitFor(() => expect(snap().sessions.s1?.running).toBe(true));
+
+    const mapB = new Map(
+      Object.values(snap().sessions).flatMap(session => session.running && session.runtimeId ? [[session.runtimeId, session.activityTurn] as const] : []),
+    );
+    expect(activityMarks(snap().activity, mapB).get('live-s1:t-gen2:start')).toBe('running');
+  });
+
+  it('runtime 임시 소유자가 실제 storedId로 매핑된 뒤에는 이전 runtime 소유자 응답을 거절한다', async () => {
+    const { registry, snap } = await setup();
+    sendRequest('w-owner', 'clarify', clarifyParams('live-s1'));
+    await vi.waitFor(() => expect(snap().requests).toHaveLength(1));
+    const seq = snap().requests[0].seq;
+    expect(snap().requests[0].storedId).toBeUndefined();
+
+    await registry.open('s1');
+    await vi.waitFor(() => expect(snap().requests[0].storedId).toBe('s1'));
+    await expect(registry.respondClarify('w-owner', { q1: 'old' }, { seq, owner: 'runtime:live-s1' }))
+      .rejects.toThrow('이미 처리된 요청이에요.');
+    expect(FakeSocket.replies).toHaveLength(0);
+    await registry.respondClarify('w-owner', { q1: 'new' }, { seq, owner: 's1' });
+    expect(FakeSocket.replies).toHaveLength(1);
+  });
+
+  it('N1: 이전 실행 세대의 tool.start 재전달과 미관측 과거 도구가 현재 running으로 오승격되지 않는다', async () => {
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: { running: true },
+      running: true,
+      execution_generation: 2,
+      inflight: { assistant: '', streaming: true, turn_id: 'turn-A' },
+    });
+    const { registry, snap } = await setupCanonical();
+    emitReady(socket());
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    await registry.open('s1');
+    emitCanonical(socket(), { type: 'tool.start', session_id: 'live-s1', execution_generation: 2, payload: { tool_id: 'old', name: 'shell', execution_generation: 2 } });
+    await vi.waitFor(() => expect(snap().activity.some(item => item.key === 'live-s1:old:start')).toBe(true));
+    const oldBefore = snap().activity.find(item => item.key === 'live-s1:old:start')!;
+
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: { running: true },
+      running: true,
+      execution_generation: 3,
+      inflight: { assistant: '', streaming: true, turn_id: 'turn-B' },
+    });
+    const socketsBefore = FakeSocket.instances.length;
+    socket().dispatchEvent(Object.assign(new Event('close'), { code: 1006, reason: 'drop' }));
+    await vi.waitFor(() => expect(FakeSocket.instances.length).toBeGreaterThan(socketsBefore));
+    emitReady(socket());
+    await vi.waitFor(() => expect(snap().connection).toBe('open'));
+    await registry.open('s1');
+    await vi.waitFor(() => expect(snap().sessions.s1?.running).toBe(true));
+
+    emitCanonical(socket(), { type: 'tool.start', session_id: 'live-s1', execution_generation: 3, payload: { tool_id: 'new', name: 'read_file', execution_generation: 3 } });
+    await vi.waitFor(() => expect(snap().activity.some(item => item.key === 'live-s1:new:start')).toBe(true));
+    const orderBefore = snap().activity.map(item => item.key);
+
+    emitCanonical(socket(), { type: 'tool.start', session_id: 'live-s1', execution_generation: 2, payload: { tool_id: 'old', name: 'shell', execution_generation: 2 } });
+    emitCanonical(socket(), { type: 'tool.start', session_id: 'live-s1', execution_generation: 2, payload: { tool_id: 'old-unseen', name: 'grep', execution_generation: 2 } });
+    await frames();
+
+    const runningMap = new Map(
+      Object.values(snap().sessions).flatMap(session => session.running && session.runtimeId ? [[session.runtimeId, session.activityTurn] as const] : []),
+    );
+    const marks = activityMarks(snap().activity, runningMap);
+    expect(marks.get('live-s1:old:start')).toBe('neutral');
+    expect(marks.get('live-s1:new:start')).toBe('running');
+    expect(snap().activity.some(item => item.key === 'live-s1:old-unseen:start')).toBe(false);
+    expect(snap().activity.map(item => item.key)).toEqual(orderBefore);
+    expect(snap().activity.find(item => item.key === 'live-s1:old:start')?.at).toBe(oldBefore.at);
+    expect(snap().activity.find(item => item.key === 'live-s1:old:start')?.turn).toBe(oldBefore.turn);
+  });
+
+  it('N2: 새 세대 delta 선행 후 replay_gap(turn_id 없는 복원)과 turn_id 명시 재복원에서도 경계와 현재 도구가 유지된다', async () => {
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: { running: true },
+      running: true,
+      execution_generation: 2,
+      inflight: { assistant: '', streaming: true, turn_id: 'A' },
+    });
+    const { registry, snap } = await setupCanonical();
+    emitReady(socket());
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    await registry.open('s1');
+    emitCanonical(socket(), { type: 'tool.start', session_id: 'live-s1', execution_generation: 2, payload: { tool_id: 'old', name: 'shell', execution_generation: 2 } });
+    await vi.waitFor(() => expect(snap().activity.some(item => item.key === 'live-s1:old:start')).toBe(true));
+
+    const currentMarks = () => activityMarks(
+      snap().activity,
+      new Map(Object.values(snap().sessions).flatMap(session => session.running && session.runtimeId ? [[session.runtimeId, session.activityTurn] as const] : [])),
+    );
+    expect(currentMarks().get('live-s1:old:start')).toBe('running');
+
+    // 종료와 message.start 없이 세대 3 delta 선행 수신 -> 즉시 과거 도구가 neutral로 내려간다.
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 3, payload: { text: '새 세대', execution_generation: 3 } });
+    await frames();
+    expect(currentMarks().get('live-s1:old:start')).toBe('neutral');
+
+    // replay_gap으로 turn_id 없는 세대 3 running=true 스냅샷 복원.
+    const resumesBefore = callsOf('session.resume').length;
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: { running: true },
+      running: true,
+      execution_generation: 3,
+      inflight: { assistant: '새 세대', streaming: true },
+    });
+    emitCanonical(socket(), { type: 'session.replay_gap', session_id: 'live-s1', payload: {} });
+    await vi.waitFor(() => expect(callsOf('session.resume').length).toBeGreaterThan(resumesBefore));
+    await frames();
+
+    emitCanonical(socket(), { type: 'tool.start', session_id: 'live-s1', execution_generation: 3, payload: { tool_id: 'new', name: 'read_file', execution_generation: 3 } });
+    await vi.waitFor(() => expect(snap().activity.some(item => item.key === 'live-s1:new:start')).toBe(true));
+    expect(currentMarks().get('live-s1:old:start')).toBe('neutral');
+    expect(currentMarks().get('live-s1:new:start')).toBe('running');
+
+    // 같은 세대 3의 turn_id 'B'가 처음 확인되는 재복원 및 동일 message.start 재생.
+    const resumesBeforeB = callsOf('session.resume').length;
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: { running: true },
+      running: true,
+      execution_generation: 3,
+      inflight: { assistant: '새 세대', streaming: true, turn_id: 'B' },
+    });
+    emitCanonical(socket(), { type: 'session.replay_gap', session_id: 'live-s1', payload: {} });
+    await vi.waitFor(() => expect(callsOf('session.resume').length).toBeGreaterThan(resumesBeforeB));
+    await frames();
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 3, payload: { turn_id: 'B', execution_generation: 3 } });
+    await frames();
+    expect(currentMarks().get('live-s1:old:start')).toBe('neutral');
+    expect(currentMarks().get('live-s1:new:start')).toBe('running');
+  });
+
+  it('N3: turn_id 없는 동일 message.start 재생은 activityTurn을 유지하고 새 seq 시작만 턴을 전진시킨다', async () => {
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      execution_generation: 4,
+      replay_epoch: 'ep-4',
+      last_sequence: 3,
+    });
+    const { registry, snap } = await setupCanonical();
+    emitReady(socket());
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    await registry.open('s1');
+
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep-4', seq: 4, payload: { execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'tool.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep-4', seq: 5, payload: { tool_id: 't1', name: 'shell', execution_generation: 4 } });
+    await vi.waitFor(() => expect(snap().activity.some(item => item.key === 'live-s1:t1:start')).toBe(true));
+    const turnAfterStart = snap().sessions.s1.activityTurn;
+
+    const currentMarks = () => activityMarks(
+      snap().activity,
+      new Map(Object.values(snap().sessions).flatMap(session => session.running && session.runtimeId ? [[session.runtimeId, session.activityTurn] as const] : [])),
+    );
+    expect(currentMarks().get('live-s1:t1:start')).toBe('running');
+
+    // 동일 seq=4 replayed=true 재전달 -> 멱등 유지.
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep-4', seq: 4, replayed: true, payload: { execution_generation: 4 } });
+    await frames();
+    expect(snap().sessions.s1.activityTurn).toBe(turnAfterStart);
+    expect(currentMarks().get('live-s1:t1:start')).toBe('running');
+
+    // 새로운 seq=8 message.start -> 새 턴으로 전진해 이전 도구는 neutral.
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep-4', seq: 8, payload: { execution_generation: 4 } });
+    await frames();
+    expect(snap().sessions.s1.activityTurn).toBe((turnAfterStart ?? 0) + 1);
+    expect(currentMarks().get('live-s1:t1:start')).toBe('neutral');
+  });
+
+  it('R3-01: 완료된 턴·이전 턴·스냅샷 이전의 message.start 재전달이 running을 되살리거나 현재 도구를 neutral로 내리지 않는다', async () => {
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      last_sequence: 3,
+    });
+    FakeSocket.handlers['prompt.submit'] = () => ({ status: 'started', execution_generation: 4, revision: 2 });
+    const { registry, snap } = await setupCanonical();
+    emitReady(socket());
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    await registry.open('s1');
+
+    // (1-A) 완료 후 동일 message.start(replayed=true/false)와 turn_id 없는 과거 seq=2 재생.
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 6, payload: { turn_id: 'A', status: 'complete', execution_generation: 4 } });
+    await vi.waitFor(() => expect(snap().sessions.s1.running).toBe(false));
+
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, replayed: true, payload: { turn_id: 'A', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, replayed: false, payload: { turn_id: 'A', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 2, payload: { execution_generation: 4 } });
+    await frames();
+    expect(snap().sessions.s1.running).toBe(false);
+    expect(await registry.send('s1', '다음 질문')).toBe('sent');
+    expect(callsOf('prompt.submit')).toHaveLength(1);
+
+    // (1-B) 새 seq=8 시작 + seq=9 도구 실행 중 과거 seq=4 시작 재전달.
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, payload: { execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'tool.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { tool_id: 't-new', name: 'read_file', execution_generation: 4 } });
+    await vi.waitFor(() => expect(snap().activity.some(item => item.key === 'live-s1:t-new:start')).toBe(true));
+    const currentMarks = () => activityMarks(
+      snap().activity,
+      new Map(Object.values(snap().sessions).flatMap(session => session.running && session.runtimeId ? [[session.runtimeId, session.activityTurn] as const] : [])),
+    );
+    expect(currentMarks().get('live-s1:t-new:start')).toBe('running');
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { execution_generation: 4 } });
+    await frames();
+    expect(currentMarks().get('live-s1:t-new:start')).toBe('running');
+
+    // (1-D) 실행 중 B 스냅샷(last_sequence=10) 복원 후 과거 A(seq=4) 재생.
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: { running: true },
+      running: true,
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      last_sequence: 10,
+      inflight: { assistant: '', streaming: true, turn_id: 'B' },
+    });
+    const resumesBefore = callsOf('session.resume').length;
+    emitCanonical(socket(), { type: 'session.replay_gap', session_id: 'live-s1', payload: {} });
+    await vi.waitFor(() => expect(callsOf('session.resume').length).toBeGreaterThan(resumesBefore));
+    await frames();
+    emitCanonical(socket(), { type: 'tool.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 11, payload: { tool_id: 't-b', name: 'grep', execution_generation: 4 } });
+    await vi.waitFor(() => expect(snap().activity.some(item => item.key === 'live-s1:t-b:start')).toBe(true));
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+    await frames();
+    expect(currentMarks().get('live-s1:t-b:start')).toBe('running');
+  });
+
+  it('R3-02: prompt.submit 거절 뒤에도 스냅샷 커서 이전 approval/clarify 프롬프트 재전달을 차단한다', async () => {
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      last_sequence: 3,
+      prompts: [],
+    });
+    FakeSocket.handlers['prompt.submit'] = () => ({ status: 'terminal', execution_generation: 4 });
+    const { registry, snap } = await setupCanonical();
+    const notices: string[] = [];
+    registry.onNotice(notice => notices.push(notice.kind));
+    emitReady(socket());
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    await registry.open('s1');
+
+    await expect(registry.send('s1', '거절될 요청')).rejects.toThrow('전송 종료');
+    emitCanonical(socket(), {
+      type: 'approval.request',
+      session_id: 'live-s1',
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      seq: 2,
+      payload: { prompt_id: 'ap-old', execution_generation: 4, command: 'ls', choices: ['once', 'deny'] },
+    });
+    emitCanonical(socket(), {
+      type: 'clarify.request',
+      session_id: 'live-s1',
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      seq: 3,
+      payload: { prompt_id: 'cl-old', execution_generation: 4, question: '오래된 질문', choices: ['a', 'b'] },
+    });
+    await frames();
+    expect(snap().requests).toHaveLength(0);
+    expect(notices).not.toContain('request');
+  });
+
+  it.each(['terminal', 'weird'] as const)('R3-03: 늦게 도착한 이전 세대의 %s receipt가 현재 세대의 running과 도구를 내리지 않는다', async lateStatus => {
+    let releaseSubmit!: (value: unknown) => void;
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      execution_generation: 2,
+    });
+    const mocked = JsonRpcGatewayClient.prototype.request as { mockRestore?: () => void };
+    if (typeof mocked.mockRestore === 'function') mocked.mockRestore();
+    const freshOrig = JsonRpcGatewayClient.prototype.request;
+    const spy = vi.spyOn(JsonRpcGatewayClient.prototype, 'request').mockImplementation(function (this: JsonRpcGatewayClient, ...args: unknown[]) {
+      if (args[0] === 'prompt.submit') return new Promise(resolve => { releaseSubmit = resolve; }) as never;
+      return (freshOrig as (...a: unknown[]) => Promise<unknown>).apply(this, args);
+    } as never);
+    try {
+      const { registry, snap } = await setupCanonical();
+      emitReady(socket());
+      await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+      await registry.open('s1');
+
+      const sending = registry.send('s1', '이전 세대 전송');
+      await vi.waitFor(() => expect(releaseSubmit).toBeTypeOf('function'));
+
+      emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 3, replay_epoch: 'ep', seq: 1, payload: { turn_id: 'gen3', execution_generation: 3 } });
+      emitCanonical(socket(), { type: 'tool.start', session_id: 'live-s1', execution_generation: 3, replay_epoch: 'ep', seq: 2, payload: { tool_id: 't-gen3', name: 'shell', execution_generation: 3 } });
+      await vi.waitFor(() => expect(snap().activity.some(item => item.key === 'live-s1:t-gen3:start')).toBe(true));
+
+      releaseSubmit({ status: lateStatus, execution_generation: 2 });
+      await expect(sending).rejects.toThrow();
+
+      const runningMap = new Map(
+        Object.values(snap().sessions).flatMap(session => session.running && session.runtimeId ? [[session.runtimeId, session.activityTurn] as const] : []),
+      );
+      expect(snap().sessions.s1.running).toBe(true);
+      expect(snap().sessions.s1.uncertain).toBe(false);
+      expect(activityMarks(snap().activity, runningMap).get('live-s1:t-gen3:start')).toBe('running');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('R3-04: 이전 세대의 message.complete 재전달은 현재 실행의 종료 알림을 발행하지 않는다', async () => {
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: { running: true },
+      running: true,
+      execution_generation: 5,
+      replay_epoch: 'ep',
+      last_sequence: 1,
+      inflight: { assistant: '', streaming: true, turn_id: 'B' },
+    });
+    const { registry, snap } = await setupCanonical();
+    const notices: string[] = [];
+    registry.onNotice(notice => notices.push(notice.kind));
+    emitReady(socket());
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    await registry.open('s1');
+    emitCanonical(socket(), { type: 'tool.start', session_id: 'live-s1', execution_generation: 5, replay_epoch: 'ep', seq: 2, payload: { tool_id: 't-b', name: 'shell', execution_generation: 5 } });
+    await vi.waitFor(() => expect(snap().activity.some(item => item.key === 'live-s1:t-b:start')).toBe(true));
+
+    emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { turn_id: 'A', status: 'complete', execution_generation: 4 } });
+    await frames();
+    expect(notices).toEqual([]);
+    expect(snap().sessions.s1.running).toBe(true);
+
+    emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 5, replay_epoch: 'ep', seq: 3, payload: { turn_id: 'B', status: 'complete', execution_generation: 5 } });
+    await frames();
+    expect(notices).toEqual(['complete']);
+    expect(snap().sessions.s1.running).toBe(false);
+  });
+
+  it('R4-01: 실제 서버 실행 없이 전송이 실패하면 running이 내려가 다음 전송을 허용한다', async () => {
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      execution_generation: 4,
+    });
+    // 반례 A: 실행 이벤트 없이 gen=3 terminal 응답.
+    let submitCount = 0;
+    FakeSocket.handlers['prompt.submit'] = () => (++submitCount === 1
+      ? { status: 'terminal', execution_generation: 3 }
+      : { status: 'started', execution_generation: 4 });
+    const { registry, snap } = await setupCanonical();
+    emitReady(socket());
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    await registry.open('s1');
+    await expect(registry.send('s1', 'first')).rejects.toThrow('전송 종료');
+    expect(snap().sessions.s1.running).toBe(false);
+    expect(await registry.send('s1', 'second')).toBe('sent');
+    expect(submitCount).toBe(2);
+
+    socket().emit('message.complete', 'live-s1', { status: 'complete' });
+    await vi.waitFor(() => expect(snap().sessions.s1.running).toBe(false));
+
+    // 반례 B: session.info(gen=5, running=false) 선행 후 4001 invalid_params 거절.
+    let releaseSubmit!: () => void;
+    const mocked = JsonRpcGatewayClient.prototype.request as { mockRestore?: () => void };
+    if (typeof mocked.mockRestore === 'function') mocked.mockRestore();
+    const freshOrig = JsonRpcGatewayClient.prototype.request;
+    const spy = vi.spyOn(JsonRpcGatewayClient.prototype, 'request').mockImplementation(function (this: JsonRpcGatewayClient, ...args: unknown[]) {
+      if (args[0] === 'prompt.submit' && submitCount === 2) {
+        submitCount++;
+        return new Promise((_resolve, reject) => {
+          releaseSubmit = () => reject(new JsonRpcGatewayError('invalid', { code: 4001, data: { reason: 'invalid_params', execution_generation: 5 } }));
+        }) as never;
+      }
+      return (freshOrig as (...a: unknown[]) => Promise<unknown>).apply(this, args);
+    } as never);
+    try {
+      FakeSocket.handlers['prompt.submit'] = () => { submitCount++; return { status: 'started', execution_generation: 5 }; };
+      const sending = registry.send('s1', 'third');
+      await vi.waitFor(() => expect(releaseSubmit).toBeTypeOf('function'));
+      emitCanonical(socket(), { type: 'session.info', session_id: 'live-s1', execution_generation: 5, payload: { running: false, execution_generation: 5 } });
+      await frames();
+      releaseSubmit();
+      await expect(sending).rejects.toThrow('전송 거절');
+      expect(snap().sessions.s1.running).toBe(false);
+      expect(await registry.send('s1', 'fourth')).toBe('sent');
+      expect(submitCount).toBe(4);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('R4-02: 정상 전송의 message.start가 receipt보다 먼저 도착해도 실행 중 사용자 메시지 이력을 갱신한다', async () => {
+    let submittedId = '';
+    let releaseSubmit!: (value: unknown) => void;
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      execution_generation: 4,
+    });
+    FakeSocket.handlers['session.history'] = () => ({
+      messages: submittedId ? [{ role: 'user', text: 'hi' }] : [],
+    });
+    const mocked = JsonRpcGatewayClient.prototype.request as { mockRestore?: () => void };
+    if (typeof mocked.mockRestore === 'function') mocked.mockRestore();
+    const freshOrig = JsonRpcGatewayClient.prototype.request;
+    const spy = vi.spyOn(JsonRpcGatewayClient.prototype, 'request').mockImplementation(function (this: JsonRpcGatewayClient, ...args: unknown[]) {
+      if (args[0] === 'prompt.submit') {
+        submittedId = String((args[1] as { submission_id?: unknown }).submission_id ?? '');
+        return new Promise(resolve => { releaseSubmit = resolve; }) as never;
+      }
+      return (freshOrig as (...a: unknown[]) => Promise<unknown>).apply(this, args);
+    } as never);
+    try {
+      const { registry, snap } = await setupCanonical();
+      emitReady(socket());
+      await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+      await registry.open('s1');
+      const historyBefore = callsOf('session.history').length;
+
+      const sending = registry.send('s1', 'hi');
+      await vi.waitFor(() => expect(submittedId).not.toBe(''));
+      emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 5, payload: { turn_id: 't5', user_submission_id: submittedId, user_text: 'hi', execution_generation: 5 } });
+      emitCanonical(socket(), { type: 'tool.start', session_id: 'live-s1', execution_generation: 5, payload: { tool_id: 'tool-5', name: 'shell', execution_generation: 5 } });
+      await vi.waitFor(() => expect(snap().activity.some(item => item.key === 'live-s1:tool-5:start')).toBe(true));
+
+      releaseSubmit({ status: 'started', execution_generation: 5 });
+      expect(await sending).toBe('sent');
+      expect(callsOf('session.history').length).toBeGreaterThan(historyBefore);
+      expect(snap().sessions.s1.messages).toEqual([{ role: 'user', text: 'hi' }]);
+      expect(snap().sessions.s1.running).toBe(true);
+      const runningMap = new Map(
+        Object.values(snap().sessions).flatMap(session => session.running && session.runtimeId ? [[session.runtimeId, session.activityTurn] as const] : []),
+      );
+      expect(activityMarks(snap().activity, runningMap).get('live-s1:tool-5:start')).toBe('running');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('R4-03: 동일 세대의 과거 message.complete 재전달은 현재 턴을 종료하거나 중복 알림을 내지 않는다', async () => {
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      last_sequence: 3,
+    });
+    const { registry, snap } = await setupCanonical();
+    const notices: string[] = [];
+    registry.onNotice(notice => notices.push(notice.kind));
+    emitReady(socket());
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    await registry.open('s1');
+
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 6, payload: { turn_id: 'A', status: 'complete', execution_generation: 4 } });
+    await vi.waitFor(() => expect(notices).toHaveLength(1));
+
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, payload: { turn_id: 'B', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'tool.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { tool_id: 't-b', name: 'shell', execution_generation: 4 } });
+    await vi.waitFor(() => expect(snap().activity.some(item => item.key === 'live-s1:t-b:start')).toBe(true));
+
+    for (const replayed of [true, false]) {
+      emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 6, replayed, payload: { turn_id: 'A', status: 'complete', execution_generation: 4 } });
+      emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 6, replayed, payload: { status: 'complete', execution_generation: 4 } });
+    }
+    await frames();
+    expect(snap().sessions.s1.running).toBe(true);
+    expect(notices).toEqual(['complete']);
+    const runningMap = new Map(
+      Object.values(snap().sessions).flatMap(session => session.running && session.runtimeId ? [[session.runtimeId, session.activityTurn] as const] : []),
+    );
+    expect(activityMarks(snap().activity, runningMap).get('live-s1:t-b:start')).toBe('running');
+  });
+
+  it('R4-04: 업로드 실패나 다른 제출 ID가 먼저 시작된 제출 거절은 같은 세대의 서버 실행을 종료하지 않는다', async () => {
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      last_sequence: 1,
+    });
+    let releaseAttach!: () => void;
+    let releaseSubmit!: () => void;
+    const mocked = JsonRpcGatewayClient.prototype.request as { mockRestore?: () => void };
+    if (typeof mocked.mockRestore === 'function') mocked.mockRestore();
+    const freshOrig = JsonRpcGatewayClient.prototype.request;
+    const spy = vi.spyOn(JsonRpcGatewayClient.prototype, 'request').mockImplementation(function (this: JsonRpcGatewayClient, ...args: unknown[]) {
+      if (args[0] === 'file.attach') {
+        return new Promise((_resolve, reject) => {
+          releaseAttach = () => reject(new JsonRpcGatewayError('rejected', { code: 4001, data: { reason: 'session_busy' } }));
+        }) as never;
+      }
+      if (args[0] === 'prompt.submit') {
+        return new Promise((_resolve, reject) => {
+          releaseSubmit = () => reject(new JsonRpcGatewayError('rejected', { code: 4001, data: { reason: 'session_busy' } }));
+        }) as never;
+      }
+      return (freshOrig as (...a: unknown[]) => Promise<unknown>).apply(this, args);
+    } as never);
+    try {
+      const { registry, snap } = await setupCanonical();
+      emitReady(socket());
+      await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+      await registry.open('s1');
+
+      const doc: Attachment = { kind: 'file', id: 'f1', name: 'doc.txt', size: 5, dataUrl: 'data:text/plain;base64,aGVsbG8=' };
+      const uploadSend = registry.send('s1', 'with file', [doc]);
+      await vi.waitFor(() => expect(releaseAttach).toBeTypeOf('function'));
+      emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'B', execution_generation: 4 } });
+      emitCanonical(socket(), { type: 'tool.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 5, payload: { tool_id: 't-b', name: 'shell', execution_generation: 4 } });
+      await vi.waitFor(() => expect(snap().activity.some(item => item.key === 'live-s1:t-b:start')).toBe(true));
+      releaseAttach();
+      await expect(uploadSend).rejects.toThrow();
+      expect(callsOf('prompt.submit')).toHaveLength(0);
+      expect(snap().sessions.s1.running).toBe(true);
+      const mapAfterUpload = new Map(
+        Object.values(snap().sessions).flatMap(session => session.running && session.runtimeId ? [[session.runtimeId, session.activityTurn] as const] : []),
+      );
+      expect(activityMarks(snap().activity, mapAfterUpload).get('live-s1:t-b:start')).toBe('running');
+
+      // 같은 세대에서 다른 user_submission_id 시작 뒤 prompt.submit 4001 거절.
+      emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 6, payload: { turn_id: 'B', status: 'complete', execution_generation: 4 } });
+      await vi.waitFor(() => expect(snap().sessions.s1.running).toBe(false));
+      const submitSend = registry.send('s1', 'local');
+      await vi.waitFor(() => expect(releaseSubmit).toBeTypeOf('function'));
+      emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, payload: { turn_id: 'C', user_submission_id: 'other-sub', execution_generation: 4 } });
+      emitCanonical(socket(), { type: 'tool.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { tool_id: 't-c', name: 'read_file', execution_generation: 4 } });
+      await vi.waitFor(() => expect(snap().activity.some(item => item.key === 'live-s1:t-c:start')).toBe(true));
+      releaseSubmit();
+      await expect(submitSend).rejects.toThrow();
+      expect(snap().sessions.s1.running).toBe(true);
+      const mapAfterSubmit = new Map(
+        Object.values(snap().sessions).flatMap(session => session.running && session.runtimeId ? [[session.runtimeId, session.activityTurn] as const] : []),
+      );
+      expect(activityMarks(snap().activity, mapAfterSubmit).get('live-s1:t-c:start')).toBe('running');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('R4-05: 자동 추적 해제 후 완료된 턴의 시작 재생은 재추적하지 않고 실제 새 턴만 재추적한다', async () => {
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      last_sequence: 1,
+    });
+    const { registry, snap } = await setupCanonical();
+    emitReady(socket());
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    await registry.open('s1');
+
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+    registry.leave('s1');
+    emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 6, payload: { turn_id: 'A', status: 'complete', execution_generation: 4 } });
+    await vi.waitFor(() => expect(registry.tracked).not.toContain('s1'));
+    expect(snap().sessions.s1.running).toBe(false);
+
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, replayed: true, payload: { turn_id: 'A', execution_generation: 4 } });
+    await frames();
+    expect(registry.tracked).not.toContain('s1');
+    expect(snap().sessions.s1.running).toBe(false);
+
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, payload: { turn_id: 'B', execution_generation: 4 } });
+    await frames();
+    expect(registry.tracked).toContain('s1');
+    expect(snap().sessions.s1.running).toBe(true);
+  });
+
+  it('R5-01: 완료된 턴의 delta·interim·complete 재전달은 실행 상태와 말풍선을 되살리지 않는다', async () => {
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      last_sequence: 3,
+    });
+    FakeSocket.handlers['prompt.submit'] = () => ({ status: 'started', execution_generation: 4 });
+    const { registry, snap } = await setupCanonical();
+    const notices: string[] = [];
+    registry.onNotice(notice => notices.push(notice.kind));
+    emitReady(socket());
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    await registry.open('s1');
+
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 5, payload: { turn_id: 'A', segment: 0, offset: 0, text: 'A-text', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 6, payload: { turn_id: 'A', status: 'complete', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, payload: { turn_id: 'B', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { turn_id: 'B', segment: 0, offset: 0, text: 'B-text', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 10, payload: { turn_id: 'B', status: 'complete', execution_generation: 4 } });
+    await vi.waitFor(() => expect(notices).toHaveLength(2));
+    const messagesBefore = snap().sessions.s1.messages.length;
+
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, replayed: true, payload: { turn_id: 'A', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 5, replayed: true, payload: { turn_id: 'A', segment: 0, offset: 0, text: 'A-text', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.interim', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 5, replayed: true, payload: { turn_id: 'A', segment: 0, already_streamed: false, text: 'A-interim', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 6, replayed: true, payload: { turn_id: 'A', status: 'complete', execution_generation: 4 } });
+    await frames();
+
+    expect(snap().sessions.s1.running).toBe(false);
+    expect(snap().sessions.s1.streaming).toBe('');
+    expect(snap().sessions.s1.messages).toHaveLength(messagesBefore);
+    expect(notices).toEqual(['complete', 'complete']);
+    expect(await registry.send('s1', 'next')).toBe('sent');
+  });
+
+  it.each([
+    { kind: 'file.attach', serverGen: 4 },
+    { kind: 'prompt.submit', serverGen: 4 },
+    { kind: 'file.attach', serverGen: 5 },
+    { kind: 'prompt.submit', serverGen: 5 },
+  ] as const)('R5-02: 재진입 후 이전 $kind 실패가 실행 중인 세대 $serverGen 서버 턴을 종료하지 않는다', async ({ kind, serverGen }) => {
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      execution_generation: 4,
+    });
+    let releasePending!: () => void;
+    const mocked = JsonRpcGatewayClient.prototype.request as { mockRestore?: () => void };
+    if (typeof mocked.mockRestore === 'function') mocked.mockRestore();
+    const freshOrig = JsonRpcGatewayClient.prototype.request;
+    const spy = vi.spyOn(JsonRpcGatewayClient.prototype, 'request').mockImplementation(function (this: JsonRpcGatewayClient, ...args: unknown[]) {
+      if (args[0] === kind) {
+        return new Promise((_resolve, reject) => {
+          releasePending = () => reject(new JsonRpcGatewayError('rejected', { code: 4001, data: { reason: 'session_busy' } }));
+        }) as never;
+      }
+      return (freshOrig as (...a: unknown[]) => Promise<unknown>).apply(this, args);
+    } as never);
+    try {
+      const { registry, snap } = await setupCanonical();
+      emitReady(socket());
+      await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+      await registry.open('s1');
+
+      const doc: Attachment = { kind: 'file', id: 'f1', name: 'doc.txt', size: 5, dataUrl: 'data:text/plain;base64,aGVsbG8=' };
+      const pending = kind === 'file.attach' ? registry.send('s1', 'with file', [doc]) : registry.send('s1', 'plain');
+      await vi.waitFor(() => expect(releasePending).toBeTypeOf('function'));
+
+      registry.leave('s1');
+      await registry.open('s1');
+      emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: serverGen, payload: { turn_id: 'B', execution_generation: serverGen } });
+      emitCanonical(socket(), { type: 'tool.start', session_id: 'live-s1', execution_generation: serverGen, payload: { tool_id: 't-b', name: 'shell', execution_generation: serverGen } });
+      await vi.waitFor(() => expect(snap().activity.some(item => item.key === 'live-s1:t-b:start')).toBe(true));
+
+      releasePending();
+      await expect(pending).rejects.toThrow();
+
+      expect(snap().sessions.s1.running).toBe(true);
+      const runningMap = new Map(
+        Object.values(snap().sessions).flatMap(session => session.running && session.runtimeId ? [[session.runtimeId, session.activityTurn] as const] : []),
+      );
+      expect(activityMarks(snap().activity, runningMap).get('live-s1:t-b:start')).toBe('running');
+      expect(await registry.send('s1', 'blocked')).toBe('not-sent');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('R5-03: 상위 세대 started receipt 뒤 delta 선행으로 도착한 새 턴이 정상 완료된다', async () => {
+    let releaseSubmit!: (value: unknown) => void;
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      last_sequence: 1,
+    });
+    const mocked = JsonRpcGatewayClient.prototype.request as { mockRestore?: () => void };
+    if (typeof mocked.mockRestore === 'function') mocked.mockRestore();
+    const freshOrig = JsonRpcGatewayClient.prototype.request;
+    let firstSubmit = true;
+    const spy = vi.spyOn(JsonRpcGatewayClient.prototype, 'request').mockImplementation(function (this: JsonRpcGatewayClient, ...args: unknown[]) {
+      if (args[0] === 'prompt.submit' && firstSubmit) {
+        firstSubmit = false;
+        return new Promise(resolve => { releaseSubmit = resolve; }) as never;
+      }
+      return (freshOrig as (...a: unknown[]) => Promise<unknown>).apply(this, args);
+    } as never);
+    try {
+      FakeSocket.handlers['prompt.submit'] = () => ({ status: 'started', execution_generation: 5 });
+      const { registry, snap } = await setupCanonical();
+      const notices: string[] = [];
+      registry.onNotice(notice => notices.push(notice.kind));
+      emitReady(socket());
+      await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+      await registry.open('s1');
+
+      const sending = registry.send('s1', 'local');
+      await vi.waitFor(() => expect(releaseSubmit).toBeTypeOf('function'));
+      emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'B', user_submission_id: 'other-sub', execution_generation: 4 } });
+      emitCanonical(socket(), { type: 'tool.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 5, payload: { tool_id: 't-b', name: 'shell', execution_generation: 4 } });
+      await vi.waitFor(() => expect(snap().activity.some(item => item.key === 'live-s1:t-b:start')).toBe(true));
+
+      releaseSubmit({ status: 'started', execution_generation: 5 });
+      expect(await sending).toBe('sent');
+
+      emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 5, replay_epoch: 'ep', seq: 9, payload: { turn_id: 'C', segment: 0, offset: 0, text: 'hello', execution_generation: 5 } });
+      emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 5, replay_epoch: 'ep', seq: 11, payload: { turn_id: 'C', status: 'complete', execution_generation: 5 } });
+      await frames();
+
+      expect(snap().sessions.s1.running).toBe(false);
+      expect(notices).toEqual(['complete']);
+      const runningMap = new Map(
+        Object.values(snap().sessions).flatMap(session => session.running && session.runtimeId ? [[session.runtimeId, session.activityTurn] as const] : []),
+      );
+      expect(activityMarks(snap().activity, runningMap).get('live-s1:t-b:start')).toBe('neutral');
+      expect(await registry.send('s1', 'after')).toBe('sent');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('R5-04: 상위 세대의 message.complete는 상태 종료와 종료 알림을 함께 처리한다', async () => {
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      last_sequence: 1,
+    });
+    const { registry, snap } = await setupCanonical();
+    const notices: string[] = [];
+    registry.onNotice(notice => notices.push(notice.kind));
+    emitReady(socket());
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    await registry.open('s1');
+
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 5, replay_epoch: 'ep', seq: 7, payload: { turn_id: 'B', status: 'complete', execution_generation: 5 } });
+    await frames();
+
+    expect(snap().sessions.s1.running).toBe(false);
+    expect(notices).toEqual(['complete']);
+  });
+
+  it('R5-05: 첨부 업로드 중에도 과거 도구가 실행 중으로 다시 표시되지 않는다', async () => {
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      last_sequence: 7,
+    });
+    let releaseAttach!: () => void;
+    const mocked = JsonRpcGatewayClient.prototype.request as { mockRestore?: () => void };
+    if (typeof mocked.mockRestore === 'function') mocked.mockRestore();
+    const freshOrig = JsonRpcGatewayClient.prototype.request;
+    const spy = vi.spyOn(JsonRpcGatewayClient.prototype, 'request').mockImplementation(function (this: JsonRpcGatewayClient, ...args: unknown[]) {
+      if (args[0] === 'file.attach') {
+        return new Promise((_resolve, reject) => {
+          releaseAttach = () => reject(new JsonRpcGatewayError('rejected', { code: 4001, data: { reason: 'session_busy' } }));
+        }) as never;
+      }
+      return (freshOrig as (...a: unknown[]) => Promise<unknown>).apply(this, args);
+    } as never);
+    try {
+      const { registry, snap } = await setupCanonical();
+      emitReady(socket());
+      await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+      await registry.open('s1');
+
+      emitCanonical(socket(), { type: 'tool.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 5, replayed: true, payload: { tool_id: 't-old-seq', name: 'shell', execution_generation: 4 } });
+      emitCanonical(socket(), { type: 'tool.start', session_id: 'live-s1', execution_generation: 4, payload: { tool_id: 't-old-noseq', name: 'grep', execution_generation: 4 } });
+      await vi.waitFor(() => expect(snap().activity.some(item => item.key === 'live-s1:t-old-noseq:start')).toBe(true));
+      expect(snap().activity.some(item => item.key === 'live-s1:t-old-seq:start')).toBe(false);
+
+      const currentMarks = () => activityMarks(
+        snap().activity,
+        new Map(Object.values(snap().sessions).flatMap(session => session.running && session.runtimeId ? [[session.runtimeId, session.activityTurn] as const] : [])),
+      );
+      expect(currentMarks().get('live-s1:t-old-noseq:start')).toBe('neutral');
+
+      const doc: Attachment = { kind: 'file', id: 'f1', name: 'doc.txt', size: 5, dataUrl: 'data:text/plain;base64,aGVsbG8=' };
+      const sending = registry.send('s1', 'upload', [doc]);
+      await vi.waitFor(() => expect(releaseAttach).toBeTypeOf('function'));
+      expect(currentMarks().get('live-s1:t-old-noseq:start')).toBe('neutral');
+
+      releaseAttach();
+      await expect(sending).rejects.toThrow();
+      expect(currentMarks().get('live-s1:t-old-noseq:start')).toBe('neutral');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('R6-01: 실행 중 복원 뒤 과거 턴의 delta·interim 재전달이 현재 턴을 탈취하지 않는다', async () => {
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['prompt.submit'] = () => ({ status: 'started', execution_generation: 4 });
+    // 재현 1: running=true 스냅샷(last_sequence=7, turn_id=B, assistant='liveB') 복원 후 과거 A delta/interim.
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: { running: true },
+      running: true,
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      last_sequence: 7,
+      inflight: { assistant: 'liveB', streaming: true, turn_id: 'B' },
+    });
+    const { registry, snap } = await setupCanonical();
+    const notices: string[] = [];
+    registry.onNotice(notice => notices.push(notice.kind));
+    emitReady(socket());
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    await registry.open('s1');
+
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 5, replayed: true, payload: { turn_id: 'A', segment: 0, offset: 0, text: 'oldA', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.interim', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 5, replayed: true, payload: { turn_id: 'A', segment: 0, already_streamed: false, text: 'oldA', execution_generation: 4 } });
+    await frames();
+    expect(snap().sessions.s1.streaming).toBe('liveB');
+    expect(snap().sessions.s1.messages).toEqual([]);
+
+    emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { turn_id: 'B', status: 'complete', execution_generation: 4 } });
+    await vi.waitFor(() => expect(notices).toHaveLength(1));
+    expect(snap().sessions.s1.running).toBe(false);
+    expect(await registry.send('s1', 'after-1')).toBe('sent');
+
+    // 재현 2: B delta(9) -> B start(8, replayed) -> A delta(5, replayed) -> B complete(10).
+    emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 11, payload: { status: 'complete', execution_generation: 4 } });
+    await vi.waitFor(() => expect(snap().sessions.s1.running).toBe(false));
+    notices.length = 0;
+
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 15, payload: { turn_id: 'B2', segment: 0, offset: 0, text: 'b2', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 14, replayed: true, payload: { turn_id: 'B2', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 12, replayed: true, payload: { turn_id: 'A2', segment: 0, offset: 0, text: 'a2', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 16, payload: { turn_id: 'B2', status: 'complete', execution_generation: 4 } });
+    await vi.waitFor(() => expect(notices).toHaveLength(1));
+    expect(snap().sessions.s1.running).toBe(false);
+    expect(snap().sessions.s1.streaming).toBe('b2');
+    expect(await registry.send('s1', 'after-2')).toBe('sent');
+  });
+
+  it.each([
+    { receiptGen: 4, secondMode: 'busy' as const },
+    { receiptGen: 5, secondMode: 'terminal' as const },
+  ])('R6-02: 완료 뒤 늦게 도착한 started(gen=$receiptGen) 응답이 다음 전송 거절 후 세션을 잠그지 않는다', async ({ receiptGen, secondMode }) => {
+    let submittedId = '';
+    let submitCalls = 0;
+    let releaseFirst!: (value: unknown) => void;
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      last_sequence: 1,
+    });
+    const mocked = JsonRpcGatewayClient.prototype.request as { mockRestore?: () => void };
+    if (typeof mocked.mockRestore === 'function') mocked.mockRestore();
+    const freshOrig = JsonRpcGatewayClient.prototype.request;
+    const spy = vi.spyOn(JsonRpcGatewayClient.prototype, 'request').mockImplementation(function (this: JsonRpcGatewayClient, ...args: unknown[]) {
+      if (args[0] === 'prompt.submit') {
+        submitCalls++;
+        if (submitCalls === 1) {
+          submittedId = String((args[1] as { submission_id?: unknown }).submission_id ?? '');
+          return new Promise(resolve => { releaseFirst = resolve; }) as never;
+        }
+        if (submitCalls === 2) {
+          return secondMode === 'busy'
+            ? Promise.reject(new JsonRpcGatewayError('busy', { code: 4001, data: { reason: 'session_busy' } })) as never
+            : Promise.resolve({ status: 'terminal', execution_generation: receiptGen }) as never;
+        }
+        return Promise.resolve({ status: 'started', execution_generation: receiptGen }) as never;
+      }
+      return (freshOrig as (...a: unknown[]) => Promise<unknown>).apply(this, args);
+    } as never);
+    try {
+      const { registry, snap } = await setupCanonical();
+      emitReady(socket());
+      await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+      await registry.open('s1');
+
+      const first = registry.send('s1', 'first');
+      await vi.waitFor(() => expect(submittedId).not.toBe(''));
+      emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: receiptGen, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', user_submission_id: submittedId, execution_generation: receiptGen } });
+      emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: receiptGen, replay_epoch: 'ep', seq: 6, payload: { turn_id: 'A', status: 'complete', execution_generation: receiptGen } });
+      await vi.waitFor(() => expect(snap().sessions.s1.running).toBe(false));
+
+      releaseFirst({ status: 'started', execution_generation: receiptGen });
+      expect(await first).toBe('sent');
+      expect(snap().sessions.s1.running).toBe(false);
+
+      await expect(registry.send('s1', 'second')).rejects.toThrow();
+      expect(snap().sessions.s1.running).toBe(false);
+      expect(await registry.send('s1', 'third')).toBe('sent');
+      expect(submitCalls).toBe(3);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('R6-03: delta 선행으로 턴이 바뀔 때 turnMarker를 즉시 갱신하고 뒤늦은 message.start에서도 유지한다', async () => {
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      last_sequence: 1,
+    });
+    const { registry, snap } = await setupCanonical();
+    emitReady(socket());
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    await registry.open('s1');
+
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+    await vi.waitFor(() => expect(snap().sessions.s1.turnMarker).toBeDefined());
+    const markerA = snap().sessions.s1.turnMarker;
+
+    // WatchBridge는 session.turnMarker 변경으로 새 interruptId를 발급하므로 B delta 선행 시점에 갱신돼야 한다.
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { turn_id: 'B', segment: 0, offset: 0, text: 'b', execution_generation: 4 } });
+    await frames();
+    const markerB = snap().sessions.s1.turnMarker;
+    expect(markerB).toBeDefined();
+    expect(markerB).not.toBe(markerA);
+
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, replayed: true, payload: { turn_id: 'B', execution_generation: 4 } });
+    await frames();
+    expect(snap().sessions.s1.turnMarker).toBe(markerB);
+  });
+
+  it('R6-04: 상위 세대 receipt 전환 시 이전 턴 스트리밍 텍스트가 새 턴 미저장 응답에 섞이지 않는다', async () => {
+    let releaseSubmit!: (value: unknown) => void;
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      last_sequence: 1,
+    });
+    const mocked = JsonRpcGatewayClient.prototype.request as { mockRestore?: () => void };
+    if (typeof mocked.mockRestore === 'function') mocked.mockRestore();
+    const freshOrig = JsonRpcGatewayClient.prototype.request;
+    const spy = vi.spyOn(JsonRpcGatewayClient.prototype, 'request').mockImplementation(function (this: JsonRpcGatewayClient, ...args: unknown[]) {
+      if (args[0] === 'prompt.submit') return new Promise(resolve => { releaseSubmit = resolve; }) as never;
+      return (freshOrig as (...a: unknown[]) => Promise<unknown>).apply(this, args);
+    } as never);
+    try {
+      const { registry, snap } = await setupCanonical();
+      emitReady(socket());
+      await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+      await registry.open('s1');
+
+      const sending = registry.send('s1', 'local');
+      await vi.waitFor(() => expect(releaseSubmit).toBeTypeOf('function'));
+      emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'B', user_submission_id: 'other-sub', execution_generation: 4 } });
+      emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 5, payload: { turn_id: 'B', segment: 0, offset: 0, text: 'B-old', execution_generation: 4 } });
+      await vi.waitFor(() => expect(snap().sessions.s1.streaming).toBe('B-old'));
+
+      releaseSubmit({ status: 'started', execution_generation: 5 });
+      expect(await sending).toBe('sent');
+      expect(snap().sessions.s1.streaming).toBe('');
+
+      emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 5, replay_epoch: 'ep', seq: 9, payload: { turn_id: 'C', segment: 0, offset: 0, text: 'C-new', execution_generation: 5 } });
+      emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 5, replay_epoch: 'ep', seq: 11, payload: { turn_id: 'C', status: 'complete', unsaved: 'disk full', text: 'C-new', execution_generation: 5 } });
+      await frames();
+      expect(snap().sessions.s1.messages).toEqual([{ role: 'assistant', text: 'C-new' }]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('R6-05: 새 턴 첫 delta·interim 선행 처리 뒤 동일 조각 재전달이 중복 표시되지 않는다', async () => {
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      last_sequence: 1,
+    });
+    const { registry, snap } = await setupCanonical();
+    emitReady(socket());
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    await registry.open('s1');
+
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { turn_id: 'B', segment: 0, offset: 0, text: 'B', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, replayed: true, payload: { turn_id: 'B', segment: 0, offset: 0, text: 'B', execution_generation: 4 } });
+    await frames();
+    expect(snap().sessions.s1.streaming).toBe('B');
+
+    emitCanonical(socket(), { type: 'message.interim', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 12, payload: { turn_id: 'C', segment: 0, already_streamed: false, text: 'C', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.interim', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 12, replayed: true, payload: { turn_id: 'C', segment: 0, already_streamed: false, text: 'C', execution_generation: 4 } });
+    await frames();
+    expect(snap().sessions.s1.messages).toEqual([{ role: 'assistant', text: 'C' }]);
+  });
+
+  it('R7-01: 턴 ID 없는 도구 이벤트 순번은 새 턴의 재정렬 조각이나 완료를 영구 차단하지 않는다', async () => {
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['prompt.submit'] = () => ({ status: 'started', execution_generation: 4 });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      last_sequence: 1,
+    });
+    const { registry, snap } = await setupCanonical();
+    const notices: string[] = [];
+    registry.onNotice(notice => notices.push(notice.kind));
+    emitReady(socket());
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    await registry.open('s1');
+
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'tool.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 10, payload: { tool_id: 't-untagged', name: 'shell', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, replayed: true, payload: { turn_id: 'B', segment: 0, offset: 0, text: 'B', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, replayed: true, payload: { turn_id: 'B', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 11, payload: { turn_id: 'B', segment: 0, offset: 1, text: '!', execution_generation: 4 } });
+    await frames();
+    expect(snap().sessions.s1.streaming).toBe('B!');
+
+    emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 12, payload: { turn_id: 'B', status: 'complete', execution_generation: 4 } });
+    await frames();
+    expect(snap().sessions.s1.running).toBe(false);
+    expect(notices).toEqual(['complete']);
+    expect(await registry.send('s1', 'next')).toBe('sent');
+  });
+
+  it.each([
+    { receiptGen: 5 },
+    { receiptGen: 4 },
+  ])('R7-02: 다른 제출의 완료가 먼저 도착해도 started(gen=$receiptGen) 접수는 실행 상태를 유지하고 완료를 처리한다', async ({ receiptGen }) => {
+    let submitCalls = 0;
+    let releaseSubmit!: (value: unknown) => void;
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      last_sequence: 1,
+    });
+    const mocked = JsonRpcGatewayClient.prototype.request as { mockRestore?: () => void };
+    if (typeof mocked.mockRestore === 'function') mocked.mockRestore();
+    const freshOrig = JsonRpcGatewayClient.prototype.request;
+    const spy = vi.spyOn(JsonRpcGatewayClient.prototype, 'request').mockImplementation(function (this: JsonRpcGatewayClient, ...args: unknown[]) {
+      if (args[0] === 'prompt.submit') {
+        submitCalls++;
+        return new Promise(resolve => { releaseSubmit = resolve; }) as never;
+      }
+      return (freshOrig as (...a: unknown[]) => Promise<unknown>).apply(this, args);
+    } as never);
+    try {
+      const { registry, snap } = await setupCanonical();
+      const notices: string[] = [];
+      registry.onNotice(notice => notices.push(notice.kind));
+      emitReady(socket());
+      await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+      await registry.open('s1');
+
+      const sending = registry.send('s1', 'local');
+      await vi.waitFor(() => expect(releaseSubmit).toBeTypeOf('function'));
+
+      emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', user_submission_id: 'other', execution_generation: 4 } });
+      emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 6, payload: { turn_id: 'A', status: 'complete', execution_generation: 4 } });
+      await vi.waitFor(() => expect(notices).toEqual(['complete']));
+
+      releaseSubmit({ status: 'started', execution_generation: receiptGen });
+      expect(await sending).toBe('sent');
+      expect(snap().sessions.s1.running).toBe(true);
+      expect(await registry.send('s1', 'dup')).toBe('not-sent');
+      expect(submitCalls).toBe(1);
+
+      emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: receiptGen, replay_epoch: 'ep', seq: 10, payload: { turn_id: 'B', status: 'complete', execution_generation: receiptGen } });
+      await frames();
+      expect(snap().sessions.s1.running).toBe(false);
+      expect(notices).toEqual(['complete', 'complete']);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('R7-03: 턴 ID 없는 지연 message.start가 선행 스트리밍 텍스트를 삭제하지 않는다', async () => {
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      last_sequence: 1,
+    });
+    const { registry, snap } = await setupCanonical();
+    emitReady(socket());
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    await registry.open('s1');
+
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { text: 'only', execution_generation: 4 } });
+    await frames();
+    expect(snap().sessions.s1.streaming).toBe('only');
+
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, replayed: true, payload: { execution_generation: 4 } });
+    await frames();
+    expect(snap().sessions.s1.streaming).toBe('only');
+
+    emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 10, payload: { status: 'complete', unsaved: true, execution_generation: 4 } });
+    await frames();
+    expect(snap().sessions.s1.messages).toEqual([{ role: 'assistant', text: 'only' }]);
+  });
+
+  it.each(['approval.request', 'approval.settled', 'clarify.request', 'clarify.settled'] as const)(
+    'R7-04: %s 이벤트가 먼저 세대를 전진시켜도 이전 세대 텍스트가 새 미저장 응답에 섞이지 않는다',
+    async eventType => {
+      FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+      FakeSocket.handlers['session.resume'] = params => ({
+        session_id: 'live-s1',
+        stored_session_id: params.session_id,
+        messages: [],
+        info: {},
+        running: false,
+        execution_generation: 4,
+        replay_epoch: 'ep',
+        last_sequence: 1,
+      });
+      const { registry, snap } = await setupCanonical();
+      emitReady(socket());
+      await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+      await registry.open('s1');
+
+      emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'B', execution_generation: 4 } });
+      emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 5, payload: { turn_id: 'B', segment: 0, offset: 0, text: 'B-old', execution_generation: 4 } });
+      await frames();
+      expect(snap().sessions.s1.streaming).toBe('B-old');
+
+      const promptPayload = eventType === 'approval.request'
+        ? { prompt_id: 'p1', kind: 'approval', command: 'ls', choices: ['once', 'deny'], execution_generation: 5 }
+        : eventType === 'clarify.request'
+          ? { prompt_id: 'p1', kind: 'clarify', question: 'choose?', choices: ['a', 'b'], execution_generation: 5 }
+          : { prompt_id: 'p1', execution_generation: 5 };
+      emitCanonical(socket(), { type: eventType, session_id: 'live-s1', execution_generation: 5, replay_epoch: 'ep', seq: 6, payload: promptPayload });
+      await frames();
+      expect(snap().sessions.s1.streaming).toBe('');
+
+      emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 5, replay_epoch: 'ep', seq: 9, payload: { turn_id: 'C', segment: 0, offset: 0, text: 'C-new', execution_generation: 5 } });
+      emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 5, replay_epoch: 'ep', seq: 10, payload: { turn_id: 'C', status: 'complete', unsaved: true, text: 'C-new', execution_generation: 5 } });
+      await frames();
+      expect(snap().sessions.s1.messages).toEqual([{ role: 'assistant', text: 'C-new' }]);
+    },
+  );
+
+  it('R7-05: 상위 세대 tool.start가 먼저 도착하면 turnMarker를 즉시 회전하고 중단은 새 세대 fence를 사용한다', async () => {
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['session.interrupt'] = () => ({ ok: true });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      last_sequence: 1,
+    });
+    const { registry, snap } = await setupCanonical();
+    emitReady(socket());
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    await registry.open('s1');
+
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+    await frames();
+    const markerA = snap().sessions.s1.turnMarker;
+    expect(markerA).toBeDefined();
+
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { turn_id: 'B', segment: 0, offset: 0, text: 'b', execution_generation: 4 } });
+    await frames();
+    const markerB = snap().sessions.s1.turnMarker;
+    expect(markerB).toBeDefined();
+    expect(markerB).not.toBe(markerA);
+
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, replayed: true, payload: { turn_id: 'B', execution_generation: 4 } });
+    await frames();
+    expect(snap().sessions.s1.turnMarker).toBe(markerB);
+
+    emitCanonical(socket(), { type: 'tool.start', session_id: 'live-s1', execution_generation: 5, replay_epoch: 'ep', seq: 11, payload: { tool_id: 't5', name: 'shell', execution_generation: 5 } });
+    await frames();
+    const markerGen5 = snap().sessions.s1.turnMarker;
+    expect(markerGen5).toBeDefined();
+    expect(markerGen5).not.toBe(markerB);
+    expect(snap().sessions.s1.streaming).toBe('');
+
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 5, replay_epoch: 'ep', seq: 12, payload: { turn_id: 'C', execution_generation: 5 } });
+    await frames();
+    expect(snap().sessions.s1.turnMarker).toBe(markerGen5);
+
+    await registry.interrupt('s1');
+    const interruptCall = FakeSocket.calls.filter(call => call.method === 'session.interrupt').at(-1);
+    expect(interruptCall?.params.execution_generation).toBe(5);
+  });
+
+  it('R7-06: delta 선행 뒤 과거 턴의 message.start 재전달은 현재 턴과 스트리밍 텍스트를 보존한다', async () => {
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['prompt.submit'] = () => ({ status: 'started', execution_generation: 4 });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      last_sequence: 1,
+    });
+    const { registry, snap } = await setupCanonical();
+    const notices: string[] = [];
+    registry.onNotice(notice => notices.push(notice.kind));
+    emitReady(socket());
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    await registry.open('s1');
+
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { turn_id: 'B', segment: 0, offset: 0, text: 'B', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, replayed: true, payload: { turn_id: 'A', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, replayed: true, payload: { turn_id: 'B', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 10, payload: { turn_id: 'B', segment: 0, offset: 1, text: '!', execution_generation: 4 } });
+    await frames();
+    expect(snap().sessions.s1.streaming).toBe('B!');
+
+    emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 11, payload: { turn_id: 'B', status: 'complete', execution_generation: 4 } });
+    await frames();
+    expect(snap().sessions.s1.running).toBe(false);
+    expect(notices).toEqual(['complete']);
+    expect(await registry.send('s1', 'next')).toBe('sent');
+  });
+
+  it.each(['repro-a', 'repro-b', 'interim-c'] as const)(
+    'R8-01(%s): 무ID 선행 본문 뒤에 A·B 지연 시작이 도착해도 유효한 B의 본문과 완료를 차단하지 않는다',
+    async variant => {
+      FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+      FakeSocket.handlers['prompt.submit'] = () => ({ status: 'started', execution_generation: 4 });
+      FakeSocket.handlers['session.resume'] = params => ({
+        session_id: 'live-s1',
+        stored_session_id: params.session_id,
+        messages: [],
+        info: {},
+        running: false,
+        execution_generation: 4,
+        replay_epoch: 'ep',
+        last_sequence: 1,
+      });
+
+      const { registry, snap } = await setupCanonical();
+      const notices: string[] = [];
+      registry.onNotice(notice => notices.push(notice.kind));
+      emitReady(socket());
+      await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+      await registry.open('s1');
+
+      if (variant === 'repro-a') {
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { text: 'b', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, replayed: true, payload: { turn_id: 'B', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 10, payload: { turn_id: 'B', segment: 0, offset: 0, text: '!', execution_generation: 4 } });
+        await frames();
+        expect(snap().sessions.s1.streaming).toBe('b!');
+
+        emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 11, payload: { turn_id: 'B', status: 'complete', unsaved: 'disk', execution_generation: 4 } });
+        await frames();
+        expect(snap().sessions.s1.messages).toEqual([{ role: 'assistant', text: 'b!' }]);
+        expect(snap().sessions.s1.running).toBe(false);
+        expect(notices).toEqual(['complete']);
+        expect(await registry.send('s1', 'next')).toBe('sent');
+      } else if (variant === 'repro-b') {
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { text: 'b', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, replayed: true, payload: { turn_id: 'A', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, replayed: true, payload: { turn_id: 'B', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 10, payload: { turn_id: 'B', segment: 0, offset: 0, text: '!', execution_generation: 4 } });
+        await frames();
+        expect(snap().sessions.s1.streaming).toBe('b!');
+
+        emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 11, payload: { turn_id: 'B', status: 'complete', unsaved: 'disk', execution_generation: 4 } });
+        await frames();
+        expect(snap().sessions.s1.messages).toEqual([{ role: 'assistant', text: 'b!' }]);
+        expect(snap().sessions.s1.running).toBe(false);
+        expect(notices).toEqual(['complete']);
+      } else {
+        emitCanonical(socket(), { type: 'message.interim', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { text: 'b', already_streamed: false, execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, replayed: true, payload: { turn_id: 'A', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, replayed: true, payload: { turn_id: 'B', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 10, payload: { turn_id: 'B', segment: 0, offset: 0, text: '!', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 11, payload: { turn_id: 'B', status: 'complete', unsaved: 'disk', execution_generation: 4 } });
+        await frames();
+        expect(snap().sessions.s1.messages).toEqual([{ role: 'assistant', text: 'b' }, { role: 'assistant', text: '!' }]);
+        expect(snap().sessions.s1.running).toBe(false);
+        expect(notices).toEqual(['complete']);
+      }
+    },
+  );
+
+  it.each([true, false])('R8-02: 실행 중 스냅샷(turn_id=%s) 뒤 무ID 선행 본문과 지연 새 시작에서 이전 응답·중단 표식을 분리한다', async withTurnId => {
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: { running: true },
+      running: true,
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      last_sequence: 6,
+      inflight: { assistant: 'old', streaming: true, ...(withTurnId ? { turn_id: 'A' } : {}) },
+    });
+    const { registry, snap } = await setupCanonical();
+    emitReady(socket());
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    await registry.open('s1');
+
+    const markerOld = snap().sessions.s1.turnMarker;
+    expect(markerOld).toBeDefined();
+    expect(snap().sessions.s1.streaming).toBe('old');
+
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { text: 'b', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, replayed: true, payload: { execution_generation: 4 } });
+    await frames();
+    expect(snap().sessions.s1.turnMarker).toBeDefined();
+    expect(snap().sessions.s1.turnMarker).not.toBe(markerOld);
+    expect(snap().sessions.s1.streaming).toBe('b');
+
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 10, payload: { text: '!', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 11, payload: { status: 'complete', text: 'b!', unsaved: 'not saved', execution_generation: 4 } });
+    await frames();
+    expect(snap().sessions.s1.messages).toEqual([{ role: 'assistant', text: 'b!' }]);
+  });
+
+  it('R8-03: 명시적 ID의 선행 본문 뒤에 도착한 과거 무ID 완료는 현재 실행을 종료하지 않는다', async () => {
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['prompt.submit'] = () => ({ status: 'started', execution_generation: 4 });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      last_sequence: 1,
+    });
+    const { registry, snap } = await setupCanonical();
+    const notices: string[] = [];
+    registry.onNotice(notice => notices.push(notice.kind));
+    emitReady(socket());
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    await registry.open('s1');
+
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { turn_id: 'B', segment: 0, offset: 0, text: 'b', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 6, replayed: true, payload: { status: 'complete', execution_generation: 4 } });
+    await frames();
+    expect(snap().sessions.s1.running).toBe(true);
+    expect(snap().sessions.s1.streaming).toBe('b');
+    expect(notices).toEqual([]);
+    expect(await registry.send('s1', 'blocked')).toBe('not-sent');
+
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, replayed: true, payload: { turn_id: 'B', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 10, payload: { turn_id: 'B', segment: 0, offset: 1, text: '!', execution_generation: 4 } });
+    await frames();
+    expect(snap().sessions.s1.streaming).toBe('b!');
+
+    emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 11, payload: { status: 'complete', execution_generation: 4 } });
+    await frames();
+    expect(snap().sessions.s1.running).toBe(false);
+    expect(notices).toEqual(['complete']);
+    expect(await registry.send('s1', 'next')).toBe('sent');
+  });
+
+  it.each([
+    { mode: 'other' as const, expectRunning: true, expectNext: 'not-sent' as const },
+    { mode: 'self' as const, expectRunning: false, expectNext: 'sent' as const },
+    { mode: 'none' as const, expectRunning: false, expectNext: 'sent' as const },
+  ])('R8-04: persisted_turn.submission_id($mode)를 기준으로 동일 세대 started 접수 유지 여부를 결정한다', async ({ mode, expectRunning, expectNext }) => {
+    let submittedId = '';
+    let releaseSubmit!: (value: unknown) => void;
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['prompt.submit'] = () => ({ status: 'started', execution_generation: 4 });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      last_sequence: 1,
+    });
+    const mocked = JsonRpcGatewayClient.prototype.request as { mockRestore?: () => void };
+    if (typeof mocked.mockRestore === 'function') mocked.mockRestore();
+    const freshOrig = JsonRpcGatewayClient.prototype.request;
+    let firstSubmit = true;
+    const spy = vi.spyOn(JsonRpcGatewayClient.prototype, 'request').mockImplementation(function (this: JsonRpcGatewayClient, ...args: unknown[]) {
+      if (args[0] === 'prompt.submit' && firstSubmit) {
+        firstSubmit = false;
+        submittedId = String((args[1] as { submission_id?: unknown }).submission_id ?? '');
+        return new Promise(resolve => { releaseSubmit = resolve; }) as never;
+      }
+      return (freshOrig as (...a: unknown[]) => Promise<unknown>).apply(this, args);
+    } as never);
+    try {
+      const { registry, snap } = await setupCanonical();
+      const notices: string[] = [];
+      registry.onNotice(notice => notices.push(notice.kind));
+      emitReady(socket());
+      await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+      await registry.open('s1');
+
+      const sending = registry.send('s1', 'local');
+      await vi.waitFor(() => expect(submittedId).not.toBe(''));
+      emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+      emitCanonical(socket(), {
+        type: 'message.complete',
+        session_id: 'live-s1',
+        execution_generation: 4,
+        replay_epoch: 'ep',
+        seq: 6,
+        payload: {
+          status: 'complete',
+          execution_generation: 4,
+          ...(mode === 'none' ? {} : { persisted_turn: { complete: true, row_ids: [1, 2], submission_id: mode === 'other' ? 'other' : submittedId } }),
+        },
+      });
+      await vi.waitFor(() => expect(notices).toEqual(['complete']));
+
+      releaseSubmit({ status: 'started', execution_generation: 4 });
+      expect(await sending).toBe('sent');
+      expect(snap().sessions.s1.running).toBe(expectRunning);
+      expect(await registry.send('s1', 'duplicate')).toBe(expectNext);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it.each(['complete-first', 'receipt-first'] as const)('R8-05: 타 제출 완료와 로컬 started(%s) 순서와 무관하게 중복 전송을 막는다', async order => {
+    let submittedId = '';
+    let submitCalls = 0;
+    let releaseSubmit!: (value: unknown) => void;
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['prompt.submit'] = () => ({ status: 'started', execution_generation: 4 });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      last_sequence: 1,
+    });
+    const mocked = JsonRpcGatewayClient.prototype.request as { mockRestore?: () => void };
+    if (typeof mocked.mockRestore === 'function') mocked.mockRestore();
+    const freshOrig = JsonRpcGatewayClient.prototype.request;
+    const spy = vi.spyOn(JsonRpcGatewayClient.prototype, 'request').mockImplementation(function (this: JsonRpcGatewayClient, ...args: unknown[]) {
+      if (args[0] === 'prompt.submit') {
+        submitCalls++;
+        if (submitCalls === 1) {
+          submittedId = String((args[1] as { submission_id?: unknown }).submission_id ?? '');
+          return new Promise(resolve => { releaseSubmit = resolve; }) as never;
+        }
+      }
+      return (freshOrig as (...a: unknown[]) => Promise<unknown>).apply(this, args);
+    } as never);
+    try {
+      const { registry, snap } = await setupCanonical();
+      const notices: string[] = [];
+      registry.onNotice(notice => notices.push(notice.kind));
+      emitReady(socket());
+      await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+      await registry.open('s1');
+
+      const sending = registry.send('s1', 'local');
+      await vi.waitFor(() => expect(submittedId).not.toBe(''));
+      emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', user_submission_id: 'other', execution_generation: 4 } });
+      await frames();
+
+      const emitOtherComplete = () => emitCanonical(socket(), {
+        type: 'message.complete',
+        session_id: 'live-s1',
+        execution_generation: 4,
+        replay_epoch: 'ep',
+        seq: 6,
+        payload: { status: 'complete', execution_generation: 4, persisted_turn: { complete: true, row_ids: [1, 2], submission_id: 'other' } },
+      });
+      if (order === 'complete-first') {
+        emitOtherComplete();
+        await vi.waitFor(() => expect(notices).toEqual(['complete']));
+        releaseSubmit({ status: 'started', execution_generation: 4 });
+        expect(await sending).toBe('sent');
+      } else {
+        releaseSubmit({ status: 'started', execution_generation: 4 });
+        expect(await sending).toBe('sent');
+        emitOtherComplete();
+        await vi.waitFor(() => expect(notices).toEqual(['complete']));
+      }
+
+      expect(snap().sessions.s1.running).toBe(true);
+      expect(await registry.send('s1', 'dup')).toBe('not-sent');
+      expect(submitCalls).toBe(1);
+
+      emitCanonical(socket(), {
+        type: 'message.complete',
+        session_id: 'live-s1',
+        execution_generation: 4,
+        replay_epoch: 'ep',
+        seq: 10,
+        payload: { status: 'complete', execution_generation: 4, persisted_turn: { complete: true, row_ids: [3, 4], submission_id: submittedId } },
+      });
+      await frames();
+      expect(snap().sessions.s1.running).toBe(false);
+      expect(notices).toEqual(['complete', 'complete']);
+      expect(await registry.send('s1', 'after')).toBe('sent');
+      expect(submitCalls).toBe(2);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('R8-06: 재정렬로 먼저 도착한 새 턴의 도구는 지연 시작 후 현재 턴으로 재귀속된다', async () => {
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      last_sequence: 1,
+    });
+    const { registry, snap } = await setupCanonical();
+    emitReady(socket());
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    await registry.open('s1');
+
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'tool.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 5, payload: { tool_id: 't-a', name: 'read_file', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'tool.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 10, payload: { tool_id: 't-b', name: 'shell', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, replayed: true, payload: { turn_id: 'B', segment: 0, offset: 0, text: 'b', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, replayed: true, payload: { turn_id: 'B', execution_generation: 4 } });
+    await frames();
+
+    const marks = () => activityMarks(
+      snap().activity,
+      new Map(Object.values(snap().sessions).flatMap(session => session.running && session.runtimeId ? [[session.runtimeId, session.activityTurn] as const] : [])),
+    );
+    expect(marks().get('live-s1:t-a:start')).toBe('neutral');
+    expect(marks().get('live-s1:t-b:start')).toBe('running');
+
+    emitCanonical(socket(), { type: 'tool.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 10, replayed: true, payload: { tool_id: 't-b', name: 'shell', execution_generation: 4 } });
+    await frames();
+    expect(marks().get('live-s1:t-a:start')).toBe('neutral');
+    expect(marks().get('live-s1:t-b:start')).toBe('running');
+  });
+
+  it.each(['complete-before-receipt', 'receipt-before-complete'] as const)(
+    'R9-01(%s): 지연된 로컬 완료가 과거 완료로 차단돼도 원장에서 해제해 후속 전송을 잠그지 않는다',
+    async order => {
+      let submittedId = '';
+      let releaseSubmit!: (value: unknown) => void;
+      FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+      FakeSocket.handlers['prompt.submit'] = () => ({ status: 'started', execution_generation: 4 });
+      FakeSocket.handlers['session.resume'] = params => ({
+        session_id: 'live-s1',
+        stored_session_id: params.session_id,
+        messages: [],
+        info: {},
+        running: false,
+        execution_generation: 4,
+        replay_epoch: 'ep',
+        last_sequence: 1,
+      });
+      const mocked = JsonRpcGatewayClient.prototype.request as { mockRestore?: () => void };
+      if (typeof mocked.mockRestore === 'function') mocked.mockRestore();
+      const freshOrig = JsonRpcGatewayClient.prototype.request;
+      let firstSubmit = true;
+      const spy = vi.spyOn(JsonRpcGatewayClient.prototype, 'request').mockImplementation(function (this: JsonRpcGatewayClient, ...args: unknown[]) {
+        if (args[0] === 'prompt.submit' && firstSubmit) {
+          firstSubmit = false;
+          submittedId = String((args[1] as { submission_id?: unknown }).submission_id ?? '');
+          return new Promise(resolve => { releaseSubmit = resolve; }) as never;
+        }
+        return (freshOrig as (...a: unknown[]) => Promise<unknown>).apply(this, args);
+      } as never);
+      try {
+        const { registry, snap } = await setupCanonical();
+        emitReady(socket());
+        await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+        await registry.open('s1');
+
+        const sending = registry.send('s1', 'local');
+        await vi.waitFor(() => expect(submittedId).not.toBe(''));
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'L', user_submission_id: submittedId, execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 5, payload: { turn_id: 'L', segment: 0, offset: 0, text: 'first', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, payload: { turn_id: 'B', user_submission_id: 'other', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { turn_id: 'B', segment: 0, offset: 0, text: 'second', execution_generation: 4 } });
+        await frames();
+
+        const emitDelayedLocalComplete = () => emitCanonical(socket(), {
+          type: 'message.complete',
+          session_id: 'live-s1',
+          execution_generation: 4,
+          replay_epoch: 'ep',
+          seq: 6,
+          payload: { status: 'complete', execution_generation: 4, persisted_turn: { complete: true, row_ids: [1, 2], submission_id: submittedId } },
+        });
+        if (order === 'complete-before-receipt') {
+          emitDelayedLocalComplete();
+          await frames();
+          releaseSubmit({ status: 'started', execution_generation: 4 });
+        } else {
+          releaseSubmit({ status: 'started', execution_generation: 4 });
+          await frames();
+          emitDelayedLocalComplete();
+        }
+        expect(await sending).toBe('sent');
+        emitCanonical(socket(), {
+          type: 'message.complete',
+          session_id: 'live-s1',
+          execution_generation: 4,
+          replay_epoch: 'ep',
+          seq: 10,
+          payload: { status: 'complete', execution_generation: 4, persisted_turn: { complete: true, row_ids: [3, 4], submission_id: 'other' } },
+        });
+        await frames();
+        expect(snap().sessions.s1.running).toBe(false);
+        expect(await registry.send('s1', 'next')).toBe('sent');
+      } finally {
+        spy.mockRestore();
+      }
+    },
+  );
+
+  it.each(['with-delta', 'complete-only'] as const)(
+    'R9-02(%s): 타 제출 저장 완료 뒤 보호 중인 로컬 미저장 응답에 이전 텍스트가 섞이지 않는다',
+    async mode => {
+      let submittedId = '';
+      let releaseSubmit!: (value: unknown) => void;
+      FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+      FakeSocket.handlers['session.history'] = () => ({ messages: [{ role: 'assistant', text: 'old' }] });
+      FakeSocket.handlers['session.resume'] = params => ({
+        session_id: 'live-s1',
+        stored_session_id: params.session_id,
+        messages: [],
+        info: {},
+        running: false,
+        execution_generation: 4,
+        replay_epoch: 'ep',
+        last_sequence: 1,
+      });
+      const mocked = JsonRpcGatewayClient.prototype.request as { mockRestore?: () => void };
+      if (typeof mocked.mockRestore === 'function') mocked.mockRestore();
+      const freshOrig = JsonRpcGatewayClient.prototype.request;
+      const spy = vi.spyOn(JsonRpcGatewayClient.prototype, 'request').mockImplementation(function (this: JsonRpcGatewayClient, ...args: unknown[]) {
+        if (args[0] === 'prompt.submit') {
+          submittedId = String((args[1] as { submission_id?: unknown }).submission_id ?? '');
+          return new Promise(resolve => { releaseSubmit = resolve; }) as never;
+        }
+        return (freshOrig as (...a: unknown[]) => Promise<unknown>).apply(this, args);
+      } as never);
+      try {
+        const { registry, snap } = await setupCanonical();
+        emitReady(socket());
+        await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+        await registry.open('s1');
+
+        const sending = registry.send('s1', 'local');
+        await vi.waitFor(() => expect(submittedId).not.toBe(''));
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', user_submission_id: 'other', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 5, payload: { turn_id: 'A', segment: 0, offset: 0, text: 'old', execution_generation: 4 } });
+        await frames();
+        releaseSubmit({ status: 'started', execution_generation: 4 });
+        expect(await sending).toBe('sent');
+
+        emitCanonical(socket(), {
+          type: 'message.complete',
+          session_id: 'live-s1',
+          execution_generation: 4,
+          replay_epoch: 'ep',
+          seq: 6,
+          payload: { status: 'complete', execution_generation: 4, persisted_turn: { complete: true, row_ids: [1, 2], submission_id: 'other' } },
+        });
+        await vi.waitFor(() => expect(snap().sessions.s1.messages).toEqual([{ role: 'assistant', text: 'old' }]));
+        expect(snap().sessions.s1.streaming).toBe('');
+
+        if (mode === 'with-delta') {
+          emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { turn_id: 'L', segment: 0, offset: 0, text: 'new', execution_generation: 4 } });
+        }
+        emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 10, payload: { turn_id: 'L', status: 'complete', text: 'new', unsaved: 'disk', execution_generation: 4 } });
+        await frames();
+        expect(snap().sessions.s1.messages.at(-1)).toEqual({ role: 'assistant', text: 'new' });
+      } finally {
+        spy.mockRestore();
+      }
+    },
+  );
+
+  it('R9-03: execution_generation이 null인 started 접수도 상위 세대 완료 시 잠금을 해제한다', async () => {
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['prompt.submit'] = () => ({ status: 'started', execution_generation: null });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      last_sequence: 1,
+    });
+    const { registry, snap } = await setupCanonical();
+    emitReady(socket());
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    await registry.open('s1');
+
+    expect(await registry.send('s1', 'local')).toBe('sent');
+    emitCanonical(socket(), {
+      type: 'message.complete',
+      session_id: 'live-s1',
+      execution_generation: 5,
+      replay_epoch: 'ep',
+      seq: 2,
+      payload: { status: 'complete', execution_generation: 5, persisted_turn: { complete: true, row_ids: [1, 2], submission_id: 'other' } },
+    });
+    await frames();
+    expect(snap().sessions.s1.running).toBe(false);
+    expect(await registry.send('s1', 'next')).toBe('sent');
+  });
+
+  it.each([
+    { startKind: 'tagged-start' as const, offset: 0 },
+    { startKind: 'untagged-start' as const, offset: 0 },
+    { startKind: 'tagged-start' as const, offset: 1 },
+    { startKind: 'untagged-start' as const, offset: 1 },
+  ])('R9-04($startKind, offset=$offset): 무ID 실행 중 스냅샷 뒤 명시적 B delta와 지연 시작에서 이전 응답과 중단 표식을 분리한다', async ({ startKind, offset }) => {
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: { running: true },
+      running: true,
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      last_sequence: 6,
+      inflight: { assistant: 'old', streaming: true },
+    });
+    const { registry, snap } = await setupCanonical();
+    emitReady(socket());
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    await registry.open('s1');
+
+    const markerOld = snap().sessions.s1.turnMarker;
+    expect(markerOld).toBeDefined();
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { turn_id: 'B', segment: 0, offset, text: 'b', execution_generation: 4 } });
+    emitCanonical(socket(), {
+      type: 'message.start',
+      session_id: 'live-s1',
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      seq: 8,
+      replayed: true,
+      payload: startKind === 'tagged-start' ? { turn_id: 'B', execution_generation: 4 } : { execution_generation: 4 },
+    });
+    await frames();
+    expect(snap().sessions.s1.streaming).toBe('b');
+    expect(snap().sessions.s1.turnMarker).toBeDefined();
+    expect(snap().sessions.s1.turnMarker).not.toBe(markerOld);
+  });
+
+  it('R9-05: 명시적 B delta가 지연 시작보다 먼저 와도 선행 무ID 조각을 보존한다', async () => {
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      last_sequence: 1,
+    });
+    const { registry, snap } = await setupCanonical();
+    emitReady(socket());
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    await registry.open('s1');
+
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 5, payload: { turn_id: 'A', segment: 0, offset: 0, text: 'old', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { text: 'b', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 10, payload: { turn_id: 'B', segment: 0, offset: 1, text: '!', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, replayed: true, payload: { turn_id: 'B', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 11, payload: { status: 'complete', text: 'b!', unsaved: 'disk', execution_generation: 4 } });
+    await frames();
+    expect(snap().sessions.s1.messages).toEqual([{ role: 'assistant', text: 'b!' }]);
+  });
+
+  it('R9-06: 지연된 이전 턴 interim이 더 큰 seq의 새 턴 선행 조각을 삭제하지 않는다', async () => {
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      last_sequence: 1,
+    });
+    const { registry, snap } = await setupCanonical();
+    emitReady(socket());
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    await registry.open('s1');
+
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 5, payload: { turn_id: 'A', segment: 0, offset: 0, text: 'old', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { text: 'b', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.interim', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 6, payload: { turn_id: 'A', segment: 0, text: 'old', already_streamed: true, execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, replayed: true, payload: { turn_id: 'B', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 10, payload: { turn_id: 'B', segment: 0, offset: 1, text: '!', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 11, payload: { status: 'complete', text: 'b!', unsaved: 'disk', execution_generation: 4 } });
+    await frames();
+    expect(snap().sessions.s1.messages).toEqual([{ role: 'assistant', text: 'old' }, { role: 'assistant', text: 'b!' }]);
+  });
+
+  it.each(['dup-replayed', 'out-of-order', 'minimal-dup'] as const)(
+    'R9-07(%s): 무ID 조각의 동일 seq 재전송과 역순 도착에서도 최종 본문이 중복·역전되지 않는다',
+    async variant => {
+      FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+      FakeSocket.handlers['session.resume'] = params => ({
+        session_id: 'live-s1',
+        stored_session_id: params.session_id,
+        messages: [],
+        info: {},
+        running: false,
+        execution_generation: 4,
+        replay_epoch: 'ep',
+        last_sequence: 1,
+      });
+      const { registry, snap } = await setupCanonical();
+      emitReady(socket());
+      await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+      await registry.open('s1');
+
+      if (variant === 'minimal-dup') {
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, payload: { turn_id: 'B', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { text: 'b', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, replayed: true, payload: { text: 'b', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 10, payload: { status: 'complete', text: 'b', unsaved: 'disk', execution_generation: 4 } });
+        await frames();
+        expect(snap().sessions.s1.messages).toEqual([{ role: 'assistant', text: 'b' }]);
+      } else {
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 5, payload: { turn_id: 'A', segment: 0, offset: 0, text: 'old', execution_generation: 4 } });
+        if (variant === 'dup-replayed') {
+          emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { text: 'b', execution_generation: 4 } });
+          emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, replayed: true, payload: { text: 'b', execution_generation: 4 } });
+          emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, replayed: true, payload: { turn_id: 'B', execution_generation: 4 } });
+          emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 10, payload: { turn_id: 'B', segment: 0, offset: 1, text: '!', execution_generation: 4 } });
+        } else {
+          emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 10, payload: { text: '!', execution_generation: 4 } });
+          emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { text: 'b', execution_generation: 4 } });
+          emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, replayed: true, payload: { turn_id: 'B', execution_generation: 4 } });
+        }
+        emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 11, payload: { status: 'complete', text: 'b!', unsaved: 'disk', execution_generation: 4 } });
+        await frames();
+        expect(snap().sessions.s1.messages).toEqual([{ role: 'assistant', text: 'b!' }]);
+      }
+    },
+  );
+
+  it('세대가 다른 도구는 동일한 turn_id를 가져도 새 세대 턴으로 재귀속되지 않는다', async () => {
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      last_sequence: 1,
+    });
+    const { registry, snap } = await setupCanonical();
+    emitReady(socket());
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    await registry.open('s1');
+
+    emitCanonical(socket(), { type: 'tool.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 3, payload: { tool_id: 'old', name: 'shell', turn_id: 'T', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 5, replay_epoch: 'ep', seq: 8, payload: { turn_id: 'T', execution_generation: 5 } });
+    await frames();
+
+    const marks = activityMarks(
+      snap().activity,
+      new Map(Object.values(snap().sessions).flatMap(session => session.running && session.runtimeId ? [[session.runtimeId, session.activityTurn] as const] : [])),
+    );
+    expect(marks.get('live-s1:old:start')).toBe('neutral');
+  });
+
+  it.each([true, false])('R10-01(withAComplete=%s): 실행 중 무ID 지연 시작이 이전 턴을 교체해 새 턴 본문과 완료를 유지한다', async withAComplete => {
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['prompt.submit'] = () => ({ status: 'started', execution_generation: 4 });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      last_sequence: 1,
+    });
+    const { registry, snap } = await setupCanonical();
+    const notices: string[] = [];
+    registry.onNotice(notice => notices.push(notice.kind));
+    emitReady(socket());
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    await registry.open('s1');
+
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', user_submission_id: 'sub-A', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 5, payload: { turn_id: 'A', segment: 0, offset: 0, text: 'a', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { text: 'b', execution_generation: 4 } });
+    if (withAComplete) {
+      emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 6, payload: { turn_id: 'A', user_submission_id: 'sub-A', status: 'complete', execution_generation: 4 } });
+    }
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, replayed: true, payload: { user_submission_id: 'sub-B', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 10, payload: { text: '!', execution_generation: 4 } });
+    await frames();
+    expect(snap().sessions.s1.streaming).toBe('b!');
+
+    emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 12, payload: { turn_id: 'B', status: 'complete', text: 'b!', unsaved: 'disk', execution_generation: 4 } });
+    await frames();
+    expect(snap().sessions.s1.messages.at(-1)).toEqual({ role: 'assistant', text: 'b!' });
+    expect(snap().sessions.s1.running).toBe(false);
+    expect(notices).toEqual(withAComplete ? ['complete', 'complete'] : ['complete']);
+    expect(await registry.send('s1', 'next')).toBe('sent');
+  });
+
+  it.each([false, true])('R10-02(withAComplete=%s): 먼저 도착한 미래 턴 완료가 해당 턴의 시작과 본문을 차단하지 않는다', async withAComplete => {
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['prompt.submit'] = () => ({ status: 'started', execution_generation: 4 });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      last_sequence: 1,
+    });
+    const { registry, snap } = await setupCanonical();
+    const notices: string[] = [];
+    registry.onNotice(notice => notices.push(notice.kind));
+    emitReady(socket());
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    await registry.open('s1');
+
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 5, payload: { turn_id: 'A', segment: 0, offset: 0, text: 'a', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 11, payload: { turn_id: 'B', status: 'complete', text: 'b!', unsaved: 'disk', execution_generation: 4 } });
+    if (withAComplete) {
+      emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 6, payload: { turn_id: 'A', status: 'complete', execution_generation: 4 } });
+    }
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, replayed: true, payload: { turn_id: 'B', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { turn_id: 'B', segment: 0, offset: 0, text: 'b!', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 11, replayed: true, payload: { turn_id: 'B', status: 'complete', text: 'b!', unsaved: 'disk', execution_generation: 4 } });
+    await frames();
+    expect(snap().sessions.s1.messages.at(-1)).toEqual({ role: 'assistant', text: 'b!' });
+    expect(snap().sessions.s1.running).toBe(false);
+    expect(notices).toEqual(withAComplete ? ['complete', 'complete'] : ['complete']);
+    expect(await registry.send('s1', 'next')).toBe('sent');
+  });
+
+  it.each(['after-receipt', 'before-receipt'] as const)('R10-03(%s): 명시적으로 다른 turn_id 완료는 직전 로컬 제출의 완료로 오인하지 않는다', async order => {
+    let submittedId = '';
+    let releaseSubmit!: (value: unknown) => void;
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      last_sequence: 1,
+    });
+    const mocked = JsonRpcGatewayClient.prototype.request as { mockRestore?: () => void };
+    if (typeof mocked.mockRestore === 'function') mocked.mockRestore();
+    const freshOrig = JsonRpcGatewayClient.prototype.request;
+    const spy = vi.spyOn(JsonRpcGatewayClient.prototype, 'request').mockImplementation(function (this: JsonRpcGatewayClient, ...args: unknown[]) {
+      if (args[0] === 'prompt.submit') {
+        submittedId = String((args[1] as { submission_id?: unknown }).submission_id ?? '');
+        return new Promise(resolve => { releaseSubmit = resolve; }) as never;
+      }
+      return (freshOrig as (...a: unknown[]) => Promise<unknown>).apply(this, args);
+    } as never);
+    try {
+      const { registry, snap } = await setupCanonical();
+      emitReady(socket());
+      await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+      await registry.open('s1');
+
+      const sending = registry.send('s1', 'local');
+      await vi.waitFor(() => expect(submittedId).not.toBe(''));
+      emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'L', user_submission_id: submittedId, execution_generation: 4 } });
+      emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 5, payload: { turn_id: 'L', segment: 0, offset: 0, text: 'local', execution_generation: 4 } });
+      emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, payload: { turn_id: 'B', user_submission_id: 'other', execution_generation: 4 } });
+      emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { turn_id: 'B', segment: 0, offset: 0, text: 'b', execution_generation: 4 } });
+      await frames();
+
+      const emitX = () => emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 7, payload: { turn_id: 'X', status: 'complete', execution_generation: 4 } });
+      if (order === 'after-receipt') {
+        releaseSubmit({ status: 'started', execution_generation: 4 });
+        expect(await sending).toBe('sent');
+        emitX();
+      } else {
+        emitX();
+        await frames();
+        releaseSubmit({ status: 'started', execution_generation: 4 });
+        expect(await sending).toBe('sent');
+      }
+      emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 10, payload: { turn_id: 'B', status: 'complete', persisted_turn: { complete: true, row_ids: [1, 2], submission_id: 'other' }, execution_generation: 4 } });
+      await frames();
+      expect(snap().sessions.s1.running).toBe(true);
+      expect(await registry.send('s1', 'dup')).toBe('not-sent');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it.each(['complete-before-receipt', 'receipt-before-complete', 'empty-start-replay'] as const)(
+    'R10-04(%s): 지연된 로컬 시작의 제출 ID가 조기 반환 및 빈 재전송에도 보존돼 완료 원장과 연결된다',
+    async mode => {
+      let submittedId = '';
+      let releaseSubmit!: (value: unknown) => void;
+      FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+      FakeSocket.handlers['prompt.submit'] = () => ({ status: 'started', execution_generation: 4 });
+      FakeSocket.handlers['session.resume'] = params => ({
+        session_id: 'live-s1',
+        stored_session_id: params.session_id,
+        messages: [],
+        info: {},
+        running: false,
+        execution_generation: 4,
+        replay_epoch: 'ep',
+        last_sequence: 1,
+      });
+      const mocked = JsonRpcGatewayClient.prototype.request as { mockRestore?: () => void };
+      if (typeof mocked.mockRestore === 'function') mocked.mockRestore();
+      const freshOrig = JsonRpcGatewayClient.prototype.request;
+      let firstSubmit = true;
+      const spy = vi.spyOn(JsonRpcGatewayClient.prototype, 'request').mockImplementation(function (this: JsonRpcGatewayClient, ...args: unknown[]) {
+        if (args[0] === 'prompt.submit' && firstSubmit) {
+          firstSubmit = false;
+          submittedId = String((args[1] as { submission_id?: unknown }).submission_id ?? '');
+          return new Promise(resolve => { releaseSubmit = resolve; }) as never;
+        }
+        return (freshOrig as (...a: unknown[]) => Promise<unknown>).apply(this, args);
+      } as never);
+      try {
+        const { registry, snap } = await setupCanonical();
+        emitReady(socket());
+        await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+        await registry.open('s1');
+
+        const sending = registry.send('s1', 'local');
+        await vi.waitFor(() => expect(submittedId).not.toBe(''));
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, payload: { turn_id: 'B', user_submission_id: 'other', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { turn_id: 'B', segment: 0, offset: 0, text: 'b', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, replayed: true, payload: { turn_id: 'L', user_submission_id: submittedId, execution_generation: 4 } });
+        if (mode === 'empty-start-replay') {
+          emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, replayed: true, payload: { turn_id: 'L', execution_generation: 4 } });
+        }
+        const emitLocalComplete = () => emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 6, payload: { turn_id: 'L', status: 'complete', execution_generation: 4 } });
+        if (mode === 'complete-before-receipt') {
+          emitLocalComplete();
+          await frames();
+          releaseSubmit({ status: 'started', execution_generation: 4 });
+        } else {
+          releaseSubmit({ status: 'started', execution_generation: 4 });
+          await frames();
+          emitLocalComplete();
+        }
+        expect(await sending).toBe('sent');
+        emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 10, payload: { turn_id: 'B', status: 'complete', persisted_turn: { complete: true, row_ids: [1, 2], submission_id: 'other' }, execution_generation: 4 } });
+        await frames();
+        expect(snap().sessions.s1.running).toBe(false);
+        expect(await registry.send('s1', 'next')).toBe('sent');
+      } finally {
+        spy.mockRestore();
+      }
+    },
+  );
+
+  it.each(['turn-marker', 'stale-a-delta'] as const)(
+    'R10-05(%s): ID 있는 스냅샷 뒤 무ID 새 시작이 이전 streamTurnId를 비워 이중 회전과 A 혼입을 막는다',
+    async mode => {
+      FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+      FakeSocket.handlers['session.resume'] = params => ({
+        session_id: 'live-s1',
+        stored_session_id: params.session_id,
+        messages: [],
+        info: { running: true },
+        running: true,
+        execution_generation: 4,
+        replay_epoch: 'ep',
+        last_sequence: 6,
+        inflight: { assistant: 'old', streaming: true, turn_id: 'A' },
+      });
+      const { registry, snap } = await setupCanonical();
+      emitReady(socket());
+      await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+      await registry.open('s1');
+
+      const marker1 = snap().sessions.s1.turnMarker;
+      emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { text: 'b', execution_generation: 4 } });
+      emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, replayed: true, payload: { user_submission_id: 'sub-B', execution_generation: 4 } });
+      await frames();
+      const marker2 = snap().sessions.s1.turnMarker;
+      expect(marker2).toBeDefined();
+      expect(marker2).not.toBe(marker1);
+
+      if (mode === 'turn-marker') {
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 10, payload: { turn_id: 'B', segment: 0, offset: 1, text: '!', execution_generation: 4 } });
+        await frames();
+        expect(snap().sessions.s1.turnMarker).toBe(marker2);
+        expect(snap().sessions.s1.streaming).toBe('b!');
+      } else {
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 10, payload: { turn_id: 'A', segment: 0, offset: 0, text: 'x', execution_generation: 4 } });
+        await frames();
+        expect(snap().sessions.s1.streaming).toBe('b');
+      }
+    },
+  );
+
+  it('R10-06: replay_gap 재복원으로 교체된 뒤 도착한 동일 seq 재전송 조각을 다시 수용한다', async () => {
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      last_sequence: 1,
+    });
+    const { registry, snap } = await setupCanonical();
+    emitReady(socket());
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    await registry.open('s1');
+
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 5, payload: { turn_id: 'A', segment: 0, offset: 0, text: 'a', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 7, payload: { text: 'b', execution_generation: 4 } });
+    await frames();
+    expect(snap().sessions.s1.streaming).toBe('ab');
+
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: { running: true },
+      running: true,
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      last_sequence: 6,
+      inflight: { assistant: 'a', streaming: true, turn_id: 'A' },
+    });
+    const resumesBefore = callsOf('session.resume').length;
+    emitCanonical(socket(), { type: 'session.replay_gap', session_id: 'live-s1', payload: {} });
+    await vi.waitFor(() => expect(callsOf('session.resume').length).toBeGreaterThan(resumesBefore));
+    await frames();
+    expect(snap().sessions.s1.streaming).toBe('a');
+
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 7, replayed: true, payload: { text: 'b', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, payload: { text: 'c', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 10, payload: { status: 'complete', text: 'abc', unsaved: 'disk', execution_generation: 4 } });
+    await frames();
+    expect(snap().sessions.s1.messages).toEqual([{ role: 'assistant', text: 'abc' }]);
+  });
+
+  it.each(['future-after-b', 'snapshot-mid-untagged', 'untagged-start-drops-older'] as const)(
+    'R10-07(%s): 턴 전진에서 미래·중간 무ID 조각은 보존하고 이전 seq 조각만 정리한다',
+    async variant => {
+      FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+      FakeSocket.handlers['session.resume'] = params => ({
+        session_id: 'live-s1',
+        stored_session_id: params.session_id,
+        messages: [],
+        info: variant === 'snapshot-mid-untagged' ? { running: true } : {},
+        running: variant === 'snapshot-mid-untagged',
+        execution_generation: 4,
+        replay_epoch: 'ep',
+        last_sequence: variant === 'snapshot-mid-untagged' ? 6 : 1,
+        ...(variant === 'snapshot-mid-untagged' ? { inflight: { assistant: 'old', streaming: true } } : {}),
+      });
+      const { registry, snap } = await setupCanonical();
+      emitReady(socket());
+      await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+      await registry.open('s1');
+
+      if (variant === 'future-after-b') {
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 5, payload: { turn_id: 'A', segment: 0, offset: 0, text: 'a', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 10, payload: { text: '!', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { turn_id: 'B', segment: 0, offset: 0, text: 'b', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, replayed: true, payload: { turn_id: 'B', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 10, replayed: true, payload: { text: '!', execution_generation: 4 } });
+      } else if (variant === 'snapshot-mid-untagged') {
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { text: 'b', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 10, payload: { turn_id: 'B', segment: 0, offset: 0, text: '!', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, replayed: true, payload: { turn_id: 'B', execution_generation: 4 } });
+      } else {
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 5, payload: { turn_id: 'A', segment: 0, offset: 0, text: 'a', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 6, payload: { text: 'x', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { text: 'b', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 10, payload: { text: '!', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, replayed: true, payload: { execution_generation: 4 } });
+      }
+      emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 12, payload: { status: 'complete', text: 'b!', unsaved: 'disk', execution_generation: 4 } });
+      await frames();
+      expect(snap().sessions.s1.messages).toEqual([{ role: 'assistant', text: 'b!' }]);
+    },
+  );
+
+  it('R10-08: replay_gap 복원 버퍼 내부의 동일 seq 중복 조각을 한 번만 반영한다', async () => {
+    let releaseResume!: (value: unknown) => void;
+    let resumeCount = 0;
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      last_sequence: 1,
+    });
+    const mocked = JsonRpcGatewayClient.prototype.request as { mockRestore?: () => void };
+    if (typeof mocked.mockRestore === 'function') mocked.mockRestore();
+    const freshOrig = JsonRpcGatewayClient.prototype.request;
+    const spy = vi.spyOn(JsonRpcGatewayClient.prototype, 'request').mockImplementation(function (this: JsonRpcGatewayClient, ...args: unknown[]) {
+      if (args[0] === 'session.resume') {
+        resumeCount++;
+        if (resumeCount === 2) {
+          return new Promise(resolve => { releaseResume = resolve; }) as never;
+        }
+      }
+      return (freshOrig as (...a: unknown[]) => Promise<unknown>).apply(this, args);
+    } as never);
+    try {
+      const { registry, snap } = await setupCanonical();
+      emitReady(socket());
+      await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+      await registry.open('s1');
+
+      emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+      emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 5, payload: { turn_id: 'A', segment: 0, offset: 0, text: 'a', execution_generation: 4 } });
+      await frames();
+
+      emitCanonical(socket(), { type: 'session.replay_gap', session_id: 'live-s1', payload: {} });
+      await vi.waitFor(() => expect(releaseResume).toBeTypeOf('function'));
+      emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 7, payload: { text: 'b', execution_generation: 4 } });
+      emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 7, replayed: true, payload: { text: 'b', execution_generation: 4 } });
+      releaseResume({
+        session_id: 'live-s1',
+        stored_session_id: 's1',
+        messages: [],
+        info: { running: true },
+        running: true,
+        execution_generation: 4,
+        replay_epoch: 'ep',
+        last_sequence: 6,
+        inflight: { assistant: 'a', streaming: true, turn_id: 'A' },
+      });
+      await frames();
+      expect(snap().sessions.s1.streaming).toBe('ab');
+      emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 10, payload: { status: 'complete', text: 'ab', unsaved: 'disk', execution_generation: 4 } });
+      await frames();
+      expect(snap().sessions.s1.messages).toEqual([{ role: 'assistant', text: 'ab' }]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it.each(['delayed-seg0', 'delayed-no-segment', 'delayed-untagged-delta-after-interim'] as const)(
+    'R10-09(%s): 지연 interim이 다음 segment 본문을 보존하고 이전 무ID 조각 중복을 차단한다',
+    async variant => {
+      FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+      FakeSocket.handlers['session.resume'] = params => ({
+        session_id: 'live-s1',
+        stored_session_id: params.session_id,
+        messages: [],
+        info: {},
+        running: false,
+        execution_generation: 4,
+        replay_epoch: 'ep',
+        last_sequence: 1,
+      });
+      const { registry, snap } = await setupCanonical();
+      emitReady(socket());
+      await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+      await registry.open('s1');
+
+      emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+      if (variant === 'delayed-untagged-delta-after-interim') {
+        emitCanonical(socket(), { type: 'message.interim', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 6, payload: { turn_id: 'A', segment: 0, text: 'a', already_streamed: false, execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 5, payload: { text: 'a', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 7, payload: { turn_id: 'A', segment: 1, offset: 0, text: 'b', execution_generation: 4 } });
+      } else {
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 5, payload: { turn_id: 'A', segment: 0, offset: 0, text: 'a', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 7, payload: { turn_id: 'A', segment: 1, offset: 0, text: 'b', execution_generation: 4 } });
+        emitCanonical(socket(), {
+          type: 'message.interim',
+          session_id: 'live-s1',
+          execution_generation: 4,
+          replay_epoch: 'ep',
+          seq: 6,
+          payload: variant === 'delayed-seg0'
+            ? { turn_id: 'A', segment: 0, text: 'a', already_streamed: false, execution_generation: 4 }
+            : { turn_id: 'A', text: 'a', already_streamed: false, execution_generation: 4 },
+        });
+      }
+      emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, payload: { turn_id: 'A', segment: 1, offset: 1, text: '!', execution_generation: 4 } });
+      emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { turn_id: 'A', status: 'complete', text: 'b!', unsaved: 'disk', execution_generation: 4 } });
+      await frames();
+      expect(snap().sessions.s1.messages).toEqual([{ role: 'assistant', text: 'a' }, { role: 'assistant', text: 'b!' }]);
+    },
+  );
+
+  it('R10-10: 실행 세대가 올라가면 동일한 turn_id를 새 턴으로 정상 수락하고 종료한다', async () => {
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      last_sequence: 1,
+    });
+    const { registry, snap } = await setupCanonical();
+    const notices: string[] = [];
+    registry.onNotice(notice => notices.push(notice.kind));
+    emitReady(socket());
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    await registry.open('s1');
+
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 5, payload: { turn_id: 'A', segment: 0, offset: 0, text: 'a', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 5, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 5 } });
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 5, replay_epoch: 'ep', seq: 5, payload: { turn_id: 'A', segment: 0, offset: 0, text: 'new', execution_generation: 5 } });
+    emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 5, replay_epoch: 'ep', seq: 12, payload: { turn_id: 'A', status: 'complete', text: 'new', unsaved: 'disk', execution_generation: 5 } });
+    await frames();
+    expect(snap().sessions.s1.messages).toEqual([{ role: 'assistant', text: 'new' }]);
+    expect(snap().sessions.s1.running).toBe(false);
+    expect(notices).toEqual(['complete']);
+  });
+
+  it('R10-11: turn_id와 segment가 있는 역순 delta도 정렬돼 앞 조각이 유실되지 않는다', async () => {
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      last_sequence: 1,
+    });
+    const { registry, snap } = await setupCanonical();
+    emitReady(socket());
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    await registry.open('s1');
+
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 6, payload: { turn_id: 'A', segment: 0, offset: 1, text: '!', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 5, payload: { turn_id: 'A', segment: 0, offset: 0, text: 'b', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 12, payload: { turn_id: 'A', status: 'complete', text: 'b!', unsaved: 'disk', execution_generation: 4 } });
+    await frames();
+    expect(snap().sessions.s1.messages).toEqual([{ role: 'assistant', text: 'b!' }]);
+  });
+
+  it.each(['no-seq-middle', 'other-epoch-middle'] as const)(
+    'R10-12(%s): 다른 epoch나 seq 없는 조각이 섞여도 동일 좌표 그룹 내부의 역순 정렬이 유지된다',
+    async variant => {
+      FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+      FakeSocket.handlers['session.resume'] = params => ({
+        session_id: 'live-s1',
+        stored_session_id: params.session_id,
+        messages: [],
+        info: {},
+        running: false,
+        execution_generation: 4,
+        replay_epoch: 'ep',
+        last_sequence: 1,
+      });
+      const { registry, snap } = await setupCanonical();
+      emitReady(socket());
+      await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+      await registry.open('s1');
+
+      emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { text: 'c', execution_generation: 4 } });
+      if (variant === 'no-seq-middle') {
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, payload: { text: 'x', execution_generation: 4 } });
+      } else {
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep2', seq: 9, payload: { text: 'x', execution_generation: 4 } });
+      }
+      emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, payload: { text: 'b', execution_generation: 4 } });
+      await frames();
+      expect(snap().sessions.s1.streaming).toBe('bxc');
+    },
+  );
+
+  async function setupCanonicalWithClient() {
+    const auth = fakeAuth();
+    const scope = fakeScope();
+    let snap!: RegistrySnapshot;
+    let link!: ConnectionOwner;
+    const deps: RegistryDeps = {
+      auth: () => auth as unknown as AuthOwner,
+      link: owner => {
+        link = new ConnectionOwner(owner);
+        return link;
+      },
+      now: () => 1_000,
+      sleep: async () => undefined,
+      scope,
+    };
+    const registry = new SessionRegistry(next => { snap = next; }, deps);
+    current = registry;
+    await registry.signIn(BASE, '', 'saved');
+    await vi.waitFor(() => expect(FakeSocket.instances).toHaveLength(1));
+    await frames();
+    const client = link.client as unknown as {
+      armReplayHold(): number | null;
+      applyReplayWindow(sid: string, window: Record<string, unknown>, generation: number): void;
+      finishSessionReplay(sid: string, replayGeneration: number, retireCursor: boolean): void;
+    };
+    return { registry, snap: () => snap, client };
+  }
+
+  it.each([true, false])('R11-01(withSegment=%s): snapshot_required 재복원 뒤 커서 이후 interim 재수신을 차단하지 않는다', async withSegment => {
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      last_sequence: 1,
+    });
+    const { registry, snap, client } = await setupCanonicalWithClient();
+    emitReady(socket());
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    await registry.open('s1');
+
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 5, payload: { turn_id: 'A', segment: 0, offset: 0, text: 'a', execution_generation: 4 } });
+    emitCanonical(socket(), {
+      type: 'message.interim',
+      session_id: 'live-s1',
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      seq: 7,
+      payload: withSegment
+        ? { turn_id: 'A', segment: 0, text: 'ab', already_streamed: false, execution_generation: 4 }
+        : { turn_id: 'A', text: 'ab', already_streamed: false, execution_generation: 4 },
+    });
+    await frames();
+
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: { running: true },
+      running: true,
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      last_sequence: 5,
+      inflight: { assistant: 'a', streaming: true, turn_id: 'A' },
+    });
+    const resumesBefore = callsOf('session.resume').length;
+    const replayGen = client.armReplayHold()!;
+    client.applyReplayWindow('live-s1', { snapshot_required: true, replay_epoch: 'ep', latest_seq: 5 }, replayGen);
+    client.finishSessionReplay('live-s1', replayGen, false);
+    await vi.waitFor(() => expect(callsOf('session.resume').length).toBeGreaterThan(resumesBefore));
+    await frames();
+    expect(snap().sessions.s1.streaming).toBe('a');
+
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 6, payload: { turn_id: 'A', segment: 0, offset: 1, text: 'b', execution_generation: 4 } });
+    emitCanonical(socket(), {
+      type: 'message.interim',
+      session_id: 'live-s1',
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      seq: 7,
+      payload: withSegment
+        ? { turn_id: 'A', segment: 0, text: 'ab', already_streamed: false, execution_generation: 4 }
+        : { turn_id: 'A', text: 'ab', already_streamed: false, execution_generation: 4 },
+    });
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, payload: { turn_id: 'A', segment: 1, offset: 0, text: 'c!', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { turn_id: 'A', status: 'complete', text: 'c!', unsaved: 'disk', execution_generation: 4 } });
+    await frames();
+    expect(snap().sessions.s1.messages).toEqual([{ role: 'assistant', text: 'ab' }, { role: 'assistant', text: 'c!' }]);
+  });
+
+  it('R11-02: epoch 변경 재복원 뒤 이전 epoch의 봉인 seq가 새 번호 체계 delta를 차단하지 않는다', async () => {
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      last_sequence: 1,
+    });
+    const { registry, snap, client } = await setupCanonicalWithClient();
+    emitReady(socket());
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    await registry.open('s1');
+
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.interim', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 7, payload: { turn_id: 'A', segment: 0, text: 'ab', already_streamed: false, execution_generation: 4 } });
+    await frames();
+
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [{ role: 'assistant', text: 'ab' }],
+      info: { running: true },
+      running: true,
+      execution_generation: 4,
+      replay_epoch: 'new',
+      last_sequence: 1,
+      inflight: { assistant: '', streaming: true, turn_id: 'A' },
+    });
+    const resumesBefore = callsOf('session.resume').length;
+    const replayGen = client.armReplayHold()!;
+    client.applyReplayWindow('live-s1', { snapshot_required: true, replay_epoch: 'new', latest_seq: 1 }, replayGen);
+    client.finishSessionReplay('live-s1', replayGen, false);
+    await vi.waitFor(() => expect(callsOf('session.resume').length).toBeGreaterThan(resumesBefore));
+    await frames();
+
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'new', seq: 2, payload: { turn_id: 'A', segment: 1, offset: 0, text: 'c', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'new', seq: 8, payload: { turn_id: 'A', segment: 1, offset: 1, text: '!', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'new', seq: 9, payload: { turn_id: 'A', status: 'complete', text: 'c!', unsaved: 'disk', execution_generation: 4 } });
+    await frames();
+    expect(snap().sessions.s1.messages).toEqual([{ role: 'assistant', text: 'ab' }, { role: 'assistant', text: 'c!' }]);
+  });
+
+  it('R11-03: 미래 무ID 조각이 이전 턴의 미저장 응답에 포함되지 않고 다음 턴에만 반영된다', async () => {
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      last_sequence: 1,
+    });
+    const { registry, snap } = await setupCanonical();
+    emitReady(socket());
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    await registry.open('s1');
+
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 5, payload: { turn_id: 'A', segment: 0, offset: 0, text: 'a', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { text: 'b', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 6, payload: { turn_id: 'A', status: 'complete', text: 'a', unsaved: 'disk', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, payload: { turn_id: 'B', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 10, payload: { turn_id: 'B', segment: 0, offset: 1, text: '!', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 12, payload: { turn_id: 'B', status: 'complete', text: 'b!', unsaved: 'disk', execution_generation: 4 } });
+    await frames();
+    expect(snap().sessions.s1.messages).toEqual([{ role: 'assistant', text: 'a' }, { role: 'assistant', text: 'b!' }]);
+  });
+
+  it('R11-04: 주차한 미래 조각이 명시적 B delta 선행 뒤 지연 B 시작에서도 복구된다', async () => {
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      last_sequence: 1,
+    });
+    const { registry, snap } = await setupCanonical();
+    emitReady(socket());
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    await registry.open('s1');
+
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 5, payload: { turn_id: 'A', segment: 0, offset: 0, text: 'a', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { text: 'b', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 6, payload: { turn_id: 'A', status: 'complete', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 10, payload: { turn_id: 'B', segment: 0, offset: 1, text: '!', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, replayed: true, payload: { turn_id: 'B', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 12, payload: { turn_id: 'B', status: 'complete', text: 'b!', unsaved: 'disk', execution_generation: 4 } });
+    await frames();
+    expect(snap().sessions.s1.messages).toEqual([{ role: 'assistant', text: 'b!' }]);
+  });
+
+  it.each([false, true])('R11-05(withAComplete=%s): 미래 완료 선행 후 Gateway 재생이 중복 제거해도 턴이 도착하면 자동 종료된다', async withAComplete => {
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['prompt.submit'] = () => ({ status: 'started', execution_generation: 4 });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      last_sequence: 1,
+    });
+    const { registry, snap, client } = await setupCanonicalWithClient();
+    const notices: string[] = [];
+    registry.onNotice(notice => notices.push(notice.kind));
+    emitReady(socket());
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    await registry.open('s1');
+
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 5, payload: { turn_id: 'A', segment: 0, offset: 0, text: 'a', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 11, payload: { turn_id: 'B', status: 'complete', text: 'b!', unsaved: 'disk', execution_generation: 4 } });
+    if (withAComplete) {
+      emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 6, payload: { turn_id: 'A', status: 'complete', execution_generation: 4 } });
+    }
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, payload: { turn_id: 'B', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { turn_id: 'B', segment: 0, offset: 0, text: 'b!', execution_generation: 4 } });
+
+    const replayGen = client.armReplayHold()!;
+    client.applyReplayWindow('live-s1', {
+      replay_epoch: 'ep',
+      events: [
+        { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, payload: { turn_id: 'B', execution_generation: 4 } },
+        { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { turn_id: 'B', segment: 0, offset: 0, text: 'b!', execution_generation: 4 } },
+        { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 11, payload: { turn_id: 'B', status: 'complete', text: 'b!', unsaved: 'disk', execution_generation: 4 } },
+      ],
+    }, replayGen);
+    client.finishSessionReplay('live-s1', replayGen, false);
+    await frames();
+
+    expect(snap().sessions.s1.messages.at(-1)).toEqual({ role: 'assistant', text: 'b!' });
+    expect(snap().sessions.s1.running).toBe(false);
+    expect(notices).toEqual(withAComplete ? ['complete', 'complete'] : ['complete']);
+    expect(await registry.send('s1', 'next')).toBe('sent');
+  });
+
+  it.each([false, true])('R11-06(withUntaggedStart=%s): 지연된 A 완료로 경계가 확정되면 이전 무ID 조각이 B 본문에서 제거된다', async withUntaggedStart => {
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      last_sequence: 1,
+    });
+    const { registry, snap } = await setupCanonical();
+    emitReady(socket());
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    await registry.open('s1');
+
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 5, payload: { turn_id: 'A', segment: 0, offset: 0, text: 'a', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 6, payload: { text: 'x', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { turn_id: 'B', segment: 0, offset: 0, text: 'b', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 7, payload: { turn_id: 'A', status: 'complete', text: 'ax', execution_generation: 4 } });
+    if (withUntaggedStart) {
+      emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, payload: { execution_generation: 4 } });
+    }
+    emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 10, payload: { turn_id: 'B', status: 'complete', text: 'b', unsaved: 'disk', execution_generation: 4 } });
+    await frames();
+    expect(snap().sessions.s1.messages).toEqual([{ role: 'assistant', text: 'b' }]);
+  });
+
+  it.each(['without-seg0-interim', 'with-delayed-seg0-interim'] as const)(
+    'R11-07(%s): 복수 segment interim이 역순 도착해도 본문 혼입과 순서 역전을 막는다',
+    async variant => {
+      FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+      FakeSocket.handlers['session.resume'] = params => ({
+        session_id: 'live-s1',
+        stored_session_id: params.session_id,
+        messages: [],
+        info: {},
+        running: false,
+        execution_generation: 4,
+        replay_epoch: 'ep',
+        last_sequence: 1,
+      });
+      const { registry, snap } = await setupCanonical();
+      emitReady(socket());
+      await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+      await registry.open('s1');
+
+      emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+      emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 5, payload: { turn_id: 'A', segment: 0, offset: 0, text: 'a', execution_generation: 4 } });
+      emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 7, payload: { turn_id: 'A', segment: 1, offset: 0, text: 'b', execution_generation: 4 } });
+      emitCanonical(socket(), { type: 'message.interim', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, payload: { turn_id: 'A', segment: 1, text: 'b', already_streamed: false, execution_generation: 4 } });
+      if (variant === 'with-delayed-seg0-interim') {
+        emitCanonical(socket(), { type: 'message.interim', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 6, payload: { turn_id: 'A', segment: 0, text: 'a', already_streamed: false, execution_generation: 4 } });
+      }
+      emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { turn_id: 'A', segment: 2, offset: 0, text: 'c', execution_generation: 4 } });
+      emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 10, payload: { turn_id: 'A', status: 'complete', text: 'c', unsaved: 'disk', execution_generation: 4 } });
+      await frames();
+      expect(snap().sessions.s1.messages).toEqual(
+        variant === 'with-delayed-seg0-interim'
+          ? [{ role: 'assistant', text: 'a' }, { role: 'assistant', text: 'b' }, { role: 'assistant', text: 'c' }]
+          : [{ role: 'assistant', text: 'b' }, { role: 'assistant', text: 'c' }],
+      );
+    },
+  );
+
+  it.each([
+    { first: { seq: 6, offset: 1, text: 'b' }, second: { seq: 5, offset: 0, text: 'abc' }, expected: 'abc' },
+    { first: { seq: 5, offset: 1, text: 'b' }, second: { seq: 6, offset: 0, text: 'abc' }, expected: 'abc' },
+    { first: { seq: 5, offset: 0, text: 'ab' }, second: { seq: 6, offset: 1, text: 'bc' }, expected: 'abc' },
+    { first: { seq: 5, text: 'a' }, second: { seq: 6, offset: 0, text: 'ab' }, expected: 'ab' },
+  ])('R11-08: 겹치는 offset 분할 및 offset 생략 조각도 순서대로 병합된다 ($expected)', async ({ first, second, expected }) => {
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      last_sequence: 1,
+    });
+    const { registry, snap } = await setupCanonical();
+    emitReady(socket());
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    await registry.open('s1');
+
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+    emitCanonical(socket(), {
+      type: 'message.delta',
+      session_id: 'live-s1',
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      seq: first.seq,
+      payload: { turn_id: 'A', segment: 0, ...(first.offset !== undefined ? { offset: first.offset } : {}), text: first.text, execution_generation: 4 },
+    });
+    emitCanonical(socket(), {
+      type: 'message.delta',
+      session_id: 'live-s1',
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      seq: second.seq,
+      payload: { turn_id: 'A', segment: 0, offset: second.offset, text: second.text, execution_generation: 4 },
+    });
+    await frames();
+    expect(snap().sessions.s1.streaming).toBe(expected);
+  });
+
+  it.each(['no-seg-then-seg0', 'seg0-then-anonymous'] as const)(
+    'R11-09(%s): 동일 seq의 interim이 다른 식별자 형식으로 재수신돼도 한 번만 추가된다',
+    async variant => {
+      FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+      FakeSocket.handlers['session.resume'] = params => ({
+        session_id: 'live-s1',
+        stored_session_id: params.session_id,
+        messages: [],
+        info: {},
+        running: false,
+        execution_generation: 4,
+        replay_epoch: 'ep',
+        last_sequence: 1,
+      });
+      const { registry, snap } = await setupCanonical();
+      emitReady(socket());
+      await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+      await registry.open('s1');
+
+      emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+      if (variant === 'no-seg-then-seg0') {
+        emitCanonical(socket(), { type: 'message.interim', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 6, payload: { turn_id: 'A', text: 'a', already_streamed: false, execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.interim', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 6, payload: { turn_id: 'A', segment: 0, text: 'a', already_streamed: false, execution_generation: 4 } });
+      } else {
+        emitCanonical(socket(), { type: 'message.interim', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 6, payload: { turn_id: 'A', segment: 0, text: 'a', already_streamed: false, execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.interim', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 6, payload: { text: 'a', already_streamed: false, execution_generation: 4 } });
+      }
+      emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 7, payload: { turn_id: 'A', segment: 1, offset: 0, text: 'b!', execution_generation: 4 } });
+      emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, payload: { turn_id: 'A', status: 'complete', text: 'b!', unsaved: 'disk', execution_generation: 4 } });
+      await frames();
+      expect(snap().sessions.s1.messages).toEqual([{ role: 'assistant', text: 'a' }, { role: 'assistant', text: 'b!' }]);
+    },
+  );
+
+  it.each(['past-a-high-seq', 'future-untagged-seq', 'active-a-low-seq'] as const)(
+    'R11-10(%s): 비정상 시퀀스의 과거·미래 완료가 현재 턴과 새 턴 원장을 오염시키지 않는다',
+    async variant => {
+      FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+      FakeSocket.handlers['session.resume'] = params => ({
+        session_id: 'live-s1',
+        stored_session_id: params.session_id,
+        messages: [],
+        info: {},
+        running: false,
+        execution_generation: 4,
+        replay_epoch: 'ep',
+        last_sequence: 1,
+      });
+      const { registry, snap } = await setupCanonical();
+      emitReady(socket());
+      await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+      await registry.open('s1');
+
+      if (variant === 'past-a-high-seq') {
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 5, payload: { turn_id: 'A', segment: 0, offset: 0, text: 'a', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, payload: { turn_id: 'B', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { turn_id: 'B', segment: 0, offset: 0, text: 'b', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 12, payload: { turn_id: 'A', status: 'complete', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 10, payload: { turn_id: 'B', segment: 0, offset: 1, text: '!', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 11, payload: { turn_id: 'B', status: 'complete', text: 'b!', unsaved: 'disk', execution_generation: 4 } });
+        await frames();
+        expect(snap().sessions.s1.messages).toEqual([{ role: 'assistant', text: 'b!' }]);
+      } else if (variant === 'future-untagged-seq') {
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 5, payload: { turn_id: 'A', segment: 0, offset: 0, text: 'a', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 15, payload: { text: 'x', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 11, payload: { turn_id: 'B', status: 'complete', text: 'b!', unsaved: 'disk', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 6, payload: { turn_id: 'A', status: 'complete', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, payload: { turn_id: 'B', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { turn_id: 'B', segment: 0, offset: 0, text: 'b!', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 11, replayed: true, payload: { turn_id: 'B', status: 'complete', text: 'b!', unsaved: 'disk', execution_generation: 4 } });
+        await frames();
+        expect(snap().sessions.s1.messages).toEqual([{ role: 'assistant', text: 'b!' }]);
+      } else {
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 7, payload: { turn_id: 'A', segment: 0, offset: 0, text: 'a', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 6, payload: { turn_id: 'A', status: 'complete', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, payload: { turn_id: 'A', segment: 0, offset: 1, text: '!', execution_generation: 4 } });
+        await frames();
+        expect(snap().sessions.s1.running).toBe(true);
+        expect(snap().sessions.s1.streaming).toBe('a!');
+      }
+    },
+  );
+
+  it.each(['rewind', 'rewind2'] as const)(
+    'R12-01(%s): 동일 epoch 후퇴 복원 뒤 이전 maxSeq가 남아 후속 완료를 거부하지 않는다',
+    async variant => {
+      FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+      FakeSocket.handlers['prompt.submit'] = () => ({ status: 'started', execution_generation: 4 });
+      FakeSocket.handlers['session.resume'] = params => ({
+        session_id: 'live-s1',
+        stored_session_id: params.session_id,
+        messages: [],
+        info: {},
+        running: false,
+        execution_generation: 4,
+        replay_epoch: 'ep',
+        last_sequence: 1,
+      });
+      const { registry, snap, client } = await setupCanonicalWithClient();
+      const notices: string[] = [];
+      registry.onNotice(notice => notices.push(notice.kind));
+      emitReady(socket());
+      await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+      await registry.open('s1');
+
+      emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+      emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 5, payload: { turn_id: 'A', segment: 0, offset: 0, text: 'a', execution_generation: 4 } });
+      if (variant === 'rewind') {
+        emitCanonical(socket(), { type: 'message.interim', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 10, payload: { turn_id: 'A', segment: 0, text: 'a', already_streamed: false, execution_generation: 4 } });
+      } else {
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 10, payload: { turn_id: 'A', segment: 0, offset: 1, text: 'b', execution_generation: 4 } });
+      }
+      await frames();
+
+      FakeSocket.handlers['session.resume'] = params => ({
+        session_id: 'live-s1',
+        stored_session_id: params.session_id,
+        messages: [],
+        info: { running: true },
+        running: true,
+        execution_generation: 4,
+        replay_epoch: 'ep',
+        last_sequence: 5,
+        inflight: { assistant: 'a', streaming: true, turn_id: 'A' },
+      });
+      const resumesBefore = callsOf('session.resume').length;
+      const replayGen = client.armReplayHold()!;
+      client.applyReplayWindow('live-s1', { snapshot_required: true, replay_epoch: 'ep', latest_seq: 5 }, replayGen);
+      client.finishSessionReplay('live-s1', replayGen, false);
+      await vi.waitFor(() => expect(callsOf('session.resume').length).toBeGreaterThan(resumesBefore));
+      await frames();
+
+      emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 7, payload: { turn_id: 'A', status: 'complete', execution_generation: 4 } });
+      await frames();
+      expect(snap().sessions.s1.running).toBe(false);
+      expect(notices).toEqual(['complete']);
+      expect(await registry.send('s1', 'next')).toBe('sent');
+    },
+  );
+
+  it.each(['gapHeld', 'gapHeld2', 'gapHeldA', 'gapHeld3', 'holdGap'] as const)(
+    'R12-02(%s): 복원 대기 중 라이브 완료와 미래 완료 큐가 과거 스냅샷에 의해 유실·되살림되지 않는다',
+    async variant => {
+      FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+      FakeSocket.handlers['prompt.submit'] = () => ({ status: 'started', execution_generation: 4 });
+      FakeSocket.handlers['session.resume'] = params => ({
+        session_id: 'live-s1',
+        stored_session_id: params.session_id,
+        messages: [],
+        info: {},
+        running: false,
+        execution_generation: 4,
+        replay_epoch: 'ep',
+        last_sequence: 1,
+      });
+      const { registry, snap, client } = await setupCanonicalWithClient();
+      const notices: string[] = [];
+      registry.onNotice(notice => notices.push(notice.kind));
+      emitReady(socket());
+      await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+      await registry.open('s1');
+
+      if (variant === 'holdGap') {
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 11, payload: { turn_id: 'B', status: 'complete', text: 'b!', unsaved: 'disk', execution_generation: 4 } });
+        await frames();
+
+        FakeSocket.handlers['session.resume'] = params => ({
+          session_id: 'live-s1',
+          stored_session_id: params.session_id,
+          messages: [],
+          info: { running: true },
+          running: true,
+          execution_generation: 4,
+          replay_epoch: 'ep',
+          last_sequence: 5,
+          inflight: { assistant: '', streaming: true, turn_id: 'B' },
+        });
+        const resumesBefore = callsOf('session.resume').length;
+        const replayGen = client.armReplayHold()!;
+        client.applyReplayWindow('live-s1', { snapshot_required: true, replay_epoch: 'ep', latest_seq: 5 }, replayGen);
+        client.finishSessionReplay('live-s1', replayGen, false);
+        await vi.waitFor(() => expect(callsOf('session.resume').length).toBeGreaterThan(resumesBefore));
+        await frames();
+
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { turn_id: 'B', segment: 0, offset: 0, text: 'b', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 10, payload: { turn_id: 'B', segment: 0, offset: 1, text: '!', execution_generation: 4 } });
+        await frames();
+
+        expect(snap().sessions.s1.running).toBe(false);
+        expect(snap().sessions.s1.messages).toEqual([{ role: 'assistant', text: 'b!' }]);
+        expect(notices).toEqual(['complete']);
+        return;
+      }
+
+      emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+      emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 5, payload: { turn_id: 'A', segment: 0, offset: 0, text: 'a', execution_generation: 4 } });
+      await frames();
+
+      let releaseBarrier!: (ok: boolean) => void;
+      const barrierSpy = vi.spyOn(
+        JsonRpcGatewayClient.prototype as unknown as { sessionReplayBarrier(sid: string): Promise<boolean> },
+        'sessionReplayBarrier',
+      ).mockImplementationOnce(() => new Promise<boolean>(resolve => { releaseBarrier = resolve; }));
+      try {
+        FakeSocket.handlers['session.resume'] = params => ({
+          session_id: 'live-s1',
+          stored_session_id: params.session_id,
+          messages: [],
+          info: { running: variant !== 'gapHeld3' },
+          running: variant !== 'gapHeld3',
+          execution_generation: 4,
+          replay_epoch: 'ep',
+          last_sequence: 5,
+          ...(variant === 'gapHeld3' ? {} : { inflight: { assistant: 'a', streaming: true, turn_id: 'A' } }),
+        });
+        const resumesBefore = callsOf('session.resume').length;
+        const replayGen = client.armReplayHold()!;
+        client.applyReplayWindow('live-s1', { snapshot_required: true, replay_epoch: 'ep', latest_seq: 5 }, replayGen);
+        client.finishSessionReplay('live-s1', replayGen, false);
+        await vi.waitFor(() => expect(barrierSpy).toHaveBeenCalledTimes(1));
+
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 7, payload: { turn_id: 'A', segment: 0, offset: 1, text: 'b', execution_generation: 4 } });
+        emitCanonical(socket(), {
+          type: 'message.complete',
+          session_id: 'live-s1',
+          execution_generation: 4,
+          replay_epoch: 'ep',
+          seq: 8,
+          payload: variant === 'gapHeld2' || variant === 'gapHeldA'
+            ? { turn_id: 'A', status: 'complete', execution_generation: 4 }
+            : { turn_id: 'A', status: 'complete', text: 'ab', unsaved: 'disk', execution_generation: 4 },
+        });
+        await frames();
+        expect(snap().sessions.s1.running).toBe(false);
+
+        releaseBarrier(true);
+        await vi.waitFor(() => expect(callsOf('session.resume').length).toBeGreaterThan(resumesBefore));
+        await frames();
+
+        if (variant === 'gapHeldA') {
+          emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, replayed: true, payload: { turn_id: 'A', execution_generation: 4 } });
+          emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 7, replayed: true, payload: { turn_id: 'A', segment: 0, offset: 1, text: 'b', execution_generation: 4 } });
+          await frames();
+        }
+        expect(snap().sessions.s1.running).toBe(false);
+        expect(snap().sessions.s1.streaming).toBe('');
+        if (variant === 'gapHeld' || variant === 'gapHeld3') {
+          expect(snap().sessions.s1.messages).toEqual([{ role: 'assistant', text: 'ab' }]);
+          expect(snap().sessions.s1.noticeTone).toBe('warn');
+        }
+        expect(await registry.send('s1', 'next')).toBe('sent');
+      } finally {
+        barrierSpy.mockRestore();
+      }
+    },
+  );
+
+  it('R12-03(gapInterim): epoch 전환 복원 시 이전 epoch 봉인 기록을 지워 새 epoch seg=0 조각을 차단하지 않는다', async () => {
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      last_sequence: 1,
+    });
+    const { registry, snap, client } = await setupCanonicalWithClient();
+    emitReady(socket());
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    await registry.open('s1');
+
+    emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.interim', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 7, payload: { turn_id: 'A', segment: 0, text: 'ab', already_streamed: false, execution_generation: 4 } });
+    await frames();
+
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [{ role: 'assistant', text: 'ab' }],
+      info: { running: true },
+      running: true,
+      execution_generation: 4,
+      replay_epoch: 'new',
+      last_sequence: 1,
+      inflight: { assistant: '', streaming: true, turn_id: 'A' },
+    });
+    const resumesBefore = callsOf('session.resume').length;
+    const replayGen = client.armReplayHold()!;
+    client.applyReplayWindow('live-s1', { snapshot_required: true, replay_epoch: 'new', latest_seq: 1 }, replayGen);
+    client.finishSessionReplay('live-s1', replayGen, false);
+    await vi.waitFor(() => expect(callsOf('session.resume').length).toBeGreaterThan(resumesBefore));
+    await frames();
+
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'new', seq: 2, payload: { turn_id: 'A', segment: 0, offset: 0, text: 'c', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'new', seq: 3, payload: { turn_id: 'A', segment: 0, offset: 1, text: '!', execution_generation: 4 } });
+    emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'new', seq: 4, payload: { turn_id: 'A', status: 'complete', text: 'c!', unsaved: 'disk', execution_generation: 4 } });
+    await frames();
+    expect(snap().sessions.s1.messages).toEqual([{ role: 'assistant', text: 'ab' }, { role: 'assistant', text: 'c!' }]);
+  });
+
+  it.each(['partial', 'seal', 'sealeq', 'interimFollow', 'noBody', 'anon', 'mixed', 'mixedNoA', 'epoch', 'epoch2', 'dupIdle'] as const)(
+    'R12-04(%s): 선행 미래 완료 큐가 조기 소진·타 epoch 오매칭·본문 덮어쓰기 없이 정확히 드레인된다',
+    async variant => {
+      FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+      FakeSocket.handlers['session.resume'] = params => ({
+        session_id: 'live-s1',
+        stored_session_id: params.session_id,
+        messages: [],
+        info: {},
+        running: false,
+        execution_generation: 4,
+        replay_epoch: 'ep',
+        last_sequence: 1,
+      });
+      const { registry, snap, client } = await setupCanonicalWithClient();
+      const notices: string[] = [];
+      registry.onNotice(notice => notices.push(notice.kind));
+      emitReady(socket());
+      await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+      await registry.open('s1');
+
+      if (variant === 'partial') {
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 11, payload: { turn_id: 'B', status: 'complete', text: 'b!', unsaved: 'disk', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 6, payload: { turn_id: 'A', status: 'complete', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, payload: { turn_id: 'B', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { turn_id: 'B', segment: 0, offset: 0, text: 'b', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 10, payload: { turn_id: 'B', segment: 0, offset: 1, text: '!', execution_generation: 4 } });
+        await frames();
+        expect(snap().sessions.s1.running).toBe(false);
+        expect(snap().sessions.s1.messages).toEqual([{ role: 'assistant', text: 'b!' }]);
+        expect(notices).toEqual(['complete', 'complete']);
+      } else if (variant === 'seal') {
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 11, payload: { turn_id: 'B', status: 'complete', text: 'a', unsaved: 'disk', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 6, payload: { turn_id: 'A', status: 'complete', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, payload: { turn_id: 'B', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { turn_id: 'B', segment: 0, offset: 0, text: 'a', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.interim', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 10, payload: { turn_id: 'B', segment: 0, text: 'a', already_streamed: false, execution_generation: 4 } });
+        await frames();
+        expect(snap().sessions.s1.running).toBe(false);
+        expect(snap().sessions.s1.messages).toEqual([{ role: 'assistant', text: 'a' }]);
+      } else if (variant === 'sealeq') {
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 11, payload: { turn_id: 'B', status: 'complete', text: 'ab', unsaved: 'disk', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 6, payload: { turn_id: 'A', status: 'complete', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, payload: { turn_id: 'B', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.interim', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { turn_id: 'B', segment: 0, text: 'a', already_streamed: false, execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 10, payload: { turn_id: 'B', segment: 1, offset: 0, text: 'b', execution_generation: 4 } });
+        await frames();
+        expect(snap().sessions.s1.running).toBe(false);
+        expect(snap().sessions.s1.messages).toEqual([{ role: 'assistant', text: 'a' }, { role: 'assistant', text: 'b' }]);
+      } else if (variant === 'interimFollow') {
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 11, payload: { turn_id: 'B', status: 'complete', text: 'b!', unsaved: 'disk', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 6, payload: { turn_id: 'A', status: 'complete', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, payload: { turn_id: 'B', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.interim', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { turn_id: 'B', segment: 0, text: 'b', already_streamed: false, execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 10, payload: { turn_id: 'B', segment: 1, offset: 0, text: '!', execution_generation: 4 } });
+        await frames();
+        expect(snap().sessions.s1.running).toBe(false);
+        expect(snap().sessions.s1.messages).toEqual([{ role: 'assistant', text: 'b' }, { role: 'assistant', text: '!' }]);
+      } else if (variant === 'noBody') {
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 11, payload: { turn_id: 'B', status: 'complete', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 6, payload: { turn_id: 'A', status: 'complete', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, payload: { turn_id: 'B', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'tool.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { turn_id: 'B', tool_id: 't1', name: 'read', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'tool.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 10, payload: { turn_id: 'B', tool_id: 't1', name: 'read', execution_generation: 4 } });
+        await frames();
+        expect(snap().sessions.s1.running).toBe(false);
+        expect(notices).toEqual(['complete', 'complete']);
+      } else if (variant === 'anon') {
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 11, payload: { status: 'complete', text: 'b!', unsaved: 'disk', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 6, payload: { status: 'complete', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, payload: { execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { text: 'b', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 10, payload: { text: '!', execution_generation: 4 } });
+        await frames();
+        expect(snap().sessions.s1.running).toBe(false);
+        expect(snap().sessions.s1.messages).toEqual([{ role: 'assistant', text: 'b!' }]);
+      } else if (variant === 'mixed') {
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 11, payload: { turn_id: 'B', status: 'complete', text: 'b!', unsaved: 'disk', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 6, payload: { turn_id: 'A', status: 'complete', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, payload: { execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { text: 'b', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 10, payload: { text: '!', execution_generation: 4 } });
+        await frames();
+        expect(snap().sessions.s1.running).toBe(false);
+        expect(snap().sessions.s1.messages).toEqual([{ role: 'assistant', text: 'b!' }]);
+      } else if (variant === 'mixedNoA') {
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 6, payload: { turn_id: 'A', status: 'complete', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, payload: { execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 11, payload: { turn_id: 'B', status: 'complete', text: 'b!', unsaved: 'disk', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { text: 'b', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 10, payload: { text: '!', execution_generation: 4 } });
+        await frames();
+        expect(snap().sessions.s1.running).toBe(false);
+        expect(snap().sessions.s1.messages).toEqual([{ role: 'assistant', text: 'b!' }]);
+      } else if (variant === 'epoch') {
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 11, payload: { turn_id: 'B', status: 'complete', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 6, payload: { turn_id: 'A', status: 'complete', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep2', seq: 8, payload: { turn_id: 'B', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep2', seq: 9, payload: { turn_id: 'B', segment: 0, offset: 0, text: 'b', execution_generation: 4 } });
+        await frames();
+        expect(snap().sessions.s1.running).toBe(true);
+        expect(snap().sessions.s1.streaming).toBe('b');
+      } else if (variant === 'epoch2') {
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 11, payload: { turn_id: 'B', status: 'complete', execution_generation: 4 } });
+        await frames();
+        FakeSocket.handlers['session.resume'] = params => ({
+          session_id: 'live-s1',
+          stored_session_id: params.session_id,
+          messages: [],
+          info: {},
+          running: false,
+          execution_generation: 4,
+          replay_epoch: 'ep2',
+          last_sequence: 1,
+        });
+        const resumesBefore = callsOf('session.resume').length;
+        const replayGen = client.armReplayHold()!;
+        client.applyReplayWindow('live-s1', { snapshot_required: true, replay_epoch: 'ep2', latest_seq: 1 }, replayGen);
+        client.finishSessionReplay('live-s1', replayGen, false);
+        await vi.waitFor(() => expect(callsOf('session.resume').length).toBeGreaterThan(resumesBefore));
+        await frames();
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep2', seq: 8, payload: { turn_id: 'B', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep2', seq: 9, payload: { turn_id: 'B', segment: 0, offset: 0, text: 'b', execution_generation: 4 } });
+        await frames();
+        expect(snap().sessions.s1.running).toBe(true);
+        expect(snap().sessions.s1.streaming).toBe('b');
+      } else {
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 11, payload: { turn_id: 'B', status: 'complete', text: 'b', unsaved: 'disk', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 6, payload: { turn_id: 'A', status: 'complete', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, payload: { turn_id: 'B', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { turn_id: 'B', segment: 0, offset: 0, text: 'b', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 12, payload: { turn_id: 'C', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 13, payload: { turn_id: 'C', segment: 0, offset: 0, text: 'c', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 14, payload: { turn_id: 'C', status: 'complete', text: 'c', unsaved: 'disk', execution_generation: 4 } });
+        await frames();
+        expect(snap().sessions.s1.running).toBe(false);
+        expect(snap().sessions.s1.messages).toEqual([{ role: 'assistant', text: 'b' }, { role: 'assistant', text: 'c' }]);
+        expect(notices).toEqual(['complete', 'complete', 'complete']);
+      }
+    },
+  );
+
+  it.each(['parkDup2', 'duplicate', 'dupNoB', 'dupNamed', 'dupWithPark', 'delayedWithPark'] as const)(
+    'R12-05(%s): 주차된 미래 조각의 중복·태그 재수신이 본문을 중복 결합하지 않는다',
+    async variant => {
+      FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+      FakeSocket.handlers['session.resume'] = params => ({
+        session_id: 'live-s1',
+        stored_session_id: params.session_id,
+        messages: [],
+        info: {},
+        running: false,
+        execution_generation: 4,
+        replay_epoch: 'ep',
+        last_sequence: 1,
+      });
+      const { registry, snap } = await setupCanonical();
+      emitReady(socket());
+      await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+      await registry.open('s1');
+
+      emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+      emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 5, payload: { turn_id: 'A', segment: 0, offset: 0, text: 'a', execution_generation: 4 } });
+      emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { text: 'b', execution_generation: 4 } });
+      emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 6, payload: { turn_id: 'A', status: 'complete', execution_generation: 4 } });
+
+      if (variant === 'parkDup2' || variant === 'duplicate') {
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, replayed: variant === 'duplicate', payload: { text: 'b', execution_generation: 4 } });
+        await frames();
+        expect(snap().sessions.s1.running).toBe(false);
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, payload: { turn_id: 'B', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 10, payload: { turn_id: 'B', segment: 0, offset: 1, text: '!', execution_generation: 4 } });
+      } else if (variant === 'dupNoB') {
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { turn_id: 'B', segment: 0, offset: 0, text: 'b', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 10, payload: { turn_id: 'B', segment: 0, offset: 1, text: '!', execution_generation: 4 } });
+      } else if (variant === 'dupNamed' || variant === 'dupWithPark') {
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { turn_id: 'B', segment: 0, offset: 0, text: 'b', execution_generation: 4 } });
+        if (variant === 'dupWithPark') {
+          emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, replayed: true, payload: { text: 'b', execution_generation: 4 } });
+        }
+        emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, payload: { turn_id: 'B', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 10, payload: { turn_id: 'B', segment: 0, offset: 1, text: '!', execution_generation: 4 } });
+      } else {
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 10, payload: { turn_id: 'B', segment: 0, offset: 1, text: '!', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 9, payload: { turn_id: 'B', segment: 0, offset: 0, text: 'b', execution_generation: 4 } });
+      }
+      emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 12, payload: { turn_id: 'B', status: 'complete', text: 'b!', unsaved: 'disk', execution_generation: 4 } });
+      await frames();
+      expect(snap().sessions.s1.messages).toEqual([{ role: 'assistant', text: 'b!' }]);
+    },
+  );
+
+  it.each(['offNo', 'offFirst', 'offSeqLess', 'offAll', 'order2', 'deltaWithoutSeq'] as const)(
+    'R12-06(%s): offset 생략은 공식 기본값 0을 따르고 seq 없는 offset 조각도 순서대로 정렬된다',
+    async variant => {
+      FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+      FakeSocket.handlers['session.resume'] = params => ({
+        session_id: 'live-s1',
+        stored_session_id: params.session_id,
+        messages: [],
+        info: {},
+        running: false,
+        execution_generation: 4,
+        replay_epoch: 'ep',
+        last_sequence: 1,
+      });
+      const { registry, snap } = await setupCanonical();
+      emitReady(socket());
+      await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+      await registry.open('s1');
+
+      emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+      if (variant === 'offNo') {
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 5, payload: { turn_id: 'A', segment: 0, text: 'a', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 6, payload: { turn_id: 'A', segment: 0, text: 'a', execution_generation: 4 } });
+      } else if (variant === 'offFirst') {
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 5, payload: { turn_id: 'A', segment: 0, text: 'a', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 6, payload: { turn_id: 'A', segment: 0, text: 'ab', execution_generation: 4 } });
+      } else if (variant === 'offSeqLess') {
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, payload: { turn_id: 'A', segment: 0, text: 'a', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, payload: { turn_id: 'A', segment: 0, text: 'ab', execution_generation: 4 } });
+      } else if (variant === 'offAll') {
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 5, payload: { turn_id: 'A', segment: 0, offset: 0, text: 'a', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 6, payload: { turn_id: 'A', segment: 0, text: 'ab', execution_generation: 4 } });
+      } else if (variant === 'order2') {
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 5, payload: { turn_id: 'A', segment: 0, offset: 1, text: 'b', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 6, payload: { turn_id: 'A', segment: 0, text: 'ab', execution_generation: 4 } });
+      } else {
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, payload: { turn_id: 'A', segment: 0, offset: 1, text: 'b', execution_generation: 4 } });
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, payload: { turn_id: 'A', segment: 0, offset: 0, text: 'a', execution_generation: 4 } });
+      }
+      await frames();
+      expect(snap().sessions.s1.streaming).toBe(variant === 'offNo' ? 'a' : 'ab');
+    },
+  );
 });

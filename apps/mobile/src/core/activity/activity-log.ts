@@ -16,6 +16,8 @@ export interface ActivityEntry {
   durationS?: number;
   failed?: boolean;
   status?: string;
+  /** 같은 세션에서 도구 시작이 속한 로컬 턴 번호. */
+  turn?: number;
 }
 
 export interface ActivityLogDeps {
@@ -31,11 +33,19 @@ export class ActivityLog {
 
   constructor(private readonly deps: ActivityLogDeps, private readonly limit = 200) {}
 
-  /** 같은 key가 있으면 아무것도 하지 않는다(changed도 부르지 않는다). */
+  /** 같은 key가 있으면 중복 추가하거나 기존 기록을 바꾸지 않는다. */
   add(entry: Omit<ActivityEntry, 'at'>): void {
     if (this.keys.has(entry.key)) return;
     this.keys.add(entry.key);
     this.items = [{ ...entry, at: this.deps.now() }, ...this.items].slice(0, this.limit);
+    this.deps.changed();
+  }
+
+  /** 재정렬로 먼저 도착한 tool.start가 이후 확정된 새 턴 시작 시퀀스 뒤의 도구임이 증명됐을 때만 turn을 갱신한다. */
+  rebindTurn(key: string, turn: number): void {
+    const index = this.items.findIndex(item => item.key === key);
+    if (index < 0 || this.items[index].turn === turn) return;
+    this.items = this.items.map((item, idx) => (idx === index ? { ...item, turn } : item));
     this.deps.changed();
   }
 

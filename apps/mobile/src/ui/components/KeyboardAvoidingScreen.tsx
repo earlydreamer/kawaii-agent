@@ -17,7 +17,8 @@ export function KeyboardAvoidingScreen({ style, children }: { style?: StyleProp<
   return <View ref={wrapper} style={{ flex: 1 }}
     onLayout={() => wrapper.current?.measureInWindow((_x, y) => setOffset(previous => (previous === y ? previous : y)))}>
     <KeyboardAvoidingView behavior="padding" keyboardVerticalOffset={offset} style={[{ flex: 1 }, style]}>
-      {children}
+      {/* 절대 배치한 시트는 부모의 padding을 빼지 않으므로, 키보드 여백을 뺀 영역을 기준으로 삼을 안쪽 View가 필요하다. */}
+      <View style={{ flex: 1 }}>{children}</View>
     </KeyboardAvoidingView>
   </View>;
 }

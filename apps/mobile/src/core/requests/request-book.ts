@@ -329,9 +329,10 @@ export class RequestBook {
     generation: number,
     linkOpen: boolean,
     sendCanonical?: () => Promise<unknown>,
+    expectedSeq?: number,
   ): Promise<void> {
     const stored = this.items.get(wireId);
-    if (!stored) throw new Error(ALREADY_HANDLED);
+    if (!stored || (expectedSeq !== undefined && stored.entry.seq !== expectedSeq)) throw new Error(ALREADY_HANDLED);
     if (stored.entry.stale || stored.entry.generation !== generation || !linkOpen) throw new Error(LINK_CLOSED);
     if (stored.entry.sending) throw new Error(SENDING);
     stored.entry.sending = true;
@@ -340,6 +341,7 @@ export class RequestBook {
         stored.entry.sending = false;
         throw new Error(LINK_CLOSED);
       }
+      this.deps.changed();
       return sendCanonical().then(() => {
         if (this.items.get(wireId) === stored) {
           this.items.delete(wireId);
@@ -371,7 +373,10 @@ export class RequestBook {
           }
           throw new Error(STALE_PROMPT);
         }
-        if (this.items.get(wireId) === stored) stored.entry.sending = false;
+        if (this.items.get(wireId) === stored) {
+          stored.entry.sending = false;
+          this.deps.changed();
+        }
         throw error;
       });
     }

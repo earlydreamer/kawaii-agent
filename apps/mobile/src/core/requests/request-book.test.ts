@@ -579,4 +579,47 @@ describe('RequestBook 전송 실패와 권위 있는 재전달', () => {
     book.cancelApprovals('rt-1', ['r-egc']);
     expect(book.add({ ...req2.request, replayed: true }, req2.parsed, 2)).toBe(false);
   });
+
+  it('expectedSeq가 맞지 않으면 같은 wireId로 재등록된 요청에 응답하지 않는다', async () => {
+    const { book } = setup();
+    const first = makeRequest('w-seq', 'approval', approvalParams('rt-1', 'r-seq-1'));
+    book.add(first.request, first.parsed, 1);
+    const seq1 = book.list()[0].seq;
+    await book.respond('w-seq', { choice: 'once', all: false }, 1, true, undefined, seq1);
+    book.add({ ...first.request, replayed: true }, first.parsed, 1);
+    const seq2 = book.list()[0].seq;
+    expect(seq2).not.toBe(seq1);
+    expect(() => book.respond('w-seq', { choice: 'deny', all: false }, 1, true, undefined, seq1)).toThrow('이미 처리된 요청이에요.');
+    expect(book.list()[0].seq).toBe(seq2);
+  });
+
+  it('canonical respond 시작과 일반 실패 복구 시 changed()를 호출해 sending 상태를 발행한다', async () => {
+    const { book, changed } = setup();
+    book.addPrompt({
+      wireId: 'canonical:approval:p1',
+      kind: 'approval',
+      source: 'canonical-prompt',
+      runtimeSessionId: 'rt-1',
+      requestId: 'p1',
+      promptId: 'p1',
+      executionGeneration: 1,
+      choices: ['once', 'deny'],
+      questions: [],
+    }, 1);
+    changed.mockClear();
+    let rejectSend: (reason: Error) => void = () => undefined;
+    const sending = book.respond(
+      'canonical:approval:p1',
+      {},
+      1,
+      true,
+      () => new Promise((_resolve, reject) => { rejectSend = reject; }),
+    );
+    expect(book.list()[0].sending).toBe(true);
+    expect(changed).toHaveBeenCalledTimes(1);
+    rejectSend(new Error('temporary failure'));
+    await expect(sending).rejects.toThrow('temporary failure');
+    expect(book.list()[0].sending).toBe(false);
+    expect(changed).toHaveBeenCalledTimes(2);
+  });
 });

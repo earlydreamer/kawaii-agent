@@ -1,51 +1,51 @@
-import { useEffect } from 'react';
-import { BackHandler, Pressable, StyleSheet, Text, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { typography } from '../theme';
+import { useEffect, type ComponentType } from 'react';
+import { BackHandler, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { radii, spacing, typography } from '../theme';
 import { useAppTheme } from '../theme-context';
+import { BottomSheet } from './BottomSheet';
+import { CameraIcon, DocumentIcon, ImageIcon, type IconProps } from './Icons';
+import { AppButton } from './Primitives';
 
 export type AttachKind = 'images' | 'camera' | 'file';
 
-const OPTIONS: Array<{ kind: AttachKind; label: string }> = [
-  { kind: 'images', label: '사진 선택' },
-  { kind: 'camera', label: '카메라' },
-  { kind: 'file', label: '파일' },
+const OPTIONS: Array<{ kind: AttachKind; label: string; Icon: ComponentType<IconProps> }> = [
+  { kind: 'images', label: '사진 선택', Icon: ImageIcon },
+  { kind: 'camera', label: '카메라', Icon: CameraIcon },
+  { kind: 'file', label: '파일', Icon: DocumentIcon },
 ];
 
 interface Props {
   visible: boolean;
+  active?: boolean;
   onClose: () => void;
   onSelect: (kind: AttachKind) => void;
 }
 
 /** 첨부 방법을 고르는 하단 시트. 고르면 시트를 닫고 선택기를 연다. */
-export function AttachSheet({ visible, onClose, onSelect }: Props) {
+export function AttachSheet({ visible, active = true, onClose, onSelect }: Props) {
   const { palette } = useAppTheme();
-  const insets = useSafeAreaInsets();
   useEffect(() => {
-    if (!visible) return undefined;
+    if (!visible || !active) return undefined;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => { onClose(); return true; });
     return () => subscription.remove();
-  }, [visible, onClose]);
+  }, [visible, active, onClose]);
   if (!visible) return null;
-  // Android Modal은 닫는 애니메이션과 시스템 선택기의 Activity가 경합할 수 있다. 같은 화면 안에 시트를 그린다.
-  return <View style={styles.overlay} accessibilityViewIsModal>
-    <Pressable accessible={false} onPress={onClose} style={styles.backdrop} />
-    <View style={[styles.sheet, { backgroundColor: palette.surface3, paddingBottom: Math.max(insets.bottom, 8) + 8 }]}>
-      {OPTIONS.map(option => <Pressable key={option.kind} accessibilityRole="button" accessibilityLabel={option.label}
-        onPress={() => { onClose(); onSelect(option.kind); }} style={styles.option}>
-        <Text style={[typography.body, { color: palette.ink1 }]}>{option.label}</Text>
-      </Pressable>)}
-      <Pressable accessibilityRole="button" accessibilityLabel="닫기" onPress={onClose} style={styles.option}>
-        <Text style={[typography.body, { color: palette.ink3 }]}>닫기</Text>
-      </Pressable>
+  return <BottomSheet zIndex={10} onBackdropPress={onClose}>
+    <ScrollView keyboardShouldPersistTaps="handled" style={styles.body}>
+    {OPTIONS.map(({ kind, label, Icon }) => <Pressable key={kind} accessibilityRole="button" accessibilityLabel={label}
+      onPress={() => { onClose(); onSelect(kind); }} style={({ pressed }) => [styles.option, pressed && { backgroundColor: palette.accentTint }]}>
+      <Icon size={22} color={palette.ink2} />
+      <Text style={[typography.body, { color: palette.ink1 }]}>{label}</Text>
+    </Pressable>)}
+    <View style={[styles.footer, { borderTopColor: palette.hairline }]}>
+      <AppButton label="닫기" tone="ink2" onPress={onClose} />
     </View>
-  </View>;
+    </ScrollView>
+  </BottomSheet>;
 }
 
 const styles = StyleSheet.create({
-  overlay: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, zIndex: 10 },
-  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)' },
-  sheet: { borderTopLeftRadius: 16, borderTopRightRadius: 16, paddingTop: 8, paddingHorizontal: 12 },
-  option: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 8 },
+  body: { flexGrow: 0, flexShrink: 1 },
+  option: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, minHeight: 48, borderRadius: radii.sm, paddingHorizontal: spacing.sm },
+  footer: { borderTopWidth: 1, marginTop: spacing.sm, paddingTop: spacing.md },
 });

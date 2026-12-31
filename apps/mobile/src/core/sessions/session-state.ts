@@ -10,6 +10,7 @@ import {
   buildCanonicalResumeParams,
   buildCanonicalSubmitParams,
   classifyCanonicalAdmission,
+  createWireId,
   normalizeCanonicalPrompt,
   parseCanonicalRefusal,
   synthesizeSnapshotPrompts,
@@ -40,6 +41,8 @@ export interface SessionSnapshot {
   running: boolean;
   /** 같은 세션의 서로 다른 message.start를 구분하는 로컬 표식이다. */
   turnMarker?: number;
+  /** 현재 실행 중인 도구 시작 기록과 유휴 복원 이전 기록을 구분하는 로컬 턴 경계 번호. */
+  activityTurn?: number;
   watchPhase?: 'thinking' | 'speaking' | 'working' | 'tool-error';
   /** 첨부를 서버에 올리는 중이다. 이 동안은 새 전송·중단을 받지 않는다. */
   uploading: boolean;
@@ -89,8 +92,12 @@ export interface SessionHost {
   changed(): void;
   /** 최근 활동 한 건을 기록한다. 같은 key는 무시된다. changed는 기록 쪽이 맡는다. */
   activity(entry: Omit<ActivityEntry, 'at'>): void;
+  /** 재정렬로 먼저 기록된 tool.start의 활동 턴을 갱신한다. */
+  rebindActivityTurn?(key: string, turn: number): void;
   /** 실행이 끝났다(목록 갱신 요청·추적 해제 판단). */
   ended(state: SessionState): void;
+  /** 선행 보관했던 미래 message.complete가 소진될 때 종료 알림을 발행한다. */
+  completeNotice?(state: SessionState, status: 'complete' | 'error'): void;
   /** 지금 화면이 보고 있는 세션. */
   focused(): string | undefined;
   authenticated(): boolean;
@@ -126,6 +133,16 @@ const sameMessages = (left: readonly TranscriptMessage[], right: readonly Transc
 const validRowIds = (rows: readonly TranscriptMessage[]): number[] =>
   rows.flatMap(row => (typeof row.row_id === 'number' && Number.isSafeInteger(row.row_id) ? [row.row_id] : []));
 
+function addBounded<T>(set: Set<T>, value: T, limit = 512) {
+  if (set.has(value)) return;
+  set.add(value);
+  while (set.size > limit) {
+    const oldest = set.values().next().value;
+    if (oldest === undefined) break;
+    set.delete(oldest);
+  }
+}
+
 // Match desktop toolCompleteError: SessionRelay emits `is_error` boolean alongside a JSON result string.
 function toolCompleteError(payload: Record<string, unknown>): boolean {
   if (typeof payload.is_error === 'boolean') return payload.is_error;
@@ -150,6 +167,84 @@ export class SessionState {
   private replayGapPending = false;
   private streamTurnId = '';
   private turnSerial = 0;
+  private activityTurn = 0;
+  /** 현재 activityTurn이 귀속된 canonical 실행 세대(adoptFence의 서버 fence와 분리). */
+  private activityExecGen?: number;
+  /** 현재 activityTurn에서 message.start를 이미 확인했는지. */
+  private activityTurnSawStart = false;
+  /** applyResume(running=true)로 열린 스냅샷 턴이 아직 활성인지. */
+  private snapshotTurnOpen = false;
+  /** 현재 스트리밍 본문을 시퀀스·턴별 조각으로 유지해 지연 message.start 시 새 턴 조각만 넘긴다. */
+  private streamChunkOrder = 0;
+  private streamChunks: Array<{ order: number; key: string; seq?: number; turnId: string; segment?: number; offset?: number; text: string }> = [];
+  /** Future untagged chunks strictly after a completed turn's seq, restored on the next start. */
+  private parkedFutureChunks: Array<{ order: number; key: string; seq?: number; turnId: string; segment?: number; offset?: number; text: string }> = [];
+  /** Coordinate-aware ledger of sealed interim frames to block duplicates and stale deltas without breaking restores or epoch changes. */
+  private readonly sealedInterims: Array<{
+    execGen?: number;
+    epoch: string;
+    key: string;
+    seq?: number;
+    turnId: string;
+    turnKey: string;
+    segment?: number;
+    text: string;
+  }> = [];
+  /** Interim assistant messages appended during the active turn so out-of-order seals can be sorted in place. */
+  private turnInterimMessages: Array<{
+    segment?: number;
+    key: string;
+    seq?: number;
+    order: number;
+    message: TranscriptMessage;
+  }> = [];
+  /** Future message.complete events queued until their turn arrives, preventing replay suppression from dropping completion. */
+  private readonly pendingFutureCompletes: Array<{ event: GatewayEvent; turnId: string; key: string; seq: number }> = [];
+  private drainingFutureComplete = false;
+  private futureCompleteDrainToken = 0;
+  /** Completion observed live while restoreOnce() was awaiting so a stale snapshot cannot revive the finished turn. */
+  private restoreLiveCompletion?: {
+    runtimeId: string;
+    execGen?: number;
+    epoch: string;
+    key: string;
+    seq: number;
+    turnId: string;
+    status: string;
+    unsaved: boolean;
+    unsavedText: string;
+    warning: string;
+    doneAt?: number;
+  };
+  /** 시작 시점의 (execGen, gen:epoch, seq, turnId) -> user_submission_id 매핑(최대 32개). */
+  private readonly recentTurnStarts: Array<{ execGen?: number; key: string; seq?: number; turnId: string; submissionId: string }> = [];
+  /** 로컬 전송의 낙관적 running과 구분되는, 서버로부터 실제 관측된 미종료 실행 여부. */
+  private serverRunning = false;
+  /** canonical started로 수락된 로컬 제출이 타 제출 완료와 섞여 실행 상태를 잃지 않도록 보호한다. */
+  private acceptedLocalSubmission?: { submissionId: string; execGen?: number };
+  /** 재정렬로 먼저 도착한 tool.start의 좌표(최대 64개). */
+  private readonly toolStartCoords = new Map<string, { execGen?: number; key: string; seq?: number; turnId: string }>();
+  /** 로컬 prompt.submit이 진행 중인 턴에 서버의 첫 message.start를 연결하기 위한 별도 표식(promptCursor와 분리). */
+  private localSendTurnPending = false;
+  /** 로컬 prompt.submit이 보낸 canonical submission_id. */
+  private pendingSubmissionId = '';
+  /** 현재 activityTurn에서 관측한 user_submission_id. */
+  private currentTurnSubmissionId = '';
+  /** 동일 런타임 세션 수명 동안 이미 처리한 시작 프레임·턴 ID·완료 턴 ID·(gen, epoch) 경계/완료 시퀀스 원장. */
+  private readonly seenStartStamps = new Set<string>();
+  private readonly seenTurnIds = new Set<string>();
+  private readonly completedTurnIds = new Set<string>();
+  private readonly turnBoundarySeqByEpoch = new Map<string, number>();
+  private readonly completedSeqByEpoch = new Map<string, number>();
+  private currentTurnStart?: { key: string; seq: number };
+  private currentTurnContentSeq?: { key: string; minSeq: number; maxSeq: number };
+  /** Tracks tool event seqs separately so delayed message.start attachment (afterObservedContent) stays unaffected. */
+  private currentTurnToolSeq?: { key: string; maxSeq: number };
+  private verifiedTurnSeq?: { key: string; turnId: string; minSeq: number; maxSeq: number };
+  private turnMarkerIssued = false;
+  private completionSeq = 0;
+  private readonly recentCompletions: Array<{ id: number; execGen?: number; submissionId: string }> = [];
+  private applyingBuffered = false;
   private revision = 0;
   private resumeRun = 0;
   private authorityRun = 0;
@@ -174,7 +269,7 @@ export class SessionState {
   constructor(storedId: string, private readonly host: SessionHost, hints: SessionHints = {}) {
     this.hints = hints;
     this.snap = { storedId, source: hints.listedSource ?? hints.storedSource, messages: [], streaming: '', running: false,
-      uploading: false, uncertain: false, readOnly: false, failed: false, notice: '', historyState: 'loading' };
+      activityTurn: 0, uploading: false, uncertain: false, readOnly: false, failed: false, notice: '', historyState: 'loading' };
   }
 
   get storedId() { return this.snap.storedId; }
@@ -185,6 +280,564 @@ export class SessionState {
   get isTelegram() { return this.hints.telegram ?? (this.snap.source?.trim().toLowerCase() === 'telegram'); }
   private get isCanonical() { return this.host.wireMode?.() === 'canonical'; }
   private get profileKey() { return this.host.scope().profile; }
+
+  private clearStartLedger() {
+    this.seenStartStamps.clear();
+    this.seenTurnIds.clear();
+    this.completedTurnIds.clear();
+    this.sealedInterims.length = 0;
+    this.turnInterimMessages = [];
+    this.pendingFutureCompletes.length = 0;
+    this.futureCompleteDrainToken++;
+    this.restoreLiveCompletion = undefined;
+    this.recentTurnStarts.length = 0;
+    this.turnBoundarySeqByEpoch.clear();
+    this.completedSeqByEpoch.clear();
+    this.snapshotTurnOpen = false;
+    this.streamChunks = [];
+    this.parkedFutureChunks = [];
+    this.acceptedLocalSubmission = undefined;
+    this.toolStartCoords.clear();
+    this.currentTurnStart = undefined;
+    this.currentTurnContentSeq = undefined;
+    this.currentTurnToolSeq = undefined;
+    this.verifiedTurnSeq = undefined;
+    this.currentTurnSubmissionId = '';
+    this.recentCompletions.length = 0;
+  }
+
+  private turnLedgerKey(turnId: string, execGen = this.activityExecGen): string {
+    return this.isCanonical && execGen !== undefined ? `${execGen}:${turnId}` : turnId;
+  }
+
+  private recordTurnBoundarySeq(eventGen: number | undefined, epoch: string, seq: number | undefined) {
+    if (seq === undefined || (!epoch && eventGen === undefined)) return;
+    const key = `${eventGen ?? ''}:${epoch}`;
+    const prev = this.turnBoundarySeqByEpoch.get(key);
+    if (prev === undefined || seq > prev) {
+      this.turnBoundarySeqByEpoch.set(key, seq);
+      while (this.turnBoundarySeqByEpoch.size > 64) {
+        const oldest = this.turnBoundarySeqByEpoch.keys().next().value;
+        if (oldest === undefined) break;
+        this.turnBoundarySeqByEpoch.delete(oldest);
+      }
+    }
+  }
+
+  private recordCompletedSeq(eventGen: number | undefined, epoch: string, seq: number | undefined) {
+    if (seq === undefined || (!epoch && eventGen === undefined)) return;
+    const key = `${eventGen ?? ''}:${epoch}`;
+    const prev = this.completedSeqByEpoch.get(key);
+    if (prev === undefined || seq > prev) {
+      this.completedSeqByEpoch.set(key, seq);
+      while (this.completedSeqByEpoch.size > 64) {
+        const oldest = this.completedSeqByEpoch.keys().next().value;
+        if (oldest === undefined) break;
+        this.completedSeqByEpoch.delete(oldest);
+      }
+    }
+  }
+
+  private extractEventCoordinates(event: GatewayEvent, payload: Record<string, unknown>) {
+    const frame = event as unknown as Record<string, unknown>;
+    const rawGen = frame.execution_generation ?? payload.execution_generation;
+    const eventGen = typeof rawGen === 'number' && Number.isInteger(rawGen) ? rawGen : undefined;
+    const seq = typeof frame.seq === 'number' && Number.isInteger(frame.seq)
+      ? frame.seq
+      : typeof payload.seq === 'number' && Number.isInteger(payload.seq) ? payload.seq : undefined;
+    const epoch = typeof frame.replay_epoch === 'string' && frame.replay_epoch
+      ? frame.replay_epoch
+      : typeof frame.replayEpoch === 'string' && frame.replayEpoch
+        ? frame.replayEpoch
+        : typeof payload.replay_epoch === 'string' ? payload.replay_epoch : '';
+    return { frame, eventGen, seq, epoch };
+  }
+
+  private advanceActivityTurn(nextExecGen = this.activityExecGen) {
+    if (this.streamTurnId) {
+      const prevKey = this.turnLedgerKey(this.streamTurnId, this.activityExecGen);
+      addBounded(this.seenTurnIds, prevKey);
+      addBounded(this.completedTurnIds, prevKey);
+    }
+    this.activityTurn++;
+    this.activityExecGen = nextExecGen;
+    this.streamTurnId = '';
+    this.snapshotTurnOpen = false;
+    this.streamChunks = [];
+    this.turnInterimMessages = [];
+    this.activityTurnSawStart = false;
+    this.localSendTurnPending = false;
+    this.pendingSubmissionId = '';
+    this.currentTurnSubmissionId = '';
+    this.currentTurnStart = undefined;
+    this.currentTurnContentSeq = undefined;
+    this.currentTurnToolSeq = undefined;
+    this.verifiedTurnSeq = undefined;
+    this.turnMarkerIssued = false;
+    this.futureCompleteDrainToken++;
+  }
+
+  // Sort within `(gen, epoch)` slots first, then within `(turnId, segment)` offset slots to keep both passes transitive.
+  private normalizeStreamChunks() {
+    const keyGroups = new Map<string, number[]>();
+    for (let i = 0; i < this.streamChunks.length; i++) {
+      const chunk = this.streamChunks[i];
+      if (!chunk.key || chunk.seq === undefined) continue;
+      const slots = keyGroups.get(chunk.key);
+      if (slots) slots.push(i);
+      else keyGroups.set(chunk.key, [i]);
+    }
+    for (const slots of keyGroups.values()) {
+      if (slots.length < 2) continue;
+      const sorted = slots
+        .map(index => this.streamChunks[index])
+        .sort((left, right) =>
+          (left.seq! - right.seq!)
+          || ((left.offset ?? 0) - (right.offset ?? 0))
+          || (left.order - right.order));
+      for (let i = 0; i < slots.length; i++) {
+        this.streamChunks[slots[i]] = sorted[i];
+      }
+    }
+    const segmentGroups = new Map<string, number[]>();
+    for (let i = 0; i < this.streamChunks.length; i++) {
+      const chunk = this.streamChunks[i];
+      if (!chunk.turnId || chunk.segment === undefined || chunk.offset === undefined) continue;
+      const segKey = `${chunk.turnId}\0${chunk.segment}`;
+      const slots = segmentGroups.get(segKey);
+      if (slots) slots.push(i);
+      else segmentGroups.set(segKey, [i]);
+    }
+    for (const slots of segmentGroups.values()) {
+      if (slots.length < 2) continue;
+      const sorted = slots
+        .map(index => this.streamChunks[index])
+        .sort((left, right) =>
+          (left.offset! - right.offset!)
+          || ((left.seq ?? Number.MAX_SAFE_INTEGER) - (right.seq ?? Number.MAX_SAFE_INTEGER))
+          || (left.order - right.order));
+      for (let i = 0; i < slots.length; i++) {
+        this.streamChunks[slots[i]] = sorted[i];
+      }
+    }
+  }
+
+  private restoreParkedChunks(chunkKey: string, minExclusiveSeq: number, turnId: string, eventGen?: number, epoch = '') {
+    if (!chunkKey || !this.parkedFutureChunks.length) return;
+    const restored = this.parkedFutureChunks.filter(chunk => chunk.key === chunkKey
+      && chunk.seq !== undefined
+      && chunk.seq > minExclusiveSeq
+      && (!turnId || !chunk.turnId || chunk.turnId === turnId));
+    this.parkedFutureChunks = this.parkedFutureChunks.filter(chunk => chunk.key !== chunkKey);
+    if (!restored.length) return;
+    let added = false;
+    for (const chunk of restored) {
+      if (this.streamChunks.some(existing => existing.key === chunk.key && existing.seq === chunk.seq)) continue;
+      this.streamChunks.push(chunk);
+      this.observeTurnContentSeq(eventGen, epoch, chunk.seq);
+      added = true;
+    }
+    if (added && this.streamChunks.length > 1) this.normalizeStreamChunks();
+  }
+
+  private enqueueFutureComplete(event: GatewayEvent, turnId: string, key: string, seq: number) {
+    const existingIndex = this.pendingFutureCompletes.findIndex(item =>
+      item.key === key && (item.seq === seq || (!!turnId && item.turnId === turnId)));
+    const entry = { event, turnId, key, seq };
+    if (existingIndex >= 0) {
+      this.pendingFutureCompletes[existingIndex] = entry;
+      return;
+    }
+    this.pendingFutureCompletes.push(entry);
+    while (this.pendingFutureCompletes.length > 8) this.pendingFutureCompletes.shift();
+  }
+
+  private computeCurrentTurnMaxSeqBefore(key: string, beforeSeq: number): number {
+    let max = -1;
+    if (this.currentTurnStart?.key === key && this.currentTurnStart.seq < beforeSeq) {
+      max = Math.max(max, this.currentTurnStart.seq);
+    }
+    if (this.verifiedTurnSeq?.key === key && this.verifiedTurnSeq.maxSeq < beforeSeq) {
+      max = Math.max(max, this.verifiedTurnSeq.maxSeq);
+    }
+    if (this.currentTurnContentSeq?.key === key && this.currentTurnContentSeq.maxSeq < beforeSeq) {
+      max = Math.max(max, this.currentTurnContentSeq.maxSeq);
+    }
+    if (this.currentTurnToolSeq?.key === key && this.currentTurnToolSeq.maxSeq < beforeSeq) {
+      max = Math.max(max, this.currentTurnToolSeq.maxSeq);
+    }
+    for (const chunk of this.streamChunks) {
+      if (chunk.key === key && chunk.seq !== undefined && chunk.seq < beforeSeq && chunk.seq > max) {
+        max = chunk.seq;
+      }
+    }
+    for (const entry of this.turnInterimMessages) {
+      if (entry.key === key && entry.seq !== undefined && entry.seq < beforeSeq && entry.seq > max) {
+        max = entry.seq;
+      }
+    }
+    return max;
+  }
+
+  private pruneCompletedFutureCompletes() {
+    for (let i = this.pendingFutureCompletes.length - 1; i >= 0; i--) {
+      const item = this.pendingFutureCompletes[i];
+      const itemGen = this.extractEventCoordinates(item.event, record(item.event.payload)).eventGen ?? this.activityExecGen;
+      const itemTurnKey = item.turnId ? this.turnLedgerKey(item.turnId, itemGen) : '';
+      const completedSeq = this.completedSeqByEpoch.get(item.key);
+      if ((itemTurnKey && this.completedTurnIds.has(itemTurnKey)) || (completedSeq !== undefined && item.seq <= completedSeq)) {
+        this.pendingFutureCompletes.splice(i, 1);
+      }
+    }
+  }
+
+  private findMatchingFutureComplete(
+    allowGapBeforeComplete: boolean,
+    beforeTurn?: { key: string; seq?: number; eventGen?: number },
+  ): number {
+    const activeKey = this.currentTurnStart?.key
+      ?? this.verifiedTurnSeq?.key
+      ?? this.currentTurnContentSeq?.key
+      ?? (this.promptCursor ? `${this.promptCursor.generation}:${this.promptCursor.epoch}` : '');
+    return this.pendingFutureCompletes.findIndex(item => {
+      if (!activeKey || item.key !== activeKey) return false;
+      if (beforeTurn) {
+        const itemGen = this.extractEventCoordinates(item.event, record(item.event.payload)).eventGen ?? this.activityExecGen;
+        const higherGen = beforeTurn.eventGen !== undefined && itemGen !== undefined && beforeTurn.eventGen > itemGen;
+        if (!higherGen) {
+          if (beforeTurn.key && beforeTurn.key !== item.key) return false;
+          if (beforeTurn.seq !== undefined && item.seq >= beforeTurn.seq) return false;
+        }
+      }
+      const activeStartBefore = this.currentTurnStart?.key === item.key && this.currentTurnStart.seq < item.seq;
+      const activeContentBefore = this.currentTurnContentSeq?.key === item.key && this.currentTurnContentSeq.minSeq < item.seq;
+      const activeVerifiedBefore = this.verifiedTurnSeq?.key === item.key && this.verifiedTurnSeq.maxSeq < item.seq;
+      const turnMatches = item.turnId
+        ? (this.streamTurnId
+            ? this.streamTurnId === item.turnId
+            : (activeStartBefore || activeContentBefore))
+        : (activeStartBefore || activeContentBefore || activeVerifiedBefore);
+      if (!turnMatches) return false;
+      if (this.currentTurnStart?.key === item.key && item.seq <= this.currentTurnStart.seq) return false;
+      if (this.verifiedTurnSeq?.key === item.key && item.seq <= this.verifiedTurnSeq.maxSeq) return false;
+      const turnMaxSeq = this.computeCurrentTurnMaxSeqBefore(item.key, item.seq);
+      if (!allowGapBeforeComplete) {
+        return turnMaxSeq === item.seq - 1;
+      }
+      const hasTurnContent = this.streamChunks.length > 0 || this.turnInterimMessages.length > 0 || activeStartBefore;
+      return hasTurnContent || turnMaxSeq >= item.seq - 1;
+    });
+  }
+
+  private scheduleFutureCompleteDrain() {
+    const token = ++this.futureCompleteDrainToken;
+    queueMicrotask(() => {
+      if (token !== this.futureCompleteDrainToken || this.detached) return;
+      this.drainPendingFutureComplete(true);
+    });
+  }
+
+  private flushPendingFutureCompleteBeforeTurnChange(nextKey: string, nextSeq: number | undefined, nextEventGen?: number): boolean {
+    if (this.drainingFutureComplete || !this.pendingFutureCompletes.length || !this.snap.running) return false;
+    this.pruneCompletedFutureCompletes();
+    if (!this.pendingFutureCompletes.length) return false;
+    const matchIndex = this.findMatchingFutureComplete(true, { key: nextKey, seq: nextSeq, eventGen: nextEventGen });
+    if (matchIndex < 0) return false;
+    this.consumeFutureCompleteAt(matchIndex);
+    return true;
+  }
+
+  private consumeFutureCompleteAt(matchIndex: number) {
+    const [pending] = this.pendingFutureCompletes.splice(matchIndex, 1);
+    this.futureCompleteDrainToken++;
+    this.drainingFutureComplete = true;
+    try {
+      const pendingPayload = record(pending.event.payload);
+      const status = typeof pendingPayload.status === 'string' && pendingPayload.status ? pendingPayload.status : 'complete';
+      if (this.wantsResume && this.isCurrentCompleteEvent(pending.event) && (status === 'complete' || status === 'error')) {
+        this.host.completeNotice?.(this, status);
+      }
+      this.apply(pending.event);
+    } finally {
+      this.drainingFutureComplete = false;
+    }
+  }
+
+  private drainPendingFutureComplete(allowGapBeforeComplete = false) {
+    if (this.drainingFutureComplete || !this.pendingFutureCompletes.length || !this.snap.running) return;
+    this.pruneCompletedFutureCompletes();
+    if (!this.pendingFutureCompletes.length) return;
+    const matchIndex = this.findMatchingFutureComplete(allowGapBeforeComplete);
+    if (matchIndex < 0) {
+      if (!allowGapBeforeComplete && this.findMatchingFutureComplete(true) >= 0) {
+        this.scheduleFutureCompleteDrain();
+      } else {
+        this.futureCompleteDrainToken++;
+      }
+      return;
+    }
+    this.consumeFutureCompleteAt(matchIndex);
+  }
+
+  private appendStreamChunk(key: string, seq: number | undefined, turnId: string, text: string, segment?: number, offset?: number) {
+    this.streamChunks.push({ order: ++this.streamChunkOrder, key, seq, turnId, ...(segment !== undefined ? { segment } : {}), ...(offset !== undefined ? { offset } : {}), text });
+    if (this.streamChunks.length > 1
+      && ((key && seq !== undefined) || (turnId && segment !== undefined && offset !== undefined))) {
+      this.normalizeStreamChunks();
+    }
+  }
+
+  // Subtract already-admitted offset ranges within the same `(turnId, segment)` so out-of-order chunks survive without duplication.
+  private sliceUnseenSegmentPieces(turnId: string, segment: number, offset: number, text: string): Array<{ offset: number; text: string }> {
+    const start = offset;
+    const end = offset + text.length;
+    const intervals = this.streamChunks
+      .filter(chunk => chunk.turnId === turnId && chunk.segment === segment && chunk.offset !== undefined && chunk.text.length > 0)
+      .map(chunk => ({ start: chunk.offset!, end: chunk.offset! + chunk.text.length }))
+      .sort((a, b) => a.start - b.start || a.end - b.end);
+    const pieces: Array<{ offset: number; text: string }> = [];
+    let cursor = start;
+    for (const interval of intervals) {
+      if (interval.end <= cursor) continue;
+      if (interval.start >= end) break;
+      if (interval.start > cursor) {
+        pieces.push({ offset: cursor, text: text.slice(cursor - start, interval.start - start) });
+      }
+      cursor = Math.max(cursor, interval.end);
+      if (cursor >= end) break;
+    }
+    if (cursor < end) {
+      pieces.push({ offset: cursor, text: text.slice(cursor - start, end - start) });
+    }
+    return pieces;
+  }
+
+  private renderStreamChunks(): string {
+    return this.streamChunks.map(chunk => chunk.text).join('');
+  }
+
+  private recordTurnStartSubmission(key: string, seq: number | undefined, turnId: string, submissionId: string, execGen = this.activityExecGen) {
+    if (!submissionId && !turnId && (!key || seq === undefined)) return;
+    const existingIndex = this.recentTurnStarts.findIndex(item =>
+      item.key === key
+      && item.seq === seq
+      && item.turnId === turnId
+      && (item.execGen === undefined || execGen === undefined || item.execGen === execGen),
+    );
+    if (existingIndex >= 0) {
+      if (submissionId && !this.recentTurnStarts[existingIndex].submissionId) {
+        this.recentTurnStarts[existingIndex].submissionId = submissionId;
+      }
+      if (execGen !== undefined && this.recentTurnStarts[existingIndex].execGen === undefined) {
+        this.recentTurnStarts[existingIndex].execGen = execGen;
+      }
+      return;
+    }
+    // Prevent a replayed start without submission_id from shadowing an existing mapping for the same turn.
+    if (turnId && !submissionId && this.recentTurnStarts.some(item =>
+      item.turnId === turnId
+      && (!key || !item.key || item.key === key)
+      && (item.execGen === undefined || execGen === undefined || item.execGen === execGen)
+      && !!item.submissionId,
+    )) {
+      return;
+    }
+    this.recentTurnStarts.push({ execGen, key, seq, turnId, submissionId });
+    while (this.recentTurnStarts.length > 32) this.recentTurnStarts.shift();
+  }
+
+  private extractExplicitCompleteSubmissionId(payload: Record<string, unknown>): string {
+    const persisted = record(payload.persisted_turn);
+    if (typeof persisted.submission_id === 'string' && persisted.submission_id) return persisted.submission_id;
+    if (typeof payload.user_submission_id === 'string' && payload.user_submission_id) return payload.user_submission_id;
+    if (typeof payload.submission_id === 'string' && payload.submission_id) return payload.submission_id;
+    return '';
+  }
+
+  private extractCompleteSubmissionId(payload: Record<string, unknown>): string {
+    return this.extractExplicitCompleteSubmissionId(payload) || this.currentTurnSubmissionId;
+  }
+
+  private resolvePastCompleteSubmissionId(seqKey: string, seq: number | undefined, payload: Record<string, unknown>, execGen = this.activityExecGen): string {
+    const explicit = this.extractExplicitCompleteSubmissionId(payload);
+    if (explicit) return explicit;
+    const completeTurnId = typeof payload.turn_id === 'string' ? payload.turn_id : '';
+    if (completeTurnId) {
+      for (let i = this.recentTurnStarts.length - 1; i >= 0; i--) {
+        const item = this.recentTurnStarts[i];
+        if (item.turnId === completeTurnId
+          && (!seqKey || !item.key || item.key === seqKey)
+          && (item.execGen === undefined || execGen === undefined || item.execGen === execGen)
+          && item.submissionId) {
+          return item.submissionId;
+        }
+      }
+      // Never guess an unrelated submission_id by seq when the completion names a different turn_id.
+      return '';
+    }
+    if (seqKey && seq !== undefined) {
+      let candidate: { seq: number; submissionId: string } | undefined;
+      for (const item of this.recentTurnStarts) {
+        if (item.key !== seqKey || item.seq === undefined || item.seq > seq) continue;
+        if (item.execGen !== undefined && execGen !== undefined && item.execGen !== execGen) continue;
+        if (!candidate || item.seq > candidate.seq || (item.seq === candidate.seq && !candidate.submissionId && item.submissionId)) {
+          candidate = { seq: item.seq, submissionId: item.submissionId };
+        }
+      }
+      if (candidate?.submissionId) return candidate.submissionId;
+    }
+    return '';
+  }
+
+  private rebindMatchingTools(execGen: number | undefined, seqKey: string, startSeq: number | undefined, turnId: string) {
+    if (!this.host.rebindActivityTurn) return;
+    for (const [entryKey, info] of this.toolStartCoords) {
+      if (info.execGen !== undefined && execGen !== undefined && info.execGen !== execGen) continue;
+      const byTurnId = !!turnId && !!info.turnId && info.turnId === turnId;
+      const byAfterStartSeq = !!seqKey
+        && startSeq !== undefined
+        && info.key === seqKey
+        && info.seq !== undefined
+        && info.seq > startSeq
+        && (!turnId || !info.turnId || info.turnId === turnId);
+      if (byTurnId || byAfterStartSeq) {
+        this.host.rebindActivityTurn(entryKey, this.activityTurn);
+      }
+    }
+  }
+
+  private recordCompletion(execGen: number | undefined, submissionId: string) {
+    this.recentCompletions.push({ id: ++this.completionSeq, execGen, submissionId });
+    while (this.recentCompletions.length > 32) this.recentCompletions.shift();
+  }
+
+  private ensureTurnMarker(): Partial<SessionSnapshot> {
+    if (this.turnMarkerIssued) return {};
+    this.turnMarkerIssued = true;
+    return { turnMarker: ++this.turnSerial };
+  }
+
+  private observeTurnContentSeq(eventGen: number | undefined, epoch: string, seq: number | undefined, isStart = false) {
+    if (seq === undefined || (!epoch && eventGen === undefined)) return;
+    const key = `${eventGen ?? ''}:${epoch}`;
+    if (isStart && (!this.currentTurnStart || this.currentTurnStart.key !== key || seq > this.currentTurnStart.seq)) {
+      this.currentTurnStart = { key, seq };
+    }
+    if (!this.currentTurnContentSeq || this.currentTurnContentSeq.key !== key) {
+      this.currentTurnContentSeq = { key, minSeq: seq, maxSeq: seq };
+    } else {
+      if (seq < this.currentTurnContentSeq.minSeq) this.currentTurnContentSeq.minSeq = seq;
+      if (seq > this.currentTurnContentSeq.maxSeq) this.currentTurnContentSeq.maxSeq = seq;
+    }
+  }
+
+  private observeTurnToolSeq(eventGen: number | undefined, epoch: string, seq: number | undefined) {
+    if (seq === undefined || (!epoch && eventGen === undefined)) return;
+    const key = `${eventGen ?? ''}:${epoch}`;
+    if (!this.currentTurnToolSeq || this.currentTurnToolSeq.key !== key) {
+      this.currentTurnToolSeq = { key, maxSeq: seq };
+    } else if (seq > this.currentTurnToolSeq.maxSeq) {
+      this.currentTurnToolSeq.maxSeq = seq;
+    }
+  }
+
+  private observeVerifiedTurnSeq(turnId: string, eventGen: number | undefined, epoch: string, seq: number | undefined) {
+    if (!turnId || turnId !== this.streamTurnId || seq === undefined || (!epoch && eventGen === undefined)) return;
+    const key = `${eventGen ?? ''}:${epoch}`;
+    if (!this.verifiedTurnSeq || this.verifiedTurnSeq.key !== key || this.verifiedTurnSeq.turnId !== turnId) {
+      this.verifiedTurnSeq = { key, turnId, minSeq: seq, maxSeq: seq };
+    } else {
+      if (seq < this.verifiedTurnSeq.minSeq) this.verifiedTurnSeq.minSeq = seq;
+      if (seq > this.verifiedTurnSeq.maxSeq) this.verifiedTurnSeq.maxSeq = seq;
+    }
+  }
+
+  private messageStartStamp(event: GatewayEvent, payload: Record<string, unknown>, eventGen?: number): string | undefined {
+    const { frame, seq, epoch } = this.extractEventCoordinates(event, payload);
+    if (seq !== undefined) return `seq:${eventGen ?? ''}:${epoch}:${seq}`;
+    const admissionId = typeof frame.admission_id === 'string' && frame.admission_id
+      ? frame.admission_id
+      : typeof payload.admission_id === 'string' && payload.admission_id ? payload.admission_id : '';
+    if (admissionId) return `adm:${eventGen ?? ''}:${admissionId}`;
+    return undefined;
+  }
+
+  private isStaleOrPastTurnContent(event: GatewayEvent, payload: Record<string, unknown>): boolean {
+    const { frame, eventGen, seq, epoch } = this.extractEventCoordinates(event, payload);
+    const payloadTurnId = typeof payload.turn_id === 'string' ? payload.turn_id : '';
+    const turnKey = payloadTurnId ? this.turnLedgerKey(payloadTurnId, eventGen ?? this.activityExecGen) : '';
+    if (turnKey && this.completedTurnIds.has(turnKey)) return true;
+    if (payloadTurnId && this.streamTurnId && payloadTurnId !== this.streamTurnId && this.seenTurnIds.has(turnKey)) {
+      return true;
+    }
+    if (this.isCanonical && this.promptCursor && eventGen === this.promptCursor.generation
+      && frame.replay_epoch === this.promptCursor.epoch && seq !== undefined && seq <= this.promptCursor.sequence) {
+      if (payloadTurnId && this.streamTurnId && payloadTurnId !== this.streamTurnId) return true;
+      if (!this.applyingBuffered && (event.type === 'message.delta' || event.type === 'message.interim')) {
+        return true;
+      }
+    }
+    const key = seq !== undefined && (epoch || eventGen !== undefined) ? `${eventGen ?? ''}:${epoch}` : '';
+    if (key && seq !== undefined) {
+      const completedSeq = this.completedSeqByEpoch.get(key);
+      if (completedSeq !== undefined && seq <= completedSeq) return true;
+      if (this.currentTurnStart && this.currentTurnStart.key === key && seq < this.currentTurnStart.seq) {
+        return true;
+      }
+      if (payloadTurnId && this.streamTurnId && payloadTurnId !== this.streamTurnId
+        && this.verifiedTurnSeq && this.verifiedTurnSeq.key === key
+        && this.verifiedTurnSeq.turnId === this.streamTurnId && seq <= this.verifiedTurnSeq.maxSeq) {
+        return true;
+      }
+      if (payloadTurnId && !this.streamTurnId
+        && this.currentTurnContentSeq && this.currentTurnContentSeq.key === key
+        && seq < this.currentTurnContentSeq.minSeq) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private isStaleOrPastComplete(event: GatewayEvent, payload: Record<string, unknown>): boolean {
+    const { frame, eventGen, seq, epoch } = this.extractEventCoordinates(event, payload);
+    if (this.isCanonical) {
+      const targetSession = event.session_id ?? this.snap.runtimeId ?? '';
+      const stale = (targetSession ? (this.host.fences?.isStaleGeneration(this.profileKey, targetSession, eventGen) ?? false) : false)
+        || (eventGen !== undefined && this.activityExecGen !== undefined && eventGen < this.activityExecGen);
+      if (stale) return true;
+      if (this.promptCursor && eventGen !== undefined) {
+        if (eventGen < this.promptCursor.generation
+          || (eventGen === this.promptCursor.generation && frame.replay_epoch === this.promptCursor.epoch
+            && seq !== undefined && seq <= this.promptCursor.sequence)) {
+          return true;
+        }
+      }
+    }
+    const advancingGen = this.isCanonical
+      && eventGen !== undefined
+      && this.activityExecGen !== undefined
+      && eventGen > this.activityExecGen;
+    const completeTurnId = typeof payload.turn_id === 'string' ? payload.turn_id : '';
+    const completeTurnKey = completeTurnId ? this.turnLedgerKey(completeTurnId, eventGen ?? this.activityExecGen) : '';
+    if (completeTurnKey && this.completedTurnIds.has(completeTurnKey)) return true;
+    const matchesActiveTurnId = !!completeTurnId && !!this.streamTurnId && completeTurnId === this.streamTurnId;
+    if (!advancingGen && completeTurnId && this.streamTurnId && completeTurnId !== this.streamTurnId) return true;
+    const boundaryKey = seq !== undefined && (epoch || eventGen !== undefined) ? `${eventGen ?? ''}:${epoch}` : '';
+    const boundarySeq = boundaryKey ? this.turnBoundarySeqByEpoch.get(boundaryKey) : undefined;
+    if (boundarySeq !== undefined && seq !== undefined && seq <= boundarySeq) return true;
+    if (!advancingGen && boundaryKey && seq !== undefined) {
+      if (this.currentTurnStart?.key === boundaryKey && seq <= this.currentTurnStart.seq) return true;
+      if (this.verifiedTurnSeq?.key === boundaryKey && seq <= this.verifiedTurnSeq.maxSeq) return true;
+      if (!matchesActiveTurnId && this.currentTurnContentSeq?.key === boundaryKey && seq <= this.currentTurnContentSeq.maxSeq) return true;
+    }
+    return false;
+  }
+
+  /** 현재 실행 중인 세션을 실제로 종료시키는 유효한 message.complete 이벤트인지 판별한다. */
+  isCurrentCompleteEvent(event: GatewayEvent): boolean {
+    if (this.opening || !this.snap.running || !this.snap.runtimeId || event.session_id !== this.snap.runtimeId) return false;
+    return !this.isStaleOrPastComplete(event, record(event.payload));
+  }
 
   private adoptFence(sessionId: string, value: Record<string, unknown>) {
     this.host.fences?.adopt(this.profileKey, sessionId, {
@@ -302,9 +955,14 @@ export class SessionState {
     this.promptCursor = undefined;
     this.replayGapPending = false;
     this.streamTurnId = '';
+    this.serverRunning = false;
+    this.clearStartLedger();
     this.unsavedReply = false;
     this.turnNotice = 'none';
     const row = record(result);
+    const createdExecGen = typeof row.execution_generation === 'number' && Number.isInteger(row.execution_generation)
+      ? row.execution_generation : undefined;
+    this.advanceActivityTurn(createdExecGen);
     if (this.isCanonical) {
       this.adoptFence(result.session_id, row);
       if (Array.isArray(row.prompts)) {
@@ -317,7 +975,7 @@ export class SessionState {
         this.host.requests.reconcilePrompts?.(result.session_id, prompts);
       }
     }
-    this.set({ runtimeId: result.session_id, messages: result.messages ?? [], streaming: '', running: false, notice: '', noticeTone: undefined, historyState: 'ready' });
+    this.set({ runtimeId: result.session_id, messages: result.messages ?? [], streaming: '', running: false, activityTurn: this.activityTurn, notice: '', noticeTone: undefined, historyState: 'ready' });
   }
 
   async open(hints: SessionHints): Promise<void> {
@@ -365,11 +1023,14 @@ export class SessionState {
   private blockRuntime() {
     this.refused = true;
     this.release();
+    this.activityExecGen = undefined;
+    this.clearStartLedger();
     this.set({ runtimeId: undefined, running: false, streaming: '' });
   }
 
   private async openReadOnly(generation: number, current: () => boolean) {
     this.ready = false;
+    this.restoreLiveCompletion = undefined;
     this.set({ historyState: 'loading' });
     const profile = this.host.transcriptProfile();
     if (!profile) {
@@ -462,6 +1123,7 @@ export class SessionState {
     const generation = this.host.generation();
     const current = () => !this.detached && run === this.resumeRun && generation === this.host.generation() && client === this.host.client();
     this.ready = false;
+    this.restoreLiveCompletion = undefined;
     this.set({ historyState: 'loading' });
     try {
       await this.host.waitReady?.();
@@ -517,7 +1179,7 @@ export class SessionState {
     } catch {
       if (current()) this.set({ notice: RESTORE_FAILED_NOTICE, historyState: 'failed' });
     } finally {
-      if (run === this.resumeRun) { this.opening = false; this.buffered = []; }
+      if (run === this.resumeRun) { this.opening = false; this.buffered = []; this.restoreLiveCompletion = undefined; }
     }
   }
 
@@ -540,36 +1202,196 @@ export class SessionState {
 
   private applyResume(result: SessionResumeResult, isCanonical: boolean) {
     const live = result.session_id;
+    if (this.snap.runtimeId && this.snap.runtimeId !== live) {
+      this.clearStartLedger();
+    }
     const resultRow = record(result);
     const info = record(result.info);
     const inflight = record(result.inflight);
     const snapshotText = typeof inflight.assistant === 'string' ? inflight.assistant : '';
     const running = result.running === true || inflight.streaming === true || (isCanonical && info.running === true);
     this.cursor = undefined;
-    this.promptCursor = isCanonical
+    const rawSnapCursor = isCanonical
       && typeof resultRow.execution_generation === 'number'
       && typeof resultRow.replay_epoch === 'string'
       && typeof resultRow.last_sequence === 'number'
       ? { generation: resultRow.execution_generation, epoch: resultRow.replay_epoch, sequence: resultRow.last_sequence }
       : undefined;
+    const nextExecGen = typeof resultRow.execution_generation === 'number' && Number.isInteger(resultRow.execution_generation)
+      ? resultRow.execution_generation : undefined;
+    const snapCoordKey = rawSnapCursor ? `${rawSnapCursor.generation}:${rawSnapCursor.epoch}` : '';
+    const liveCompletion = this.restoreLiveCompletion && this.restoreLiveCompletion.runtimeId === live
+      ? this.restoreLiveCompletion
+      : undefined;
+    const newerGenLive = !!liveCompletion
+      && liveCompletion.execGen !== undefined
+      && nextExecGen !== undefined
+      && liveCompletion.execGen > nextExecGen;
+    const sameEpochNewerLive = !!liveCompletion
+      && !!rawSnapCursor
+      && !!snapCoordKey
+      && liveCompletion.key === snapCoordKey
+      && liveCompletion.seq > rawSnapCursor.sequence;
+    const preserveLiveComplete = newerGenLive || sameEpochNewerLive;
+    const effectiveRunning = preserveLiveComplete ? false : running;
+    const effectiveExecGen = newerGenLive ? liveCompletion!.execGen : nextExecGen;
+    this.promptCursor = newerGenLive
+      ? undefined
+      : (sameEpochNewerLive && rawSnapCursor
+        ? { ...rawSnapCursor, sequence: liveCompletion!.seq }
+        : rawSnapCursor);
+    if (rawSnapCursor) {
+      const { generation: snapGen, epoch: snapEpoch, sequence: snapSeq } = rawSnapCursor;
+      // Align epoch boundary/completion ledgers with the authoritative snapshot cursor on rewound restores.
+      if (this.turnBoundarySeqByEpoch.has(snapCoordKey)) this.turnBoundarySeqByEpoch.set(snapCoordKey, snapSeq);
+      else this.recordTurnBoundarySeq(snapGen, snapEpoch, snapSeq);
+      if (!effectiveRunning) {
+        if (this.completedSeqByEpoch.has(snapCoordKey)) this.completedSeqByEpoch.set(snapCoordKey, snapSeq);
+        else this.recordCompletedSeq(snapGen, snapEpoch, snapSeq);
+      } else {
+        const prevCompleted = this.completedSeqByEpoch.get(snapCoordKey);
+        if (prevCompleted !== undefined && prevCompleted > snapSeq) {
+          this.completedSeqByEpoch.delete(snapCoordKey);
+        }
+      }
+      const startStampPrefix = `seq:${snapGen}:${snapEpoch}:`;
+      for (const stamp of [...this.seenStartStamps]) {
+        if (!stamp.startsWith(startStampPrefix)) continue;
+        const rawSeq = stamp.slice(startStampPrefix.length);
+        const parsedSeq = /^-?\d+$/.test(rawSeq) ? Number(rawSeq) : NaN;
+        if (Number.isInteger(parsedSeq) && parsedSeq > snapSeq) {
+          this.seenStartStamps.delete(stamp);
+        }
+      }
+    }
+    if (preserveLiveComplete && liveCompletion) {
+      if (liveCompletion.turnId) {
+        const liveTurnKey = this.turnLedgerKey(liveCompletion.turnId, liveCompletion.execGen);
+        addBounded(this.seenTurnIds, liveTurnKey);
+        addBounded(this.completedTurnIds, liveTurnKey);
+      }
+      this.recordTurnBoundarySeq(liveCompletion.execGen, liveCompletion.epoch, liveCompletion.seq);
+      this.recordCompletedSeq(liveCompletion.execGen, liveCompletion.epoch, liveCompletion.seq);
+    }
+    if (!effectiveRunning) this.recordCompletion(effectiveExecGen, '');
+    const snapshotTurnId = typeof inflight.turn_id === 'string' && inflight.turn_id
+      ? inflight.turn_id
+      : typeof resultRow.turn_id === 'string' && resultRow.turn_id ? resultRow.turn_id : '';
+    const execGenChanged = effectiveExecGen !== undefined && this.activityExecGen !== undefined && effectiveExecGen !== this.activityExecGen;
+    const turnIdChanged = !!snapshotTurnId && !!this.streamTurnId && snapshotTurnId !== this.streamTurnId;
+    if (!effectiveRunning || execGenChanged || turnIdChanged) {
+      this.advanceActivityTurn(effectiveExecGen);
+      if (snapshotTurnId && !newerGenLive) {
+        const snapshotTurnKey = this.turnLedgerKey(snapshotTurnId, effectiveExecGen ?? this.activityExecGen);
+        addBounded(this.seenTurnIds, snapshotTurnKey);
+        if (effectiveRunning) {
+          this.streamTurnId = snapshotTurnId;
+        } else {
+          addBounded(this.completedTurnIds, snapshotTurnKey);
+        }
+      }
+    } else {
+      if (effectiveExecGen !== undefined) this.activityExecGen = effectiveExecGen;
+      if (snapshotTurnId && !newerGenLive) {
+        const snapshotTurnKey = this.turnLedgerKey(snapshotTurnId, effectiveExecGen ?? this.activityExecGen);
+        this.streamTurnId = snapshotTurnId;
+        addBounded(this.seenTurnIds, snapshotTurnKey);
+      }
+    }
+    this.acceptedLocalSubmission = undefined;
+    this.snapshotTurnOpen = effectiveRunning;
+    this.parkedFutureChunks = [];
+    this.turnInterimMessages = [];
+    this.futureCompleteDrainToken++;
+    if (rawSnapCursor && !newerGenLive) {
+      const effectiveCursorSeq = sameEpochNewerLive ? liveCompletion!.seq : rawSnapCursor.sequence;
+      for (let i = this.pendingFutureCompletes.length - 1; i >= 0; i--) {
+        const item = this.pendingFutureCompletes[i];
+        const itemGen = this.extractEventCoordinates(item.event, record(item.event.payload)).eventGen ?? this.activityExecGen;
+        const itemTurnKey = item.turnId ? this.turnLedgerKey(item.turnId, itemGen) : '';
+        const completedSeq = this.completedSeqByEpoch.get(item.key);
+        const isDone = (!!itemTurnKey && this.completedTurnIds.has(itemTurnKey))
+          || (completedSeq !== undefined && item.seq <= completedSeq);
+        if (!snapCoordKey || item.key !== snapCoordKey || item.seq <= effectiveCursorSeq || isDone) {
+          this.pendingFutureCompletes.splice(i, 1);
+        }
+      }
+    } else {
+      this.pendingFutureCompletes.length = 0;
+    }
+    const nextStreaming = effectiveRunning ? snapshotText : '';
+    this.streamChunks = effectiveRunning && snapshotText
+      ? [{ order: ++this.streamChunkOrder, key: snapCoordKey, seq: rawSnapCursor?.sequence, turnId: snapshotTurnId, text: snapshotText }]
+      : [];
+    // Reset per-turn sequence tracking directly from the snapshot cursor so rewound restores do not keep stale maxSeq.
+    this.currentTurnStart = undefined;
+    this.currentTurnToolSeq = undefined;
+    if (effectiveRunning && rawSnapCursor) {
+      this.currentTurnContentSeq = { key: snapCoordKey, minSeq: rawSnapCursor.sequence, maxSeq: rawSnapCursor.sequence };
+      this.verifiedTurnSeq = snapshotTurnId
+        ? { key: snapCoordKey, turnId: snapshotTurnId, minSeq: rawSnapCursor.sequence, maxSeq: rawSnapCursor.sequence }
+        : undefined;
+    } else {
+      this.currentTurnContentSeq = undefined;
+      this.verifiedTurnSeq = undefined;
+    }
+    this.serverRunning = effectiveRunning;
     if (isCanonical) this.adoptFence(live, resultRow);
-    this.streamTurnId = '';
-    this.unsavedReply = false;
-    this.turnNotice = 'none';
     const omitted = resultRow.hydrating === true || resultRow.messages_omitted === true;
-    const nextMessages = !omitted && Array.isArray(result.messages)
+    const baseMessages = !omitted && Array.isArray(result.messages)
       ? (this.isTelegram && this.telegramRows.length ? mergeTelegramTail(result.messages, this.telegramRows) : result.messages)
       : this.snap.messages;
+    let nextMessages = baseMessages;
+    if (preserveLiveComplete && liveCompletion?.unsaved && liveCompletion.unsavedText) {
+      const lastMsg = baseMessages.at(-1);
+      if (!(lastMsg?.role === 'assistant' && lastMsg.text === liveCompletion.unsavedText)) {
+        nextMessages = [...baseMessages, { role: 'assistant' as const, text: liveCompletion.unsavedText }];
+      }
+    }
+    if (preserveLiveComplete && liveCompletion?.unsaved) {
+      this.unsavedReply = true;
+      this.unsavedEpoch++;
+      this.turnNotice = 'unsaved';
+    } else if (preserveLiveComplete && liveCompletion?.warning) {
+      this.unsavedReply = false;
+      this.turnNotice = 'warning';
+    } else {
+      this.unsavedReply = false;
+      this.turnNotice = 'none';
+    }
+    if (rawSnapCursor) {
+      const { generation: snapGen, epoch: snapEpoch, sequence: snapSeq } = rawSnapCursor;
+      // Drop sealed interim entries from obsolete epochs in the same generation or ahead of a rewound cursor.
+      for (let i = this.sealedInterims.length - 1; i >= 0; i--) {
+        const entry = this.sealedInterims[i];
+        if (entry.execGen === snapGen && entry.epoch !== snapEpoch) {
+          this.sealedInterims.splice(i, 1);
+          continue;
+        }
+        if (entry.execGen === snapGen && entry.epoch === snapEpoch && entry.seq !== undefined && entry.seq > snapSeq) {
+          this.sealedInterims.splice(i, 1);
+        }
+      }
+    }
+    this.restoreLiveCompletion = undefined;
+    const notice = preserveLiveComplete && liveCompletion?.unsaved
+      ? (liveCompletion.warning || UNSAVED_TURN_NOTICE)
+      : (preserveLiveComplete && liveCompletion?.warning ? liveCompletion.warning : '');
+    const noticeTone = preserveLiveComplete && (liveCompletion?.unsaved || liveCompletion?.warning) ? 'warn' as const : undefined;
     this.set({
       runtimeId: live,
       messages: sameMessages(this.snap.messages, nextMessages) ? this.snap.messages : nextMessages,
-      running,
-      turnMarker: undefined,
-      watchPhase: running ? (snapshotText ? 'speaking' : 'working') : undefined,
-      streaming: snapshotText,
+      running: effectiveRunning,
+      activityTurn: this.activityTurn,
+      ...(effectiveRunning ? this.ensureTurnMarker() : { turnMarker: undefined }),
+      watchPhase: effectiveRunning ? (nextStreaming ? 'speaking' : 'working') : undefined,
+      streaming: nextStreaming,
       uncertain: false,
-      notice: '',
-      noticeTone: undefined,
+      ...(preserveLiveComplete && liveCompletion
+        ? { failed: liveCompletion.status === 'error', ...(liveCompletion.doneAt !== undefined ? { lastDoneAt: liveCompletion.doneAt } : {}) }
+        : {}),
+      notice,
+      noticeTone,
     });
     if (isCanonical && Array.isArray(resultRow.prompts)) {
       const prompts = synthesizeSnapshotPrompts(live, resultRow)
@@ -587,18 +1409,24 @@ export class SessionState {
     const pendingText = buffered.filter(event => event.type === 'message.delta')
       .map(event => String(record(event.payload).text ?? '')).join('');
     let represented = suffixPrefixOverlap(snapshotText, pendingText);
-    for (const event of buffered) {
-      if (represented && event.type === 'message.delta') {
-        const payload = record(event.payload);
-        const text = String(payload.text ?? '');
-        const skip = Math.min(represented, text.length);
-        represented -= skip;
-        if (skip === text.length) continue;
-        const offset = payload.offset;
-        this.apply({ ...event, payload: { ...payload, text: text.slice(skip),
-          ...(typeof offset === 'number' && Number.isInteger(offset) && offset >= 0 ? { offset: offset + skip } : {}) } });
-      } else this.apply(event);
+    this.applyingBuffered = true;
+    try {
+      for (const event of buffered) {
+        if (represented && event.type === 'message.delta') {
+          const payload = record(event.payload);
+          const text = String(payload.text ?? '');
+          const skip = Math.min(represented, text.length);
+          represented -= skip;
+          if (skip === text.length) continue;
+          const offset = payload.offset;
+          this.apply({ ...event, payload: { ...payload, text: text.slice(skip),
+            ...(typeof offset === 'number' && Number.isInteger(offset) && offset >= 0 ? { offset: offset + skip } : {}) } });
+        } else this.apply(event);
+      }
+    } finally {
+      this.applyingBuffered = false;
     }
+    if (!this.drainingFutureComplete) this.drainPendingFutureComplete();
   }
 
   private async refreshHistory(client: JsonRpcGatewayClient, generation: number) {
@@ -613,6 +1441,7 @@ export class SessionState {
       read: () => client.request<SessionHistoryResult>('session.history', { session_id: runtimeId, ...this.host.scope() }),
     });
     if (result) {
+      this.turnInterimMessages = [];
       const clearNotice = [HISTORY_FAILED_NOTICE, COMPLETED_HISTORY_FAILED_NOTICE, SENT_HISTORY_FAILED_NOTICE].includes(this.snap.notice) || this.turnNotice === 'unsaved';
       this.unsavedReply = false;
       if (this.turnNotice === 'unsaved') this.turnNotice = 'none';
@@ -638,12 +1467,13 @@ export class SessionState {
   private apply(event: GatewayEvent) {
     this.revision++;
     const payload = record(event.payload);
+    const { frame, eventGen, seq, epoch } = this.extractEventCoordinates(event, payload);
+    let advancedForNewGen = false;
     if (this.isCanonical) {
-      const frame = event as unknown as Record<string, unknown>;
-      const eventGen = frame.execution_generation ?? payload.execution_generation;
       const targetSession = event.session_id ?? this.snap.runtimeId ?? '';
       // Skip only fence/prompt bookkeeping on stale stamps so idle events still flow through.
-      const stale = targetSession ? (this.host.fences?.isStaleGeneration(this.profileKey, targetSession, eventGen) ?? false) : false;
+      const stale = (targetSession ? (this.host.fences?.isStaleGeneration(this.profileKey, targetSession, eventGen) ?? false) : false)
+        || (eventGen !== undefined && this.activityExecGen !== undefined && eventGen < this.activityExecGen);
       if (stale && (event.type === 'approval.request' || event.type === 'clarify.request')) return;
       if (['approval.request', 'clarify.request', 'approval.settled', 'clarify.settled'].includes(event.type)
         && this.promptCursor && typeof eventGen === 'number') {
@@ -654,10 +1484,38 @@ export class SessionState {
           return;
         }
       }
+      if (!stale && eventGen !== undefined) {
+        if (this.activityExecGen === undefined) {
+          this.activityExecGen = eventGen;
+        } else if (eventGen > this.activityExecGen) {
+          if (['message.start', 'message.delta', 'message.interim', 'tool.start', 'tool.complete', 'message.complete'].includes(event.type)) {
+            this.flushPendingFutureCompleteBeforeTurnChange(seq !== undefined && (epoch || eventGen !== undefined) ? `${eventGen}:${epoch}` : '', seq, eventGen);
+          }
+          this.cursor = undefined;
+          this.advanceActivityTurn(eventGen);
+          advancedForNewGen = true;
+        }
+      }
       if (!stale && event.session_id) {
         this.adoptFence(event.session_id, {
           execution_generation: eventGen,
           ...(['session.info', 'session.updated'].includes(event.type) ? { revision: frame.revision ?? payload.revision } : {}),
+        });
+      }
+      if (advancedForNewGen) {
+        // Apply generation rollover before early returns so prompt/tool events never leak prior text or watch interrupt ids.
+        if (this.acceptedLocalSubmission
+          && (this.acceptedLocalSubmission.execGen === undefined
+            || (eventGen !== undefined && eventGen > this.acceptedLocalSubmission.execGen))) {
+          this.acceptedLocalSubmission = undefined;
+        }
+        this.streamChunks = [];
+        this.parkedFutureChunks = [];
+        const closingNow = event.type === 'message.complete' && !this.isStaleOrPastComplete(event, payload);
+        this.set({
+          activityTurn: this.activityTurn,
+          streaming: '',
+          ...(!closingNow && this.snap.running ? this.ensureTurnMarker() : { turnMarker: undefined }),
         });
       }
       if (event.type === 'approval.request' || event.type === 'clarify.request') {
@@ -677,65 +1535,702 @@ export class SessionState {
         }
         return;
       }
+      if (stale && ['message.start', 'message.delta', 'message.interim', 'thinking.delta', 'tool.start', 'tool.complete', 'message.complete'].includes(event.type)) {
+        return;
+      }
+    }
+    if (event.type === 'message.complete' && this.isStaleOrPastComplete(event, payload)) {
+      const completeTurnId = typeof payload.turn_id === 'string' ? payload.turn_id : '';
+      const completeTurnKey = completeTurnId ? this.turnLedgerKey(completeTurnId, eventGen ?? this.activityExecGen) : '';
+      const seqKey = seq !== undefined && (epoch || eventGen !== undefined) ? `${eventGen ?? ''}:${epoch}` : '';
+      if (this.isCanonical) {
+        const targetSession = event.session_id ?? this.snap.runtimeId ?? '';
+        const stale = (targetSession ? (this.host.fences?.isStaleGeneration(this.profileKey, targetSession, eventGen) ?? false) : false)
+          || (eventGen !== undefined && this.activityExecGen !== undefined && eventGen < this.activityExecGen);
+        if (!stale && completeTurnId && this.streamTurnId && completeTurnId === this.streamTurnId) {
+          return;
+        }
+        const preSnapshotComplete = !!this.promptCursor
+          && eventGen !== undefined
+          && (eventGen < this.promptCursor.generation
+            || (eventGen === this.promptCursor.generation
+              && frame.replay_epoch === this.promptCursor.epoch
+              && seq !== undefined
+              && seq <= this.promptCursor.sequence));
+        const boundarySeq = seqKey ? this.turnBoundarySeqByEpoch.get(seqKey) : undefined;
+        const knownOtherTurn = !!completeTurnKey && completeTurnId !== this.streamTurnId && this.seenTurnIds.has(completeTurnKey);
+        const isProvablyPastTurn = stale
+          || preSnapshotComplete
+          || knownOtherTurn
+          || (!!completeTurnKey && this.completedTurnIds.has(completeTurnKey))
+          || (seq !== undefined && (
+            (boundarySeq !== undefined && seq <= boundarySeq)
+            || (this.currentTurnStart?.key === seqKey && seq <= this.currentTurnStart.seq)
+            || (this.verifiedTurnSeq?.key === seqKey && seq <= this.verifiedTurnSeq.maxSeq)
+            || (!completeTurnId && this.currentTurnContentSeq?.key === seqKey && seq <= this.currentTurnContentSeq.maxSeq)
+          ));
+        const startFloor = this.currentTurnStart?.key === seqKey ? this.currentTurnStart.seq : undefined;
+        const verifiedFloor = this.verifiedTurnSeq?.key === seqKey ? this.verifiedTurnSeq.minSeq : undefined;
+        const activeFloor = startFloor !== undefined && verifiedFloor !== undefined
+          ? Math.min(startFloor, verifiedFloor)
+          : (startFloor ?? verifiedFloor);
+        const canAdvanceCompletedSeq = !stale
+          && isProvablyPastTurn
+          && !!seqKey
+          && seq !== undefined
+          && (!this.snap.running || activeFloor === undefined || seq < activeFloor);
+        // Only record completion proof when the frame is provably past/stale; queue future out-of-order completions instead.
+        if (isProvablyPastTurn) {
+          const pastSubId = this.resolvePastCompleteSubmissionId(seqKey, seq, payload, eventGen ?? this.activityExecGen);
+          if (pastSubId) {
+            this.recordCompletion(eventGen ?? this.activityExecGen, pastSubId);
+            if (this.acceptedLocalSubmission?.submissionId === pastSubId) {
+              this.acceptedLocalSubmission = undefined;
+            }
+          }
+          if (!stale && completeTurnKey) {
+            addBounded(this.seenTurnIds, completeTurnKey);
+            addBounded(this.completedTurnIds, completeTurnKey);
+          }
+        } else if (!stale && seqKey && seq !== undefined) {
+          this.enqueueFutureComplete(event, completeTurnId, seqKey, seq);
+        }
+        if (canAdvanceCompletedSeq && seq !== undefined) {
+          this.recordCompletedSeq(eventGen, epoch, seq);
+          this.parkedFutureChunks = this.parkedFutureChunks.filter(chunk =>
+            !(chunk.key === seqKey && chunk.seq !== undefined && chunk.seq <= seq && (!this.streamTurnId || chunk.turnId !== this.streamTurnId)));
+          const beforeLen = this.streamChunks.length;
+          this.streamChunks = this.streamChunks.filter(chunk =>
+            !(chunk.key === seqKey && chunk.seq !== undefined && chunk.seq <= seq && (!this.streamTurnId || chunk.turnId !== this.streamTurnId)));
+          if (this.streamChunks.length !== beforeLen) {
+            this.set({ streaming: this.renderStreamChunks() });
+          }
+        }
+      }
+      return;
+    }
+    if (['message.delta', 'message.interim', 'thinking.delta', 'tool.start', 'tool.complete'].includes(event.type)
+      && this.isStaleOrPastTurnContent(event, payload)) {
+      return;
     }
     this.logActivity(event, payload);
     if (event.type === 'message.start') {
-      // 이미 받은 턴의 start가 다시 오면(재접속 재생) 새 턴이 아니다.
       const turnId = typeof payload.turn_id === 'string' ? payload.turn_id : '';
-      if (turnId && turnId === this.streamTurnId) return;
-      if (turnId) this.streamTurnId = turnId;
+      const turnKey = turnId ? this.turnLedgerKey(turnId, eventGen ?? this.activityExecGen) : '';
+      const incomingSubmissionId = typeof payload.user_submission_id === 'string' ? payload.user_submission_id : '';
+      const startStamp = this.messageStartStamp(event, payload, eventGen);
+      const seqKey = seq !== undefined && (epoch || eventGen !== undefined) ? `${eventGen ?? ''}:${epoch}` : '';
+      // Record non-stale start submission mapping before early returns so delayed local starts still link to later completions.
+      this.recordTurnStartSubmission(seqKey, seq, turnId, incomingSubmissionId, eventGen ?? this.activityExecGen);
+      const completedSeq = seqKey ? this.completedSeqByEpoch.get(seqKey) : undefined;
+      const boundarySeq = seqKey ? this.turnBoundarySeqByEpoch.get(seqKey) : undefined;
+      const postSnapshotNewTurn = this.isCanonical
+        && this.snapshotTurnOpen
+        && !!this.promptCursor
+        && eventGen === this.promptCursor.generation
+        && frame.replay_epoch === this.promptCursor.epoch
+        && seq !== undefined
+        && seq > this.promptCursor.sequence;
+      if (turnId && turnId === this.streamTurnId) {
+        if (startStamp) addBounded(this.seenStartStamps, startStamp);
+        this.localSendTurnPending = false;
+        this.pendingSubmissionId = '';
+        if (incomingSubmissionId) {
+          this.currentTurnSubmissionId = incomingSubmissionId;
+          if (this.acceptedLocalSubmission?.submissionId === incomingSubmissionId) {
+            this.acceptedLocalSubmission = undefined;
+          }
+        }
+        if (postSnapshotNewTurn) {
+          this.snapshotTurnOpen = false;
+          this.activityTurn++;
+          this.turnMarkerIssued = false;
+        }
+        this.recordTurnBoundarySeq(eventGen, epoch, seq);
+        this.observeTurnContentSeq(eventGen, epoch, seq, true);
+        this.observeVerifiedTurnSeq(turnId, eventGen, epoch, seq);
+        this.rebindMatchingTools(eventGen, seqKey, seq, turnId);
+        if (seqKey && seq !== undefined) {
+          this.restoreParkedChunks(seqKey, seq, turnId, eventGen, epoch);
+        }
+        let patch: Partial<SessionSnapshot> = {};
+        const hadEarlierChunks = !!seqKey && seq !== undefined
+          && this.streamChunks.some(chunk => chunk.key === seqKey && chunk.seq !== undefined && chunk.seq <= seq);
+        if (hadEarlierChunks) {
+          this.streamChunks = this.streamChunks.filter(chunk => !(chunk.key === seqKey && chunk.seq !== undefined && chunk.seq <= seq));
+        }
+        this.activityTurnSawStart = true;
+        if (postSnapshotNewTurn) {
+          const nextStreaming = this.renderStreamChunks();
+          patch = {
+            activityTurn: this.activityTurn,
+            ...this.ensureTurnMarker(),
+            watchPhase: nextStreaming ? 'speaking' : 'thinking',
+            streaming: nextStreaming,
+          };
+        } else {
+          if (hadEarlierChunks) patch = { streaming: this.renderStreamChunks() };
+          if (!this.turnMarkerIssued) patch = { ...patch, ...this.ensureTurnMarker() };
+        }
+        if (Object.keys(patch).length > 0) this.set(patch);
+        if (!this.drainingFutureComplete) this.drainPendingFutureComplete();
+        return;
+      }
+      if ((turnKey && this.seenTurnIds.has(turnKey)) || (startStamp && this.seenStartStamps.has(startStamp))) {
+        return;
+      }
+      if (completedSeq !== undefined && seq !== undefined && seq <= completedSeq) {
+        if (turnKey) {
+          addBounded(this.seenTurnIds, turnKey);
+          addBounded(this.completedTurnIds, turnKey);
+        }
+        if (startStamp) addBounded(this.seenStartStamps, startStamp);
+        return;
+      }
+      const preSnapshotStart = this.isCanonical
+        && !!this.promptCursor
+        && eventGen !== undefined
+        && (eventGen < this.promptCursor.generation
+          || (eventGen === this.promptCursor.generation
+            && frame.replay_epoch === this.promptCursor.epoch
+            && seq !== undefined
+            && seq <= this.promptCursor.sequence));
+      if (preSnapshotStart) {
+        if (turnKey) {
+          addBounded(this.seenTurnIds, turnKey);
+          if (!this.snap.running || (this.streamTurnId && turnId !== this.streamTurnId)) {
+            addBounded(this.completedTurnIds, turnKey);
+          }
+        }
+        if (startStamp) addBounded(this.seenStartStamps, startStamp);
+        if (this.snap.running && (!turnId || !this.streamTurnId || turnId === this.streamTurnId)) {
+          if (!this.streamTurnId || turnId === this.streamTurnId) this.activityTurnSawStart = true;
+          if (turnId && turnId === this.streamTurnId) {
+            this.observeTurnContentSeq(eventGen, epoch, seq, true);
+            this.observeVerifiedTurnSeq(turnId, eventGen, epoch, seq);
+          }
+        }
+        return;
+      }
+      const pastVerifiedStart = !!turnId
+        && !!this.streamTurnId
+        && turnId !== this.streamTurnId
+        && !!seqKey
+        && seq !== undefined
+        && this.verifiedTurnSeq?.key === seqKey
+        && this.verifiedTurnSeq.turnId === this.streamTurnId
+        && seq <= this.verifiedTurnSeq.maxSeq;
+      const pastCurrentStart = !!seqKey
+        && seq !== undefined
+        && this.currentTurnStart?.key === seqKey
+        && seq <= this.currentTurnStart.seq;
+      const pastBoundaryStart = boundarySeq !== undefined && seq !== undefined && seq <= boundarySeq;
+      if (pastVerifiedStart || pastCurrentStart || pastBoundaryStart) {
+        if (turnKey) {
+          addBounded(this.seenTurnIds, turnKey);
+          addBounded(this.completedTurnIds, turnKey);
+        }
+        if (startStamp) addBounded(this.seenStartStamps, startStamp);
+        return;
+      }
+      // Treat an untagged start as a duplicate only when the active tagged turn already reached or passed this seq.
+      if (!turnId && this.streamTurnId && seqKey && seq !== undefined
+        && this.verifiedTurnSeq?.key === seqKey
+        && this.verifiedTurnSeq.turnId === this.streamTurnId
+        && seq <= this.verifiedTurnSeq.maxSeq) {
+        if (startStamp) addBounded(this.seenStartStamps, startStamp);
+        if (postSnapshotNewTurn) {
+          this.snapshotTurnOpen = false;
+          this.localSendTurnPending = false;
+          this.pendingSubmissionId = '';
+          if (incomingSubmissionId) {
+            this.currentTurnSubmissionId = incomingSubmissionId;
+            if (this.acceptedLocalSubmission?.submissionId === incomingSubmissionId) {
+              this.acceptedLocalSubmission = undefined;
+            }
+          }
+          this.activityTurn++;
+          this.turnMarkerIssued = false;
+          this.recordTurnBoundarySeq(eventGen, epoch, seq);
+          this.observeTurnContentSeq(eventGen, epoch, seq, true);
+          this.streamChunks = this.streamChunks.filter(chunk => !(chunk.key === seqKey && chunk.seq !== undefined && chunk.seq <= seq));
+          this.rebindMatchingTools(eventGen, seqKey, seq, this.streamTurnId);
+          this.activityTurnSawStart = true;
+          const nextStreaming = this.renderStreamChunks();
+          this.set({
+            activityTurn: this.activityTurn,
+            ...this.ensureTurnMarker(),
+            watchPhase: nextStreaming ? 'speaking' : 'thinking',
+            streaming: nextStreaming,
+          });
+        } else if (!this.activityTurnSawStart && (completedSeq === undefined || seq > completedSeq)) {
+          this.recordTurnBoundarySeq(eventGen, epoch, seq);
+          this.observeTurnContentSeq(eventGen, epoch, seq, true);
+          this.restoreParkedChunks(seqKey, seq, this.streamTurnId, eventGen, epoch);
+          const beforeLen = this.streamChunks.length;
+          this.streamChunks = this.streamChunks.filter(chunk =>
+            !(chunk.key === seqKey && chunk.seq !== undefined && chunk.seq <= seq && (!chunk.turnId || chunk.turnId !== this.streamTurnId)));
+          this.rebindMatchingTools(eventGen, seqKey, seq, this.streamTurnId);
+          this.activityTurnSawStart = true;
+          if (this.streamChunks.length !== beforeLen || !this.turnMarkerIssued) {
+            this.set({
+              streaming: this.renderStreamChunks(),
+              ...(!this.turnMarkerIssued ? this.ensureTurnMarker() : {}),
+            });
+          }
+        }
+        if (!this.drainingFutureComplete) this.drainPendingFutureComplete();
+        return;
+      }
+      if (!turnId && !startStamp && event.replayed === true && this.snap.running && this.activityTurnSawStart) {
+        return;
+      }
+      const matchesLocalSend = this.localSendTurnPending
+        && !this.activityTurnSawStart
+        && (!incomingSubmissionId || !this.pendingSubmissionId || incomingSubmissionId === this.pendingSubmissionId);
+      const turnIdConflict = !!this.streamTurnId && turnId !== this.streamTurnId;
+      const afterObservedContent = !!(seqKey && seq !== undefined
+        && this.currentTurnContentSeq?.key === seqKey
+        && seq > this.currentTurnContentSeq.maxSeq);
+      const attachToServerRunning = this.serverRunning
+        && !this.activityTurnSawStart
+        && !turnIdConflict
+        && !postSnapshotNewTurn
+        && !afterObservedContent;
+      const attachToRunningTurn = (matchesLocalSend && !turnIdConflict && !afterObservedContent) || attachToServerRunning;
+      const flushedPendingComplete = !advancedForNewGen && !attachToRunningTurn
+        ? this.flushPendingFutureCompleteBeforeTurnChange(seqKey, seq, eventGen)
+        : false;
+      // Merge parked future chunks from a completed turn with live chunks strictly after this start seq.
+      const combinedChunks: typeof this.streamChunks = [];
+      const seenCoords = new Set<string>();
+      for (const chunk of [...this.parkedFutureChunks, ...this.streamChunks]) {
+        const coord = chunk.key && chunk.seq !== undefined ? `${chunk.key}:${chunk.seq}:${chunk.offset ?? ''}` : '';
+        if (coord && seenCoords.has(coord)) continue;
+        if (coord) seenCoords.add(coord);
+        combinedChunks.push(chunk);
+      }
+      const carryChunks = !advancedForNewGen && seqKey && seq !== undefined
+        ? combinedChunks.filter(chunk => chunk.key === seqKey
+            && chunk.seq !== undefined
+            && chunk.seq > seq
+            && (!turnId || !chunk.turnId || chunk.turnId === turnId))
+        : [];
+      if (seqKey && seq !== undefined) {
+        this.parkedFutureChunks = this.parkedFutureChunks.filter(chunk => chunk.key !== seqKey);
+      }
+      if (!advancedForNewGen && !attachToRunningTurn) {
+        if (this.cursor && (!turnId || this.cursor.turnId !== turnId)) this.cursor = undefined;
+        if (!flushedPendingComplete) this.advanceActivityTurn(eventGen);
+      }
+      this.snapshotTurnOpen = false;
+      this.localSendTurnPending = false;
+      this.pendingSubmissionId = '';
+      if (incomingSubmissionId) {
+        this.currentTurnSubmissionId = incomingSubmissionId;
+        if (this.acceptedLocalSubmission?.submissionId === incomingSubmissionId) {
+          this.acceptedLocalSubmission = undefined;
+        }
+      }
+      this.serverRunning = true;
+      this.restoreLiveCompletion = undefined;
+      if (turnId) {
+        this.streamTurnId = turnId;
+        addBounded(this.seenTurnIds, turnKey);
+      }
+      if (startStamp) addBounded(this.seenStartStamps, startStamp);
+      this.recordTurnBoundarySeq(eventGen, epoch, seq);
+      this.observeTurnContentSeq(eventGen, epoch, seq, true);
+      if (turnId) this.observeVerifiedTurnSeq(turnId, eventGen, epoch, seq);
+      let nextStreaming: string;
+      if (advancedForNewGen) {
+        this.streamChunks = [];
+        nextStreaming = '';
+      } else if (seqKey && seq !== undefined) {
+        this.streamChunks = attachToRunningTurn
+          ? combinedChunks.filter(chunk => !(chunk.key === seqKey && chunk.seq !== undefined && chunk.seq <= seq))
+          : carryChunks;
+        this.normalizeStreamChunks();
+        for (const chunk of this.streamChunks) {
+          this.observeTurnContentSeq(eventGen, epoch, chunk.seq);
+          if (turnId && chunk.turnId === turnId) this.observeVerifiedTurnSeq(turnId, eventGen, epoch, chunk.seq);
+        }
+        nextStreaming = this.renderStreamChunks();
+      } else if (!this.snap.running || !attachToRunningTurn) {
+        this.streamChunks = [];
+        nextStreaming = '';
+      } else {
+        nextStreaming = this.snap.streaming;
+      }
+      this.rebindMatchingTools(eventGen, seqKey, seq, turnId);
+      this.activityTurnSawStart = true;
       // 새 턴의 시작: 이전 실패 표시는 지우고, 추적에서 내린 세션이면 다시 추적한다(PC에서 시작한 턴 등).
       if (!this.wantsResume && !this.refused && !this.snap.readOnly) this.wantsResume = true;
       const clearWarning = this.turnNotice === 'warning';
       if (clearWarning) this.turnNotice = 'none';
-      this.set({ running: true, turnMarker: ++this.turnSerial, watchPhase: 'thinking', failed: false, ...(clearWarning ? { notice: '', noticeTone: undefined } : {}), ...(!this.snap.running ? { streaming: '' } : {}) });
+      this.set({
+        running: true,
+        ...this.ensureTurnMarker(),
+        activityTurn: this.activityTurn,
+        watchPhase: nextStreaming ? 'speaking' : 'thinking',
+        failed: false,
+        ...(clearWarning ? { notice: '', noticeTone: undefined } : {}),
+        streaming: nextStreaming,
+      });
     } else if (event.type === 'message.delta') {
       // Canonical viewer turns emit { text: null } segment boundaries before tool output.
       if (typeof payload.text !== 'string' || !payload.text) return;
-      let text = payload.text;
+      const chunkKey = seq !== undefined && (epoch || eventGen !== undefined) ? `${eventGen ?? ''}:${epoch}` : '';
+      // Deduplicate against active streamChunks so replay_gap restores and buffered duplicates stay consistent.
+      if (chunkKey && seq !== undefined && this.streamChunks.some(chunk => chunk.key === chunkKey && chunk.seq === seq)) return;
+      const deltaTurnId = typeof payload.turn_id === 'string' ? payload.turn_id : '';
+      const deltaTurnKey = deltaTurnId ? this.turnLedgerKey(deltaTurnId, eventGen ?? this.activityExecGen) : '';
       const stamp = segmentStamp(payload);
-      if (stamp) {
-        const admitted = admitSegmentDelta(this.cursor, stamp, text);
-        this.cursor = admitted.cursor;
-        text = admitted.text;
-        if (!text) return;
+      const stampTurnKey = stamp ? this.turnLedgerKey(stamp.turnId, eventGen ?? this.activityExecGen) : '';
+      if (stamp && this.sealedInterims.some(entry =>
+        entry.turnKey === stampTurnKey && entry.segment !== undefined && stamp.segment <= entry.segment)) {
+        return;
       }
-      this.set({ streaming: this.snap.streaming + text, running: true, watchPhase: 'speaking' });
+      if (chunkKey && seq !== undefined && this.sealedInterims.some(entry =>
+        entry.key === chunkKey
+        && entry.seq !== undefined
+        && seq <= entry.seq
+        && (!stamp || entry.turnKey !== stampTurnKey || entry.segment === undefined))) {
+        return;
+      }
+      const parkedIndex = chunkKey && seq !== undefined
+        ? this.parkedFutureChunks.findIndex(chunk => chunk.key === chunkKey && chunk.seq === seq)
+        : -1;
+      if (parkedIndex >= 0) {
+        // Ignore duplicate untagged replays while keeping the parked chunk intact; replace it when a tagged/stamped copy arrives.
+        if (!deltaTurnId && !stamp) return;
+        this.parkedFutureChunks.splice(parkedIndex, 1);
+      }
+      const freshFirstSegmentAfterSnapshot = this.isCanonical
+        && this.snapshotTurnOpen
+        && this.snap.streaming.length > 0
+        && !!stamp
+        && stamp.segment === 0
+        && stamp.offset === 0
+        && !!this.promptCursor
+        && eventGen === this.promptCursor.generation
+        && frame.replay_epoch === this.promptCursor.epoch
+        && seq !== undefined
+        && seq > this.promptCursor.sequence;
+      const prevFloor = chunkKey ? Math.max(
+        this.verifiedTurnSeq?.key === chunkKey ? this.verifiedTurnSeq.maxSeq : -1,
+        this.currentTurnStart?.key === chunkKey ? this.currentTurnStart.seq : -1,
+        this.completedSeqByEpoch.get(chunkKey) ?? -1,
+        this.promptCursor && `${this.promptCursor.generation}:${this.promptCursor.epoch}` === chunkKey
+          ? this.promptCursor.sequence : -1,
+      ) : -1;
+      const collectPreservedUntagged = () => chunkKey && seq !== undefined
+        ? this.streamChunks.filter(chunk => !chunk.turnId
+            && chunk.key === chunkKey
+            && chunk.seq !== undefined
+            && (chunk.seq > seq || (chunk.seq > prevFloor && chunk.seq < seq)))
+        : [];
+      let advancedForDeltaTurn = false;
+      let preservedUntagged: typeof this.streamChunks = [];
+      if (deltaTurnId) {
+        if (!this.streamTurnId) {
+          if (freshFirstSegmentAfterSnapshot) {
+            preservedUntagged = collectPreservedUntagged();
+            this.cursor = undefined;
+            this.advanceActivityTurn(eventGen);
+            advancedForDeltaTurn = true;
+          }
+          this.streamTurnId = deltaTurnId;
+          addBounded(this.seenTurnIds, deltaTurnKey);
+        } else if (deltaTurnId !== this.streamTurnId && !this.seenTurnIds.has(deltaTurnKey)) {
+          const flushed = this.flushPendingFutureCompleteBeforeTurnChange(chunkKey, seq, eventGen);
+          preservedUntagged = collectPreservedUntagged();
+          this.cursor = undefined;
+          if (!flushed) this.advanceActivityTurn(eventGen);
+          this.streamTurnId = deltaTurnId;
+          addBounded(this.seenTurnIds, deltaTurnKey);
+          advancedForDeltaTurn = true;
+        }
+      }
+      let pieces: Array<{ offset?: number; text: string }>;
+      if (stamp) {
+        const effectiveOffset = stamp.offset ?? 0;
+        const effectiveStamp = stamp.offset !== undefined ? stamp : { ...stamp, offset: effectiveOffset };
+        const admitted = admitSegmentDelta(this.cursor, effectiveStamp, payload.text);
+        if (!this.cursor || this.cursor.turnId !== stamp.turnId
+          || stamp.segment > this.cursor.segment
+          || (stamp.segment === this.cursor.segment && admitted.cursor.end > this.cursor.end)) {
+          this.cursor = admitted.cursor;
+        }
+        pieces = this.sliceUnseenSegmentPieces(stamp.turnId, stamp.segment, effectiveOffset, payload.text);
+      } else {
+        pieces = [{ text: payload.text }];
+      }
+      if (!pieces.length) {
+        if (advancedForDeltaTurn) {
+          this.streamChunks = [...preservedUntagged];
+          if (chunkKey) {
+            const parkFloor = Math.max(
+              this.completedSeqByEpoch.get(chunkKey) ?? -1,
+              this.currentTurnStart?.key === chunkKey ? this.currentTurnStart.seq : -1,
+            );
+            this.restoreParkedChunks(chunkKey, parkFloor, deltaTurnId, eventGen, epoch);
+          }
+          this.set({ activityTurn: this.activityTurn, ...this.ensureTurnMarker(), streaming: this.renderStreamChunks() });
+        }
+        return;
+      }
+      if (advancedForDeltaTurn) {
+        this.streamChunks = [...preservedUntagged];
+        for (const chunk of preservedUntagged) {
+          this.observeTurnContentSeq(eventGen, epoch, chunk.seq);
+        }
+        this.rebindMatchingTools(eventGen, '', undefined, deltaTurnId);
+      } else if (advancedForNewGen) {
+        this.streamChunks = [];
+      }
+      if (chunkKey) {
+        const parkFloor = Math.max(
+          this.completedSeqByEpoch.get(chunkKey) ?? -1,
+          this.currentTurnStart?.key === chunkKey ? this.currentTurnStart.seq : -1,
+        );
+        this.restoreParkedChunks(chunkKey, parkFloor, deltaTurnId, eventGen, epoch);
+      }
+      this.observeTurnContentSeq(eventGen, epoch, seq);
+      if (deltaTurnId) this.observeVerifiedTurnSeq(deltaTurnId, eventGen, epoch, seq);
+      this.serverRunning = true;
+      this.restoreLiveCompletion = undefined;
+      for (const piece of pieces) {
+        this.appendStreamChunk(chunkKey, seq, deltaTurnId, piece.text, stamp?.segment, piece.offset);
+      }
+      this.set({
+        streaming: this.renderStreamChunks(),
+        running: true,
+        ...this.ensureTurnMarker(),
+        watchPhase: 'speaking',
+        ...(advancedForDeltaTurn || advancedForNewGen ? { activityTurn: this.activityTurn } : {}),
+      });
     } else if (event.type === 'message.interim') {
+      const interimTurnId = typeof payload.turn_id === 'string' ? payload.turn_id : '';
+      const interimTurnKey = interimTurnId ? this.turnLedgerKey(interimTurnId, eventGen ?? this.activityExecGen) : '';
+      const chunkKey = seq !== undefined && (epoch || eventGen !== undefined) ? `${eventGen ?? ''}:${epoch}` : '';
       const stamp = segmentStamp(payload);
+      const sealTurnKey = stamp ? this.turnLedgerKey(stamp.turnId, eventGen ?? this.activityExecGen) : interimTurnKey;
+      if (chunkKey && seq !== undefined) {
+        const sameSeq = this.sealedInterims.find(entry => entry.key === chunkKey && entry.seq === seq);
+        if (sameSeq) {
+          if (!sameSeq.turnId && interimTurnId) {
+            sameSeq.turnId = interimTurnId;
+            sameSeq.turnKey = interimTurnKey;
+          }
+          if (sameSeq.segment === undefined && stamp) sameSeq.segment = stamp.segment;
+          return;
+        }
+      }
+      if (stamp && this.sealedInterims.some(entry => entry.turnKey === sealTurnKey && entry.segment === stamp.segment)) {
+        return;
+      }
       if (stamp) {
         const admitted = admitSegmentSeal(this.cursor, stamp);
-        this.cursor = admitted.cursor;
-        if (!admitted.fresh) return; // 이미 봉인한 segment의 재전송
+        if (!this.cursor || this.cursor.turnId !== stamp.turnId || stamp.segment >= this.cursor.segment) {
+          this.cursor = admitted.cursor;
+        }
       }
       const text = typeof payload.text === 'string' ? payload.text : '';
-      this.set({ streaming: '', running: true, watchPhase: 'speaking', ...(text ? { messages: [...this.snap.messages, { role: 'assistant', text }] } : {}) });
+      this.sealedInterims.push({
+        execGen: eventGen ?? this.activityExecGen,
+        epoch,
+        key: chunkKey,
+        seq,
+        turnId: stamp ? stamp.turnId : interimTurnId,
+        turnKey: sealTurnKey,
+        ...(stamp ? { segment: stamp.segment } : {}),
+        text,
+      });
+      while (this.sealedInterims.length > 64) this.sealedInterims.shift();
+      let advancedForInterimTurn = false;
+      if (interimTurnId) {
+        if (!this.streamTurnId) {
+          this.streamTurnId = interimTurnId;
+          addBounded(this.seenTurnIds, interimTurnKey);
+        } else if (interimTurnId !== this.streamTurnId && !this.seenTurnIds.has(interimTurnKey)) {
+          const flushed = this.flushPendingFutureCompleteBeforeTurnChange(chunkKey, seq, eventGen);
+          this.cursor = undefined;
+          if (!flushed) this.advanceActivityTurn(eventGen);
+          this.streamTurnId = interimTurnId;
+          addBounded(this.seenTurnIds, interimTurnKey);
+          advancedForInterimTurn = true;
+        }
+      }
+      if (advancedForInterimTurn) this.rebindMatchingTools(eventGen, '', undefined, interimTurnId);
+      if (chunkKey) {
+        const parkFloor = Math.max(
+          this.completedSeqByEpoch.get(chunkKey) ?? -1,
+          this.currentTurnStart?.key === chunkKey ? this.currentTurnStart.seq : -1,
+        );
+        this.restoreParkedChunks(chunkKey, parkFloor, interimTurnId, eventGen, epoch);
+      }
+      this.observeTurnContentSeq(eventGen, epoch, seq);
+      if (interimTurnId) this.observeVerifiedTurnSeq(interimTurnId, eventGen, epoch, seq);
+      if (stamp) {
+        this.streamChunks = this.streamChunks.filter(chunk => {
+          if (chunk.turnId === stamp.turnId) {
+            if (chunk.segment !== undefined) return chunk.segment > stamp.segment;
+            return chunkKey && seq !== undefined && chunk.key === chunkKey && chunk.seq !== undefined ? chunk.seq > seq : false;
+          }
+          if (!chunk.turnId && chunkKey && seq !== undefined && chunk.key === chunkKey && chunk.seq !== undefined) {
+            return chunk.seq > seq;
+          }
+          return chunk.key === chunkKey && chunk.seq !== undefined && seq !== undefined ? chunk.seq > seq : true;
+        });
+      } else if (chunkKey && seq !== undefined) {
+        this.streamChunks = this.streamChunks.filter(chunk => {
+          if (chunk.key === chunkKey && chunk.seq !== undefined) return chunk.seq > seq;
+          return interimTurnId ? chunk.turnId !== interimTurnId : false;
+        });
+      } else if (interimTurnId) {
+        this.streamChunks = this.streamChunks.filter(chunk => chunk.turnId !== interimTurnId);
+      } else {
+        this.streamChunks = [];
+      }
+      let nextMessages: TranscriptMessage[] | undefined;
+      if (text) {
+        const suffixStart = this.snap.messages.length - this.turnInterimMessages.length;
+        const suffixMatches = suffixStart >= 0
+          && this.turnInterimMessages.every((entry, index) => this.snap.messages[suffixStart + index] === entry.message);
+        if (!suffixMatches) this.turnInterimMessages = [];
+        const baseMessages = this.snap.messages.slice(0, this.snap.messages.length - this.turnInterimMessages.length);
+        const newEntry = {
+          ...(stamp ? { segment: stamp.segment } : {}),
+          key: chunkKey,
+          seq,
+          order: ++this.streamChunkOrder,
+          message: { role: 'assistant' as const, text },
+        };
+        const insertAt = this.turnInterimMessages.findIndex(existing =>
+          newEntry.segment !== undefined && existing.segment !== undefined
+            ? existing.segment > newEntry.segment
+            : (!!newEntry.key && existing.key === newEntry.key
+              && newEntry.seq !== undefined && existing.seq !== undefined
+              && existing.seq > newEntry.seq));
+        if (insertAt >= 0) this.turnInterimMessages.splice(insertAt, 0, newEntry);
+        else this.turnInterimMessages.push(newEntry);
+        nextMessages = [...baseMessages, ...this.turnInterimMessages.map(entry => entry.message)];
+      }
+      this.serverRunning = true;
+      this.restoreLiveCompletion = undefined;
+      this.set({
+        streaming: this.renderStreamChunks(),
+        running: true,
+        ...this.ensureTurnMarker(),
+        watchPhase: 'speaking',
+        ...(advancedForInterimTurn || advancedForNewGen ? { activityTurn: this.activityTurn } : {}),
+        ...(nextMessages ? { messages: nextMessages } : {}),
+      });
     } else if (event.type === 'thinking.delta' && this.snap.running) {
       this.set({ watchPhase: 'thinking' });
     } else if (event.type === 'tool.start' && this.snap.running) {
+      const toolTurnId = typeof payload.turn_id === 'string' ? payload.turn_id : '';
+      this.observeTurnToolSeq(eventGen, epoch, seq);
+      if (toolTurnId) this.observeVerifiedTurnSeq(toolTurnId, eventGen, epoch, seq);
       this.set({ watchPhase: 'working' });
     } else if (event.type === 'tool.complete' && this.snap.running) {
+      const toolTurnId = typeof payload.turn_id === 'string' ? payload.turn_id : '';
+      this.observeTurnToolSeq(eventGen, epoch, seq);
+      if (toolTurnId) this.observeVerifiedTurnSeq(toolTurnId, eventGen, epoch, seq);
       this.set({ watchPhase: toolCompleteError(payload) ? 'tool-error' : 'working' });
     } else if (event.type === 'message.complete') {
       const status = typeof payload.status === 'string' && payload.status ? payload.status : 'complete';
       const warning = typeof payload.warning === 'string' ? payload.warning.trim() : '';
       const unsaved = typeof payload.unsaved === 'string' ? payload.unsaved.trim() !== '' : payload.unsaved === true;
+      const completeTurnId = typeof payload.turn_id === 'string' ? payload.turn_id : '';
+      const completeTurnKey = completeTurnId ? this.turnLedgerKey(completeTurnId, eventGen ?? this.activityExecGen) : '';
+      const completedSubId = this.extractCompleteSubmissionId(payload);
+      const completedGen = eventGen ?? this.activityExecGen;
+      const chunkKey = seq !== undefined && (epoch || eventGen !== undefined) ? `${eventGen ?? ''}:${epoch}` : '';
+      if (completeTurnKey) {
+        addBounded(this.seenTurnIds, completeTurnKey);
+        addBounded(this.completedTurnIds, completeTurnKey);
+      }
+      this.serverRunning = false;
+      this.snapshotTurnOpen = false;
+      const futureChunks = chunkKey && seq !== undefined
+        ? this.streamChunks.filter(chunk => chunk.key === chunkKey && chunk.seq !== undefined && chunk.seq > seq && !chunk.turnId)
+        : [];
+      const completingStreamed = futureChunks.length > 0
+        ? this.streamChunks.filter(chunk => !futureChunks.includes(chunk)).map(chunk => chunk.text).join('')
+        : this.snap.streaming;
+      const mergedParked: typeof this.parkedFutureChunks = [];
+      const seenParked = new Set<string>();
+      for (const chunk of [
+        ...this.parkedFutureChunks.filter(existing => !(existing.key === chunkKey && existing.seq !== undefined && seq !== undefined && existing.seq <= seq)),
+        ...futureChunks,
+      ]) {
+        const coord = chunk.key && chunk.seq !== undefined ? `${chunk.key}:${chunk.seq}:${chunk.offset ?? ''}` : '';
+        if (coord && seenParked.has(coord)) continue;
+        if (coord) seenParked.add(coord);
+        mergedParked.push(chunk);
+      }
+      this.parkedFutureChunks = mergedParked;
+      this.streamChunks = [];
+      this.recordCompletion(completedGen, completedSubId);
+      this.recordTurnBoundarySeq(eventGen, epoch, seq);
+      this.recordCompletedSeq(eventGen, epoch, seq);
+      this.currentTurnStart = undefined;
+      let keepRunningForAcceptedLocal = false;
+      if (this.acceptedLocalSubmission) {
+        const pendingLocal = this.acceptedLocalSubmission;
+        const supersededByHigherGen = completedGen !== undefined
+          && pendingLocal.execGen !== undefined
+          && completedGen > pendingLocal.execGen;
+        const sameOrAnonymous = !completedSubId || completedSubId === pendingLocal.submissionId;
+        if (supersededByHigherGen || (sameOrAnonymous
+          && (completedGen === undefined || pendingLocal.execGen === undefined || completedGen >= pendingLocal.execGen))) {
+          this.acceptedLocalSubmission = undefined;
+        } else {
+          keepRunningForAcceptedLocal = true;
+        }
+      }
+      const nextExecGen = keepRunningForAcceptedLocal && this.acceptedLocalSubmission?.execGen !== undefined
+        ? this.acceptedLocalSubmission.execGen : this.activityExecGen;
       const finish = () => { if (!this.detached) this.host.ended(this); };
+      const doneAt = status === 'complete' ? this.host.now() : undefined;
       if (unsaved) {
         const payloadText = typeof payload.text === 'string' ? payload.text : '';
-        const streamed = this.snap.streaming;
+        const streamed = completingStreamed;
         const lastMessage = this.snap.messages.at(-1);
         const alreadySealed = !streamed && !!payloadText && lastMessage?.role === 'assistant' && lastMessage.text === payloadText;
         const replyText = streamed || (alreadySealed ? '' : payloadText);
         const nextMessages = replyText ? [...this.snap.messages, { role: 'assistant' as const, text: replyText }] : this.snap.messages;
+        if (this.restorePending && !keepRunningForAcceptedLocal && seq !== undefined) {
+          this.restoreLiveCompletion = {
+            runtimeId: this.snap.runtimeId ?? '',
+            execGen: completedGen,
+            epoch,
+            key: chunkKey,
+            seq,
+            turnId: completeTurnId,
+            status,
+            unsaved: true,
+            unsavedText: replyText || (alreadySealed ? payloadText : ''),
+            warning,
+            doneAt,
+          };
+        }
         this.unsavedReply = true;
         this.unsavedEpoch++;
         this.turnNotice = 'unsaved';
+        this.advanceActivityTurn(nextExecGen);
+        if (keepRunningForAcceptedLocal && this.acceptedLocalSubmission) {
+          this.localSendTurnPending = true;
+          this.pendingSubmissionId = this.acceptedLocalSubmission.submissionId;
+        }
         this.set({
-          running: false,
-          turnMarker: undefined,
-          watchPhase: undefined,
-          ...(status === 'complete' ? { lastDoneAt: this.host.now() } : {}),
+          ...(keepRunningForAcceptedLocal
+            ? { running: true, ...this.ensureTurnMarker(), watchPhase: 'thinking' as const }
+            : { running: false, turnMarker: undefined, watchPhase: undefined }),
+          activityTurn: this.activityTurn,
+          ...(doneAt !== undefined ? { lastDoneAt: doneAt } : {}),
           failed: status === 'error',
           streaming: '',
           messages: nextMessages,
@@ -744,14 +2239,40 @@ export class SessionState {
           ...(this.snap.historyState === 'loading' ? { historyState: 'ready' } : {}),
         });
         finish();
+        if (!this.drainingFutureComplete) this.drainPendingFutureComplete();
         return;
       }
+      if (this.restorePending && !keepRunningForAcceptedLocal && seq !== undefined) {
+        this.restoreLiveCompletion = {
+          runtimeId: this.snap.runtimeId ?? '',
+          execGen: completedGen,
+          epoch,
+          key: chunkKey,
+          seq,
+          turnId: completeTurnId,
+          status,
+          unsaved: false,
+          unsavedText: '',
+          warning,
+          doneAt,
+        };
+      }
       if (warning) this.turnNotice = 'warning';
-      this.set({ running: false, turnMarker: undefined, watchPhase: undefined,
-        ...(status === 'complete' ? { lastDoneAt: this.host.now() } : {}),
+      this.advanceActivityTurn(nextExecGen);
+      if (keepRunningForAcceptedLocal && this.acceptedLocalSubmission) {
+        this.localSendTurnPending = true;
+        this.pendingSubmissionId = this.acceptedLocalSubmission.submissionId;
+      }
+      this.set({
+        ...(keepRunningForAcceptedLocal
+          ? { running: true, ...this.ensureTurnMarker(), watchPhase: 'thinking' as const, streaming: '' }
+          : { running: false, turnMarker: undefined, watchPhase: undefined, ...(futureChunks.length > 0 ? { streaming: completingStreamed } : {}) }),
+        activityTurn: this.activityTurn,
+        ...(doneAt !== undefined ? { lastDoneAt: doneAt } : {}),
         // 가장 최근 턴의 결과가 이긴다: error만 실패를 남기고 complete·interrupted는 지운다.
         failed: status === 'error',
-        ...(warning ? { notice: warning, noticeTone: 'warn' as const } : {}) });
+        ...(warning ? { notice: warning, noticeTone: 'warn' as const } : {}),
+      });
       const client = this.host.client();
       if (client) {
         const generation = this.host.generation();
@@ -768,6 +2289,9 @@ export class SessionState {
       this.turnNotice = 'none';
       this.set({ notice: '서버 오류 이벤트를 받았어요. 상태를 확인해주세요.', noticeTone: undefined });
     }
+    if (!this.drainingFutureComplete && ['message.start', 'message.delta', 'message.interim', 'tool.start', 'tool.complete', 'message.complete'].includes(event.type)) {
+      this.drainPendingFutureComplete();
+    }
   }
 
   /** 도구·턴·오류 이벤트를 최근 활동에 남긴다. 원문 인자·결과는 담지 않는다. */
@@ -779,9 +2303,27 @@ export class SessionState {
       if (!toolId) return;
       const tool = typeof payload.name === 'string' ? payload.name : undefined;
       if (event.type === 'tool.start') {
+        const { eventGen, seq, epoch } = this.extractEventCoordinates(event, payload);
+        const coordKey = seq !== undefined && (epoch || eventGen !== undefined) ? `${eventGen ?? ''}:${epoch}` : '';
+        const toolTurnId = typeof payload.turn_id === 'string' ? payload.turn_id : '';
+        const entryKey = `${runtimeId}:${toolId}:start`;
+        if (coordKey || toolTurnId) {
+          this.toolStartCoords.set(entryKey, { execGen: eventGen, key: coordKey, seq, turnId: toolTurnId });
+          while (this.toolStartCoords.size > 64) {
+            const oldest = this.toolStartCoords.keys().next().value;
+            if (oldest === undefined) break;
+            this.toolStartCoords.delete(oldest);
+          }
+        }
         const context = typeof payload.context === 'string' ? payload.context.slice(0, 120) : '';
-        this.host.activity({ key: `${runtimeId}:${toolId}:start`, kind: 'tool.start', runtimeSessionId: runtimeId,
-          ...(tool ? { tool } : {}), ...(context ? { detail: context } : {}) });
+        this.host.activity({ key: entryKey, kind: 'tool.start', runtimeSessionId: runtimeId,
+          turn: this.activityTurn, ...(tool ? { tool } : {}), ...(context ? { detail: context } : {}) });
+        const sameGen = eventGen === undefined || this.activityExecGen === undefined || eventGen === this.activityExecGen;
+        if (sameGen && ((toolTurnId && toolTurnId === this.streamTurnId)
+          || (coordKey && seq !== undefined && this.currentTurnStart?.key === coordKey && seq > this.currentTurnStart.seq
+            && (!this.streamTurnId || !toolTurnId || toolTurnId === this.streamTurnId)))) {
+          this.host.rebindActivityTurn?.(entryKey, this.activityTurn);
+        }
       } else {
         const durationS = typeof payload.duration_s === 'number' && Number.isFinite(payload.duration_s) ? payload.duration_s : undefined;
         this.host.activity({ key: `${runtimeId}:${toolId}:complete`, kind: 'tool.complete', runtimeSessionId: runtimeId,
@@ -875,7 +2417,28 @@ export class SessionState {
     const uploading = attachments.length > 0;
     this.unsavedReply = false;
     this.turnNotice = 'none';
-    this.set({ running: true, turnMarker: undefined, watchPhase: 'thinking', streaming: '', notice: '', noticeTone: undefined, failed: false, uncertain: false, ...(uploading ? { uploading: true } : {}) });
+    const sameLiveRuntime = () => !this.detached
+      && generation === this.host.generation()
+      && client === this.host.client()
+      && runtimeId === this.snap.runtimeId
+      && !this.refused
+      && !this.snap.readOnly;
+    const keepLiveRunning = () => sameLiveRuntime() && this.serverRunning;
+    const stopSendRunning = (): Partial<SessionSnapshot> => {
+      this.localSendTurnPending = false;
+      this.pendingSubmissionId = '';
+      if (keepLiveRunning()) return {};
+      return { running: false, turnMarker: undefined, watchPhase: undefined };
+    };
+    if (!this.serverRunning) {
+      this.advanceActivityTurn();
+    }
+    this.streamChunks = [];
+    this.parkedFutureChunks = [];
+    this.turnInterimMessages = [];
+    this.pendingFutureCompletes.length = 0;
+    this.futureCompleteDrainToken++;
+    this.set({ running: true, ...this.ensureTurnMarker(), activityTurn: this.activityTurn, watchPhase: 'thinking', streaming: '', notice: '', noticeTone: undefined, failed: false, uncertain: false, ...(uploading ? { uploading: true } : {}) });
     let prompt = text;
     let staged: string[] = [];
     const canonicalAttachments: Array<{ path: string; mime: string }> = [];
@@ -922,31 +2485,82 @@ export class SessionState {
         imageRejected: isCanonical ? undefined : paths => recordImages(paths),
       }, text, attachments);
       staged = outcome.stagedImagePaths;
-      if (!outcome.ok) return this.failUpload(outcome, client, runtimeId, scope, clearImages, stillCurrent, onDetached, wireMode);
+      if (!outcome.ok) return this.failUpload(outcome, client, runtimeId, scope, clearImages, stillCurrent, onDetached, wireMode, () => stopSendRunning());
       prompt = outcome.prompt;
       this.set({ uploading: false });
       if (!stillCurrent()) {
         const notice = '첨부 업로드 중 연결이 바뀌었어요. 서버 기록을 확인해주세요.';
-        this.set({ running: false, uncertain: true, notice });
+        this.set({ ...stopSendRunning(), ...(keepLiveRunning() ? {} : { uncertain: true }), notice });
         throw new SendFailure('uncertain', notice);
       }
     }
     if (!isCanonical && staged.length) recordImages(staged, true);
+    let lastReceiptGen: number | undefined;
     try {
+      const submissionId = isCanonical ? createWireId() : '';
+      if (!this.serverRunning) {
+        this.localSendTurnPending = true;
+        this.pendingSubmissionId = submissionId;
+      }
       const submitParams = isCanonical
         ? buildCanonicalSubmitParams({
             session_id: runtimeId,
             text: prompt,
+            submission_id: submissionId,
             ...scope,
             ...(canonicalAttachments.length ? { attachments: canonicalAttachments } : {}),
           })
         : { session_id: runtimeId, ...scope, text: prompt, surface: 'gui' };
+      const completionMark = this.completionSeq;
       const receipt = record(await client.request('prompt.submit', submitParams, promptSubmitTimeoutMs));
+      lastReceiptGen = typeof receipt.execution_generation === 'number' && Number.isInteger(receipt.execution_generation)
+        ? receipt.execution_generation : undefined;
       if (isCanonical) {
         this.adoptFence(runtimeId, receipt);
         const admission = classifyCanonicalAdmission(receipt.status);
+        const completions = this.recentCompletions.filter(item => item.id > completionMark);
+        const receiptAlreadyCompleted = completions.some(item => {
+          if (submissionId && item.submissionId) {
+            if (item.submissionId === submissionId) return true;
+            return lastReceiptGen !== undefined && item.execGen !== undefined && item.execGen > lastReceiptGen;
+          }
+          if (this.serverRunning) {
+            return lastReceiptGen !== undefined && item.execGen !== undefined && item.execGen > lastReceiptGen;
+          }
+          if (lastReceiptGen !== undefined && item.execGen !== undefined) {
+            return item.execGen >= lastReceiptGen;
+          }
+          return true;
+        });
+        const staleAcceptedGen = lastReceiptGen !== undefined
+          && this.activityExecGen !== undefined
+          && lastReceiptGen < this.activityExecGen;
+        if (admission === 'accepted' && !staleAcceptedGen && !receiptAlreadyCompleted) {
+          const effectiveReceiptGen = lastReceiptGen
+            ?? this.activityExecGen
+            ?? this.host.fences?.get(this.profileKey, runtimeId)?.executionGeneration;
+          if (submissionId && !(this.serverRunning && this.currentTurnSubmissionId === submissionId)) {
+            this.acceptedLocalSubmission = { submissionId, execGen: effectiveReceiptGen };
+          }
+          if (lastReceiptGen !== undefined && this.activityExecGen === undefined) {
+            this.activityExecGen = lastReceiptGen;
+          }
+          if (lastReceiptGen !== undefined && this.activityExecGen !== undefined && lastReceiptGen > this.activityExecGen) {
+            this.cursor = undefined;
+            this.advanceActivityTurn(lastReceiptGen);
+            this.streamChunks = [];
+            this.localSendTurnPending = true;
+            this.pendingSubmissionId = submissionId;
+            this.set({ running: true, ...this.ensureTurnMarker(), activityTurn: this.activityTurn, watchPhase: 'thinking', streaming: '' });
+          } else if (!this.snap.running) {
+            this.streamChunks = [];
+            this.localSendTurnPending = true;
+            this.pendingSubmissionId = submissionId;
+            this.set({ running: true, ...this.ensureTurnMarker(), activityTurn: this.activityTurn, watchPhase: 'thinking', streaming: '' });
+          }
+        }
         if (admission === 'terminal') {
-          this.set({ running: false, notice: SUBMIT_REJECTED_NOTICE });
+          this.set({ ...stopSendRunning(), notice: SUBMIT_REJECTED_NOTICE });
           throw new SendFailure('rejected', '전송 종료');
         }
         if (admission === 'unknown') {
@@ -969,30 +2583,34 @@ export class SessionState {
       const reason = error instanceof JsonRpcGatewayError ? (error.data as { reason?: unknown } | undefined)?.reason : undefined;
       if (error instanceof JsonRpcGatewayError && error.code === 4090 && reason === 'SESSION_OWNER_UNCONFIRMED') {
         // 소유자가 접수를 확인하지 못한 4090은 큐에 들어갔을 수 있어 거절이 아니라 불확실이다(데스크톱과 같음).
-        this.set({ running: false, uncertain: true, notice: OWNER_UNCONFIRMED_NOTICE });
+        this.set({ ...stopSendRunning(), ...(keepLiveRunning() ? {} : { uncertain: true }), notice: OWNER_UNCONFIRMED_NOTICE });
         throw new SendFailure('uncertain', '전송 결과 미확인');
       }
       if (error instanceof JsonRpcGatewayError && typeof error.code === 'number' && SUBMIT_PRE_ADMISSION_ERRORS.has(error.code)) {
         if (!isCanonical && staged.length) recordImages(staged);
         // 거절됐으니 스테이징한 이미지는 이 세션에 남기지 않는다. 해제를 확인하지 못하면 불확실이다.
         if (staged.length && await detachStagedImages({ client, runtimeId, scope, wireMode, stillCurrent, onDetached }, staged) === 'uncertain') {
-          this.set({ running: false, uncertain: true, notice: DETACH_UNCERTAIN_NOTICE });
+          this.set({ ...stopSendRunning(), ...(keepLiveRunning() ? {} : { uncertain: true }), notice: DETACH_UNCERTAIN_NOTICE });
           throw new SendFailure('uncertain', DETACH_UNCERTAIN_NOTICE);
         }
         if (!await clearImages()) {
-          this.set({ running: false, uncertain: true, notice: IMAGE_STORE_NOTICE });
+          this.set({ ...stopSendRunning(), ...(keepLiveRunning() ? {} : { uncertain: true }), notice: IMAGE_STORE_NOTICE });
           throw new SendFailure('uncertain', IMAGE_STORE_NOTICE);
         }
         // 서버가 명시적으로 거절했다. 4090(동시 실행 상한)만 서버의 정적 안내문을 쓰고, 나머지는 고정 문구다.
-        this.set({ running: false, notice: error.code === 4090 ? (error.message && error.message !== 'Hermes RPC failed' ? error.message : CAP_NOTICE) : SUBMIT_REJECTED_NOTICE });
+        this.set({ ...stopSendRunning(), notice: error.code === 4090 ? (error.message && error.message !== 'Hermes RPC failed' ? error.message : CAP_NOTICE) : SUBMIT_REJECTED_NOTICE });
         throw new SendFailure('rejected', '전송 거절');
       }
       // ACK가 접수 뒤에 사라졌을 수 있다: 재전송하지 않고 복원이 진실을 보인다.
-      this.set({ running: false, uncertain: true, notice: SUBMIT_UNCERTAIN_NOTICE });
+      this.set({ ...stopSendRunning(), ...(keepLiveRunning() ? {} : { uncertain: true }), notice: SUBMIT_UNCERTAIN_NOTICE });
       throw new SendFailure('uncertain', '전송 결과 미확인');
     }
     if (!await clearImages()) this.set({ notice: IMAGE_STORE_NOTICE });
-    if (!this.unsavedReply) {
+    const staleAcceptedReceipt = isCanonical
+      && lastReceiptGen !== undefined
+      && this.activityExecGen !== undefined
+      && lastReceiptGen < this.activityExecGen;
+    if (!this.unsavedReply && !staleAcceptedReceipt) {
       const unsavedEpoch = this.unsavedEpoch;
       const historyFailed = () => { if (stillCurrent() && unsavedEpoch === this.unsavedEpoch) this.set({ notice: SENT_HISTORY_FAILED_NOTICE, noticeTone: undefined, historyState: 'failed' }); };
       await this.refreshHistory(client, generation)
@@ -1003,23 +2621,26 @@ export class SessionState {
   }
 
   /** 업로드가 끝나지 않은 첨부 전송을 정리하고 호출자에게 실패를 던진다. 거절이면 스테이징한 이미지를 먼저 해제한다. */
-  private async failUpload(outcome: Extract<UploadOutcome, { ok: false }>, client: JsonRpcGatewayClient, runtimeId: string, scope: { profile?: string }, clearImages: () => Promise<boolean>, stillCurrent: () => boolean, onDetached: (path: string) => void, wireMode: WireMode): Promise<never> {
+  private async failUpload(outcome: Extract<UploadOutcome, { ok: false }>, client: JsonRpcGatewayClient, runtimeId: string, scope: { profile?: string }, clearImages: () => Promise<boolean>, stillCurrent: () => boolean, onDetached: (path: string) => void, wireMode: WireMode, stopRunning: () => Partial<SessionSnapshot>): Promise<never> {
     if (outcome.kind === 'rejected') {
       const detached = outcome.stagedImagePaths.length
         ? await detachStagedImages({ client, runtimeId, scope, wireMode, stillCurrent, onDetached }, outcome.stagedImagePaths)
         : 'detached';
       if (detached === 'uncertain') {
-        this.set({ running: false, uploading: false, uncertain: true, notice: DETACH_UNCERTAIN_NOTICE });
+        const stop = stopRunning();
+        this.set({ ...stop, uploading: false, ...(stop.running === false ? { uncertain: true } : {}), notice: DETACH_UNCERTAIN_NOTICE });
         throw new SendFailure('uncertain', DETACH_UNCERTAIN_NOTICE);
       }
       if (!await clearImages()) {
-        this.set({ running: false, uploading: false, uncertain: true, notice: IMAGE_STORE_NOTICE });
+        const stop = stopRunning();
+        this.set({ ...stop, uploading: false, ...(stop.running === false ? { uncertain: true } : {}), notice: IMAGE_STORE_NOTICE });
         throw new SendFailure('uncertain', IMAGE_STORE_NOTICE);
       }
-      this.set({ running: false, uploading: false, notice: outcome.message });
+      this.set({ ...stopRunning(), uploading: false, notice: outcome.message });
     } else {
       // 접수 여부를 알 수 없다: 해제도 재전송도 하지 않고 복원이 진실을 보인다.
-      this.set({ running: false, uploading: false, uncertain: true, notice: outcome.message });
+      const stop = stopRunning();
+      this.set({ ...stop, uploading: false, ...(stop.running === false ? { uncertain: true } : {}), notice: outcome.message });
     }
     throw new SendFailure(outcome.kind, outcome.message);
   }
@@ -1071,6 +2692,21 @@ export class SessionState {
     }
     this.promptCursor = undefined;
     this.replayGapPending = false;
+    this.serverRunning = false;
+    this.snapshotTurnOpen = false;
+    this.streamChunks = [];
+    this.parkedFutureChunks = [];
+    this.turnInterimMessages = [];
+    this.pendingFutureCompletes.length = 0;
+    this.futureCompleteDrainToken++;
+    this.restoreLiveCompletion = undefined;
+    this.acceptedLocalSubmission = undefined;
+    this.toolStartCoords.clear();
+    this.streamTurnId = '';
+    this.activityTurnSawStart = false;
+    this.localSendTurnPending = false;
+    this.pendingSubmissionId = '';
+    this.currentTurnSubmissionId = '';
     this.wantsResume = false;
     this.ready = false;
     this.resumeRun++;
