@@ -9,11 +9,13 @@ import {
   compareSemver,
   countWebglContextLossEvents,
   createMockHermesGateway,
+  evaluateCompatUpstreamManifest,
   evaluateE2eTransitions,
   evaluateSoakThresholds,
   mergeSuiteDiagnostics,
   parseCharacterStateFromClasses,
   parseCliArgs,
+  sampleUntilProcessCountSettled,
   summarizeNumericSeries,
   verifySquirrelStatic,
 } from "./verify-desktop-release.mjs";
@@ -292,6 +294,7 @@ test("verifySquirrelStatic accepts PE32 Squirrel setup with PE64 exe and rejects
       "ASSET_LICENSE.md",
       "THIRD_PARTY_NOTICES.md",
       "keshin2d-unlimited/MANIFEST.json",
+      "keshin2d-upstream/MANIFEST.json",
       "keshin-host/host.html",
       "builtin-avatars/charlotte-chibi/model.json",
     ]) {
@@ -322,4 +325,57 @@ test("verifySquirrelStatic accepts PE32 Squirrel setup with PE64 exe and rejects
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("evaluateCompatUpstreamManifest checks upstream runtime routing and hands/twin notes without requiring faceExprs conversion", () => {
+  const ok = evaluateCompatUpstreamManifest({
+    dialect: "upstream",
+    runtime: "upstream",
+    compatNotes: [
+      "본가 치비 변신(twin.model) 형식이 올바르지 않아 기본 모델로 표시돼요.",
+      "hands/hands.json이 없거나 손 파츠가 유효하지 않아 손 제스처 없이 표시돼요.",
+    ],
+  });
+  assert.equal(ok.dialect, "upstream");
+  assert.equal(ok.runtime, "upstream");
+  assert.deepEqual(ok.issues, []);
+
+  const wrongRuntime = evaluateCompatUpstreamManifest({
+    dialect: "upstream",
+    runtime: "unlimited",
+    compatNotes: ["hands note"],
+  });
+  assert.ok(wrongRuntime.issues.some((m) => m.includes("upstream runtime")));
+  assert.ok(wrongRuntime.issues.some((m) => m.includes("Missing compat notes")));
+});
+
+test("sampleUntilProcessCountSettled waits until OOPIF process count returns or timeout expires", async () => {
+  const sequence = [
+    { processCount: 6, ramMb: 800 },
+    { processCount: 6, ramMb: 790 },
+    { processCount: 5, ramMb: 600 },
+  ];
+  let idx = 0;
+  let waited = 0;
+  const settled = await sampleUntilProcessCountSettled(
+    async () => sequence[Math.min(idx++, sequence.length - 1)],
+    5,
+    { maxWaitMs: 10_000, intervalMs: 1_000, sleepFn: async (ms) => { waited += ms; } },
+  );
+  assert.deepEqual(settled, { processCount: 5, ramMb: 600 });
+  assert.equal(waited, 2_000);
+
+  let leakWaited = 0;
+  let leakCalls = 0;
+  const leaked = await sampleUntilProcessCountSettled(
+    async () => {
+      leakCalls += 1;
+      return { processCount: 6, ramMb: 820 };
+    },
+    5,
+    { maxWaitMs: 3_000, intervalMs: 1_000, sleepFn: async (ms) => { leakWaited += ms; } },
+  );
+  assert.deepEqual(leaked, { processCount: 6, ramMb: 820 });
+  assert.equal(leakWaited, 3_000);
+  assert.equal(leakCalls, 4);
 });
