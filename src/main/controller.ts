@@ -260,7 +260,7 @@ export class AgentController {
       if (targetPack === undefined) delete next.avatarPack;
       else next.avatarPack = targetPack;
       await this.settingsStore.save(next);
-      if (version !== this.avatarSelectVersion) return structuredClone(this.settings);
+      // Once persisted, reconcile memory and notify even if a newer request started (e.g., later failed validation).
       const changedOutside = settingsSnapshotWithoutBounds(this.settings) !== baselineWithoutBounds;
       // Apply only avatarPack to the latest settings so concurrent writers are preserved.
       if (targetPack === undefined) delete this.settings.avatarPack;

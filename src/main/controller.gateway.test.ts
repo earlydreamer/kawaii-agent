@@ -4214,6 +4214,29 @@ it("lists avatar packs with the pack root and persists only validated selections
   expect(controller.getSettings().avatarPack).toBe("builtin:classic-2d");
 });
 
+it("reconciles a completed avatar save even when a newer selection fails validation", async () => {
+  const emit = vi.fn();
+  const controller = new AgentController(emit); await controller.initialize();
+  mocks.avatarManifest.mockResolvedValueOnce({ version: 1, name: "유효 팩", states: { idle: ["a.png"] } });
+
+  let resolveValidSave!: () => void;
+  mocks.save.mockImplementationOnce(() => new Promise<void>((resolve) => { resolveValidSave = resolve; }));
+
+  const validTask = controller.selectAvatarPack("valid-pack");
+  await vi.waitFor(() => expect(resolveValidSave).toBeTypeOf("function"));
+
+  mocks.avatarManifest.mockRejectedValueOnce(new Error("missing png"));
+  await expect(controller.selectAvatarPack("broken-pack")).rejects.toThrow("missing png");
+
+  resolveValidSave();
+  const saved = await validTask;
+
+  expect(saved.avatarPack).toBe("valid-pack");
+  expect(controller.getSettings().avatarPack).toBe("valid-pack");
+  expect(mocks.save).toHaveBeenLastCalledWith(expect.objectContaining({ avatarPack: "valid-pack" }));
+  expect(emit.mock.calls.filter(([event]) => event.type === "settings.changed")).toHaveLength(1);
+});
+
 it("broadcasts settings.changed after window toggles persist", async () => {
   const emit = vi.fn();
   const controller = new AgentController(emit); await controller.initialize();
