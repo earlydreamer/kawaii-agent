@@ -8,6 +8,7 @@ import { saveOriginal, type SaveDestination } from '../attachments/file-preview'
 import { ConnectionOwner } from '../connection/connection-owner';
 import { SessionRegistry, type RegistryDeps, type RegistrySnapshot, type ScopeStorage } from './session-registry';
 import { SessionState, type SessionHost } from './session-state';
+import { TELEGRAM_TAIL_LIMIT } from './telegram-transcript';
 import type { SessionScope } from './persisted';
 import { finishDraftSend, InflightDrafts } from '../../ui/inflight-drafts';
 
@@ -2586,9 +2587,10 @@ describe('SessionRegistry 최근 활동', () => {
 });
 
 describe('Telegram 외부 저장 이력 동기화', () => {
-  const page = (messages: unknown[], sessionId = 'telegram-1', profile = 'p') => ({
+  const realGatewayRequest = JsonRpcGatewayClient.prototype.request;
+  const page = (messages: unknown[], sessionId = 'telegram-1', profile = 'p', offset = 0) => ({
     session_id: sessionId, profile, messages,
-    pagination: { order: 'latest', limit: 120, offset: 0, returned: messages.length },
+    pagination: { order: 'latest', limit: TELEGRAM_TAIL_LIMIT, offset, returned: messages.length },
   });
 
   it('이력 갱신 실패를 표시하고 이전 행을 보존하며 다시 확인이 성공하면 경고를 지운다', async () => {
@@ -2632,7 +2634,7 @@ describe('Telegram 외부 저장 이력 동기화', () => {
     expect(list).toHaveBeenCalledOnce();
     expect(snap().activity).toEqual([]);
     expect(JSON.stringify(session('telegram-1').messages)).not.toContain('private-');
-    expect(auth.request).toHaveBeenCalledWith('/api/sessions/telegram-1/messages?profile=p&limit=120&order=latest&include_compacted=true');
+    expect(auth.request).toHaveBeenCalledWith(`/api/sessions/telegram-1/messages?profile=p&limit=${TELEGRAM_TAIL_LIMIT}&order=latest&include_compacted=true`);
     const count = auth.request.mock.calls.length;
     socket().serverFrame({ method: 'event', params: { type: 'sessions.changed', profile: 'other', payload: {} } });
     await frames();
@@ -2772,6 +2774,88 @@ describe('Telegram 외부 저장 이력 동기화', () => {
     finish({ session_id: 'live-telegram-1', messages: [], info: {}, running: false });
     await opening;
     expect(state.snapshot.messages[0]?.text).toBe('Telegram에서 보낸 말');
+  });
+
+  it('실행 중 세션 진입 시 실시간 delta 경합으로 실패하지 않고 resume 스냅샷과 스트리밍을 유지한다', async () => {
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: `live-${params.session_id}`,
+      stored_session_id: params.session_id,
+      messages: [{ role: 'user', text: '질문' }],
+      info: {},
+      running: true,
+      inflight: { streaming: true, assistant: '진행 중' },
+    });
+    FakeSocket.handlers['session.history'] = () => {
+      throw new Error('history should not run during active streaming');
+    };
+    const { registry, session } = await setup();
+    await registry.open('s1');
+    socket().emit('message.delta', 'live-s1', { text: ' 계속' });
+    await vi.waitFor(() => expect(session('s1').streaming).toBe('진행 중 계속'));
+    expect(session('s1')).toMatchObject({ historyState: 'ready', sendReady: true, running: true });
+    expect(callsOf('session.history')).toHaveLength(0);
+  });
+
+  it('유휴 세션 재개 직후 sendReady를 먼저 열고 동일 이력 응답에서는 messages 참조를 유지한다', async () => {
+    const sharedMessages = [{ role: 'user', text: '긴 대화' }, { role: 'assistant', text: '응답' }];
+    let releaseHistory!: (value: unknown) => void;
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: `live-${params.session_id}`,
+      stored_session_id: params.session_id,
+      messages: sharedMessages,
+      info: {},
+      running: false,
+    });
+    vi.mocked(JsonRpcGatewayClient.prototype.request).mockImplementation(function (this: JsonRpcGatewayClient, ...args: unknown[]) {
+      if (args[0] === 'session.history') return new Promise(resolve => { releaseHistory = resolve; });
+      return (realGatewayRequest as (...a: unknown[]) => Promise<unknown>).apply(this, args);
+    } as never);
+    const { registry, session } = await setup();
+    const opening = registry.open('s1');
+    await vi.waitFor(() => expect(session('s1')).toMatchObject({ sendReady: true, historyState: 'ready' }));
+    const beforeRef = session('s1').messages;
+    expect(beforeRef).toEqual(sharedMessages);
+    releaseHistory({ count: sharedMessages.length, messages: sharedMessages.map(row => ({ ...row })) });
+    await opening;
+    expect(session('s1').messages).toBe(beforeRef);
+    expect(session('s1')).toMatchObject({ sendReady: true, historyState: 'ready' });
+  });
+
+  it('Telegram 미독 행이 500행을 넘으면 갭을 메우도록 추가 페이지를 읽고 이후 변경은 첫 페이지만 조회한다', async () => {
+    const makeRow = (id: number) => ({ id, role: id % 2 === 1 ? 'user' : 'assistant', content: `m-${id}` });
+    let total = 600;
+    const auth = fakeAuth();
+    auth.request.mockImplementation(async path => {
+      if (!path.includes('/messages?')) return {};
+      const match = /offset=(\d+)/.exec(path);
+      const offset = match ? Number(match[1]) : 0;
+      const end = Math.max(0, total - offset);
+      const start = Math.max(1, end - TELEGRAM_TAIL_LIMIT + 1);
+      const rows = [];
+      for (let id = start; id <= end; id++) rows.push(makeRow(id));
+      return page(rows, 'telegram-1', 'p', offset);
+    });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: `live-${params.session_id}`,
+      stored_session_id: params.session_id,
+      messages: [
+        { role: 'user', row_id: 1, text: 'm-1' },
+        { role: 'assistant', row_id: 2, text: 'm-2' },
+      ],
+      info: {},
+      running: false,
+    });
+    const { registry, session } = await setup('p', auth);
+    await registry.open('telegram-1', { listedSource: 'telegram' });
+    await vi.waitFor(() => expect(session('telegram-1').messages).toHaveLength(600));
+    expect(session('telegram-1').messages.map(row => row.row_id)).toEqual(Array.from({ length: 600 }, (_, i) => i + 1));
+    const offsetCallsBefore = auth.request.mock.calls.filter(([path]) => typeof path === 'string' && path.includes(`offset=${TELEGRAM_TAIL_LIMIT}`)).length;
+    expect(offsetCallsBefore).toBe(1);
+    total = 601;
+    socket().emit('sessions.changed', '', {});
+    await vi.waitFor(() => expect(session('telegram-1').messages).toHaveLength(601));
+    const offsetCallsAfter = auth.request.mock.calls.filter(([path]) => typeof path === 'string' && path.includes(`offset=${TELEGRAM_TAIL_LIMIT}`)).length;
+    expect(offsetCallsAfter).toBe(offsetCallsBefore);
   });
 });
 

@@ -18,10 +18,13 @@ export function MarkdownMessage({ text }: { text: string }) {
   });
   return <View style={styles.blocks}>
     {blocks.map((block, index) => {
-      if (block.kind === 'code') return <ScrollView key={index} horizontal keyboardShouldPersistTaps="handled"
+      if (block.kind === 'code') return <View key={index}
         style={[styles.codeBlock, { backgroundColor: palette.surface1, borderColor: palette.surface2 }]}>
-        <Text selectable style={[styles.code, { color: palette.ink1 }]}>{block.text}</Text>
-      </ScrollView>;
+        <ScrollView horizontal nestedScrollEnabled keyboardShouldPersistTaps="handled"
+          style={styles.codeScroll} contentContainerStyle={styles.codeContent}>
+          <Text selectable style={[styles.code, { color: palette.ink1 }]}>{block.text}</Text>
+        </ScrollView>
+      </View>;
       if (block.kind === 'list') return <View key={index} style={styles.list}>
         {block.items.map((item, itemIndex) => <View key={itemIndex} style={styles.listRow}>
           <Text style={[typography.body, { color: palette.ink1 }]}>•</Text>
@@ -52,9 +55,11 @@ const styles = StyleSheet.create({
   heading1: { fontSize: 20, lineHeight: 28 },
   heading2: { fontSize: 18, lineHeight: 26 },
   code: { fontFamily: Platform.select({ android: 'monospace', ios: 'Menlo' }), fontSize: 14, lineHeight: 21 },
-  codeBlock: { maxWidth: '100%', borderWidth: 1, borderRadius: 8, padding: 8 },
+  codeBlock: { flexGrow: 0, flexShrink: 0, maxWidth: '100%', borderWidth: 1, borderRadius: 8 },
+  codeScroll: { flexGrow: 0, flexShrink: 0 },
+  codeContent: { padding: 8, alignItems: 'flex-start' },
   list: { gap: 2 },
-  listRow: { flexDirection: 'row', gap: 8 },
-  listText: { flex: 1, minWidth: 0 },
+  listRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, maxWidth: '100%' },
+  listText: { flexShrink: 1 },
   quote: { borderLeftWidth: 3, paddingLeft: 10 },
 });

@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { mergeTelegramTail, replaceStoredTelegramTail, telegramTranscript } from '../src/core/sessions/telegram-transcript';
-import { conversationRows, groupConversationRows, visibleConversationRows } from '../src/ui/transcript-model';
+import { concatTelegramPages, mergeTelegramTail, replaceStoredTelegramTail, TELEGRAM_TAIL_LIMIT, telegramTranscript } from '../src/core/sessions/telegram-transcript';
+import { conversationRows, groupConversationRows, invertedConversationItems, isNearConversationBottom, visibleConversationRows } from '../src/ui/transcript-model';
 
 const page = (messages: unknown[], extra: Record<string, unknown> = {}) => ({
   session_id: 'stored', profile: 'p', messages,
-  pagination: { limit: 120, offset: 0, order: 'latest', returned: messages.length }, ...extra,
+  pagination: { limit: TELEGRAM_TAIL_LIMIT, offset: 0, order: 'latest', returned: messages.length }, ...extra,
 });
 
 describe('Telegram 저장 대화 이력', () => {
@@ -139,5 +139,39 @@ describe('Telegram 저장 대화 이력', () => {
     expect(items.map(item => item.kind)).toEqual(['message', 'toolGroup', 'message']);
     expect(items[0]).toMatchObject({ text: '추가 질문' });
     expect(items[1]).toMatchObject({ tools: [{ name: 'first', status: '결과 도착' }, { name: 'second', status: '오류' }] });
+  });
+
+  it('요청 offset과 일치하는 추가 페이지만 허용하고 최신 페이지 우선으로 오름차순 병합한다', () => {
+    const older = telegramTranscript(page([
+      { id: 1, role: 'user', content: 'old-1' },
+      { id: 2, role: 'assistant', content: 'stale-2' },
+    ], { pagination: { limit: TELEGRAM_TAIL_LIMIT, offset: TELEGRAM_TAIL_LIMIT, order: 'latest', returned: 2 } }), 'stored', 'p', TELEGRAM_TAIL_LIMIT);
+    const newer = telegramTranscript(page([
+      { id: 2, role: 'assistant', content: 'fresh-2' },
+      { id: 3, role: 'user', content: 'new-3' },
+    ]), 'stored', 'p', 0);
+    expect(() => telegramTranscript(page([{ id: 1, role: 'user', content: 'x' }], {
+      pagination: { limit: TELEGRAM_TAIL_LIMIT, offset: TELEGRAM_TAIL_LIMIT + 1, order: 'latest', returned: 1 },
+    }), 'stored', 'p', TELEGRAM_TAIL_LIMIT)).toThrow();
+    expect(() => telegramTranscript(page([]), 'stored', 'p', -1)).toThrow();
+    expect(concatTelegramPages([newer, older]).map(row => [row.row_id, row.text])).toEqual([
+      [1, 'old-1'],
+      [2, 'fresh-2'],
+      [3, 'new-3'],
+    ]);
+  });
+
+  it('역방향 리스트 항목은 원본을 바꾸지 않고 최신 순으로 반환하며 하단 판정은 offset 0 기준을 따른다', () => {
+    const items = groupConversationRows(conversationRows([
+      { role: 'user', row_id: 1, text: '첫 질문' },
+      { role: 'assistant', row_id: 2, text: '최신 답변' },
+    ]));
+    const inverted = invertedConversationItems(items);
+    expect(items.map(item => item.key)).toEqual(['row:1', 'row:2']);
+    expect(inverted.map(item => item.key)).toEqual(['row:2', 'row:1']);
+    expect(isNearConversationBottom(0)).toBe(true);
+    expect(isNearConversationBottom(64)).toBe(true);
+    expect(isNearConversationBottom(65)).toBe(false);
+    expect(isNearConversationBottom(Number.NaN)).toBe(true);
   });
 });

@@ -1,7 +1,8 @@
 import type { TranscriptMessage } from '../../../../../vendor/hermes-shared/src/gateway-events';
 import { parseSessionTranscriptRows } from '../../../../../src/shared/session-history';
 
-export const TELEGRAM_TAIL_LIMIT = 120;
+export const TELEGRAM_TAIL_LIMIT = 500;
+export const TELEGRAM_TAIL_MAX_PAGES = 4;
 
 /** REST의 표시 행을 RPC 이력과 같은 형태로 옮긴다. 도구 인자와 결과 본문은 보존하지 않는다. */
 export function restTranscript(value: unknown): TranscriptMessage[] {
@@ -20,7 +21,8 @@ export function restTranscript(value: unknown): TranscriptMessage[] {
 }
 
 /** 응답이 요청한 저장 세션·프로필·최신 페이지에 속할 때만 표시용 행으로 바꾼다. */
-export function telegramTranscript(value: unknown, storedId: string, profile: string): TranscriptMessage[] {
+export function telegramTranscript(value: unknown, storedId: string, profile: string, expectedOffset = 0): TranscriptMessage[] {
+  if (!Number.isSafeInteger(expectedOffset) || expectedOffset < 0) throw new Error('메시지 페이지 오프셋이 올바르지 않아요.');
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('메시지 응답 형식 오류');
   const body = value as Record<string, unknown>;
   if (body.session_id !== storedId || (body.profile != null && body.profile !== profile) || !Array.isArray(body.messages)) {
@@ -29,10 +31,26 @@ export function telegramTranscript(value: unknown, storedId: string, profile: st
   if (!body.pagination || typeof body.pagination !== 'object' || Array.isArray(body.pagination)) throw new Error('메시지 페이지 형식 오류');
   const page = body.pagination as Record<string, unknown>;
   if ((page.limit !== undefined && page.limit !== TELEGRAM_TAIL_LIMIT)
-    || (page.offset !== undefined && page.offset !== 0) || page.order !== 'latest'
+    || (page.offset !== undefined && page.offset !== expectedOffset) || page.order !== 'latest'
     || (page.returned !== undefined && page.returned !== body.messages.length)
     || body.messages.length > TELEGRAM_TAIL_LIMIT) throw new Error('메시지 페이지가 요청과 달라요.');
   return restTranscript(value);
+}
+
+// Merge newest-first REST pages into a single ascending row_id list, preferring fresher pages on overlap.
+export function concatTelegramPages(pagesNewestFirst: readonly TranscriptMessage[][]): TranscriptMessage[] {
+  const byId = new Map<number, TranscriptMessage>();
+  const withoutId: TranscriptMessage[] = [];
+  for (const pageRows of pagesNewestFirst) {
+    for (const row of pageRows) {
+      if (typeof row.row_id === 'number' && Number.isSafeInteger(row.row_id)) {
+        if (!byId.has(row.row_id)) byId.set(row.row_id, row);
+      } else {
+        withoutId.push(row);
+      }
+    }
+  }
+  return [...[...byId.entries()].sort((a, b) => a[0] - b[0]).map(([, row]) => row), ...withoutId];
 }
 
 /** REST 최신 페이지가 실제로 덮는 지점부터 기존 REST 행을 교체한다(되감기도 반영). */

@@ -19,6 +19,16 @@ export function groupConversationRows(rows: ConversationRow[]): ConversationItem
   return items;
 }
 
+// Return newest-first items for an inverted FlatList where offset 0 is the conversation bottom.
+export function invertedConversationItems(items: readonly ConversationItem[]): ConversationItem[] {
+  return [...items].reverse();
+}
+
+// In an inverted FlatList, offset 0 is always the latest bottom regardless of total content height.
+export function isNearConversationBottom(offsetY: number, threshold = 64): boolean {
+  return !Number.isFinite(offsetY) || offsetY <= threshold;
+}
+
 /** 접어 둔 도구 기록은 본문에서 빼되, 펼치면 원래 순서와 상태를 복원한다. */
 export function visibleConversationRows(rows: ConversationRow[], showTools: boolean): ConversationRow[] {
   return showTools ? rows : rows.filter(row => row.kind !== 'tool');

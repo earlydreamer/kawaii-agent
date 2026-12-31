@@ -22,7 +22,7 @@ import { applyPick, canAttach, canSend as canSendNow, composerAccessoryMaxHeight
 import { useHermes } from '../hermes-provider';
 import { finishDraftSend } from '../inflight-drafts';
 import { sessionDisplayName } from '../inbox-model';
-import { conversationRows, groupConversationRows, type ConversationItem } from '../transcript-model';
+import { conversationRows, groupConversationRows, invertedConversationItems, isNearConversationBottom, type ConversationItem } from '../transcript-model';
 import type { RootStackParamList } from '../navigation';
 import { deriveStage } from '../stage-status';
 import { accentForeground, typography } from '../theme';
@@ -103,7 +103,11 @@ export function ConversationScreen() {
   useEffect(() => () => {
     if (scopeRef.current === scope) inflightDrafts.save(storedId, savedDraft.text, savedDraft.tray);
   }, [scope, storedId, savedDraft, inflightDrafts]);
-  useEffect(() => { setOpenTools(new Set()); nearBottom.current = true; }, [storedId, scope]);
+  useEffect(() => {
+    setOpenTools(new Set());
+    nearBottom.current = true;
+    listRef.current?.scrollToOffset({ offset: 0, animated: false });
+  }, [storedId, scope]);
   // 다른 대화 뒤에서 되돌아온 화면도 다시 선택한다. 실행 중이면 blur 중에도 registry가 추적한다.
   useFocusEffect(useCallback(() => {
     if (firstFocus.current) firstFocus.current = false;
@@ -119,6 +123,7 @@ export function ConversationScreen() {
 
   const allMessages = useMemo(() => conversationRows(session?.messages ?? []), [session?.messages]);
   const messages = useMemo(() => groupConversationRows(allMessages), [allMessages]);
+  const invertedMessages = useMemo(() => invertedConversationItems(messages), [messages]);
   const imageLimiter = useMemo(() => createImageLimiter(3), [storedId]);
   const imageLoader = useMemo(() => createImageLoader({ read: path => readHistoryImage(storedId, path), concurrency: 3, limiter: imageLimiter }),
     [readHistoryImage, storedId, scope, profile, snap.fileProfileRevision, snap.auth.authenticated, snap.generation, imageLimiter]);
@@ -148,6 +153,7 @@ export function ConversationScreen() {
   // 일시적인 참조 재확인은 시트를 내리지 않는다. 다른 로그인·대화로 바뀌면 즉시 닫는다.
   const fileOpen = !!activeFile && activeFile.scope === scope && activeFile.storedId === storedId && snap.auth.authenticated;
   const compactSpace = keyboardVisible || contentHeight < 500 || (fontScale > 1.3 && contentHeight < 650);
+  const hasContent = invertedMessages.length > 0 || !!session.streaming;
 
   const submit = async () => {
     const draft = text;
@@ -161,6 +167,8 @@ export function ConversationScreen() {
       return;
     }
     sendingRef.current = token;
+    nearBottom.current = true;
+    listRef.current?.scrollToOffset({ offset: 0, animated: false });
     setLocalText('');
     setLocalTray([]);
     setPickNote({ message: '', error: false });
@@ -225,7 +233,8 @@ export function ConversationScreen() {
       </ScrollView>}
     <FlatList
       ref={listRef}
-      data={messages}
+      data={invertedMessages}
+      inverted={hasContent}
       style={styles.messageList}
       keyExtractor={item => item.key}
       renderItem={({ item }) => {
@@ -243,16 +252,16 @@ export function ConversationScreen() {
             { color: tool.status === '오류' ? palette.error : palette.ink2 }]}>{tool.name} · {tool.status}</Text>)}
         </View>;
       }}
-      ListFooterComponent={session.streaming ? bubble('assistant', session.streaming) : undefined}
+      // In an inverted FlatList, ListHeaderComponent renders visually at the bottom (latest turn).
+      ListHeaderComponent={session.streaming ? bubble('assistant', session.streaming) : undefined}
       ListEmptyComponent={!session.streaming && session.historyState !== 'failed' ? <Text style={[typography.secondary, { color: palette.ink3 }]}>
         {session.historyState === 'ready' ? '아직 표시할 메시지가 없어요.'
           : snap.connection === 'open' ? '대화를 불러오는 중이에요.' : '서버 연결을 기다리는 중이에요.'}
       </Text> : undefined}
-      contentContainerStyle={styles.messages}
-      onContentSizeChange={() => { if (nearBottom.current) listRef.current?.scrollToEnd({ animated: false }); }}
+      contentContainerStyle={[styles.messages, hasContent && styles.messagesInverted]}
+      onContentSizeChange={() => { if (hasContent && nearBottom.current) listRef.current?.scrollToOffset({ offset: 0, animated: false }); }}
       onScroll={event => {
-        const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
-        nearBottom.current = contentSize.height - contentOffset.y - layoutMeasurement.height < 64;
+        nearBottom.current = isNearConversationBottom(event.nativeEvent.contentOffset.y);
       }}
       scrollEventThrottle={100}
       keyboardShouldPersistTaps="handled"
@@ -314,13 +323,14 @@ export function ConversationScreen() {
 const styles = StyleSheet.create({
   screen: { flex: 1 },
   content: { flex: 1 },
-  messageList: { flexGrow: 1, flexShrink: 1, minHeight: 24 },
+  messageList: { flex: 1, minHeight: 24 },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 16 },
   stage: { paddingHorizontal: 16, paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth },
   notice: { paddingHorizontal: 16, paddingVertical: 8 },
   retry: { minHeight: 44, paddingHorizontal: 16, justifyContent: 'center' },
   tailNotice: { flexDirection: 'row', alignItems: 'center', paddingLeft: 16 },
   messages: { padding: 16, gap: 8 },
+  messagesInverted: { flexGrow: 1, justifyContent: 'flex-end' },
   bubble: { borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8, maxWidth: '85%' },
   user: { alignSelf: 'flex-end' },
   assistant: { alignSelf: 'flex-start' },
