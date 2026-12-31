@@ -160,7 +160,7 @@ export class SessionState {
   private tailPending?: Promise<void>;
   private tailDirty = false;
   private telegramRows: TranscriptMessage[] = [];
-  private telegramBackfilledFloor?: number;
+  private telegramInitialBackfillDone = false;
   private unsavedReply = false;
   private unsavedEpoch = 0;
   private turnNotice: 'none' | 'warning' | 'unsaved' = 'none';
@@ -249,13 +249,15 @@ export class SessionState {
       if (!firstRows.length) return; // 빈 페이지는 현재 화면을 지우지 않는다.
       const firstIds = validRowIds(firstRows);
       const firstFloor = firstIds.length ? Math.min(...firstIds) : NaN;
-      const knownBefore = validRowIds([...this.snap.messages, ...this.telegramRows]).filter(id => id < firstFloor);
-      const anchorId = knownBefore.length ? Math.max(...knownBefore) : undefined;
+      const knownIds = new Set(validRowIds([...this.snap.messages, ...this.telegramRows]));
+      const knownBeforeIds = new Set([...knownIds].filter(id => id < firstFloor));
+      const anchorId = knownBeforeIds.size ? Math.max(...knownBeforeIds) : undefined;
+      // Check actual row_id overlap instead of contiguous ID gaps; stored row IDs can be noncontiguous.
+      const initialBackfill = !this.telegramInitialBackfillDone && knownBeforeIds.size === 0;
+      const unreadGapBackfill = knownBeforeIds.size > 0 && !knownIds.has(firstFloor);
       const needsBackfill = firstRows.length === TELEGRAM_TAIL_LIMIT
         && Number.isFinite(firstFloor)
-        && (this.telegramBackfilledFloor === undefined || firstFloor > this.telegramBackfilledFloor)
-        && ((anchorId !== undefined && anchorId < firstFloor - 1)
-          || (anchorId === undefined && this.telegramBackfilledFloor === undefined));
+        && (initialBackfill || unreadGapBackfill);
       const pages: TranscriptMessage[][] = [firstRows];
       if (needsBackfill) {
         for (let pageIndex = 1; pageIndex < TELEGRAM_TAIL_MAX_PAGES; pageIndex++) {
@@ -270,17 +272,15 @@ export class SessionState {
           pages.push(pageRows);
           const pageIds = validRowIds(pageRows);
           const pageFloor = pageIds.length ? Math.min(...pageIds) : NaN;
-          if ((anchorId !== undefined && Number.isFinite(pageFloor) && pageFloor <= anchorId + 1)
+          if (pageIds.some(id => knownBeforeIds.has(id))
+            || (anchorId !== undefined && Number.isFinite(pageFloor) && pageFloor <= anchorId)
             || pageRows.length < TELEGRAM_TAIL_LIMIT) {
             break;
           }
         }
       }
+      this.telegramInitialBackfillDone = true;
       const rows = pages.length > 1 ? concatTelegramPages(pages) : firstRows;
-      if (needsBackfill || firstRows.length < TELEGRAM_TAIL_LIMIT) {
-        const allIds = validRowIds(rows);
-        if (allIds.length) this.telegramBackfilledFloor = Math.min(...allIds);
-      }
       const oldIds = new Set(this.telegramRows.map(row => row.row_id));
       const existing = this.snap.messages.filter(row => row.row_id == null || !oldIds.has(row.row_id));
       this.telegramRows = replaceStoredTelegramTail(this.telegramRows, rows);
@@ -1077,7 +1077,6 @@ export class SessionState {
     this.restorePending = undefined;
     this.opening = false;
     this.buffered = [];
-    this.telegramBackfilledFloor = undefined;
   }
 
   setNotice(notice: string) { this.turnNotice = 'none'; this.set({ notice, noticeTone: undefined }); }

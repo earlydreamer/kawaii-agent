@@ -2857,6 +2857,58 @@ describe('Telegram 외부 저장 이력 동기화', () => {
     const offsetCallsAfter = auth.request.mock.calls.filter(([path]) => typeof path === 'string' && path.includes(`offset=${TELEGRAM_TAIL_LIMIT}`)).length;
     expect(offsetCallsAfter).toBe(offsetCallsBefore);
   });
+
+  it('비연속 row_id를 가진 600행 Telegram 대화에서 초기 백필 뒤 무변경 폴링·증분 추가·재진입 시 추가 페이지를 요청하지 않는다', async () => {
+    const makeRow = (id: number) => ({ id, role: (id / 2) % 2 === 1 ? 'user' : 'assistant', content: `m-${id}` });
+    let allIds = Array.from({ length: 600 }, (_, i) => (i + 1) * 2);
+    const auth = fakeAuth();
+    auth.request.mockImplementation(async path => {
+      if (!path.includes('/messages?')) return {};
+      const match = /offset=(\d+)/.exec(path);
+      const offset = match ? Number(match[1]) : 0;
+      const sliceEnd = Math.max(0, allIds.length - offset);
+      const sliceStart = Math.max(0, sliceEnd - TELEGRAM_TAIL_LIMIT);
+      return page(allIds.slice(sliceStart, sliceEnd).map(makeRow), 'telegram-1', 'p', offset);
+    });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: `live-${params.session_id}`,
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+    });
+    const { registry, session } = await setup('p', auth);
+    await registry.open('telegram-1', { listedSource: 'telegram' });
+    await vi.waitFor(() => expect(session('telegram-1').messages).toHaveLength(600));
+    expect(session('telegram-1').messages.map(row => row.row_id)).toEqual(allIds);
+    const offsetCalls = () => auth.request.mock.calls.filter(([path]) => typeof path === 'string' && path.includes(`offset=${TELEGRAM_TAIL_LIMIT}`)).length;
+    expect(offsetCalls()).toBe(1);
+
+    const firstPageCallsBefore = auth.request.mock.calls.filter(([path]) => typeof path === 'string' && path.includes('/messages?') && !path.includes('offset=')).length;
+    socket().emit('sessions.changed', '', {});
+    await vi.waitFor(() => {
+      const count = auth.request.mock.calls.filter(([path]) => typeof path === 'string' && path.includes('/messages?') && !path.includes('offset=')).length;
+      expect(count).toBeGreaterThan(firstPageCallsBefore);
+    });
+    await frames();
+    expect(offsetCalls()).toBe(1);
+
+    allIds = [...allIds, 1202];
+    socket().emit('sessions.changed', '', {});
+    await vi.waitFor(() => expect(session('telegram-1').messages).toHaveLength(601));
+    expect(offsetCalls()).toBe(1);
+
+    registry.leave('telegram-1');
+    await frames();
+    const firstPageCallsBeforeReopen = auth.request.mock.calls.filter(([path]) => typeof path === 'string' && path.includes('/messages?') && !path.includes('offset=')).length;
+    await registry.open('telegram-1', { listedSource: 'telegram' });
+    await vi.waitFor(() => {
+      const count = auth.request.mock.calls.filter(([path]) => typeof path === 'string' && path.includes('/messages?') && !path.includes('offset=')).length;
+      expect(count).toBeGreaterThan(firstPageCallsBeforeReopen);
+    });
+    await frames();
+    expect(offsetCalls()).toBe(1);
+  });
 });
 
 describe('v1.0.6 서버 요청 거절 및 미저장 턴 경고', () => {
