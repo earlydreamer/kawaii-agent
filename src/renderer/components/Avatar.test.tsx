@@ -171,11 +171,17 @@ describe("Keshin2D avatar pack", () => {
     preview: "preview.png",
   };
 
+  async function waitForKeshinFrame(): Promise<HTMLIFrameElement> {
+    await waitFor(() => expect(document.querySelector("iframe.avatar-keshin-frame")).not.toBeNull());
+    // Flush React 19 passive effects so KeshinAvatar registers its window message listener before dispatch.
+    await act(async () => {});
+    return document.querySelector<HTMLIFrameElement>("iframe.avatar-keshin-frame")!;
+  }
+
   it("renders sandboxed iframe, bridges state/pause/pointer after ready, and disposes on unmount", async () => {
     stubManifest(keshinManifest);
     const { rerender, unmount } = render(<Avatar state="working" pack="k-pack" />);
-    await waitFor(() => expect(document.querySelector("iframe.avatar-keshin-frame")).not.toBeNull());
-    const iframe = document.querySelector<HTMLIFrameElement>("iframe.avatar-keshin-frame")!;
+    const iframe = await waitForKeshinFrame();
     expect(iframe.getAttribute("sandbox")).toBe("allow-scripts allow-same-origin");
     expect(iframe.getAttribute("src")).toBe("avatar://keshin/run/k-pack/host.html?model=m&ui=0&bg=transparent&mode=mouse");
 
@@ -242,8 +248,7 @@ describe("Keshin2D avatar pack", () => {
   it("falls back to built-in PNG on keshin error message", async () => {
     stubManifest(keshinManifest);
     render(<Avatar state="idle" pack="k-err" />);
-    await waitFor(() => expect(document.querySelector("iframe.avatar-keshin-frame")).not.toBeNull());
-    const iframe = document.querySelector<HTMLIFrameElement>("iframe.avatar-keshin-frame")!;
+    const iframe = await waitForKeshinFrame();
     const source = { postMessage: vi.fn() };
     Object.defineProperty(iframe, "contentWindow", { configurable: true, value: source });
 
@@ -282,8 +287,7 @@ describe("Keshin2D avatar pack", () => {
   it("loads the built-in Keshin2D pack URL and falls back to classic 2D on error", async () => {
     stubManifest(keshinManifest);
     render(<Avatar state="idle" pack={BUILTIN_KESHIN_AVATAR_PACK} />);
-    await waitFor(() => expect(document.querySelector("iframe.avatar-keshin-frame")).not.toBeNull());
-    const iframe = document.querySelector<HTMLIFrameElement>("iframe.avatar-keshin-frame")!;
+    const iframe = await waitForKeshinFrame();
     expect(iframe.getAttribute("src")).toBe(
       "avatar://keshin/run/builtin%3Acharlotte-chibi/host.html?model=m&ui=0&bg=transparent&mode=mouse",
     );
@@ -338,8 +342,7 @@ describe("Keshin2D avatar pack", () => {
     stubManifest(keshinManifest);
     render(<Avatar state="typing" ariaState="idle" pack="k-pause" paused />);
     expect(screen.getByLabelText("캐릭터 상태: 대기 중")).toBeTruthy();
-    await waitFor(() => expect(document.querySelector("iframe.avatar-keshin-frame")).not.toBeNull());
-    const iframe = document.querySelector<HTMLIFrameElement>("iframe.avatar-keshin-frame")!;
+    const iframe = await waitForKeshinFrame();
     const postMessage = vi.fn();
     Object.defineProperty(iframe, "contentWindow", { configurable: true, value: { postMessage } });
     act(() => {

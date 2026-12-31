@@ -24,6 +24,7 @@
     "notices:generate": "node scripts/generate-third-party-notices.mjs",
     "notices:check": "node scripts/generate-third-party-notices.mjs --check",
     "test:scripts": "node --test \"scripts/*.test.mjs\"",
+    "verify:release": "node scripts/verify-desktop-release.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
     "build:renderer": "vite build --config vite.renderer.config.ts"
