@@ -81,9 +81,8 @@ let lastHandAt = -Infinity;
 let pendingHands = null;
 let pendingHandTimer = 0;
 let pendingHandDeadline = 0;
-let pendingTwinTarget = null;
-let pendingTwinTimer = 0;
-let pendingTwinDeadline = 0;
+let desiredTwinTarget = null;
+let desiredTwinBusyDeadline = 0;
 let lastReportedTwinJson = "";
 let twinWatchTimer = 0;
 
@@ -242,11 +241,8 @@ function clearBridgeTimers() {
     pendingHandTimer = 0;
   }
   pendingHands = null;
-  if (pendingTwinTimer !== 0) {
-    window.clearTimeout(pendingTwinTimer);
-    pendingTwinTimer = 0;
-  }
-  pendingTwinTarget = null;
+  desiredTwinTarget = null;
+  desiredTwinBusyDeadline = 0;
   if (twinWatchTimer !== 0) {
     window.clearInterval(twinWatchTimer);
     twinWatchTimer = 0;
@@ -277,17 +273,7 @@ function listAvailableExpressions() {
     .filter((name) => typeof name === "string" && name.length > 0);
 }
 
-function reportTwinState() {
-  if (isTwinChild || disposed) return;
-  const ctl = window.__twinCtl;
-  if (!ctl || typeof ctl.state !== "function") return;
-  let state;
-  try {
-    state = ctl.state();
-  } catch {
-    return;
-  }
-  if (!state || typeof state !== "object") return;
+function emitTwinState(state) {
   const normalized = {
     chibi: Boolean(state.chibi),
     moving: Boolean(state.moving),
@@ -301,9 +287,75 @@ function reportTwinState() {
   }
 }
 
+function reconcileTwin() {
+  if (isTwinChild || disposed) return;
+  const ctl = window.__twinCtl;
+  if (!ctl || typeof ctl.state !== "function") return;
+  let state;
+  try {
+    state = ctl.state();
+  } catch {
+    return;
+  }
+  if (!state || typeof state !== "object") return;
+  if (state.failed) {
+    desiredTwinTarget = null;
+    desiredTwinBusyDeadline = 0;
+    emitTwinState(state);
+    return;
+  }
+  if (desiredTwinTarget !== null) {
+    if (!state.ready) {
+      if (desiredTwinTarget === true && typeof ctl.set === "function") {
+        try {
+          ctl.set(true);
+        } catch {
+          // Keep desiredTwinTarget pending until ready or failed.
+        }
+      }
+      return;
+    }
+    if (state.moving) {
+      desiredTwinBusyDeadline = 0;
+      emitTwinState(state);
+      return;
+    }
+    if (Boolean(state.chibi) === desiredTwinTarget) {
+      desiredTwinTarget = null;
+      desiredTwinBusyDeadline = 0;
+      emitTwinState(state);
+      return;
+    }
+    let ok = false;
+    if (typeof ctl.set === "function") {
+      try {
+        ok = Boolean(ctl.set(desiredTwinTarget));
+      } catch {
+        ok = false;
+      }
+    }
+    if (ok) {
+      desiredTwinBusyDeadline = 0;
+      return;
+    }
+    const now = performance.now();
+    if (desiredTwinBusyDeadline === 0) {
+      desiredTwinBusyDeadline = now + 5000;
+      return;
+    }
+    if (now >= desiredTwinBusyDeadline) {
+      desiredTwinTarget = null;
+      desiredTwinBusyDeadline = 0;
+      emitTwinState(state);
+    }
+    return;
+  }
+  emitTwinState(state);
+}
+
 function ensureTwinWatcher() {
   if (isTwinChild || disposed || twinWatchTimer !== 0 || !window.__twinCtl) return;
-  twinWatchTimer = window.setInterval(reportTwinState, 150);
+  twinWatchTimer = window.setInterval(reconcileTwin, 150);
 }
 
 function tryPlayHands(candidates) {
@@ -353,87 +405,9 @@ function applyTwin(payload) {
   if (isTwinChild || disposed || typeof payload.chibi !== "boolean") return;
   const ctl = window.__twinCtl;
   if (!ctl || typeof ctl.set !== "function") return;
-  const target = payload.chibi;
-  let state;
-  try {
-    state = typeof ctl.state === "function" ? ctl.state() : null;
-  } catch {
-    state = null;
-  }
-  if (state?.failed) {
-    pendingTwinTarget = null;
-    reportTwinState();
-    return;
-  }
-  if (state && state.ready && !state.moving && Boolean(state.chibi) === target) {
-    pendingTwinTarget = null;
-    if (pendingTwinTimer !== 0) {
-      window.clearTimeout(pendingTwinTimer);
-      pendingTwinTimer = 0;
-    }
-    reportTwinState();
-    return;
-  }
-  let ok = false;
-  try {
-    ok = ctl.set(target);
-  } catch {
-    ok = false;
-  }
-  reportTwinState();
-  if (ok) {
-    pendingTwinTarget = null;
-    if (pendingTwinTimer !== 0) {
-      window.clearTimeout(pendingTwinTimer);
-      pendingTwinTimer = 0;
-    }
-    return;
-  }
-  pendingTwinTarget = target;
-  pendingTwinDeadline = performance.now() + 5000;
-  schedulePendingTwinRetry();
-}
-
-function schedulePendingTwinRetry() {
-  if (pendingTwinTimer !== 0 || disposed || pendingTwinTarget === null) return;
-  pendingTwinTimer = window.setTimeout(() => {
-    pendingTwinTimer = 0;
-    if (disposed || pendingTwinTarget === null) return;
-    const target = pendingTwinTarget;
-    if (performance.now() >= pendingTwinDeadline) {
-      pendingTwinTarget = null;
-      reportTwinState();
-      return;
-    }
-    const ctl = window.__twinCtl;
-    if (!ctl || typeof ctl.set !== "function") {
-      pendingTwinTarget = null;
-      return;
-    }
-    let state;
-    try {
-      state = typeof ctl.state === "function" ? ctl.state() : null;
-    } catch {
-      state = null;
-    }
-    if (state?.failed) {
-      pendingTwinTarget = null;
-      reportTwinState();
-      return;
-    }
-    let ok = false;
-    try {
-      ok = ctl.set(target);
-    } catch {
-      ok = false;
-    }
-    if (ok) {
-      pendingTwinTarget = null;
-      reportTwinState();
-      return;
-    }
-    schedulePendingTwinRetry();
-  }, 100);
+  desiredTwinTarget = payload.chibi;
+  desiredTwinBusyDeadline = 0;
+  reconcileTwin();
 }
 
 function applyState(payload) {
@@ -564,7 +538,7 @@ window.addEventListener("message", (event) => {
       } catch {
         recovered = false;
       }
-      reportTwinState();
+      reconcileTwin();
       if (!recovered) {
         postError(typeof data.message === "string" ? data.message : "Twin child WebGL2 failed");
       }
@@ -627,7 +601,7 @@ async function boot() {
       hasTwin,
       chibi: Boolean(twinState?.chibi || urlParams.get("chibi") === "1"),
     });
-    reportTwinState();
+    reconcileTwin();
   } catch (error) {
     if (isTwinChild) {
       postToParent({

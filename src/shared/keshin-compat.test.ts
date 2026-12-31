@@ -162,6 +162,46 @@ describe("inspectKeshinModel", () => {
       physics: [{ id: "p0", type: "cloth", cell: 16, layers: ["body"] }],
     }).layerCount).toBe(1);
   });
+
+  it("validates upstream-specific fine mesh cells against the 16-bit index limit", () => {
+    const baseUpstream = {
+      ...baseModel(),
+      hands: true,
+    };
+    // Upstream classifies 涙流*, 顔口_*, 涙玉*, 瞳3D地 with finer cells than Unlimited.
+    expect(() => inspectKeshinModel({
+      ...baseUpstream,
+      layers: [{ name: "涙流1", path: "表情差分/涙", src: "L000.png", w: 3000, h: 3000 }],
+    })).toThrow("16비트 인덱스");
+    expect(() => inspectKeshinModel({
+      ...baseUpstream,
+      layers: [{ name: "顔口_叫び", path: "表情差分/口", src: "L000.png", w: 3000, h: 3000 }],
+    })).toThrow("16비트 인덱스");
+    expect(() => inspectKeshinModel({
+      ...baseUpstream,
+      layers: [{ name: "涙玉1", path: "表情差分/涙", src: "L000.png", w: 3200, h: 3200 }],
+    })).toThrow("16비트 인덱스");
+    expect(() => inspectKeshinModel({
+      ...baseUpstream,
+      layers: [{ name: "瞳3D地", path: "表情差分/瞳", src: "L000.png", w: 3000, h: 3000 }],
+    })).toThrow("16비트 인덱스");
+    expect(() => inspectKeshinModel({
+      ...baseUpstream,
+      bodyTwist: { cell: 8 },
+      layers: [{ name: "body", path: "上半身", src: "L000.png", w: 3000, h: 3000 }],
+    })).toThrow("16비트 인덱스");
+    expect(() => inspectKeshinModel({
+      ...baseUpstream,
+      bodyTwist: { cell: 4 },
+    })).toThrow("bodyTwist.cell");
+
+    // The same 3000x3000 涙流1 layer uses cell 28 on Unlimited and stays within the 16-bit limit.
+    expect(inspectKeshinModel({
+      ...baseModel(),
+      format: 2,
+      layers: [{ name: "涙流1", path: "表情差分/涙", src: "L000.png", w: 3000, h: 3000 }],
+    }).runtime).toBe("unlimited");
+  });
 });
 
 describe("normalizeKeshinModel", () => {

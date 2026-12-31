@@ -378,5 +378,24 @@ describe("AvatarPackStore", () => {
     expect(fbModel.twin).toBeUndefined();
     expect(await store.readNormalizedKeshinHands("fallback-up")).toBeUndefined();
     expect(await store.readNormalizedKeshinTwinModel("fallback-up")).toBeUndefined();
+
+    // Child twin model without hands/twin flags is still checked using upstream mesh rules.
+    const twinOverflowDir = join(store.root, "twin-overflow");
+    await mkdir(join(twinOverflowDir, "parts"), { recursive: true });
+    await mkdir(join(twinOverflowDir, "twin", "parts"), { recursive: true });
+    const hugePng = Buffer.from(PNG);
+    hugePng.writeUInt32BE(3000, 16);
+    hugePng.writeUInt32BE(3000, 20);
+    await writeFile(join(twinOverflowDir, "model.json"), JSON.stringify({ ...base, name: "오버플로", twin: { model: "child" } }));
+    await writeFile(join(twinOverflowDir, "parts", "L000.png"), PNG);
+    await writeFile(join(twinOverflowDir, "twin", "model.json"), JSON.stringify({
+      ...base,
+      name: "과대 치비",
+      layers: [{ name: "涙流1", path: "表情差分/涙", src: "L000.png", w: 3000, h: 3000 }],
+    }));
+    await writeFile(join(twinOverflowDir, "twin", "parts", "L000.png"), hugePng);
+    const twinOverflowManifest = await store.manifest("twin-overflow");
+    expect((twinOverflowManifest as { hasTwin?: boolean }).hasTwin).toBeUndefined();
+    expect((twinOverflowManifest as { compatNotes?: string[] }).compatNotes?.join(" ")).toContain("치비 변신 대상");
   });
 });

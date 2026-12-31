@@ -34,6 +34,17 @@ const PHYSICS_DEFAULT_CELLS: Record<string, number> = {
 };
 const IRIS_LAYER_RE = /瞳ベース|瞳孔|^ハイライト|ハート|しいたけ|ぐるぐる|闇/;
 const IRIS_DIFF_RE = /ハート|しいたけ|ぐるぐる|闇/;
+const UPSTREAM_IRIS_LAYER_RE = /瞳ベース|瞳孔|^ハイライト|ハート|しいたけ|ぐるぐる|うるうる|怒り瞳|闇|^瞳3D/;
+const UPSTREAM_IRIS_DIFF_RE = /ハート|しいたけ|ぐるぐる|うるうる|怒り瞳|闇|^瞳3D/;
+const UPSTREAM_RIBBON_RE = /^リボン[12]/;
+const UPSTREAM_TEAR_DROP_RE = /^涙玉/;
+const UPSTREAM_TEAR_STREAM_RE = /^涙流/;
+const UPSTREAM_FACE_MOUTH_RE = /^顔口_/;
+const UPSTREAM_PHYSICS_DEFAULT_CELLS: Record<string, number> = {
+  cloth: 24,
+  pendulum: 14,
+  sprout: 14,
+};
 
 const FORBIDDEN_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const UNSAFE_PHYSICS_LABEL_RE = /[<>"'&`\x00-\x1f]/;
@@ -278,7 +289,24 @@ function validatePhysicsField(physics: unknown): void {
   }
 }
 
-function buildMeshCellLookup(raw: Record<string, unknown>) {
+function validateBodyTwistField(bodyTwist: unknown): void {
+  if (bodyTwist === undefined) return;
+  if (!isPlainObject(bodyTwist)) {
+    throw new Error("model.json의 bodyTwist는 객체여야 해요.");
+  }
+  if (bodyTwist.cell !== undefined) {
+    if (
+      typeof bodyTwist.cell !== "number"
+      || !Number.isFinite(bodyTwist.cell)
+      || bodyTwist.cell < KESHIN_MIN_PHYSICS_CELL
+      || bodyTwist.cell > KESHIN_MAX_PHYSICS_CELL
+    ) {
+      throw new Error(`model.json의 bodyTwist.cell 값은 ${KESHIN_MIN_PHYSICS_CELL}~${KESHIN_MAX_PHYSICS_CELL} 범위여야 해요.`);
+    }
+  }
+}
+
+function buildMeshCellLookup(raw: Record<string, unknown>, runtime: KeshinRuntime) {
   const legIkLayers = new Set<string>();
   if (isPlainObject(raw.legIK)) {
     for (const side of ["L", "R"] as const) {
@@ -288,13 +316,16 @@ function buildMeshCellLookup(raw: Record<string, unknown>) {
       if (typeof group.shin === "string") legIkLayers.add(group.shin);
     }
   }
+  const physicsDefaults = runtime === "upstream" ? UPSTREAM_PHYSICS_DEFAULT_CELLS : PHYSICS_DEFAULT_CELLS;
   const physicsCells = new Map<string, number>();
   if (Array.isArray(raw.physics)) {
     for (const entry of raw.physics) {
       if (!isPlainObject(entry) || !Array.isArray(entry.layers)) continue;
-      const typeDefault = typeof entry.type === "string" && Object.hasOwn(PHYSICS_DEFAULT_CELLS, entry.type)
-        ? PHYSICS_DEFAULT_CELLS[entry.type]
-        : undefined;
+      const typeDefault = typeof entry.type === "string" && Object.hasOwn(physicsDefaults, entry.type)
+        ? physicsDefaults[entry.type]
+        : runtime === "upstream"
+          ? 40
+          : undefined;
       const cell = typeof entry.cell === "number" && Number.isFinite(entry.cell) ? entry.cell : typeDefault;
       if (cell === undefined) continue;
       for (const layerName of entry.layers) {
@@ -316,13 +347,66 @@ function buildMeshCellLookup(raw: Record<string, unknown>) {
   }
   const rigidPins = isPlainObject(raw.rigidPins) ? raw.rigidPins : undefined;
   const hairClumps = isPlainObject(raw.hairClumps) ? raw.hairClumps : undefined;
+  const hairField = isPlainObject(raw.hairField) ? raw.hairField : undefined;
+  const hairLocks = isPlainObject(raw.hairLocks) ? raw.hairLocks : undefined;
+  const hairBases = isPlainObject(raw.hairBases) ? raw.hairBases : undefined;
   const diffAttach = isPlainObject(raw.diffAttach) ? raw.diffAttach : undefined;
+  const bodyTwistCell = isPlainObject(raw.bodyTwist) && typeof raw.bodyTwist.cell === "number" && Number.isFinite(raw.bodyTwist.cell)
+    ? raw.bodyTwist.cell
+    : 60;
   const hasHeadRound = raw.headRound === true || isPlainObject(raw.headRound);
   const headRoundObj = isPlainObject(raw.headRound) ? raw.headRound : undefined;
   const headDomeName = headRoundObj && typeof headRoundObj.dome === "string" ? headRoundObj.dome : undefined;
   const headDomeLine = headRoundObj && typeof headRoundObj.line === "string" ? headRoundObj.line : undefined;
   const headDomeMix = headRoundObj && Array.isArray(headRoundObj.domeMix) && headRoundObj.domeMix.length === 2;
   const hairCell = hasHeadRound ? 20 : 40;
+
+  if (runtime === "upstream") {
+    // Mirrors vendor/keshin2d-upstream/js/avatar.js classify(L) priority order.
+    return (layer: Record<string, unknown>): number | undefined => {
+      const name = typeof layer.name === "string" ? layer.name : "";
+      const path = typeof layer.path === "string" ? layer.path : "";
+      if (name.startsWith("目キー_") || path.startsWith("頭/顔/口")) return undefined;
+      const physicsCell = physicsCells.get(name);
+      if (physicsCell !== undefined) return physicsCell;
+      if (eyeAttachLayers.has(name)) return 20;
+      if (rigidPins && Object.hasOwn(rigidPins, name) && rigidPins[name]) return 40;
+      if (hairClumps && Object.hasOwn(hairClumps, name) && hairClumps[name]) return 24;
+      if (hairField && hairLocks && Object.hasOwn(hairLocks, name) && hairLocks[name]) return 28;
+      if (hairField && hairBases && Object.hasOwn(hairBases, name) && hairBases[name]) return 32;
+      if (path === "結び髪" || path === "後ろ髪") return 40;
+      if (name === "首") return 40;
+      if (path.startsWith("カーディガン") || path.startsWith("上半身")) {
+        if (UPSTREAM_RIBBON_RE.test(name) || name === "リボン1 影R" || name === "リボン1 影L") return 40;
+        return bodyTwistCell;
+      }
+      if (path === "頭/耳") return 24;
+      if (path === "頭/顔/輪郭/前髪影") return 40;
+      if (path === "頭/顔/輪郭") return name === "輪郭線" ? 20 : 24;
+      if (path === "頭/顔/鼻") return 6;
+      if (name === "ほくろ") return 20;
+      if (name === "頬斜線") return 24;
+      if (path === "頭/顔") return 28;
+      if (path.startsWith("頭/顔/瞳R") || path.startsWith("頭/顔/瞳L")) return UPSTREAM_IRIS_LAYER_RE.test(name) ? 8 : 12;
+      if (path === "頭/顔/眉毛") return 14;
+      if (path === "頭/前髪") return 40;
+      if (path === "頭/ピン留め") return 30;
+      if (path === "頭/帽子") return 40;
+      if (path.startsWith("表情差分")) {
+        const key = name.replace(/[RL]$/, "");
+        let cell: number;
+        if (UPSTREAM_IRIS_DIFF_RE.test(name)) cell = 8;
+        else if (diffAttach && Object.hasOwn(diffAttach, key) && diffAttach[key] === "eye") cell = 20;
+        else if (UPSTREAM_TEAR_DROP_RE.test(name)) cell = 20;
+        else cell = 28;
+        if (UPSTREAM_TEAR_DROP_RE.test(name)) cell = 12;
+        if (UPSTREAM_TEAR_STREAM_RE.test(name)) cell = 10;
+        if (UPSTREAM_FACE_MOUTH_RE.test(name)) cell = 10;
+        return cell;
+      }
+      return undefined;
+    };
+  }
 
   // Mirrors vendor/keshin2d-unlimited/js/parts.js classify(L) priority order.
   return (layer: Record<string, unknown>): number | undefined => {
@@ -365,7 +449,10 @@ function buildMeshCellLookup(raw: Record<string, unknown>) {
 }
 
 /** Validates a raw Keshin2D model.json and detects its dialect and compatibility notes. */
-export function inspectKeshinModel(raw: unknown): KeshinModelInspection {
+export function inspectKeshinModel(
+  raw: unknown,
+  options?: { forceRuntime?: KeshinRuntime },
+): KeshinModelInspection {
   if (!isPlainObject(raw)) {
     throw new Error("model.json이 JSON 객체가 아니에요.");
   }
@@ -384,7 +471,15 @@ export function inspectKeshinModel(raw: unknown): KeshinModelInspection {
   validateExprDictionary(raw.expr, "expr");
   validateExprDictionary(raw.faceExprs, "faceExprs");
   validatePhysicsField(raw.physics);
-  const resolveCell = buildMeshCellLookup(raw);
+  validateBodyTwistField(raw.bodyTwist);
+  const isUnlimited = raw.format === 2 || UNLIMITED_KEYS.some((key) => raw[key] !== undefined);
+  const dialect: KeshinDialect = isUnlimited ? "unlimited" : "upstream";
+  const hasHandsField = raw.hands !== undefined && raw.hands !== false && raw.hands !== null;
+  const hasTwinField = raw.twin !== undefined && raw.twin !== false && raw.twin !== null;
+  const twinModelName = isPlainObject(raw.twin) ? validateTwinModelName(raw.twin.model) : undefined;
+  const runtime: KeshinRuntime = options?.forceRuntime
+    ?? (dialect === "upstream" && (hasHandsField || hasTwinField) ? "upstream" : "unlimited");
+  const resolveCell = buildMeshCellLookup(raw, runtime);
   const partPaths: string[] = [];
   const layerRefs: KeshinLayerRef[] = [];
   const seen = new Set<string>();
@@ -442,12 +537,6 @@ export function inspectKeshinModel(raw: unknown): KeshinModelInspection {
     throw new Error("이 Keshin2D 모델에는 keyEye·keyMouth가 없어 표시할 수 없어요.");
   }
 
-  const isUnlimited = raw.format === 2 || UNLIMITED_KEYS.some((key) => raw[key] !== undefined);
-  const dialect: KeshinDialect = isUnlimited ? "unlimited" : "upstream";
-  const hasHandsField = raw.hands !== undefined && raw.hands !== false && raw.hands !== null;
-  const hasTwinField = raw.twin !== undefined && raw.twin !== false && raw.twin !== null;
-  const twinModelName = isPlainObject(raw.twin) ? validateTwinModelName(raw.twin.model) : undefined;
-  const runtime: KeshinRuntime = dialect === "upstream" && (hasHandsField || hasTwinField) ? "upstream" : "unlimited";
   const compatNotes: string[] = [];
   if (runtime === "unlimited") {
     if (hasHandsField) {

@@ -353,9 +353,9 @@ export class AvatarPackStore {
   private async buildKeshinManifest(
     location: PackLocation,
     raw: unknown,
-    options?: { allowTwin?: boolean; budget?: { totalBytes: number; totalPixels: number } },
+    options?: { allowTwin?: boolean; forceRuntime?: KeshinRuntime; budget?: { totalBytes: number; totalPixels: number } },
   ): Promise<KeshinAvatarPackManifest> {
-    const inspection = inspectKeshinModel(raw);
+    const inspection = inspectKeshinModel(raw, options?.forceRuntime ? { forceRuntime: options.forceRuntime } : undefined);
     const budget = options?.budget ?? { totalBytes: 0, totalPixels: 0 };
     const partDims = new Map<string, { width: number; height: number }>();
     for (const partSrc of inspection.partPaths) {
@@ -444,7 +444,7 @@ export class AvatarPackStore {
             throw new Error("Twin model.json missing.");
           }
           const twinBudget = { totalBytes: budget.totalBytes, totalPixels: budget.totalPixels };
-          await this.buildKeshinManifest(twinLocation, twinRaw, { allowTwin: false, budget: twinBudget });
+          await this.buildKeshinManifest(twinLocation, twinRaw, { allowTwin: false, forceRuntime: "upstream", budget: twinBudget });
           budget.totalBytes = twinBudget.totalBytes;
           budget.totalPixels = twinBudget.totalPixels;
           hasTwin = true;
