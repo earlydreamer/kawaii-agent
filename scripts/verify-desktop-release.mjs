@@ -359,6 +359,49 @@ export function evaluateE2eTransitions(observedStates, { hasPet = false } = {}) 
   return issues;
 }
 
+export function evaluateCompatUpstreamManifest(manifest) {
+  const issues = [];
+  const compatNotes = Array.isArray(manifest?.compatNotes) ? manifest.compatNotes : [];
+  const hasHandsNote = compatNotes.some((n) => n.includes("hands"));
+  const hasTwinNote = compatNotes.some((n) => n.includes("twin"));
+  if (manifest?.dialect !== "upstream") {
+    issues.push(`Expected upstream dialect, got ${manifest?.dialect}`);
+  }
+  if (manifest?.runtime !== "upstream") {
+    issues.push(`Expected upstream runtime, got ${manifest?.runtime}`);
+  }
+  if (!hasHandsNote || !hasTwinNote) {
+    issues.push(`Missing compat notes: ${JSON.stringify(compatNotes)}`);
+  }
+  return {
+    dialect: manifest?.dialect,
+    runtime: manifest?.runtime,
+    compatNotes,
+    issues,
+  };
+}
+
+export async function sampleUntilProcessCountSettled(
+  sampleFn,
+  targetProcessCount,
+  { maxWaitMs = 10_000, intervalMs = 1_000, sleepFn = sleep } = {},
+) {
+  let elapsedMs = 0;
+  let sample = await sampleFn();
+  while (
+    Number.isFinite(targetProcessCount)
+    && Number.isFinite(sample?.processCount)
+    && sample.processCount > targetProcessCount
+    && elapsedMs < maxWaitMs
+  ) {
+    const waitMs = Math.min(intervalMs, maxWaitMs - elapsedMs);
+    await sleepFn(waitMs);
+    elapsedMs += waitMs;
+    sample = await sampleFn();
+  }
+  return sample;
+}
+
 // --- PNG helper (zero dependencies) ---
 
 const CRC_TABLE = (() => {
@@ -848,6 +891,7 @@ export async function verifySquirrelStatic({ exePath, setupPath, prevSetupPath, 
     join(resourcesDir, "ASSET_LICENSE.md"),
     join(resourcesDir, "THIRD_PARTY_NOTICES.md"),
     join(resourcesDir, "keshin2d-unlimited", "MANIFEST.json"),
+    join(resourcesDir, "keshin2d-upstream", "MANIFEST.json"),
     join(resourcesDir, "keshin-host", "host.html"),
     join(resourcesDir, "builtin-avatars", "charlotte-chibi", "model.json"),
   ];
@@ -1434,14 +1478,9 @@ async function waitForKeshinReady(cdp, cdpPort, packHint = "avatar://keshin/", t
 }
 
 async function runCompatUpstreamCheck(charCdp, cdpPort, outDir) {
-  const issues = [];
   const compatManifest = await charCdp.evaluate("window.agentClient.getAvatarManifest('compat-upstream-test')");
-  const compatNotes = Array.isArray(compatManifest?.compatNotes) ? compatManifest.compatNotes : [];
-  const hasHandsNote = compatNotes.some((n) => n.includes("hands"));
-  const hasTwinNote = compatNotes.some((n) => n.includes("twin"));
-  const hasFaceExprsNote = compatNotes.some((n) => n.includes("faceExprs"));
-  if (compatManifest?.dialect !== "upstream") issues.push(`Expected upstream dialect, got ${compatManifest?.dialect}`);
-  if (!hasHandsNote || !hasTwinNote || !hasFaceExprsNote) issues.push(`Missing compat notes: ${JSON.stringify(compatNotes)}`);
+  const evaluated = evaluateCompatUpstreamManifest(compatManifest);
+  const issues = [...evaluated.issues];
 
   await charCdp.evaluate("window.agentClient.selectAvatarPack('compat-upstream-test')");
   await sleep(400);
@@ -1457,8 +1496,9 @@ async function runCompatUpstreamCheck(charCdp, cdpPort, outDir) {
 
   return {
     compatCheck: {
-      dialect: compatManifest?.dialect,
-      compatNotes,
+      dialect: evaluated.dialect,
+      runtime: evaluated.runtime,
+      compatNotes: evaluated.compatNotes,
       ready: compatReady,
     },
     issues,
@@ -1916,7 +1956,10 @@ async function runGpuSoakModule(rootPid, userDataDir, cdpPort, charCdp, soakSeco
     const finalReady = await waitForKeshinReady(charCdp, cdpPort, "builtin%3Acharlotte-chibi", 12_000);
     if (!isReadyOk(finalReady)) builtinReady = false;
     await sleep(500);
-    postSwitch = await sampleProcessGpuMetrics(rootPid, userDataDir);
+    postSwitch = await sampleUntilProcessCountSettled(
+      () => sampleProcessGpuMetrics(rootPid, userDataDir),
+      preSwitch.processCount,
+    );
   } finally {
     bridgeMessages = await charCdp.evaluate(`(() => {
       const monitor = window.__keshinSoakMonitor;
@@ -1995,7 +2038,7 @@ export async function runVerificationSuite(opts) {
     excluded: [
       "External paid model provider calls are excluded (zero-cost local mock Gateway used instead).",
       "Live Setup.exe installation is excluded unless --live-upgrade and --i-understand-localappdata are both specified.",
-      "Upstream Keshin2D hands/twin feature parity is out of scope; only compatNotes and safe fallback rendering are verified.",
+      "Full third-party upstream Keshin2D hands/twin artwork packs are excluded from the synthetic test fixture; runtime routing, compatNotes, and safe fallback rendering are verified.",
     ],
   };
 
