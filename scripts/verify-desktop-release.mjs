@@ -290,6 +290,28 @@ export function parseCharacterStateFromClasses(pillClassName, miniAvatarClassNam
   return "";
 }
 
+export function countWebglContextLossEvents(bridgeMessages = [], consoleErrors = []) {
+  const lossPattern = /webgl.*lost|context lost/i;
+  let contextLostCount = 0;
+  let soakBridgeErrorCount = 0;
+
+  for (const event of Array.isArray(bridgeMessages) ? bridgeMessages : []) {
+    if (!event || event.type !== "kawaii:keshin:error") continue;
+    const message = String(event.message ?? "");
+    if (lossPattern.test(message)) {
+      contextLostCount += 1;
+    } else if (event.phase === "soak") {
+      soakBridgeErrorCount += 1;
+    }
+  }
+  for (const entry of Array.isArray(consoleErrors) ? consoleErrors : []) {
+    if (lossPattern.test(String(entry?.text ?? ""))) {
+      contextLostCount += 1;
+    }
+  }
+  return { contextLostCount, soakBridgeErrorCount };
+}
+
 export function evaluateE2eTransitions(observedStates, { hasPet = false } = {}) {
   const seen = new Set(observedStates);
   const issues = [];
@@ -1720,91 +1742,140 @@ async function measureIframeFps(cdpPort, charCdp, durationMs = 2500) {
 }
 
 async function runGpuSoakModule(rootPid, userDataDir, cdpPort, charCdp, soakSeconds, packSwitches, collectDiagnostics) {
-  const isReadyOk = (state) => Boolean(state?.hasFrame && !state.loading && state.canvasReady?.ok !== false);
-  await charCdp.evaluate("window.agentClient.selectAvatarPack(undefined)");
-  const initialReady = await waitForKeshinReady(charCdp, cdpPort, "builtin%3Acharlotte-chibi", 12_000);
-  let builtinReady = isReadyOk(initialReady);
+  // Always restore docked mode independently of E2E so CharacterStage owns the Keshin iframe.
+  await charCdp.evaluate("window.agentClient.setCompanionDetached(false)");
   await sleep(400);
 
-  // Measure idle FPS.
-  const idleFps = await measureIframeFps(cdpPort, charCdp, 2500);
-
-  // Measure active FPS while typing state activates 60fps mode and pointer moves across the stage.
   await charCdp.evaluate(`(() => {
-    const ta = document.querySelector('.composer-card textarea');
-    if (ta) {
-      ta.focus();
-      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
-      if (setter) setter.call(ta, 'active fps probe');
-      else ta.value = 'active fps probe';
-      ta.dispatchEvent(new Event('input', { bubbles: true }));
-    }
-  })()`);
-  const activeStimulus = (async () => {
-    for (let i = 0; i < 16; i += 1) {
-      await charCdp.send("Input.dispatchMouseEvent", {
-        type: "mouseMoved",
-        x: 120 + (i % 5) * 30,
-        y: 120 + (i % 4) * 20,
-      }).catch(() => undefined);
-      await sleep(140);
-    }
-  })();
-  const activeFps = await measureIframeFps(cdpPort, charCdp, 2500);
-  await activeStimulus;
-  await charCdp.evaluate(`(() => {
-    const ta = document.querySelector('.composer-card textarea');
-    if (ta) {
-      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
-      if (setter) setter.call(ta, '');
-      else ta.value = '';
-      ta.dispatchEvent(new Event('input', { bubbles: true }));
-      ta.blur();
-    }
-  })()`);
-  await sleep(1600);
-
-  // Measure paused FPS while window is hidden to tray.
-  await charCdp.evaluate("window.agentClient.closeCurrentWindow()");
-  await sleep(500);
-  const pausedHiddenFps = await measureIframeFps(cdpPort, charCdp, 2200);
-  await charCdp.evaluate("window.agentClient.showCharacterWindow()");
-  await sleep(500);
-
-  // Long-running resource soak sampling.
-  const samples = [];
-  const soakEnd = Date.now() + soakSeconds * 1000;
-  while (Date.now() < soakEnd) {
-    samples.push(await sampleProcessGpuMetrics(rootPid, userDataDir));
-    await sleep(2000);
-  }
-
-  // Repeated avatar pack switching leak check.
-  const preSwitch = await sampleProcessGpuMetrics(rootPid, userDataDir);
-  const switchCycle = ["builtin:charlotte-chibi", "builtin:classic-2d", "compat-upstream-test", undefined];
-  let webglContextLostCount = 0;
-  for (let i = 0; i < packSwitches; i += 1) {
-    const targetPack = switchCycle[i % switchCycle.length];
-    await charCdp.evaluate(`window.agentClient.selectAvatarPack(${targetPack === undefined ? "undefined" : JSON.stringify(targetPack)})`);
-    if (targetPack === "builtin:classic-2d") {
-      await sleep(300);
-    } else {
-      const hint = targetPack === "compat-upstream-test" ? "compat-upstream-test" : "builtin%3Acharlotte-chibi";
-      const ready = await waitForKeshinReady(charCdp, cdpPort, hint, 12_000);
-      if (targetPack !== "compat-upstream-test" && !isReadyOk(ready)) {
-        builtinReady = false;
+    const existing = window.__keshinSoakMonitor;
+    if (existing?.listener) window.removeEventListener("message", existing.listener);
+    const monitor = { phase: "init", events: [], listener: null };
+    monitor.listener = (event) => {
+      const data = event?.data;
+      if (data && typeof data === "object" && data.type === "kawaii:keshin:error") {
+        monitor.events.push({
+          type: data.type,
+          message: String(data.message ?? "").slice(0, 300),
+          phase: monitor.phase,
+        });
       }
-      await sleep(200);
+    };
+    window.addEventListener("message", monitor.listener);
+    window.__keshinSoakMonitor = monitor;
+  })()`);
+
+  const setMonitorPhase = (phase) =>
+    charCdp.evaluate(`if (window.__keshinSoakMonitor) window.__keshinSoakMonitor.phase = ${JSON.stringify(phase)};`);
+
+  let bridgeMessages = [];
+  const isReadyOk = (state) => Boolean(state?.hasFrame && !state.loading && state.canvasReady?.ok !== false);
+  let builtinReady = false;
+  let idleFps = null;
+  let activeFps = null;
+  let pausedHiddenFps = null;
+  const samples = [];
+  let preSwitch = null;
+  let postSwitch = null;
+
+  try {
+    await charCdp.evaluate("window.agentClient.selectAvatarPack(undefined)");
+    const initialReady = await waitForKeshinReady(charCdp, cdpPort, "builtin%3Acharlotte-chibi", 12_000);
+    builtinReady = isReadyOk(initialReady);
+    await sleep(400);
+
+    // Measure idle FPS.
+    idleFps = await measureIframeFps(cdpPort, charCdp, 2500);
+
+    // Measure active FPS while typing state activates 60fps mode and pointer moves across the stage.
+    await charCdp.evaluate(`(() => {
+      const ta = document.querySelector('.composer-card textarea');
+      if (ta) {
+        ta.focus();
+        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+        if (setter) setter.call(ta, 'active fps probe');
+        else ta.value = 'active fps probe';
+        ta.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    })()`);
+    const activeStimulus = (async () => {
+      for (let i = 0; i < 16; i += 1) {
+        await charCdp.send("Input.dispatchMouseEvent", {
+          type: "mouseMoved",
+          x: 120 + (i % 5) * 30,
+          y: 120 + (i % 4) * 20,
+        }).catch(() => undefined);
+        await sleep(140);
+      }
+    })();
+    activeFps = await measureIframeFps(cdpPort, charCdp, 2500);
+    await activeStimulus;
+    await charCdp.evaluate(`(() => {
+      const ta = document.querySelector('.composer-card textarea');
+      if (ta) {
+        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+        if (setter) setter.call(ta, '');
+        else ta.value = '';
+        ta.dispatchEvent(new Event('input', { bubbles: true }));
+        ta.blur();
+      }
+    })()`);
+    await sleep(1600);
+
+    // Measure paused FPS while window is hidden to tray.
+    await charCdp.evaluate("window.agentClient.closeCurrentWindow()");
+    await sleep(500);
+    pausedHiddenFps = await measureIframeFps(cdpPort, charCdp, 2200);
+    await charCdp.evaluate("window.agentClient.showCharacterWindow()");
+    await sleep(500);
+
+    // Long-running resource soak sampling.
+    await setMonitorPhase("soak");
+    const soakEnd = Date.now() + soakSeconds * 1000;
+    while (Date.now() < soakEnd) {
+      samples.push(await sampleProcessGpuMetrics(rootPid, userDataDir));
+      await sleep(2000);
     }
+
+    // Repeated avatar pack switching leak check.
+    await setMonitorPhase("switch");
+    preSwitch = await sampleProcessGpuMetrics(rootPid, userDataDir);
+    const switchCycle = ["builtin:charlotte-chibi", "builtin:classic-2d", "compat-upstream-test", undefined];
+    for (let i = 0; i < packSwitches; i += 1) {
+      const targetPack = switchCycle[i % switchCycle.length];
+      await charCdp.evaluate(`window.agentClient.selectAvatarPack(${targetPack === undefined ? "undefined" : JSON.stringify(targetPack)})`);
+      if (targetPack === "builtin:classic-2d") {
+        await sleep(300);
+      } else {
+        const hint = targetPack === "compat-upstream-test" ? "compat-upstream-test" : "builtin%3Acharlotte-chibi";
+        const ready = await waitForKeshinReady(charCdp, cdpPort, hint, 12_000);
+        if (targetPack !== "compat-upstream-test" && !isReadyOk(ready)) {
+          builtinReady = false;
+        }
+        await sleep(200);
+      }
+    }
+    await setMonitorPhase("final");
+    await charCdp.evaluate("window.agentClient.selectAvatarPack(undefined)");
+    const finalReady = await waitForKeshinReady(charCdp, cdpPort, "builtin%3Acharlotte-chibi", 12_000);
+    if (!isReadyOk(finalReady)) builtinReady = false;
+    await sleep(500);
+    postSwitch = await sampleProcessGpuMetrics(rootPid, userDataDir);
+  } finally {
+    bridgeMessages = await charCdp.evaluate(`(() => {
+      const monitor = window.__keshinSoakMonitor;
+      if (monitor?.listener) window.removeEventListener("message", monitor.listener);
+      const events = Array.isArray(monitor?.events) ? monitor.events : [];
+      delete window.__keshinSoakMonitor;
+      return events;
+    })()`).catch(() => []);
   }
-  await charCdp.evaluate("window.agentClient.selectAvatarPack(undefined)");
-  const finalReady = await waitForKeshinReady(charCdp, cdpPort, "builtin%3Acharlotte-chibi", 12_000);
-  if (!isReadyOk(finalReady)) builtinReady = false;
-  await sleep(500);
-  const postSwitch = await sampleProcessGpuMetrics(rootPid, userDataDir);
 
   const diag = collectDiagnostics();
-  webglContextLostCount = diag.consoleErrors.filter((e) => /webgl.*lost|context lost/i.test(e.text)).length;
+  const { contextLostCount: webglContextLostCount, soakBridgeErrorCount } = countWebglContextLossEvents(
+    bridgeMessages,
+    diag.consoleErrors,
+  );
+  if (soakBridgeErrorCount > 0) builtinReady = false;
 
   const evaluation = evaluateSoakThresholds({
     idleFps,
@@ -1839,6 +1910,8 @@ async function runGpuSoakModule(rootPid, userDataDir, cdpPort, charCdp, soakSeco
       ramDeltaMb: Number((postSwitch.ramMb - preSwitch.ramMb).toFixed(2)),
       gpuDedicatedDeltaMb: Number((postSwitch.gpuDedicatedMb - preSwitch.gpuDedicatedMb).toFixed(2)),
       webglContextLostCount,
+      soakBridgeErrorCount,
+      bridgeErrorCount: bridgeMessages.length,
     },
     checks: evaluation.checks,
   };
@@ -1933,6 +2006,10 @@ export async function runVerificationSuite(opts) {
       }
 
       if (!opts.skip.has("gpuSoak")) {
+        if (petCdp) {
+          petCdp.close();
+          petCdp = undefined;
+        }
         report.modules.gpuSoak = await runGpuSoakModule(
           appProc.child.pid,
           userDataDir,

@@ -6,6 +6,7 @@ import { test } from "node:test";
 import {
   collectProcessTreePids,
   compareSemver,
+  countWebglContextLossEvents,
   createMockHermesGateway,
   evaluateE2eTransitions,
   evaluateSoakThresholds,
@@ -127,6 +128,30 @@ test("parseCharacterStateFromClasses and evaluateE2eTransitions enforce state pr
   assert.ok(missing.some((m) => m.includes("completion")));
   assert.ok(missing.some((m) => m.includes("pet:thinking")));
   assert.ok(missing.some((m) => m.includes("pet:working")));
+});
+
+test("countWebglContextLossEvents detects bridge postMessage loss and soak errors", () => {
+  assert.deepEqual(
+    countWebglContextLossEvents(
+      [{ type: "kawaii:keshin:error", message: "WebGL2 context lost", phase: "soak" }],
+      [],
+    ),
+    { contextLostCount: 1, soakBridgeErrorCount: 0 },
+  );
+  assert.deepEqual(
+    countWebglContextLossEvents(
+      [{ type: "kawaii:keshin:error", message: "shader failed", phase: "soak" }],
+      [],
+    ),
+    { contextLostCount: 0, soakBridgeErrorCount: 1 },
+  );
+  assert.deepEqual(
+    countWebglContextLossEvents(
+      [{ type: "kawaii:keshin:error", message: "missing compat field", phase: "switch" }],
+      [],
+    ),
+    { contextLostCount: 0, soakBridgeErrorCount: 0 },
+  );
 });
 
 test("createMockHermesGateway speaks status, ws-ticket, session, attach, prompt, approval, and completion", async () => {
