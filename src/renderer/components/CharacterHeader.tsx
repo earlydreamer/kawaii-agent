@@ -13,6 +13,9 @@ export function CharacterHeader({
   alwaysOnTop,
   clickThrough,
   companionDetached,
+  twinAvailable,
+  twinChibi,
+  onToggleTwin,
   miniAvatar,
   onCreateSession,
   onOpenSettings,
@@ -26,6 +29,9 @@ export function CharacterHeader({
   alwaysOnTop?: boolean;
   clickThrough?: boolean;
   companionDetached?: boolean;
+  twinAvailable?: boolean;
+  twinChibi?: boolean;
+  onToggleTwin?: () => void;
   miniAvatar?: { state: string; pack?: string };
   onCreateSession: () => void;
   onOpenSettings: () => void;
@@ -53,6 +59,9 @@ export function CharacterHeader({
           alwaysOnTop={alwaysOnTop}
           clickThrough={clickThrough}
           companionDetached={companionDetached}
+          twinAvailable={twinAvailable}
+          twinChibi={twinChibi}
+          onToggleTwin={onToggleTwin}
           onOpenSettings={onOpenSettings}
           onCompress={onCompress}
         />

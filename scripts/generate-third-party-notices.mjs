@@ -417,6 +417,7 @@ export function verifyThirdPartyNoticesStatic(repoRoot, actualText) {
   const mobileLock = readJson(join(repoRoot, 'apps', 'mobile', 'package-lock.json'));
   const vendorManifest = readJson(join(repoRoot, 'vendor', 'hermes-shared', 'MANIFEST.json'));
   const keshinManifestPath = join(repoRoot, 'vendor', 'keshin2d-unlimited', 'MANIFEST.json');
+  const keshinUpstreamManifestPath = join(repoRoot, 'vendor', 'keshin2d-upstream', 'MANIFEST.json');
 
   const requiredPhrases = [
     vendorManifest.sourceSha,
@@ -431,6 +432,10 @@ export function verifyThirdPartyNoticesStatic(repoRoot, actualText) {
   if (existsSync(keshinManifestPath)) {
     const keshinManifest = readJson(keshinManifestPath);
     requiredPhrases.push(keshinManifest.sourceSha, 'Keshin2D-Unlimited', 'PuruPuru PNGTuber');
+  }
+  if (existsSync(keshinUpstreamManifestPath)) {
+    const keshinUpstreamManifest = readJson(keshinUpstreamManifestPath);
+    requiredPhrases.push(keshinUpstreamManifest.sourceSha, 'rotejin/Keshin2D', 'PuruPuru PNGTuber');
   }
   for (const phrase of requiredPhrases) {
     if (!actualText.includes(phrase)) {
@@ -478,11 +483,20 @@ export function buildThirdPartyNotices(repoRoot) {
     readFileSync(join(repoRoot, 'vendor', 'hermes-shared', 'LICENSE'), 'utf8'),
   );
   const keshinManifestPath = join(repoRoot, 'vendor', 'keshin2d-unlimited', 'MANIFEST.json');
+  const keshinUpstreamManifestPath = join(repoRoot, 'vendor', 'keshin2d-upstream', 'MANIFEST.json');
   const keshinVendor = existsSync(keshinManifestPath)
     ? {
         manifest: readJson(keshinManifestPath),
         license: normalizeNoticeText(
           readFileSync(join(repoRoot, 'vendor', 'keshin2d-unlimited', 'LICENSE'), 'utf8'),
+        ),
+      }
+    : null;
+  const keshinUpstreamVendor = existsSync(keshinUpstreamManifestPath)
+    ? {
+        manifest: readJson(keshinUpstreamManifestPath),
+        license: normalizeNoticeText(
+          readFileSync(join(repoRoot, 'vendor', 'keshin2d-upstream', 'LICENSE'), 'utf8'),
         ),
       }
     : null;
@@ -554,10 +568,26 @@ export function buildThirdPartyNotices(repoRoot) {
       ]
     : [];
 
+  const keshinUpstreamSection = keshinUpstreamVendor
+    ? [
+        '## 1c. Keshin2D 본가 런타임 벤더 모듈 (`vendor/keshin2d-upstream/`)',
+        '',
+        `- 출처 저장소: ${keshinUpstreamVendor.manifest.repository}`,
+        `- 태그: \`${keshinUpstreamVendor.manifest.tag}\``,
+        `- 소스 커밋: \`${keshinUpstreamVendor.manifest.sourceSha}\``,
+        `- 매니페스트 파일 수: ${Array.isArray(keshinUpstreamVendor.manifest.files) ? keshinUpstreamVendor.manifest.files.length : 0}개 (원본: [\`vendor/keshin2d-upstream/LICENSE\`](vendor/keshin2d-upstream/LICENSE))`,
+        '- 포함 범위: `js/` 런타임 모듈 및 라이선스 문서만 포함합니다. 샘플 캐릭터 아트워크(`models/`, `hands/`, `docs/images/`)와 `vendor/mediapipe/` 웹캠 모델은 포함하지 않습니다.',
+        '- 내부 이식 수식 고지: `js/avatar.js`에는 `PuruPuru PNGTuber`(Copyright 2026 masa, https://github.com/rotejin/PuruPuruPNGTuber)의 식과 상수를 재작성해 사용한 부분이 있으며 Apache License 2.0이 적용됩니다(전문: [`vendor/keshin2d-upstream/LICENSES/Apache-2.0.txt`](vendor/keshin2d-upstream/LICENSES/Apache-2.0.txt), 상세: [`vendor/keshin2d-upstream/THIRD_PARTY_NOTICES.md`](vendor/keshin2d-upstream/THIRD_PARTY_NOTICES.md)).',
+        '',
+        renderFencedText(keshinUpstreamVendor.license),
+        '',
+      ]
+    : [];
+
   const sections = [
     '# 서드파티 라이선스 고지 (Third-Party Notices)',
     '',
-    '이 문서는 `package-lock.json`, `apps/mobile/package-lock.json`, `vendor/hermes-shared/`, `vendor/keshin2d-unlimited/`와 설치된 의존성의 `LICENSE`·`COPYING`·`NOTICE` 원문을 기준으로 `npm run notices:generate`가 생성합니다. 프로젝트 소프트웨어 라이선스([`LICENSE`](LICENSE))와 캐릭터·브랜드 에셋 라이선스([`ASSET_LICENSE.md`](ASSET_LICENSE.md))와는 별도이며 기존 정책을 변경하지 않습니다.',
+    '이 문서는 `package-lock.json`, `apps/mobile/package-lock.json`, `vendor/hermes-shared/`, `vendor/keshin2d-unlimited/`, `vendor/keshin2d-upstream/`와 설치된 의존성의 `LICENSE`·`COPYING`·`NOTICE` 원문을 기준으로 `npm run notices:generate`가 생성합니다. 프로젝트 소프트웨어 라이선스([`LICENSE`](LICENSE))와 캐릭터·브랜드 에셋 라이선스([`ASSET_LICENSE.md`](ASSET_LICENSE.md))와는 별도이며 기존 정책을 변경하지 않습니다.',
     '',
     '## 1. 공식 공유 클라이언트 벤더 모듈 (`vendor/hermes-shared/`)',
     '',
@@ -569,6 +599,7 @@ export function buildThirdPartyNotices(repoRoot) {
     renderFencedText(vendorLicense),
     '',
     ...keshinSection,
+    ...keshinUpstreamSection,
     '## 2. Windows 데스크톱 배포 번들',
     '',
     `Windows 데스크톱 앱은 \`electron@${electron.version}\`(${electron.license}) 런타임 위에서 실행됩니다. 배포 폴더 루트에는 Electron의 \`LICENSE\`와 Chromium·V8·Node.js 서드파티 고지를 담은 \`LICENSES.chromium.html\`이 포함되며, \`resources/\` 폴더에는 이 저장소의 \`LICENSE\`, \`ASSET_LICENSE.md\`, \`THIRD_PARTY_NOTICES.md\`가 함께 포함됩니다.`,

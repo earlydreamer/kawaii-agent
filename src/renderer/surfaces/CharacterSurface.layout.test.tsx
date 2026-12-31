@@ -117,6 +117,77 @@ describe("CharacterSurface 더보기 menu", () => {
     await waitFor(() => expect(agentClient.showHistoryWindow).toHaveBeenCalledOnce());
   });
 
+  it("shows the twin chibi toggle in 더보기 only for docked twin-capable packs", async () => {
+    const twinManifest = {
+      version: 2 as const,
+      kind: "keshin2d" as const,
+      name: "쿠라게",
+      dialect: "upstream" as const,
+      runtime: "upstream" as const,
+      hasTwin: true,
+      layerCount: 10,
+    };
+    const agentClient = agentClientMock();
+    (agentClient as unknown as { getAvatarManifest: ReturnType<typeof vi.fn> }).getAvatarManifest = vi.fn(async () => twinManifest);
+    Object.defineProperty(window, "agentClient", { configurable: true, value: agentClient });
+    const { container, rerender } = render(
+      <CharacterSurface
+        messages={messages}
+        activities={[]}
+        connection={connection}
+        characterState="idle"
+        settings={{ ...settings, avatarPack: "kurage02", companionDetached: false }}
+        onSend={async () => undefined}
+        onStop={() => undefined}
+        onSteer={async () => "queued" as const}
+      />,
+    );
+    await waitFor(() => expect(container.querySelector("iframe.avatar-keshin-frame")).not.toBeNull());
+    await act(async () => {});
+    const iframe = container.querySelector<HTMLIFrameElement>("iframe.avatar-keshin-frame")!;
+    const postMessage = vi.fn();
+    Object.defineProperty(iframe, "contentWindow", { configurable: true, value: { postMessage } });
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", {
+        source: iframe.contentWindow,
+        data: { type: "kawaii:keshin:ready", expressions: ["通常"], hasTwin: true, chibi: false },
+      }));
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "더보기" }));
+    const menu = screen.getByRole("menu", { name: "더보기" });
+    const twinItem = within(menu).getByRole("menuitemcheckbox", { name: /치비로 변신/ });
+    expect(twinItem.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(twinItem);
+    await waitFor(() => expect(postMessage).toHaveBeenCalledWith({ type: "kawaii:keshin:twin", chibi: true }, "*"));
+
+    // Ignore initial unready twin-state report (chibi: false, ready: false) while user toggled to chibi.
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", {
+        source: iframe.contentWindow,
+        data: { type: "kawaii:keshin:twin-state", chibi: false, moving: false, ready: false, failed: false },
+      }));
+    });
+    fireEvent.click(screen.getByRole("button", { name: "더보기" }));
+    expect(within(screen.getByRole("menu", { name: "더보기" })).getByRole("menuitemcheckbox", { name: /원래 모습으로/ }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.keyDown(screen.getByRole("menu", { name: "더보기" }), { key: "Escape" });
+
+    rerender(
+      <CharacterSurface
+        messages={messages}
+        activities={[]}
+        connection={connection}
+        characterState="idle"
+        settings={{ ...settings, avatarPack: "kurage02", companionDetached: true }}
+        onSend={async () => undefined}
+        onStop={() => undefined}
+        onSteer={async () => "queued" as const}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "더보기" }));
+    expect(screen.queryByRole("menuitemcheckbox", { name: /치비로 변신|원래 모습으로/ })).toBeNull();
+  });
+
   it("toggles always-on-top and click-through through existing IPC", async () => {
     const { agentClient } = renderSurface();
 

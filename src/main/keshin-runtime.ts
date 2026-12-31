@@ -2,6 +2,7 @@ import { app } from "electron";
 import { readFileSync } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { extname, join, resolve, sep } from "node:path";
+import type { KeshinRuntime } from "../shared/keshin-compat";
 
 export interface KeshinStaticResponse {
   body: Buffer;
@@ -18,13 +19,13 @@ const MIME_TYPES: Record<string, string> = {
   ".png": "image/png",
 };
 
-let cachedVendorRoot: string | undefined;
-let cachedAllowedVendorJs: Set<string> | undefined;
+const cachedAllowedVendorJs = new Map<string, Set<string>>();
 
-function getVendorRoot(): string {
+function getVendorRoot(runtime: KeshinRuntime): string {
+  const dirName = runtime === "upstream" ? "keshin2d-upstream" : "keshin2d-unlimited";
   return app.isPackaged
-    ? join(process.resourcesPath, "keshin2d-unlimited")
-    : join(app.getAppPath(), "vendor", "keshin2d-unlimited");
+    ? join(process.resourcesPath, dirName)
+    : join(app.getAppPath(), "vendor", dirName);
 }
 
 function getHostRoot(): string {
@@ -43,8 +44,9 @@ export function getBuiltinAvatarsRoot(): string {
 }
 
 function getAllowedVendorJs(vendorRoot: string): Set<string> {
-  if (cachedVendorRoot === vendorRoot && cachedAllowedVendorJs) {
-    return cachedAllowedVendorJs;
+  const cached = cachedAllowedVendorJs.get(vendorRoot);
+  if (cached) {
+    return cached;
   }
   try {
     const manifestPath = join(vendorRoot, "MANIFEST.json");
@@ -57,8 +59,7 @@ function getAllowedVendorJs(vendorRoot: string): Set<string> {
         allowed.add(entry.path);
       }
     }
-    cachedVendorRoot = vendorRoot;
-    cachedAllowedVendorJs = allowed;
+    cachedAllowedVendorJs.set(vendorRoot, allowed);
     return allowed;
   } catch {
     return new Set();
@@ -89,7 +90,10 @@ async function readContainedFile(root: string, relPath: string): Promise<KeshinS
  * Resolves static host/vendor assets for the isolated `avatar://keshin/` protocol.
  * Only whitelisted host files and `MANIFEST.json`-listed `js/*.js` vendor files are served.
  */
-export async function resolveKeshinStaticAsset(relPath: string): Promise<KeshinStaticResponse | undefined> {
+export async function resolveKeshinStaticAsset(
+  relPath: string,
+  runtime: KeshinRuntime = "unlimited",
+): Promise<KeshinStaticResponse | undefined> {
   if (!relPath || relPath.includes("\\") || relPath.startsWith("/") || relPath.includes("..")) {
     return undefined;
   }
@@ -97,7 +101,7 @@ export async function resolveKeshinStaticAsset(relPath: string): Promise<KeshinS
     return readContainedFile(getHostRoot(), relPath);
   }
   if (relPath.startsWith("js/")) {
-    const vendorRoot = getVendorRoot();
+    const vendorRoot = getVendorRoot(runtime);
     const allowed = getAllowedVendorJs(vendorRoot);
     if (!allowed.has(relPath)) return undefined;
     return readContainedFile(vendorRoot, relPath);

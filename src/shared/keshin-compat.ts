@@ -6,6 +6,9 @@
  */
 
 export const KESHIN_MODEL_FILE = "model.json";
+export const KESHIN_HANDS_FILE = "hands.json";
+export const KESHIN_HANDS_MAX_BYTES = 1 * 1024 * 1024;
+export const KESHIN_HANDS_MAX_ASSETS = 64;
 export const KESHIN_MODEL_MAX_BYTES = 5 * 1024 * 1024;
 export const KESHIN_MAX_LAYERS = 300;
 export const KESHIN_PART_MAX_BYTES = 20 * 1024 * 1024;
@@ -65,6 +68,7 @@ export function keshinGridMeshVertexCount(width: number, height: number, cell: n
 }
 
 export type KeshinDialect = "unlimited" | "upstream";
+export type KeshinRuntime = "unlimited" | "upstream";
 
 export type KeshinAmbientMotion =
   | "thinking"
@@ -79,10 +83,25 @@ export type KeshinAmbientMotion =
 
 export interface KeshinModelInspection {
   dialect: KeshinDialect;
+  runtime: KeshinRuntime;
+  hasHandsField: boolean;
+  twinModelName?: string;
   layerCount: number;
   partPaths: string[];
   layerRefs: KeshinLayerRef[];
   compatNotes: string[];
+}
+
+export interface KeshinHandsInspection {
+  assetPaths: string[];
+  armSides: ("L" | "R")[];
+}
+
+export interface KeshinNormalizeOptions {
+  runtime?: KeshinRuntime;
+  handsEnabled?: boolean;
+  twinEnabled?: boolean;
+  stripRecursive?: boolean;
 }
 
 export interface KeshinStateDirective {
@@ -90,6 +109,7 @@ export interface KeshinStateDirective {
   speaking: boolean;
   fpsMode: "idle" | "active";
   ambient?: KeshinAmbientMotion;
+  hands?: string[];
 }
 
 const UNLIMITED_KEYS = [
@@ -144,17 +164,17 @@ const STATE_DIRECTIVES: Record<string, KeshinStateDirective> = {
   idle: { expressions: ["通常"], speaking: false, fpsMode: "idle" },
   typing: { expressions: ["にこ", "通常"], speaking: false, fpsMode: "active", ambient: "typing" },
   dragging: { expressions: ["びっくり", "ぽかん", "にこ", "通常"], speaking: false, fpsMode: "active", ambient: "dragging" },
-  greeting: { expressions: ["笑顔", "にこ", "通常"], speaking: false, fpsMode: "active" },
+  greeting: { expressions: ["笑顔", "にこ", "通常"], speaking: false, fpsMode: "active", hands: ["wave", "both"] },
   thinking: { expressions: ["ジト目", "困り", "通常"], speaking: false, fpsMode: "active", ambient: "thinking" },
   working: { expressions: ["にやり", "ジト目", "通常"], speaking: false, fpsMode: "active", ambient: "working" },
   speaking: { expressions: ["にこ", "通常"], speaking: true, fpsMode: "active", ambient: "speaking" },
-  "awaiting-action": { expressions: ["びっくり", "ぽかん", "通常"], speaking: false, fpsMode: "active", ambient: "alert" },
-  done: { expressions: ["キラキラ", "わーい", "笑顔", "にこ", "通常"], speaking: false, fpsMode: "active", ambient: "celebrating" },
-  celebrating: { expressions: ["キラキラ", "わーい", "笑顔", "にこ", "通常"], speaking: false, fpsMode: "active", ambient: "celebrating" },
-  ok: { expressions: ["ウインク", "にこ", "通常"], speaking: false, fpsMode: "active" },
-  error: { expressions: ["青ざめ", "困り", "通常"], speaking: false, fpsMode: "active", ambient: "gloom" },
-  "connection-error": { expressions: ["青ざめ", "困り", "通常"], speaking: false, fpsMode: "active", ambient: "gloom" },
-  "tool-error": { expressions: ["困り", "怒り", "通常"], speaking: false, fpsMode: "active", ambient: "gloom" },
+  "awaiting-action": { expressions: ["びっくり", "ぽかん", "通常"], speaking: false, fpsMode: "active", ambient: "alert", hands: ["hai"] },
+  done: { expressions: ["キラキラ", "わーい", "笑顔", "にこ", "通常"], speaking: false, fpsMode: "active", ambient: "celebrating", hands: ["pata", "peace2", "peace", "wave"] },
+  celebrating: { expressions: ["キラキラ", "わーい", "笑顔", "にこ", "通常"], speaking: false, fpsMode: "active", ambient: "celebrating", hands: ["pata", "peace2", "peace", "wave"] },
+  ok: { expressions: ["ウインク", "にこ", "通常"], speaking: false, fpsMode: "active", hands: ["peace", "thumb"] },
+  error: { expressions: ["青ざめ", "困り", "通常"], speaking: false, fpsMode: "active", ambient: "gloom", hands: ["yare"] },
+  "connection-error": { expressions: ["青ざめ", "困り", "通常"], speaking: false, fpsMode: "active", ambient: "gloom", hands: ["yare"] },
+  "tool-error": { expressions: ["困り", "怒り", "通常"], speaking: false, fpsMode: "active", ambient: "gloom", hands: ["yare"] },
   sleepy: { expressions: ["閉じ目", "通常"], speaking: false, fpsMode: "idle", ambient: "sleepy" },
 };
 
@@ -176,6 +196,38 @@ export function validateKeshinPartPath(src: unknown): src is string {
 
 function encodeKeshinPartUrlPath(src: string): string {
   return src.split("/").map(encodeURIComponent).join("/");
+}
+
+function validateTwinModelName(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const name = value.trim();
+  if (!name || name === "." || name === ".." || name.startsWith("builtin:") || /[/\\:]/.test(name)) {
+    return undefined;
+  }
+  return name;
+}
+
+function assertNoForbiddenKeys(obj: Record<string, unknown>, label: string): void {
+  for (const key of Object.keys(obj)) {
+    if (FORBIDDEN_OBJECT_KEYS.has(key)) {
+      throw new Error(`${label} contains forbidden key: ${key}`);
+    }
+  }
+}
+
+function assertFinitePair(value: unknown, label: string, min?: number, max?: number): void {
+  if (
+    !Array.isArray(value)
+    || value.length !== 2
+    || !value.every((n) => (
+      typeof n === "number"
+      && Number.isFinite(n)
+      && (min === undefined || n >= min)
+      && (max === undefined || n <= max)
+    ))
+  ) {
+    throw new Error(`${label} must be a pair of finite numbers within bounds.`);
+  }
 }
 
 function validateExprDictionary(dict: unknown, fieldName: string): void {
@@ -392,24 +444,188 @@ export function inspectKeshinModel(raw: unknown): KeshinModelInspection {
 
   const isUnlimited = raw.format === 2 || UNLIMITED_KEYS.some((key) => raw[key] !== undefined);
   const dialect: KeshinDialect = isUnlimited ? "unlimited" : "upstream";
+  const hasHandsField = raw.hands !== undefined && raw.hands !== false && raw.hands !== null;
+  const hasTwinField = raw.twin !== undefined && raw.twin !== false && raw.twin !== null;
+  const twinModelName = isPlainObject(raw.twin) ? validateTwinModelName(raw.twin.model) : undefined;
+  const runtime: KeshinRuntime = dialect === "upstream" && (hasHandsField || hasTwinField) ? "upstream" : "unlimited";
   const compatNotes: string[] = [];
-  if (raw.hands !== undefined) {
-    compatNotes.push("본가 전용 손 제스처(hands)는 아직 지원하지 않아 기본 동작으로 표시돼요.");
-  }
-  if (raw.twin !== undefined) {
-    compatNotes.push("본가 전용 치비 변신(twin)은 아직 지원하지 않아 기본 모델로 표시돼요.");
-  }
-  if (isPlainObject(raw.faceExprs)) {
-    compatNotes.push("본가 표정 정의(faceExprs)를 Unlimited expr 형식으로 변환해 적용해요.");
+  if (runtime === "unlimited") {
+    if (hasHandsField) {
+      compatNotes.push("본가 전용 손 제스처(hands)는 아직 지원하지 않아 기본 동작으로 표시돼요.");
+    }
+    if (hasTwinField) {
+      compatNotes.push("본가 전용 치비 변신(twin)은 아직 지원하지 않아 기본 모델로 표시돼요.");
+    }
+    if (isPlainObject(raw.faceExprs)) {
+      compatNotes.push("본가 표정 정의(faceExprs)를 Unlimited expr 형식으로 변환해 적용해요.");
+    }
+  } else if (hasTwinField && !twinModelName) {
+    compatNotes.push("본가 치비 변신(twin.model) 형식이 올바르지 않아 기본 모델로 표시돼요.");
   }
 
   return {
     dialect,
+    runtime,
+    hasHandsField,
+    ...(twinModelName ? { twinModelName } : {}),
     layerCount: raw.layers.length,
     partPaths,
     layerRefs,
     compatNotes,
   };
+}
+
+/** Validates an upstream Keshin2D `hands.json` configuration and returns unique `.png` asset paths. */
+export function inspectKeshinHandsConfig(raw: unknown): KeshinHandsInspection {
+  if (!isPlainObject(raw)) {
+    throw new Error("hands.json must be a JSON object.");
+  }
+  assertNoForbiddenKeys(raw, "hands.json");
+  if (raw.place !== undefined) {
+    if (!isPlainObject(raw.place)) throw new Error("hands.json place must be a JSON object.");
+    assertNoForbiddenKeys(raw.place, "hands.json.place");
+  }
+  if (!isPlainObject(raw.arms)) {
+    throw new Error("hands.json arms must be a JSON object.");
+  }
+  assertNoForbiddenKeys(raw.arms, "hands.json.arms");
+
+  const assetPaths: string[] = [];
+  const seen = new Set<string>();
+  const recordAsset = (src: unknown, label: string): void => {
+    if (!validateKeshinPartPath(src)) {
+      throw new Error(`Invalid hands.json asset path at ${label}.`);
+    }
+    if (!seen.has(src)) {
+      seen.add(src);
+      assetPaths.push(src);
+      if (assetPaths.length > KESHIN_HANDS_MAX_ASSETS) {
+        throw new Error(`hands.json exceeds maximum asset count (${KESHIN_HANDS_MAX_ASSETS}).`);
+      }
+    }
+  };
+
+  const armSides: ("L" | "R")[] = [];
+  for (const side of ["L", "R"] as const) {
+    if (!Object.hasOwn(raw.arms, side) || raw.arms[side] === undefined) continue;
+    const arm = raw.arms[side];
+    if (!isPlainObject(arm)) throw new Error(`hands.json.arms.${side} must be a JSON object.`);
+    assertNoForbiddenKeys(arm, `hands.json.arms.${side}`);
+    assertFinitePair(arm.size, `hands.json.arms.${side}.size`, 1, KESHIN_MAX_LAYER_DIMENSION);
+    assertFinitePair(arm.elbow, `hands.json.arms.${side}.elbow`, -KESHIN_MAX_COORD_ABS, KESHIN_MAX_COORD_ABS);
+    assertFinitePair(arm.wrist, `hands.json.arms.${side}.wrist`, -KESHIN_MAX_COORD_ABS, KESHIN_MAX_COORD_ABS);
+
+    if (!isPlainObject(arm.img)) {
+      throw new Error(`hands.json.arms.${side}.img must be a JSON object.`);
+    }
+    assertNoForbiddenKeys(arm.img, `hands.json.arms.${side}.img`);
+    recordAsset(arm.img.back, `arms.${side}.img.back`);
+    recordAsset(arm.img.front, `arms.${side}.img.front`);
+    if (arm.img.hand !== undefined) {
+      recordAsset(arm.img.hand, `arms.${side}.img.hand`);
+    }
+
+    if (arm.hands !== undefined) {
+      if (!isPlainObject(arm.hands)) {
+        throw new Error(`hands.json.arms.${side}.hands must be a JSON object.`);
+      }
+      assertNoForbiddenKeys(arm.hands, `hands.json.arms.${side}.hands`);
+      for (const [key, value] of Object.entries(arm.hands)) {
+        recordAsset(value, `arms.${side}.hands.${key}`);
+      }
+    } else if (arm.img.hand === undefined) {
+      throw new Error(`hands.json.arms.${side} requires img.hand or hands map.`);
+    }
+
+    if (arm.dims !== undefined) {
+      if (!isPlainObject(arm.dims)) {
+        throw new Error(`hands.json.arms.${side}.dims must be a JSON object.`);
+      }
+      assertNoForbiddenKeys(arm.dims, `hands.json.arms.${side}.dims`);
+      for (const [key, dimEntry] of Object.entries(arm.dims)) {
+        if (!isPlainObject(dimEntry)) continue;
+        assertNoForbiddenKeys(dimEntry, `hands.json.arms.${side}.dims.${key}`);
+        if (dimEntry.size !== undefined) {
+          assertFinitePair(dimEntry.size, `arms.${side}.dims.${key}.size`, 1, KESHIN_MAX_LAYER_DIMENSION);
+        }
+        if (dimEntry.wrist !== undefined) {
+          assertFinitePair(dimEntry.wrist, `arms.${side}.dims.${key}.wrist`, -KESHIN_MAX_COORD_ABS, KESHIN_MAX_COORD_ABS);
+        }
+      }
+    }
+
+    if (arm.long !== undefined) {
+      if (!isPlainObject(arm.long)) {
+        throw new Error(`hands.json.arms.${side}.long must be a JSON object.`);
+      }
+      assertNoForbiddenKeys(arm.long, `hands.json.arms.${side}.long`);
+      assertFinitePair(arm.long.size, `hands.json.arms.${side}.long.size`, 1, KESHIN_MAX_LAYER_DIMENSION);
+      assertFinitePair(arm.long.elbow, `hands.json.arms.${side}.long.elbow`, -KESHIN_MAX_COORD_ABS, KESHIN_MAX_COORD_ABS);
+      if (!isPlainObject(arm.long.img)) {
+        throw new Error(`hands.json.arms.${side}.long.img must be a JSON object.`);
+      }
+      assertNoForbiddenKeys(arm.long.img, `hands.json.arms.${side}.long.img`);
+      recordAsset(arm.long.img.back, `arms.${side}.long.img.back`);
+      recordAsset(arm.long.img.front, `arms.${side}.long.img.front`);
+    }
+
+    armSides.push(side);
+  }
+
+  if (armSides.length === 0) {
+    throw new Error("hands.json must define at least one arm (L or R).");
+  }
+  return { assetPaths, armSides };
+}
+
+function encodeAssetMap(map: Record<string, unknown>): Record<string, unknown> {
+  const out = Object.create(null) as Record<string, unknown>;
+  for (const [key, value] of Object.entries(map)) {
+    if (FORBIDDEN_OBJECT_KEYS.has(key)) continue;
+    out[key] = typeof value === "string" ? encodeKeshinPartUrlPath(value) : value;
+  }
+  return out;
+}
+
+/** Returns a shallow normalized clone of `hands.json` with URL-encoded asset paths and stripped forbidden keys. */
+export function normalizeKeshinHandsConfig(raw: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (FORBIDDEN_OBJECT_KEYS.has(key)) continue;
+    out[key] = value;
+  }
+  if (isPlainObject(raw.arms)) {
+    const armsOut = Object.create(null) as Record<string, unknown>;
+    for (const side of ["L", "R"] as const) {
+      if (!Object.hasOwn(raw.arms, side) || !isPlainObject(raw.arms[side])) continue;
+      const arm = raw.arms[side] as Record<string, unknown>;
+      const armOut: Record<string, unknown> = {};
+      for (const [key, value] of Object.entries(arm)) {
+        if (FORBIDDEN_OBJECT_KEYS.has(key)) continue;
+        armOut[key] = value;
+      }
+      if (isPlainObject(arm.img)) {
+        armOut.img = encodeAssetMap(arm.img);
+      }
+      if (isPlainObject(arm.hands)) {
+        armOut.hands = encodeAssetMap(arm.hands);
+      }
+      if (isPlainObject(arm.long)) {
+        const longOut: Record<string, unknown> = {};
+        for (const [key, value] of Object.entries(arm.long)) {
+          if (FORBIDDEN_OBJECT_KEYS.has(key)) continue;
+          longOut[key] = value;
+        }
+        if (isPlainObject(arm.long.img)) {
+          longOut.img = encodeAssetMap(arm.long.img);
+        }
+        armOut.long = longOut;
+      }
+      armsOut[side] = armOut;
+    }
+    out.arms = armsOut;
+  }
+  return out;
 }
 
 function convertFaceExprEntry(entry: Record<string, unknown>): Record<string, unknown> {
@@ -437,10 +653,14 @@ function convertFaceExprEntry(entry: Record<string, unknown>): Record<string, un
 }
 
 /**
- * Produces a shallow normalized copy of a Keshin2D model.json so upstream
- * rotejin/Keshin2D packs can run cleanly on the Keshin2D-Unlimited engine.
+ * Produces a shallow normalized copy of a Keshin2D model.json so packs run cleanly
+ * on either Keshin2D-Unlimited (default) or the vendored upstream rotejin/Keshin2D runtime.
  */
-export function normalizeKeshinModel(raw: Record<string, unknown>): Record<string, unknown> {
+export function normalizeKeshinModel(
+  raw: Record<string, unknown>,
+  options?: KeshinNormalizeOptions,
+): Record<string, unknown> {
+  const runtime = options?.runtime ?? "unlimited";
   const normalized: Record<string, unknown> = { ...raw };
   if (Array.isArray(raw.layers)) {
     normalized.layers = raw.layers.map((layer) => (
@@ -448,6 +668,30 @@ export function normalizeKeshinModel(raw: Record<string, unknown>): Record<strin
         ? { ...layer, src: encodeKeshinPartUrlPath(layer.src) }
         : layer
     ));
+  }
+  if (runtime === "upstream") {
+    if (isPlainObject(raw.expr)) {
+      const cleanExpr = Object.create(null) as Record<string, unknown>;
+      for (const [name, entry] of Object.entries(raw.expr)) {
+        if (!name.trim() || FORBIDDEN_OBJECT_KEYS.has(name)) continue;
+        cleanExpr[name] = entry;
+      }
+      normalized.expr = cleanExpr;
+    }
+    if (options?.stripRecursive === true) {
+      delete normalized.twin;
+      delete normalized.hands;
+    } else {
+      if (options?.handsEnabled === false) {
+        normalized.hands = false;
+      }
+      if (options?.twinEnabled === true && isPlainObject(raw.twin)) {
+        normalized.twin = { ...raw.twin, model: "twin" };
+      } else if (options?.twinEnabled === false) {
+        delete normalized.twin;
+      }
+    }
+    return normalized;
   }
   if (isPlainObject(raw.faceExprs)) {
     const mergedExpr = Object.create(null) as Record<string, unknown>;
@@ -482,6 +726,7 @@ export function mapCharacterStateToKeshin(state: string): KeshinStateDirective {
  * Builds the isolated iframe URL for a Keshin2D pack.
  * `?model=m` avoids Keshin2D's ASCII-only regex stripping non-ASCII/space pack names.
  */
-export function keshinHostUrl(pack: string): string {
-  return `avatar://keshin/run/${encodeURIComponent(pack)}/host.html?model=m&ui=0&bg=transparent&mode=mouse`;
+export function keshinHostUrl(pack: string, options?: { chibi?: boolean }): string {
+  const chibiQuery = options?.chibi === true ? "&chibi=1" : "";
+  return `avatar://keshin/run/${encodeURIComponent(pack)}/host.html?model=m&ui=0&bg=transparent&mode=mouse${chibiQuery}`;
 }

@@ -1,6 +1,6 @@
 # 서드파티 라이선스 고지 (Third-Party Notices)
 
-이 문서는 `package-lock.json`, `apps/mobile/package-lock.json`, `vendor/hermes-shared/`, `vendor/keshin2d-unlimited/`와 설치된 의존성의 `LICENSE`·`COPYING`·`NOTICE` 원문을 기준으로 `npm run notices:generate`가 생성합니다. 프로젝트 소프트웨어 라이선스([`LICENSE`](LICENSE))와 캐릭터·브랜드 에셋 라이선스([`ASSET_LICENSE.md`](ASSET_LICENSE.md))와는 별도이며 기존 정책을 변경하지 않습니다.
+이 문서는 `package-lock.json`, `apps/mobile/package-lock.json`, `vendor/hermes-shared/`, `vendor/keshin2d-unlimited/`, `vendor/keshin2d-upstream/`와 설치된 의존성의 `LICENSE`·`COPYING`·`NOTICE` 원문을 기준으로 `npm run notices:generate`가 생성합니다. 프로젝트 소프트웨어 라이선스([`LICENSE`](LICENSE))와 캐릭터·브랜드 에셋 라이선스([`ASSET_LICENSE.md`](ASSET_LICENSE.md))와는 별도이며 기존 정책을 변경하지 않습니다.
 
 ## 1. 공식 공유 클라이언트 벤더 모듈 (`vendor/hermes-shared/`)
 
@@ -58,6 +58,39 @@ MIT License
 
 Copyright (c) 2026 ろてじん
 Copyright (c) 2026 Kakko
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## 1c. Keshin2D 본가 런타임 벤더 모듈 (`vendor/keshin2d-upstream/`)
+
+- 출처 저장소: https://github.com/rotejin/Keshin2D
+- 태그: `v0.2.0`
+- 소스 커밋: `ff2cfd99816e11b31e4f81f14c95241a310e6765`
+- 매니페스트 파일 수: 11개 (원본: [`vendor/keshin2d-upstream/LICENSE`](vendor/keshin2d-upstream/LICENSE))
+- 포함 범위: `js/` 런타임 모듈 및 라이선스 문서만 포함합니다. 샘플 캐릭터 아트워크(`models/`, `hands/`, `docs/images/`)와 `vendor/mediapipe/` 웹캠 모델은 포함하지 않습니다.
+- 내부 이식 수식 고지: `js/avatar.js`에는 `PuruPuru PNGTuber`(Copyright 2026 masa, https://github.com/rotejin/PuruPuruPNGTuber)의 식과 상수를 재작성해 사용한 부분이 있으며 Apache License 2.0이 적용됩니다(전문: [`vendor/keshin2d-upstream/LICENSES/Apache-2.0.txt`](vendor/keshin2d-upstream/LICENSES/Apache-2.0.txt), 상세: [`vendor/keshin2d-upstream/THIRD_PARTY_NOTICES.md`](vendor/keshin2d-upstream/THIRD_PARTY_NOTICES.md)).
+
+```text
+MIT License
+
+Copyright (c) 2026 ろてじん
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

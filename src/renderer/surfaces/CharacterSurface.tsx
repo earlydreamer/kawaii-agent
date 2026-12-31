@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ActivityWindowState, SteerResult, UserTypingSignal } from "../../shared/ipc";
 import type { ApprovalChoice, ConnectionSummary, FileAttachment, ImageAttachment, StoredSettings } from "../../shared/protocol";
-import { resolveEffectiveAvatarPack } from "../../shared/avatar-pack";
+import { isKeshinAvatarManifest, resolveEffectiveAvatarPack } from "../../shared/avatar-pack";
+import { useAvatarManifest } from "../components/Avatar";
 import { actionKey, type ActionReference } from "../../shared/surface-state";
 import type { ActivityItem, ChatMessage, PendingAction } from "../types";
 import { profileDisplayName, serverProfileSuffix, toErrorMessage } from "../lib/format";
@@ -227,6 +228,12 @@ export function CharacterSurface({
   }, [connection]);
 
   const effectivePack = settings ? resolveEffectiveAvatarPack(settings.avatarPack) : undefined;
+  const avatarManifest = useAvatarManifest(effectivePack);
+  const hasTwin = isKeshinAvatarManifest(avatarManifest) && avatarManifest.hasTwin === true;
+  const [twinChibi, setTwinChibi] = useState(false);
+  useEffect(() => {
+    setTwinChibi(false);
+  }, [effectivePack]);
 
   return (
     <main className={`character-surface${detached ? " detached" : ""}`} data-snap={detached ? "full" : effectiveSnap}>
@@ -239,6 +246,9 @@ export function CharacterSurface({
         alwaysOnTop={settings?.alwaysOnTop}
         clickThrough={settings?.clickThrough}
         companionDetached={detached}
+        twinAvailable={hasTwin && !detached}
+        twinChibi={twinChibi}
+        onToggleTwin={() => setTwinChibi((value) => !value)}
         miniAvatar={detached || effectiveSnap === "full" ? { state: characterState, pack: effectivePack } : undefined}
         onCreateSession={() => {
           setSessionCreating(true);
@@ -258,6 +268,11 @@ export function CharacterSurface({
             reaction={reaction}
             subscribeTyping={subscribeTyping}
             stagePaused={stagePaused}
+            avatarManifest={avatarManifest}
+            twinChibi={hasTwin ? twinChibi : undefined}
+            onTwinStateChange={(state) => {
+              if (!state.moving && state.ready) setTwinChibi(state.chibi);
+            }}
             connection={connection}
             settings={settings}
             companionName={companionName}

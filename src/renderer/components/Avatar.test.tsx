@@ -200,6 +200,7 @@ describe("Keshin2D avatar pack", () => {
     expect(postMessage).toHaveBeenCalledWith({ type: "kawaii:keshin:pause", paused: false }, "*");
     expect(postMessage).toHaveBeenCalledWith({
       type: "kawaii:keshin:state",
+      stateKey: "working",
       expressions: ["にやり", "ジト目", "通常"],
       speaking: false,
       fpsMode: "active",
@@ -209,6 +210,7 @@ describe("Keshin2D avatar pack", () => {
     rerender(<Avatar state="speaking" pack="k-pack" />);
     await waitFor(() => expect(postMessage).toHaveBeenCalledWith({
       type: "kawaii:keshin:state",
+      stateKey: "speaking",
       expressions: ["にこ", "通常"],
       speaking: true,
       fpsMode: "active",
@@ -352,5 +354,69 @@ describe("Keshin2D avatar pack", () => {
       }));
     });
     expect(postMessage).toHaveBeenCalledWith({ type: "kawaii:keshin:pause", paused: true }, "*");
+  });
+
+  it("supports upstream twin chibi initial URL, live toggle without reload, hands directives, and twin-state callback", async () => {
+    const upstreamManifest = {
+      ...keshinManifest,
+      dialect: "upstream" as const,
+      runtime: "upstream" as const,
+      hasHands: true,
+      hasTwin: true,
+    };
+    const onTwinStateChange = vi.fn();
+    const { rerender } = render(
+      <Avatar
+        state="greeting"
+        pack="kurage02"
+        manifest={upstreamManifest}
+        initialTwinChibi
+        twinChibi
+        onTwinStateChange={onTwinStateChange}
+      />,
+    );
+    const iframe = await waitForKeshinFrame();
+    const initialSrc = iframe.getAttribute("src");
+    expect(initialSrc).toBe(
+      "avatar://keshin/run/kurage02/host.html?model=m&ui=0&bg=transparent&mode=mouse&chibi=1",
+    );
+
+    const postMessage = vi.fn();
+    Object.defineProperty(iframe, "contentWindow", { configurable: true, value: { postMessage } });
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", {
+        source: iframe.contentWindow,
+        data: { type: "kawaii:keshin:ready", expressions: ["通常", "笑顔"], hasHands: true, hasTwin: true, chibi: true },
+      }));
+    });
+    expect(postMessage).toHaveBeenCalledWith({
+      type: "kawaii:keshin:state",
+      stateKey: "greeting",
+      expressions: ["笑顔", "にこ", "通常"],
+      speaking: false,
+      fpsMode: "active",
+      hands: ["wave", "both"],
+    }, "*");
+
+    rerender(
+      <Avatar
+        state="greeting"
+        pack="kurage02"
+        manifest={upstreamManifest}
+        initialTwinChibi
+        twinChibi={false}
+        onTwinStateChange={onTwinStateChange}
+      />,
+    );
+    expect(iframe.getAttribute("src")).toBe(initialSrc);
+    expect(postMessage).toHaveBeenCalledWith({ type: "kawaii:keshin:twin", chibi: false }, "*");
+
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", {
+        source: iframe.contentWindow,
+        data: { type: "kawaii:keshin:twin-state", chibi: false, moving: false, ready: true, failed: false },
+      }));
+    });
+    expect(onTwinStateChange).toHaveBeenCalledWith({ chibi: false, moving: false, ready: true, failed: false });
   });
 });

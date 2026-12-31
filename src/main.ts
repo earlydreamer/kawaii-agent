@@ -109,6 +109,8 @@ void app.whenReady().then(async () => {
         if (segments.shift() !== "run") return new Response("not found", { status: 404 });
         const pack = decodeURIComponent(segments.shift() ?? "");
         if (!pack || segments.length === 0) return new Response("not found", { status: 404 });
+        const runtime = await controller.resolveKeshinRuntime(pack);
+        if (!runtime) return new Response("not found", { status: 404 });
         const rest = segments.map(decodeURIComponent).join("/");
         if (rest === "models/index.json") {
           return new Response("{\"models\":[]}", {
@@ -130,11 +132,44 @@ void app.whenReady().then(async () => {
             headers: { "Content-Type": "image/png" },
           });
         }
-        const asset = await resolveKeshinStaticAsset(rest);
+        if (runtime === "upstream") {
+          if (rest === "hands/m/hands.json") {
+            const json = await controller.readNormalizedKeshinHands(pack);
+            if (!json) return new Response("not found", { status: 404 });
+            return new Response(json, {
+              headers: { "Content-Type": "application/json; charset=utf-8" },
+            });
+          }
+          if (rest.startsWith("hands/m/")) {
+            const file = await controller.resolveKeshinHandsAsset(pack, rest.slice("hands/m/".length));
+            if (!file) return new Response("not found", { status: 404 });
+            const body = await readFile(file);
+            return new Response(body, {
+              headers: { "Content-Type": "image/png" },
+            });
+          }
+          if (rest === "models/twin/model.json") {
+            const json = await controller.readNormalizedKeshinTwinModel(pack);
+            if (!json) return new Response("not found", { status: 404 });
+            return new Response(json, {
+              headers: { "Content-Type": "application/json; charset=utf-8" },
+            });
+          }
+          if (rest.startsWith("models/twin/parts/")) {
+            const file = await controller.resolveKeshinTwinPart(pack, rest.slice("models/twin/".length));
+            if (!file) return new Response("not found", { status: 404 });
+            const body = await readFile(file);
+            return new Response(body, {
+              headers: { "Content-Type": "image/png" },
+            });
+          }
+        }
+        const asset = await resolveKeshinStaticAsset(rest, runtime);
         if (!asset) return new Response("not found", { status: 404 });
         const headers: Record<string, string> = { "Content-Type": asset.contentType };
         if (rest === "host.html") {
-          headers["Content-Security-Policy"] = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none';";
+          const frameSrc = runtime === "upstream" ? " frame-src 'self';" : "";
+          headers["Content-Security-Policy"] = `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self';${frameSrc} base-uri 'none'; form-action 'none';`;
         }
         return new Response(new Uint8Array(asset.body), { headers });
       }

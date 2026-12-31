@@ -24,7 +24,7 @@ export function resolveEffectiveAvatarPack(avatarPack?: string): string | undefi
   return avatarPack;
 }
 
-import type { KeshinDialect } from "./keshin-compat";
+import type { KeshinDialect, KeshinRuntime } from "./keshin-compat";
 
 export interface LayeredAvatarPackManifest {
   version: 1;
@@ -42,6 +42,9 @@ export interface KeshinAvatarPackManifest {
   kind: "keshin2d";
   name: string;
   dialect: KeshinDialect;
+  runtime?: KeshinRuntime;
+  hasHands?: boolean;
+  hasTwin?: boolean;
   layerCount: number;
   preview?: string;
   compatNotes?: string[];
@@ -64,6 +67,9 @@ export interface AvatarPackInfo {
   error?: string;
   kind?: "layered" | "keshin2d";
   dialect?: KeshinDialect;
+  runtime?: KeshinRuntime;
+  hasHands?: boolean;
+  hasTwin?: boolean;
 }
 
 /** 팩 디렉터리 이름 — 단일 경로 세그먼트만 허용한다. Windows 드라이브 상대 경로(`:`)도 차단한다. */
