@@ -4277,6 +4277,90 @@ it("preserves concurrent windowBounds updates while selectAvatarPack is persisti
   expect(mocks.saveWindowBounds).toHaveBeenCalledWith("character", nextBounds);
 });
 
+it("serializes saveConnection behind pending window toggles without losing them", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize();
+  let resolveToggleSave!: () => void;
+  mocks.save.mockImplementationOnce(() => new Promise<void>((resolve) => { resolveToggleSave = resolve; }));
+
+  const topTask = controller.setAlwaysOnTop(false);
+  await vi.waitFor(() => expect(resolveToggleSave).toBeTypeOf("function"));
+  const detachTask = controller.setCompanionDetached(true);
+  const draft = {
+    mode: "remote" as const,
+    routing: "pinned" as const,
+    baseUrl: "https://serial.example",
+    profileId: "serial",
+    closeBehavior: "quit" as const,
+  };
+  const connectionTask = controller.saveConnection(draft);
+
+  resolveToggleSave();
+  await Promise.all([topTask, detachTask, connectionTask]);
+
+  expect(controller.getSettings()).toMatchObject({
+    alwaysOnTop: false,
+    companionDetached: true,
+    closeBehavior: "quit",
+    connection: expect.objectContaining({
+      mode: "remote",
+      routing: "pinned",
+      baseUrl: "https://serial.example",
+      profileId: "serial",
+    }),
+  });
+  expect(mocks.save).toHaveBeenLastCalledWith(expect.objectContaining({
+    alwaysOnTop: false,
+    companionDetached: true,
+    closeBehavior: "quit",
+    connection: expect.objectContaining({
+      mode: "remote",
+      routing: "pinned",
+      baseUrl: "https://serial.example",
+      profileId: "serial",
+    }),
+  }));
+});
+
+it("serializes saveConnection behind selectAvatarPack without deadlock", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize();
+  mocks.avatarManifest.mockResolvedValueOnce({ version: 1, name: "느린 저장", states: { idle: ["a.png"] } });
+
+  let resolveAvatarSave!: () => void;
+  mocks.save.mockImplementationOnce(() => new Promise<void>((resolve) => { resolveAvatarSave = resolve; }));
+
+  const avatarTask = controller.selectAvatarPack("slow-save");
+  await vi.waitFor(() => expect(resolveAvatarSave).toBeTypeOf("function"));
+  const draft = {
+    mode: "remote" as const,
+    routing: "pinned" as const,
+    baseUrl: "https://avatar-serial.example",
+    profileId: "avatar-serial",
+  };
+  const connectionTask = controller.saveConnection(draft);
+
+  resolveAvatarSave();
+  await Promise.all([avatarTask, connectionTask]);
+
+  expect(controller.getSettings()).toMatchObject({
+    avatarPack: "slow-save",
+    connection: expect.objectContaining({
+      mode: "remote",
+      routing: "pinned",
+      baseUrl: "https://avatar-serial.example",
+      profileId: "avatar-serial",
+    }),
+  });
+  expect(mocks.save).toHaveBeenLastCalledWith(expect.objectContaining({
+    avatarPack: "slow-save",
+    connection: expect.objectContaining({
+      mode: "remote",
+      routing: "pinned",
+      baseUrl: "https://avatar-serial.example",
+      profileId: "avatar-serial",
+    }),
+  }));
+});
+
 it("delegates avatar:// asset resolution to the pack store untouched", async () => {
   const controller = new AgentController(vi.fn()); await controller.initialize();
   mocks.avatarResolveAsset.mockResolvedValueOnce("/tmp/avatars/p/a.png");

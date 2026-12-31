@@ -116,7 +116,7 @@ export class AgentController {
   private historyChanging = false;
   private settingsSaving = false;
   private settingsSaveTask?: Promise<void>;
-  private settingsMutationChain: Promise<void> = Promise.resolve();
+  private settingsMutationTail?: Promise<void>;
   private sessionListRequest = 0;
   /** 이번 연결에서 세션 목록에 요청할 limit. 더 불러오기로만 늘고 연결이 바뀌면 되돌린다. */
   private sessionListLimit = SESSION_LIST_STEP;
@@ -215,13 +215,23 @@ export class AgentController {
     };
   }
 
-  private async waitForSettingsSaveTask(): Promise<void> {
-    while (this.settingsSaveTask) await this.settingsSaveTask.catch(() => undefined);
-  }
-
   private enqueueSettingsMutation<T>(fn: () => Promise<T>): Promise<T> {
-    const run = this.settingsMutationChain.then(fn, fn);
-    this.settingsMutationChain = run.then(() => undefined, () => undefined);
+    const previous = this.settingsMutationTail;
+    let run: Promise<T>;
+    if (previous) {
+      run = previous.then(fn, fn);
+    } else {
+      try {
+        run = fn();
+      } catch (error) {
+        run = Promise.reject(error);
+      }
+    }
+    const settled = run.then(() => undefined, () => undefined);
+    this.settingsMutationTail = settled;
+    void settled.then(() => {
+      if (this.settingsMutationTail === settled) this.settingsMutationTail = undefined;
+    });
     return run;
   }
 
@@ -243,7 +253,6 @@ export class AgentController {
     }
     if (version !== this.avatarSelectVersion) return structuredClone(this.settings);
     return this.enqueueSettingsMutation(async () => {
-      await this.waitForSettingsSaveTask();
       if (version !== this.avatarSelectVersion) return structuredClone(this.settings);
       const targetPack = name === undefined || name === BUILTIN_KESHIN_AVATAR_PACK ? undefined : name;
       const baselineWithoutBounds = settingsSnapshotWithoutBounds(this.settings);
@@ -257,8 +266,6 @@ export class AgentController {
       if (targetPack === undefined) delete this.settings.avatarPack;
       else this.settings.avatarPack = targetPack;
       if (changedOutside) {
-        await this.waitForSettingsSaveTask();
-        if (version !== this.avatarSelectVersion) return structuredClone(this.settings);
         await this.settingsStore.save(structuredClone(this.settings));
       }
       this.broadcast({ type: "settings.changed" });
@@ -385,7 +392,7 @@ export class AgentController {
       if (draft.closeBehavior !== undefined) {
         this.settingsSaving = true; this.publishManagementState();
         try {
-          this.settingsSaveTask = this.saveSettingsWithCloseBehavior(draft.closeBehavior);
+          this.settingsSaveTask = this.enqueueSettingsMutation(() => this.saveSettingsWithCloseBehavior(draft.closeBehavior));
           await this.settingsSaveTask;
           this.setSummary({ ...this.summary });
         } finally { this.settingsSaving = false; this.publishManagementState(); this.settingsSaveTask = undefined; }
@@ -393,43 +400,40 @@ export class AgentController {
       return;
     }
 
-    const next = structuredClone(this.settings);
-    next.connection = { ...next.connection, baseUrl: normalized, transport: "gateway", mode, routing };
-    if (nextProfileId) {
-      next.connection.profileId = nextProfileId;
-    } else {
-      delete next.connection.profileId;
-    }
-    next.closeBehavior = draft.closeBehavior === undefined ? next.closeBehavior : normalizeCloseBehavior(draft.closeBehavior);
-    if (connectionChanged) {
-      delete next.connection.sessionId;
-      delete next.connection.sessionSource;
-      delete next.connection.sessionProfileId;
-      delete next.connection.sessionBaseUrl;
-      delete next.connection.sessionTargetId;
-      // 새 연결 대상에는 로그인 창 자동 표시 억제가 이어지지 않는다.
-      this.autoLoginSuppressed = false;
-    }
     this.settingsSaving = true; this.publishManagementState();
     try {
-      this.settingsSaveTask = (async () => {
+      this.settingsSaveTask = this.enqueueSettingsMutation(async () => {
+        const next = structuredClone(this.settings);
+        next.connection = { ...next.connection, baseUrl: normalized, transport: "gateway", mode, routing };
+        if (nextProfileId) {
+          next.connection.profileId = nextProfileId;
+        } else {
+          delete next.connection.profileId;
+        }
+        next.closeBehavior = draft.closeBehavior === undefined ? next.closeBehavior : normalizeCloseBehavior(draft.closeBehavior);
+        if (connectionChanged) {
+          delete next.connection.sessionId;
+          delete next.connection.sessionSource;
+          delete next.connection.sessionProfileId;
+          delete next.connection.sessionBaseUrl;
+          delete next.connection.sessionTargetId;
+          // 새 연결 대상에는 로그인 창 자동 표시 억제가 이어지지 않는다.
+          this.autoLoginSuppressed = false;
+        }
         await this.settingsStore.save(next);
-        const currentAvatarPack = this.settings.avatarPack;
         this.settings = {
           ...next,
           windowBounds: this.settings.windowBounds,
           petWindowBounds: this.settings.petWindowBounds,
           activityWindowBounds: this.settings.activityWindowBounds,
         };
-        if (currentAvatarPack === undefined) delete this.settings.avatarPack;
-        else this.settings.avatarPack = currentAvatarPack;
         if (connectionChanged) {
           this.resolvedConnection = undefined;
           await this.disconnect();
         } else {
           this.setSummary({ ...this.summary });
         }
-      })();
+      });
       await this.settingsSaveTask;
     } finally { this.settingsSaving = false; this.publishManagementState(); this.settingsSaveTask = undefined; }
   }
@@ -1911,7 +1915,6 @@ export class AgentController {
   setClickThrough(enabled: boolean): Promise<void> {
     if (this.settingsSaving) return Promise.reject(new Error("설정 저장이 끝난 뒤 다시 시도해주세요."));
     return this.enqueueSettingsMutation(async () => {
-      if (this.settingsSaving) throw new Error("설정 저장이 끝난 뒤 다시 시도해주세요.");
       const next = structuredClone(this.settings);
       next.clickThrough = enabled;
       await this.settingsStore.save(next);
@@ -1923,7 +1926,6 @@ export class AgentController {
   setAlwaysOnTop(enabled: boolean): Promise<void> {
     if (this.settingsSaving) return Promise.reject(new Error("설정 저장이 끝난 뒤 다시 시도해주세요."));
     return this.enqueueSettingsMutation(async () => {
-      if (this.settingsSaving) throw new Error("설정 저장이 끝난 뒤 다시 시도해주세요.");
       const next = structuredClone(this.settings);
       next.alwaysOnTop = enabled;
       await this.settingsStore.save(next);
@@ -1935,7 +1937,6 @@ export class AgentController {
   setCompanionDetached(detached: boolean): Promise<void> {
     if (this.settingsSaving) return Promise.reject(new Error("설정 저장이 끝난 뒤 다시 시도해주세요."));
     return this.enqueueSettingsMutation(async () => {
-      if (this.settingsSaving) throw new Error("설정 저장이 끝난 뒤 다시 시도해주세요.");
       const next = structuredClone(this.settings);
       next.companionDetached = detached;
       await this.settingsStore.save(next);
