@@ -26,7 +26,7 @@ import { imageMarkerToken, type ImageJournal, type ImageJournalScope } from '../
 import { canonicalPromptWireId, parsedRequestFromCanonicalPrompt, type ParsedRequest } from '../requests/server-request';
 import { type CronAuthority, ReadOnlyCronError } from './cron-authority';
 import { SendFailure, type SendResult } from './send-result';
-import { mergeTelegramTail, replaceStoredTelegramTail, restTranscript, telegramTranscript, TELEGRAM_TAIL_LIMIT } from './telegram-transcript';
+import { concatTelegramPages, mergeTelegramTail, replaceStoredTelegramTail, restTranscript, telegramTranscript, TELEGRAM_TAIL_LIMIT, TELEGRAM_TAIL_MAX_PAGES } from './telegram-transcript';
 
 export { SendFailure, type SendResult } from './send-result';
 
@@ -120,6 +120,12 @@ export interface SessionHost {
 const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' ? value as Record<string, unknown> : {};
 
+const sameMessages = (left: readonly TranscriptMessage[], right: readonly TranscriptMessage[]): boolean =>
+  left === right || (left.length === right.length && JSON.stringify(left) === JSON.stringify(right));
+
+const validRowIds = (rows: readonly TranscriptMessage[]): number[] =>
+  rows.flatMap(row => (typeof row.row_id === 'number' && Number.isSafeInteger(row.row_id) ? [row.row_id] : []));
+
 // Match desktop toolCompleteError: SessionRelay emits `is_error` boolean alongside a JSON result string.
 function toolCompleteError(payload: Record<string, unknown>): boolean {
   if (typeof payload.is_error === 'boolean') return payload.is_error;
@@ -154,6 +160,7 @@ export class SessionState {
   private tailPending?: Promise<void>;
   private tailDirty = false;
   private telegramRows: TranscriptMessage[] = [];
+  private telegramInitialBackfillDone = false;
   private unsavedReply = false;
   private unsavedEpoch = 0;
   private turnNotice: 'none' | 'warning' | 'unsaved' = 'none';
@@ -233,18 +240,52 @@ export class SessionState {
     try {
       if (runtimeId && (await client?.sessionReplayBarrier(runtimeId)) === false) throw new Error('replay pending');
       if (!current()) return;
-      const path = `/api/sessions/${encodeURIComponent(storedId)}/messages?profile=${encodeURIComponent(profile)}&limit=${TELEGRAM_TAIL_LIMIT}&order=latest&include_compacted=true`;
-      const value = await this.host.rest(path);
+      const base = `/api/sessions/${encodeURIComponent(storedId)}/messages?profile=${encodeURIComponent(profile)}&limit=${TELEGRAM_TAIL_LIMIT}`;
+      const value = await this.host.rest(`${base}&order=latest&include_compacted=true`);
       if (runtimeId && (await client?.sessionReplayBarrier(runtimeId)) === false) throw new Error('replay pending');
       if (!current()) { this.tailDirty = true; return; }
-      const rows = telegramTranscript(value, storedId, profile);
+      const firstRows = telegramTranscript(value, storedId, profile, 0);
       if (this.snap.telegramTailStale) this.set({ telegramTailStale: false });
-      if (!rows.length) return; // 빈 페이지는 현재 화면을 지우지 않는다.
+      if (!firstRows.length) return; // 빈 페이지는 현재 화면을 지우지 않는다.
+      const firstIds = validRowIds(firstRows);
+      const firstFloor = firstIds.length ? Math.min(...firstIds) : NaN;
+      const knownIds = new Set(validRowIds([...this.snap.messages, ...this.telegramRows]));
+      const knownBeforeIds = new Set([...knownIds].filter(id => id < firstFloor));
+      const anchorId = knownBeforeIds.size ? Math.max(...knownBeforeIds) : undefined;
+      // Check actual row_id overlap instead of contiguous ID gaps; stored row IDs can be noncontiguous.
+      const initialBackfill = !this.telegramInitialBackfillDone && knownBeforeIds.size === 0;
+      const unreadGapBackfill = knownBeforeIds.size > 0 && !knownIds.has(firstFloor);
+      const needsBackfill = firstRows.length === TELEGRAM_TAIL_LIMIT
+        && Number.isFinite(firstFloor)
+        && (initialBackfill || unreadGapBackfill);
+      const pages: TranscriptMessage[][] = [firstRows];
+      if (needsBackfill) {
+        for (let pageIndex = 1; pageIndex < TELEGRAM_TAIL_MAX_PAGES; pageIndex++) {
+          if (runtimeId && (await client?.sessionReplayBarrier(runtimeId)) === false) throw new Error('replay pending');
+          if (!current()) { this.tailDirty = true; return; }
+          const offset = pageIndex * TELEGRAM_TAIL_LIMIT;
+          const nextValue = await this.host.rest(`${base}&offset=${offset}&order=latest&include_compacted=true`);
+          if (runtimeId && (await client?.sessionReplayBarrier(runtimeId)) === false) throw new Error('replay pending');
+          if (!current()) { this.tailDirty = true; return; }
+          const pageRows = telegramTranscript(nextValue, storedId, profile, offset);
+          if (!pageRows.length) break;
+          pages.push(pageRows);
+          const pageIds = validRowIds(pageRows);
+          const pageFloor = pageIds.length ? Math.min(...pageIds) : NaN;
+          if (pageIds.some(id => knownBeforeIds.has(id))
+            || (anchorId !== undefined && Number.isFinite(pageFloor) && pageFloor <= anchorId)
+            || pageRows.length < TELEGRAM_TAIL_LIMIT) {
+            break;
+          }
+        }
+      }
+      this.telegramInitialBackfillDone = true;
+      const rows = pages.length > 1 ? concatTelegramPages(pages) : firstRows;
       const oldIds = new Set(this.telegramRows.map(row => row.row_id));
       const existing = this.snap.messages.filter(row => row.row_id == null || !oldIds.has(row.row_id));
       this.telegramRows = replaceStoredTelegramTail(this.telegramRows, rows);
       const merged = mergeTelegramTail(existing, this.telegramRows);
-      if (JSON.stringify(merged) !== JSON.stringify(this.snap.messages)) {
+      if (!sameMessages(merged, this.snap.messages)) {
         this.set({ messages: merged });
       }
     } catch {
@@ -444,14 +485,29 @@ export class SessionState {
       this.host.requests.reconcile(result.session_id, Array.isArray(open)
         ? open.flatMap(entry => (typeof (entry as { id?: unknown } | null)?.id === 'string' ? [(entry as { id: string }).id] : []))
         : undefined, mark);
+      const resultRow = record(result);
+      const snapshotComplete = Array.isArray(result.messages)
+        && resultRow.hydrating !== true
+        && resultRow.messages_omitted !== true;
       this.ready = true;
       if (this.unsavedReply) {
         if (current()) this.set({ historyState: 'ready' });
+      } else if (snapshotComplete && this.snap.running) {
+        // Match Desktop: while a turn is actively running/streaming, live events advance revision
+        // continuously; rely on the resume snapshot + inflight and let message.complete refresh history.
+        if (current()) this.set({ historyState: 'ready' });
       } else {
+        // Unlock sendReady and show resume snapshot immediately while verifying stored history.
+        if (snapshotComplete && current()) this.set({ historyState: 'ready' });
         const unsavedEpoch = this.unsavedEpoch;
         const historyReady = await this.refreshHistory(client, generation);
-        if (current() && unsavedEpoch === this.unsavedEpoch) this.set(historyReady ? { historyState: 'ready' }
-          : { historyState: 'failed', notice: HISTORY_FAILED_NOTICE });
+        if (current() && unsavedEpoch === this.unsavedEpoch) {
+          if (historyReady || (snapshotComplete && this.snap.running)) {
+            if (this.snap.historyState !== 'ready') this.set({ historyState: 'ready' });
+          } else {
+            this.set({ historyState: 'failed', notice: HISTORY_FAILED_NOTICE });
+          }
+        }
       }
       // 복원한 세션이 이미 끝났고 화면도 보고 있지 않으면 추적에서 내린다(snapshot은 남는다).
       if (current() && !this.snap.running && !this.sendPending && this.host.focused() !== this.storedId && !this.host.retained?.(this.storedId) && !this.hasRequests()) {
@@ -500,10 +556,13 @@ export class SessionState {
     this.streamTurnId = '';
     this.unsavedReply = false;
     this.turnNotice = 'none';
+    const omitted = resultRow.hydrating === true || resultRow.messages_omitted === true;
+    const nextMessages = !omitted && Array.isArray(result.messages)
+      ? (this.isTelegram && this.telegramRows.length ? mergeTelegramTail(result.messages, this.telegramRows) : result.messages)
+      : this.snap.messages;
     this.set({
       runtimeId: live,
-      messages: Array.isArray(result.messages)
-        ? (this.isTelegram && this.telegramRows.length ? mergeTelegramTail(result.messages, this.telegramRows) : result.messages) : this.snap.messages,
+      messages: sameMessages(this.snap.messages, nextMessages) ? this.snap.messages : nextMessages,
       running,
       turnMarker: undefined,
       watchPhase: running ? (snapshotText ? 'speaking' : 'working') : undefined,
@@ -561,8 +620,9 @@ export class SessionState {
         this.set({ historyState: 'ready', ...(clearNotice ? { notice: '', noticeTone: undefined } : {}), ...(!this.snap.running && this.snap.streaming ? { streaming: '' } : {}) });
         return true;
       }
-      this.set({ messages: this.telegramRows.length && this.isTelegram
-        ? mergeTelegramTail(result.messages, this.telegramRows) : result.messages, historyState: 'ready',
+      const nextMessages = this.telegramRows.length && this.isTelegram
+        ? mergeTelegramTail(result.messages, this.telegramRows) : result.messages;
+      this.set({ messages: sameMessages(this.snap.messages, nextMessages) ? this.snap.messages : nextMessages, historyState: 'ready',
       ...(clearNotice ? { notice: '', noticeTone: undefined } : {}), ...(!this.snap.running ? { streaming: '' } : {}) });
       return true;
     }
