@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  KESHIN_MAX_MESH_VERTICES,
   inspectKeshinModel,
+  keshinGridMeshVertexCount,
   keshinHostUrl,
   mapCharacterStateToKeshin,
   normalizeKeshinModel,
@@ -101,6 +103,33 @@ describe("inspectKeshinModel", () => {
       ...baseModel(),
       faceExprs: JSON.parse('{"__proto__":{"mouth":"笑顔"}}'),
     })).toThrow("__proto__");
+  });
+
+  it("rejects layers whose gridMesh vertex count exceeds the 16-bit index buffer limit", () => {
+    expect(keshinGridMeshVertexCount(3000, 3000, 8)).toBeGreaterThan(KESHIN_MAX_MESH_VERTICES);
+    expect(() => inspectKeshinModel({
+      ...baseModel(),
+      layers: [{ name: "body", path: "上半身", src: "L000.png", w: 3000, h: 3000 }],
+      physics: [{ id: "p0", type: "cloth", cell: 8, layers: ["body"] }],
+    })).toThrow("16비트 인덱스");
+    expect(() => inspectKeshinModel({
+      ...baseModel(),
+      layers: [{ name: "pinEye", path: "頭/ピン留め", src: "L000.png", w: 1200, h: 1200 }],
+      pinEyes: { items: [{ layer: "pinEye" }] },
+    })).toThrow("16비트 인덱스");
+    expect(() => inspectKeshinModel({
+      ...baseModel(),
+      layers: [{ name: "鼻", path: "頭/顔/鼻", src: "L000.png", w: 2000, h: 2000 }],
+    })).toThrow("16비트 인덱스");
+    expect(() => inspectKeshinModel({
+      ...baseModel(),
+      layers: [{ name: "瞳ベースR", path: "頭/顔/瞳R", src: "L000.png", w: 3000, h: 3000 }],
+    })).toThrow("16비트 인덱스");
+    expect(inspectKeshinModel({
+      ...baseModel(),
+      layers: [{ name: "body", path: "上半身", src: "L000.png", w: 3000, h: 3000 }],
+      physics: [{ id: "p0", type: "cloth", cell: 16, layers: ["body"] }],
+    }).layerCount).toBe(1);
   });
 });
 

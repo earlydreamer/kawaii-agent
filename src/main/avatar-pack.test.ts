@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -7,7 +7,7 @@ import { AvatarPackStore } from "./avatar-pack";
 
 const roots: string[] = [];
 async function makeRoot() {
-  const root = await mkdtemp(join(tmpdir(), "avatar-pack-"));
+  const root = await realpath(await mkdtemp(join(tmpdir(), "avatar-pack-")));
   roots.push(root);
   return root;
 }
@@ -267,5 +267,25 @@ describe("AvatarPackStore", () => {
     expect(raw).toBeDefined();
     const parsed = JSON.parse(raw!) as { layers: Array<{ src: string }> };
     expect(parsed.layers[0].src).toBe("face%231.png");
+  });
+
+  it("rejects meshes exceeding the 16-bit index limit even when model.json omits layer dimensions", async () => {
+    const store = new AvatarPackStore(await makeRoot());
+    const dir = join(store.root, "mesh-overflow");
+    await mkdir(join(dir, "parts"), { recursive: true });
+    const hugeHeaderPng = Buffer.from(PNG);
+    hugeHeaderPng.writeUInt32BE(3000, 16);
+    hugeHeaderPng.writeUInt32BE(3000, 20);
+    await writeFile(join(dir, "parts", "L000.png"), hugeHeaderPng);
+    await writeFile(join(dir, "model.json"), JSON.stringify({
+      format: 2,
+      name: "과대 메시",
+      layers: [{ name: "L000", path: "上半身", src: "L000.png" }],
+      physics: [{ id: "p0", type: "cloth", cell: 8, layers: ["L000"] }],
+      curves: { face: {}, mouth: {}, eyeR: {}, eyeL: {} },
+      keyEye: { R: {}, L: {} },
+      keyMouth: { keys: {} },
+    }));
+    await expect(store.manifest("mesh-overflow")).rejects.toThrow("16비트 인덱스");
   });
 });

@@ -15,12 +15,14 @@ import {
 } from "../shared/avatar-pack";
 import {
   KESHIN_MAX_LAYER_DIMENSION,
+  KESHIN_MAX_MESH_VERTICES,
   KESHIN_MAX_TOTAL_PIXELS,
   KESHIN_MODEL_FILE,
   KESHIN_MODEL_MAX_BYTES,
   KESHIN_PART_MAX_BYTES,
   KESHIN_TOTAL_PARTS_MAX_BYTES,
   inspectKeshinModel,
+  keshinGridMeshVertexCount,
   normalizeKeshinModel,
   validateKeshinPartPath,
 } from "../shared/keshin-compat";
@@ -244,6 +246,9 @@ export class AvatarPackStore {
       }
       if ((ref.w !== undefined && ref.w !== dims.width) || (ref.h !== undefined && ref.h !== dims.height)) {
         throw new Error(`레이어 치수가 PNG 실제 크기와 달라요: parts/${ref.src}`);
+      }
+      if (ref.cell !== undefined && keshinGridMeshVertexCount(dims.width, dims.height, ref.cell) > KESHIN_MAX_MESH_VERTICES) {
+        throw new Error(`Keshin2D 메시 정점 수가 16비트 인덱스 한도(${KESHIN_MAX_MESH_VERTICES})를 넘어요: ${ref.src}`);
       }
       totalPixels += dims.width * dims.height;
       if (totalPixels > KESHIN_MAX_TOTAL_PIXELS) {

@@ -16,6 +16,21 @@ export const KESHIN_MAX_COORD_ABS = 65536;
 export const KESHIN_MAX_TOTAL_PIXELS = 400_000_000;
 export const KESHIN_MIN_PHYSICS_CELL = 8;
 export const KESHIN_MAX_PHYSICS_CELL = 512;
+/** WebGL2 `gl.UNSIGNED_SHORT` reserves `0xFFFF` for primitive restart, capping vertex count at 65,535. */
+export const KESHIN_MAX_MESH_VERTICES = 65535;
+
+const PHYSICS_DEFAULT_CELLS: Record<string, number> = {
+  arm: 28,
+  cloth: 24,
+  jelly: 40,
+  pendulum: 14,
+  rigid: 40,
+  skirt: 28,
+  sprout: 14,
+  tail: 20,
+};
+const IRIS_LAYER_RE = /瞳ベース|瞳孔|^ハイライト|ハート|しいたけ|ぐるぐる|闇/;
+const IRIS_DIFF_RE = /ハート|しいたけ|ぐるぐる|闇/;
 
 const FORBIDDEN_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const UNSAFE_PHYSICS_LABEL_RE = /[<>"'&`\x00-\x1f]/;
@@ -39,6 +54,14 @@ export interface KeshinLayerRef {
   src: string;
   w?: number;
   h?: number;
+  cell?: number;
+}
+
+/** Matches Keshin2D `gridMesh(L, cell)` vertex count calculation in `gl.js`. */
+export function keshinGridMeshVertexCount(width: number, height: number, cell: number): number {
+  const nx = Math.max(2, Math.ceil(width / cell));
+  const ny = Math.max(2, Math.ceil(height / cell));
+  return (nx + 1) * (ny + 1);
 }
 
 export type KeshinDialect = "unlimited" | "upstream";
@@ -203,6 +226,92 @@ function validatePhysicsField(physics: unknown): void {
   }
 }
 
+function buildMeshCellLookup(raw: Record<string, unknown>) {
+  const legIkLayers = new Set<string>();
+  if (isPlainObject(raw.legIK)) {
+    for (const side of ["L", "R"] as const) {
+      const group = raw.legIK[side];
+      if (!isPlainObject(group)) continue;
+      if (typeof group.thigh === "string") legIkLayers.add(group.thigh);
+      if (typeof group.shin === "string") legIkLayers.add(group.shin);
+    }
+  }
+  const physicsCells = new Map<string, number>();
+  if (Array.isArray(raw.physics)) {
+    for (const entry of raw.physics) {
+      if (!isPlainObject(entry) || !Array.isArray(entry.layers)) continue;
+      const typeDefault = typeof entry.type === "string" && Object.hasOwn(PHYSICS_DEFAULT_CELLS, entry.type)
+        ? PHYSICS_DEFAULT_CELLS[entry.type]
+        : undefined;
+      const cell = typeof entry.cell === "number" && Number.isFinite(entry.cell) ? entry.cell : typeDefault;
+      if (cell === undefined) continue;
+      for (const layerName of entry.layers) {
+        if (typeof layerName === "string") physicsCells.set(layerName, cell);
+      }
+    }
+  }
+  const eyeAttachLayers = new Set<string>();
+  if (Array.isArray(raw.eyeAttach)) {
+    for (const layerName of raw.eyeAttach) {
+      if (typeof layerName === "string") eyeAttachLayers.add(layerName);
+    }
+  }
+  const pinEyeLayers = new Set<string>();
+  if (isPlainObject(raw.pinEyes) && Array.isArray(raw.pinEyes.items)) {
+    for (const item of raw.pinEyes.items) {
+      if (isPlainObject(item) && typeof item.layer === "string") pinEyeLayers.add(item.layer);
+    }
+  }
+  const rigidPins = isPlainObject(raw.rigidPins) ? raw.rigidPins : undefined;
+  const hairClumps = isPlainObject(raw.hairClumps) ? raw.hairClumps : undefined;
+  const diffAttach = isPlainObject(raw.diffAttach) ? raw.diffAttach : undefined;
+  const hasHeadRound = raw.headRound === true || isPlainObject(raw.headRound);
+  const headRoundObj = isPlainObject(raw.headRound) ? raw.headRound : undefined;
+  const headDomeName = headRoundObj && typeof headRoundObj.dome === "string" ? headRoundObj.dome : undefined;
+  const headDomeLine = headRoundObj && typeof headRoundObj.line === "string" ? headRoundObj.line : undefined;
+  const headDomeMix = headRoundObj && Array.isArray(headRoundObj.domeMix) && headRoundObj.domeMix.length === 2;
+  const hairCell = hasHeadRound ? 20 : 40;
+
+  // Mirrors vendor/keshin2d-unlimited/js/parts.js classify(L) priority order.
+  return (layer: Record<string, unknown>): number | undefined => {
+    const name = typeof layer.name === "string" ? layer.name : "";
+    const path = typeof layer.path === "string" ? layer.path : "";
+    if (name.startsWith("目キー_") || path.startsWith("頭/顔/口")) return undefined;
+    if (legIkLayers.has(name)) return 24;
+    const physicsCell = physicsCells.get(name);
+    if (physicsCell !== undefined) return physicsCell;
+    if (eyeAttachLayers.has(name)) return 20;
+    if (pinEyeLayers.has(name)) return 4;
+    if (rigidPins && Object.hasOwn(rigidPins, name) && rigidPins[name]) return 40;
+    if (headDomeName && headDomeMix && name === headDomeName) {
+      return hairClumps && Object.hasOwn(hairClumps, name) && hairClumps[name] ? 24 : hairCell;
+    }
+    if (hairClumps && Object.hasOwn(hairClumps, name) && hairClumps[name]) return 24;
+    if (headDomeName && name === headDomeName) return 80;
+    if (headDomeLine && name === headDomeLine) return hairCell;
+    if (path === "結び髪" || path === "後ろ髪" || path === "頭/前髪" || path === "頭/帽子") return hairCell;
+    if (name === "首") return 40;
+    if (path.startsWith("カーディガン") || path.startsWith("上半身")) return 60;
+    if (path === "頭/耳") return 24;
+    if (path === "頭/顔/輪郭/前髪影") return name.startsWith("前髪影_") ? 24 : 40;
+    if (path === "頭/顔/輪郭") return name === "輪郭線" ? 20 : 24;
+    if (path === "頭/顔/鼻") return 6;
+    if (name === "ほくろ") return 20;
+    if (name === "頬斜線") return 24;
+    if (path === "頭/顔") return 28;
+    if (path.startsWith("頭/顔/瞳R") || path.startsWith("頭/顔/瞳L")) return IRIS_LAYER_RE.test(name) ? 8 : 12;
+    if (path === "頭/顔/眉毛") return 14;
+    if (path === "頭/ピン留め") return 30;
+    if (path.startsWith("表情差分")) {
+      const key = name.replace(/[RL]$/, "");
+      if (IRIS_DIFF_RE.test(name)) return 8;
+      if (diffAttach && Object.hasOwn(diffAttach, key) && diffAttach[key] === "eye") return 20;
+      return 28;
+    }
+    return undefined;
+  };
+}
+
 /** Validates a raw Keshin2D model.json and detects its dialect and compatibility notes. */
 export function inspectKeshinModel(raw: unknown): KeshinModelInspection {
   if (!isPlainObject(raw)) {
@@ -220,6 +329,10 @@ export function inspectKeshinModel(raw: unknown): KeshinModelInspection {
   if (!Array.isArray(raw.layers) || raw.layers.length === 0 || raw.layers.length > KESHIN_MAX_LAYERS) {
     throw new Error(`model.json의 layers는 1~${KESHIN_MAX_LAYERS}개여야 해요.`);
   }
+  validateExprDictionary(raw.expr, "expr");
+  validateExprDictionary(raw.faceExprs, "faceExprs");
+  validatePhysicsField(raw.physics);
+  const resolveCell = buildMeshCellLookup(raw);
   const partPaths: string[] = [];
   const layerRefs: KeshinLayerRef[] = [];
   const seen = new Set<string>();
@@ -250,10 +363,15 @@ export function inspectKeshinModel(raw: unknown): KeshinModelInspection {
         throw new Error(`model.json의 레이어 ${coordKey} 좌표가 허용 범위를 넘었어요.`);
       }
     }
+    const cell = resolveCell(layer);
+    if (w !== undefined && h !== undefined && cell !== undefined && keshinGridMeshVertexCount(w, h, cell) > KESHIN_MAX_MESH_VERTICES) {
+      throw new Error(`Keshin2D 메시 정점 수가 16비트 인덱스 한도(${KESHIN_MAX_MESH_VERTICES})를 넘어요: ${layer.src}`);
+    }
     layerRefs.push({
       src: layer.src,
       ...(w !== undefined ? { w } : {}),
       ...(h !== undefined ? { h } : {}),
+      ...(cell !== undefined ? { cell } : {}),
     });
     if (!seen.has(layer.src)) {
       seen.add(layer.src);
@@ -271,9 +389,6 @@ export function inspectKeshinModel(raw: unknown): KeshinModelInspection {
   if (!isPlainObject(raw.keyEye) || !isPlainObject(raw.keyMouth)) {
     throw new Error("이 Keshin2D 모델에는 keyEye·keyMouth가 없어 표시할 수 없어요.");
   }
-  validateExprDictionary(raw.expr, "expr");
-  validateExprDictionary(raw.faceExprs, "faceExprs");
-  validatePhysicsField(raw.physics);
 
   const isUnlimited = raw.format === 2 || UNLIMITED_KEYS.some((key) => raw[key] !== undefined);
   const dialect: KeshinDialect = isUnlimited ? "unlimited" : "upstream";

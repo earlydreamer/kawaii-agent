@@ -6,7 +6,7 @@ import { GatewayRpcError } from "./transport/gateway-rpc";
 import { GatewayAuthError, GatewayLoginError } from "./transport/gateway-auth";
 
 const mocks = vi.hoisted(() => ({
-  connect: vi.fn(), disconnect: vi.fn(), closeSocket: vi.fn(), load: vi.fn(), save: vi.fn(),
+  connect: vi.fn(), disconnect: vi.fn(), closeSocket: vi.fn(), load: vi.fn(), save: vi.fn(), saveWindowBounds: vi.fn(async () => undefined),
   request: vi.fn(), respondToServerRequest: vi.fn(), readImage: vi.fn(), readFile: vi.fn(), downloadFile: vi.fn(), listProfiles: vi.fn(), createProfile: vi.fn(),
   renameProfile: vi.fn(), deleteProfile: vi.fn(), listToolsets: vi.fn(), setToolsetEnabled: vi.fn(),
   getToolsetConfig: vi.fn(), getToolsetModels: vi.fn(), selectToolsetProvider: vi.fn(),
@@ -36,7 +36,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("electron", () => ({ app: { getPath: () => "C:/temp/controller-gateway" }, nativeImage: { createFromBuffer: () => ({ isEmpty: () => false, getSize: () => ({ width: 1, height: 1 }), resize: () => ({ toJPEG: () => Buffer.from("thumbnail") }) }) } }));
 vi.mock("./settings", async (original) => ({ ...await original<object>(), SettingsStore: class {
-  load = mocks.load; save = mocks.save;
+  load = mocks.load; save = mocks.save; saveWindowBounds = mocks.saveWindowBounds;
 } }));
 vi.mock("./profile-resolver", async (original) => ({ ...await original<object>(), HermesProfileResolver: class {
   resolveLocalProfile = mocks.profile;
@@ -4224,6 +4224,57 @@ it("broadcasts settings.changed after window toggles persist", async () => {
   expect(controller.getSettings().alwaysOnTop).toBe(true);
   expect(controller.getSettings().clickThrough).toBe(true);
   expect(emit.mock.calls.filter(([event]) => event.type === "settings.changed")).toHaveLength(2);
+});
+
+it("preserves concurrent window toggles while selectAvatarPack is persisting", async () => {
+  const emit = vi.fn();
+  const controller = new AgentController(emit); await controller.initialize();
+  mocks.avatarManifest.mockResolvedValueOnce({ version: 1, name: "느린 저장", states: { idle: ["a.png"] } });
+
+  let resolveAvatarSave!: () => void;
+  mocks.save.mockImplementationOnce(() => new Promise<void>((resolve) => { resolveAvatarSave = resolve; }));
+
+  const avatarTask = controller.selectAvatarPack("slow-save");
+  await vi.waitFor(() => expect(resolveAvatarSave).toBeTypeOf("function"));
+  const topTask = controller.setAlwaysOnTop(false);
+  const detachTask = controller.setCompanionDetached(true);
+
+  resolveAvatarSave();
+  await Promise.all([avatarTask, topTask, detachTask]);
+
+  expect(controller.getSettings()).toMatchObject({
+    avatarPack: "slow-save",
+    alwaysOnTop: false,
+    companionDetached: true,
+  });
+  expect(mocks.save).toHaveBeenLastCalledWith(expect.objectContaining({
+    avatarPack: "slow-save",
+    alwaysOnTop: false,
+    companionDetached: true,
+  }));
+});
+
+it("preserves concurrent windowBounds updates while selectAvatarPack is persisting", async () => {
+  const emit = vi.fn();
+  const controller = new AgentController(emit); await controller.initialize();
+  mocks.avatarManifest.mockResolvedValueOnce({ version: 1, name: "느린 저장", states: { idle: ["a.png"] } });
+
+  let resolveAvatarSave!: () => void;
+  mocks.save.mockImplementationOnce(() => new Promise<void>((resolve) => { resolveAvatarSave = resolve; }));
+
+  const avatarTask = controller.selectAvatarPack("slow-bounds");
+  await vi.waitFor(() => expect(resolveAvatarSave).toBeTypeOf("function"));
+  const nextBounds = { x: 120, y: 140, width: 520, height: 680 };
+  await controller.persistWindowState("character", nextBounds);
+
+  resolveAvatarSave();
+  await avatarTask;
+
+  expect(controller.getSettings()).toMatchObject({
+    avatarPack: "slow-bounds",
+    windowBounds: nextBounds,
+  });
+  expect(mocks.saveWindowBounds).toHaveBeenCalledWith("character", nextBounds);
 });
 
 it("delegates avatar:// asset resolution to the pack store untouched", async () => {

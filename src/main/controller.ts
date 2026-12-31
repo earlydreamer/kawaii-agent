@@ -116,6 +116,7 @@ export class AgentController {
   private historyChanging = false;
   private settingsSaving = false;
   private settingsSaveTask?: Promise<void>;
+  private settingsMutationChain: Promise<void> = Promise.resolve();
   private sessionListRequest = 0;
   /** 이번 연결에서 세션 목록에 요청할 limit. 더 불러오기로만 늘고 연결이 바뀌면 되돌린다. */
   private sessionListLimit = SESSION_LIST_STEP;
@@ -214,6 +215,16 @@ export class AgentController {
     };
   }
 
+  private async waitForSettingsSaveTask(): Promise<void> {
+    while (this.settingsSaveTask) await this.settingsSaveTask.catch(() => undefined);
+  }
+
+  private enqueueSettingsMutation<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.settingsMutationChain.then(fn, fn);
+    this.settingsMutationChain = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
   /**
    * 아바타 팩을 선택·해제한다. 선택은 유효한 매니페스트가 있을 때만 저장되고,
    * 기본값 해제(undefined)와 내장 2D 폴백(BUILTIN_CLASSIC_2D_AVATAR_PACK)은 파일 검증 없이 언제나 허용된다.
@@ -231,14 +242,28 @@ export class AgentController {
       }
     }
     if (version !== this.avatarSelectVersion) return structuredClone(this.settings);
-    const next = structuredClone(this.settings);
-    if (name === undefined || name === BUILTIN_KESHIN_AVATAR_PACK) delete next.avatarPack;
-    else next.avatarPack = name;
-    await this.settingsStore.save(next);
-    if (version !== this.avatarSelectVersion) return structuredClone(this.settings);
-    this.settings = next;
-    this.broadcast({ type: "settings.changed" });
-    return structuredClone(next);
+    return this.enqueueSettingsMutation(async () => {
+      await this.waitForSettingsSaveTask();
+      if (version !== this.avatarSelectVersion) return structuredClone(this.settings);
+      const targetPack = name === undefined || name === BUILTIN_KESHIN_AVATAR_PACK ? undefined : name;
+      const baselineWithoutBounds = settingsSnapshotWithoutBounds(this.settings);
+      const next = structuredClone(this.settings);
+      if (targetPack === undefined) delete next.avatarPack;
+      else next.avatarPack = targetPack;
+      await this.settingsStore.save(next);
+      if (version !== this.avatarSelectVersion) return structuredClone(this.settings);
+      const changedOutside = settingsSnapshotWithoutBounds(this.settings) !== baselineWithoutBounds;
+      // Apply only avatarPack to the latest settings so concurrent writers are preserved.
+      if (targetPack === undefined) delete this.settings.avatarPack;
+      else this.settings.avatarPack = targetPack;
+      if (changedOutside) {
+        await this.waitForSettingsSaveTask();
+        if (version !== this.avatarSelectVersion) return structuredClone(this.settings);
+        await this.settingsStore.save(structuredClone(this.settings));
+      }
+      this.broadcast({ type: "settings.changed" });
+      return structuredClone(this.settings);
+    });
   }
 
   /** avatar:// 프로토콜 핸들러용 — 팩 안의 파일만 안전한 절대 경로로 해석한다. */
@@ -389,7 +414,15 @@ export class AgentController {
     try {
       this.settingsSaveTask = (async () => {
         await this.settingsStore.save(next);
-        this.settings = { ...next, windowBounds: this.settings.windowBounds, activityWindowBounds: this.settings.activityWindowBounds };
+        const currentAvatarPack = this.settings.avatarPack;
+        this.settings = {
+          ...next,
+          windowBounds: this.settings.windowBounds,
+          petWindowBounds: this.settings.petWindowBounds,
+          activityWindowBounds: this.settings.activityWindowBounds,
+        };
+        if (currentAvatarPack === undefined) delete this.settings.avatarPack;
+        else this.settings.avatarPack = currentAvatarPack;
         if (connectionChanged) {
           this.resolvedConnection = undefined;
           await this.disconnect();
@@ -1875,25 +1908,40 @@ export class AgentController {
     return this.settingsStore.saveWindowBounds(role, bounds);
   }
 
-  async setClickThrough(enabled: boolean): Promise<void> {
-    if (this.settingsSaving) throw new Error("설정 저장이 끝난 뒤 다시 시도해주세요.");
-    this.settings.clickThrough = enabled;
-    await this.settingsStore.save(this.settings);
-    this.broadcast({ type: "settings.changed" });
+  setClickThrough(enabled: boolean): Promise<void> {
+    if (this.settingsSaving) return Promise.reject(new Error("설정 저장이 끝난 뒤 다시 시도해주세요."));
+    return this.enqueueSettingsMutation(async () => {
+      if (this.settingsSaving) throw new Error("설정 저장이 끝난 뒤 다시 시도해주세요.");
+      const next = structuredClone(this.settings);
+      next.clickThrough = enabled;
+      await this.settingsStore.save(next);
+      this.settings.clickThrough = enabled;
+      this.broadcast({ type: "settings.changed" });
+    });
   }
 
-  async setAlwaysOnTop(enabled: boolean): Promise<void> {
-    if (this.settingsSaving) throw new Error("설정 저장이 끝난 뒤 다시 시도해주세요.");
-    this.settings.alwaysOnTop = enabled;
-    await this.settingsStore.save(this.settings);
-    this.broadcast({ type: "settings.changed" });
+  setAlwaysOnTop(enabled: boolean): Promise<void> {
+    if (this.settingsSaving) return Promise.reject(new Error("설정 저장이 끝난 뒤 다시 시도해주세요."));
+    return this.enqueueSettingsMutation(async () => {
+      if (this.settingsSaving) throw new Error("설정 저장이 끝난 뒤 다시 시도해주세요.");
+      const next = structuredClone(this.settings);
+      next.alwaysOnTop = enabled;
+      await this.settingsStore.save(next);
+      this.settings.alwaysOnTop = enabled;
+      this.broadcast({ type: "settings.changed" });
+    });
   }
 
-  async setCompanionDetached(detached: boolean): Promise<void> {
-    if (this.settingsSaving) throw new Error("설정 저장이 끝난 뒤 다시 시도해주세요.");
-    this.settings.companionDetached = detached;
-    await this.settingsStore.save(this.settings);
-    this.broadcast({ type: "settings.changed" });
+  setCompanionDetached(detached: boolean): Promise<void> {
+    if (this.settingsSaving) return Promise.reject(new Error("설정 저장이 끝난 뒤 다시 시도해주세요."));
+    return this.enqueueSettingsMutation(async () => {
+      if (this.settingsSaving) throw new Error("설정 저장이 끝난 뒤 다시 시도해주세요.");
+      const next = structuredClone(this.settings);
+      next.companionDetached = detached;
+      await this.settingsStore.save(next);
+      this.settings.companionDetached = detached;
+      this.broadcast({ type: "settings.changed" });
+    });
   }
 
   /** 이 프로세스가 소유한 live 세션의 실제 답변 run 목록. 압축에는 가짜 run을 만들지 않는다. */
@@ -2434,6 +2482,15 @@ export class AgentController {
       || (this.settings.connection.profileId ?? "") !== (profileId ?? "");
   }
 
+}
+
+function settingsSnapshotWithoutBounds(settings: StoredSettings): string {
+  return JSON.stringify({
+    ...settings,
+    windowBounds: undefined,
+    petWindowBounds: undefined,
+    activityWindowBounds: undefined,
+  });
 }
 
 function scheduleSelectionKey(sessionId: string, actionId: string): string {
