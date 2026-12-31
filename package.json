@@ -55,6 +55,9 @@
     "vitest": "4.1.12"
   },
   "overrides": {
+    "@electron/asar@4.3.4": {
+      "glob": "15.0.20"
+    },
     "@electron/rebuild@4.2.1": {
       "node-gyp": "13.2.0"
     }
