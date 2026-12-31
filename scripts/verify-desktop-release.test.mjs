@@ -4,9 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
+  collectProcessTreePids,
   compareSemver,
   createMockHermesGateway,
+  evaluateE2eTransitions,
   evaluateSoakThresholds,
+  parseCharacterStateFromClasses,
   parseCliArgs,
   summarizeNumericSeries,
   verifySquirrelStatic,
@@ -52,7 +55,9 @@ test("summarizeNumericSeries and evaluateSoakThresholds compute stats and pass/f
 
   const ok = evaluateSoakThresholds({
     idleFps: 30,
+    activeFps: 45,
     pausedFps: 0,
+    builtinReady: true,
     ramSeriesMb: [250, 260, 270],
     gpuDedicatedSeriesMb: [120, 125, 130],
     switchRamDeltaMb: 20,
@@ -60,8 +65,23 @@ test("summarizeNumericSeries and evaluateSoakThresholds compute stats and pass/f
   });
   assert.equal(ok.passed, true);
 
+  const missingFps = evaluateSoakThresholds({
+    idleFps: null,
+    activeFps: null,
+    pausedFps: null,
+    builtinReady: false,
+    ramSeriesMb: [250, 260],
+    gpuDedicatedSeriesMb: [120, 125],
+  });
+  assert.equal(missingFps.passed, false);
+  assert.equal(missingFps.checks.find((c) => c.name === "idleFps").ok, false);
+  assert.equal(missingFps.checks.find((c) => c.name === "activeFps").ok, false);
+  assert.equal(missingFps.checks.find((c) => c.name === "pausedFps").ok, false);
+  assert.equal(missingFps.checks.find((c) => c.name === "builtinAvatarReady").ok, false);
+
   const fail = evaluateSoakThresholds({
     idleFps: 30,
+    activeFps: 45,
     pausedFps: 15,
     ramSeriesMb: [250, 500],
     gpuDedicatedSeriesMb: [120, 300],
@@ -71,6 +91,42 @@ test("summarizeNumericSeries and evaluateSoakThresholds compute stats and pass/f
   assert.equal(fail.checks.find((c) => c.name === "pausedFps").ok, false);
   assert.equal(fail.checks.find((c) => c.name === "soakRamDriftMb").ok, false);
   assert.equal(fail.checks.find((c) => c.name === "webglContextLost").ok, false);
+});
+
+test("collectProcessTreePids isolates spawned tree and exact userDataDir", () => {
+  const processes = [
+    { pid: 100, parentPid: 1, commandLine: '"Kawaii Agent.exe" --user-data-dir="C:\\Users\\test\\run-1"' },
+    { pid: 101, parentPid: 100, commandLine: '"Kawaii Agent.exe" --type=gpu-process' },
+    { pid: 102, parentPid: 101, commandLine: '"Kawaii Agent.exe" --type=utility' },
+    { pid: 103, parentPid: 1, commandLine: '"Kawaii Agent.exe" --user-data-dir="C:\\Users\\test\\run-1"' },
+    { pid: 200, parentPid: 1, commandLine: '"Kawaii Agent.exe" --user-data-dir="C:\\Users\\test\\run-10"' },
+    { pid: 300, parentPid: 1, commandLine: '"Kawaii Agent.exe"' },
+  ];
+  assert.deepEqual(
+    collectProcessTreePids(processes, 100, "C:\\Users\\test\\run-1"),
+    [100, 101, 102, 103],
+  );
+});
+
+test("parseCharacterStateFromClasses and evaluateE2eTransitions enforce state propagation", () => {
+  assert.equal(parseCharacterStateFromClasses("state-pill state-thinking", ""), "thinking");
+  assert.equal(parseCharacterStateFromClasses("", "avatar-mini avatar-working"), "working");
+  assert.equal(parseCharacterStateFromClasses("state-pill state-awaiting-action", "avatar-mini avatar-idle"), "awaiting-action");
+  assert.equal(parseCharacterStateFromClasses("", ""), "");
+
+  assert.deepEqual(
+    evaluateE2eTransitions(
+      ["thinking", "working", "awaiting-action", "done", "pet:thinking", "pet:working", "pet:awaiting-action"],
+      { hasPet: true },
+    ),
+    [],
+  );
+  const missing = evaluateE2eTransitions(["awaiting-action", "pet:awaiting-action"], { hasPet: true });
+  assert.ok(missing.some((m) => m.includes("thinking")));
+  assert.ok(missing.some((m) => m.includes("working")));
+  assert.ok(missing.some((m) => m.includes("completion")));
+  assert.ok(missing.some((m) => m.includes("pet:thinking")));
+  assert.ok(missing.some((m) => m.includes("pet:working")));
 });
 
 test("createMockHermesGateway speaks status, ws-ticket, session, attach, prompt, approval, and completion", async () => {

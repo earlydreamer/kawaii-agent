@@ -163,11 +163,14 @@ export function summarizeNumericSeries(values) {
 
 export function evaluateSoakThresholds({
   idleFps,
+  activeFps,
   pausedFps,
   ramSeriesMb,
   gpuDedicatedSeriesMb,
   switchRamDeltaMb,
   switchGpuDedicatedDeltaMb,
+  builtinReady = true,
+  requireFps = true,
   webglContextLostCount = 0,
   consoleErrorsCount = 0,
   pageExceptionsCount = 0,
@@ -177,14 +180,28 @@ export function evaluateSoakThresholds({
   const checks = [];
   const ramSummary = summarizeNumericSeries(ramSeriesMb);
   const gpuSummary = summarizeNumericSeries(gpuDedicatedSeriesMb);
+  const isNum = (value) => typeof value === "number" && Number.isFinite(value);
 
   const push = (name, ok, detail) => checks.push({ name, ok, detail });
-  if (idleFps !== undefined) {
-    push("idleFps", idleFps > 0 && idleFps <= thresholds.maxIdleFps, { value: idleFps, expected: `0 < fps <= ${thresholds.maxIdleFps}` });
+  if (requireFps || idleFps !== undefined) {
+    push("idleFps", isNum(idleFps) && idleFps > 0 && idleFps <= thresholds.maxIdleFps, {
+      value: idleFps ?? null,
+      expected: `0 < fps <= ${thresholds.maxIdleFps}`,
+    });
   }
-  if (pausedFps !== undefined) {
-    push("pausedFps", pausedFps <= thresholds.maxPausedFps, { value: pausedFps, expected: `<= ${thresholds.maxPausedFps}` });
+  if (requireFps || activeFps !== undefined) {
+    push("activeFps", isNum(activeFps) && activeFps > 0, {
+      value: activeFps ?? null,
+      expected: "> 0",
+    });
   }
+  if (requireFps || pausedFps !== undefined) {
+    push("pausedFps", isNum(pausedFps) && pausedFps <= thresholds.maxPausedFps, {
+      value: pausedFps ?? null,
+      expected: `<= ${thresholds.maxPausedFps}`,
+    });
+  }
+  push("builtinAvatarReady", builtinReady === true, { value: builtinReady, expected: true });
   if (ramSummary.drift !== null) {
     push("soakRamDriftMb", ramSummary.drift <= thresholds.maxRamDriftMb, { value: ramSummary.drift, expected: `<= ${thresholds.maxRamDriftMb}` });
   }
@@ -208,6 +225,90 @@ export function evaluateSoakThresholds({
     ramSummary,
     gpuSummary,
   };
+}
+
+function normalizeComparablePath(raw) {
+  return String(raw ?? "").trim().toLowerCase().replace(/\\/g, "/").replace(/\/+$/, "");
+}
+
+function commandLineMatchesUserDataDir(commandLine, targetNormalized) {
+  if (!commandLine || !targetNormalized) return false;
+  const match = String(commandLine).match(/--user-data-dir=(?:"([^"]+)"|'([^']+)'|(\S+))/i);
+  if (!match) return false;
+  const value = match[1] ?? match[2] ?? match[3] ?? "";
+  return normalizeComparablePath(value) === targetNormalized;
+}
+
+/** Collects all PIDs belonging to the launched root process tree or matching its isolated userDataDir. */
+export function collectProcessTreePids(processes, rootPid, userDataDir) {
+  const list = Array.isArray(processes) ? processes : [];
+  const childrenByParent = new Map();
+  const targetDir = userDataDir ? normalizeComparablePath(userDataDir) : "";
+  const selected = new Set();
+  const queue = [];
+
+  for (const proc of list) {
+    const pid = Number(proc?.pid);
+    const parentPid = Number(proc?.parentPid);
+    if (!Number.isInteger(pid) || pid <= 0) continue;
+    if (Number.isInteger(parentPid) && parentPid > 0) {
+      if (!childrenByParent.has(parentPid)) childrenByParent.set(parentPid, []);
+      childrenByParent.get(parentPid).push(pid);
+    }
+    if ((Number.isInteger(rootPid) && rootPid > 0 && pid === rootPid) || commandLineMatchesUserDataDir(proc?.commandLine, targetDir)) {
+      if (!selected.has(pid)) {
+        selected.add(pid);
+        queue.push(pid);
+      }
+    }
+  }
+
+  while (queue.length > 0) {
+    const current = queue.shift();
+    for (const childPid of childrenByParent.get(current) ?? []) {
+      if (!selected.has(childPid)) {
+        selected.add(childPid);
+        queue.push(childPid);
+      }
+    }
+  }
+
+  return [...selected].sort((a, b) => a - b);
+}
+
+export function parseCharacterStateFromClasses(pillClassName, miniAvatarClassName) {
+  for (const token of String(pillClassName ?? "").split(/\s+/).filter(Boolean)) {
+    if (token.startsWith("state-") && token !== "state-pill" && token !== "state-dot") {
+      return token.slice("state-".length);
+    }
+  }
+  for (const token of String(miniAvatarClassName ?? "").split(/\s+/).filter(Boolean)) {
+    if (token.startsWith("avatar-") && token !== "avatar-mini") {
+      return token.slice("avatar-".length);
+    }
+  }
+  return "";
+}
+
+export function evaluateE2eTransitions(observedStates, { hasPet = false } = {}) {
+  const seen = new Set(observedStates);
+  const issues = [];
+  for (const required of ["thinking", "working", "awaiting-action"]) {
+    if (!seen.has(required)) {
+      issues.push(`Missing character state transition: ${required}`);
+    }
+  }
+  if (!["done", "celebrating", "speaking"].some((state) => seen.has(state))) {
+    issues.push("Missing character completion state transition (done/celebrating/speaking)");
+  }
+  if (hasPet) {
+    for (const required of ["pet:thinking", "pet:working", "pet:awaiting-action"]) {
+      if (!seen.has(required)) {
+        issues.push(`Missing pet state transition: ${required}`);
+      }
+    }
+  }
+  return issues;
 }
 
 // --- PNG helper (zero dependencies) ---
@@ -966,20 +1067,42 @@ function createCompatUpstreamPack(userDataDir) {
   writeFileSync(join(packDir, "model.json"), JSON.stringify(model, null, 2), "utf8");
 }
 
-async function stopProcessesByExePath(exePath) {
-  if (process.platform === "win32") {
-    const escaped = exePath.replace(/'/g, "''");
-    await execFileAsync(
-      "powershell.exe",
-      [
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        `Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq '${escaped}' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`,
-      ],
-      { timeout: 15_000 },
-    ).catch(() => undefined);
-  }
+async function listSpawnedProcessPids(rootPid, userDataDir) {
+  if (process.platform !== "win32") return [];
+  const { stdout } = await execFileAsync(
+    "powershell.exe",
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      "Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, CommandLine | ConvertTo-Json -Compress",
+    ],
+    { timeout: 15_000, maxBuffer: 16 * 1024 * 1024 },
+  );
+  const parsed = JSON.parse(stdout.trim() || "[]");
+  const rows = (Array.isArray(parsed) ? parsed : [parsed]).map((row) => ({
+    pid: row?.ProcessId,
+    parentPid: row?.ParentProcessId,
+    commandLine: row?.CommandLine,
+  }));
+  return collectProcessTreePids(rows, rootPid, userDataDir);
+}
+
+async function stopSpawnedProcessTree(rootPid, userDataDir) {
+  if (process.platform !== "win32") return;
+  const pids = await listSpawnedProcessPids(rootPid, userDataDir).catch(() => []);
+  if (pids.length === 0) return;
+  const pidList = pids.join(",");
+  await execFileAsync(
+    "powershell.exe",
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      `foreach ($p in @(${pidList})) { Stop-Process -Id $p -Force -ErrorAction SilentlyContinue }`,
+    ],
+    { timeout: 15_000 },
+  ).catch(() => undefined);
 }
 
 async function launchIsolatedApp(exePath, mockBaseUrl, userDataDir) {
@@ -1074,17 +1197,27 @@ foreach ($cls in $overflowClasses) {
   return JSON.parse(stdout.trim());
 }
 
-async function sampleProcessGpuMetrics(exePath) {
-  const escaped = exePath.replace(/'/g, "''");
+async function sampleProcessGpuMetrics(rootPid, userDataDir) {
+  const pids = await listSpawnedProcessPids(rootPid, userDataDir);
+  if (pids.length === 0) {
+    return {
+      ts: Date.now(),
+      processCount: 0,
+      ramMb: 0,
+      gpuDedicatedMb: 0,
+      gpuSharedMb: 0,
+      gpuUtilPct: 0,
+    };
+  }
+  const pidList = pids.join(",");
   const script = `
-$targets = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq '${escaped}' })
-$pids = @($targets | ForEach-Object { [int]$_.ProcessId })
+$pids = @(${pidList})
 $ramBytes = 0L
 foreach ($p in $pids) {
   $proc = Get-Process -Id $p -ErrorAction SilentlyContinue
   if ($proc) { $ramBytes += $proc.WorkingSet64 }
 }
-$pidRegex = if ($pids.Count -gt 0) { 'pid_(' + ($pids -join '|') + ')_' } else { '__NO_PID__' }
+$pidRegex = 'pid_(' + ($pids -join '|') + ')_'
 $gpuDedBytes = 0.0
 $gpuSharedBytes = 0.0
 $gpuUtilPct = 0.0
@@ -1453,10 +1586,21 @@ async function runMockE2eModule(charCdp, petCdp, mockGateway, outDir, compatResu
   // 3. Submit message and observe thinking -> working -> awaiting-action -> approve -> done.
   const observedStates = new Set();
   const sampleState = async () => {
-    const s = await charCdp.evaluate("document.querySelector('.state-pill')?.className || ''");
-    const m = s.match(/state-([a-z-]+)/);
-    if (m) observedStates.add(m[1]);
-    return m ? m[1] : "";
+    const classes = await charCdp.evaluate(`({
+      pill: document.querySelector('.state-pill')?.className || '',
+      mini: document.querySelector('.avatar-mini')?.className || ''
+    })`);
+    const state = parseCharacterStateFromClasses(classes?.pill, classes?.mini);
+    if (state) observedStates.add(state);
+    return state;
+  };
+  const samplePetState = async () => {
+    if (!petCdp) return;
+    const petLabel = await petCdp.evaluate("document.querySelector('.pet-surface')?.getAttribute('aria-label') || ''");
+    if (petLabel.includes("생각")) observedStates.add("pet:thinking");
+    if (petLabel.includes("작업")) observedStates.add("pet:working");
+    if (petLabel.includes("확인")) observedStates.add("pet:awaiting-action");
+    if (petLabel.includes("완료")) observedStates.add("pet:done");
   };
   await charCdp.evaluate("document.querySelector('.composer-card')?.requestSubmit()");
 
@@ -1467,17 +1611,13 @@ async function runMockE2eModule(charCdp, petCdp, mockGateway, outDir, compatResu
 
   while (Date.now() < deadline) {
     const st = await sampleState();
-    if (petCdp) {
-      const petLabel = await petCdp.evaluate("document.querySelector('.pet-surface')?.getAttribute('aria-label') || ''");
-      if (petLabel.includes("생각")) observedStates.add("pet:thinking");
-      if (petLabel.includes("작업")) observedStates.add("pet:working");
-      if (petLabel.includes("확인")) observedStates.add("pet:awaiting-action");
-      if (petLabel.includes("완료")) observedStates.add("pet:done");
-    }
+    await samplePetState();
 
     if (!approved && (st === "awaiting-action" || await charCdp.evaluate("Boolean(document.querySelector('.docked-action .primary-button'))"))) {
       approvalVisible = true;
       await sleep(200);
+      await sampleState();
+      await samplePetState();
       await charCdp.screenshot(join(outDir, "03-approval-card.png"));
       await charCdp.evaluate("document.querySelector('.docked-action .primary-button')?.click()");
       approved = true;
@@ -1488,6 +1628,7 @@ async function runMockE2eModule(charCdp, petCdp, mockGateway, outDir, compatResu
         replyVisible = true;
         await sleep(350);
         await sampleState();
+        await samplePetState();
         await charCdp.screenshot(join(outDir, "04-done-response.png"));
         break;
       }
@@ -1499,6 +1640,7 @@ async function runMockE2eModule(charCdp, petCdp, mockGateway, outDir, compatResu
   if (!replyVisible) issues.push("Mock assistant completion text did not render");
   if (mockGateway.recorded.prompts.length < 1) issues.push("Mock gateway did not receive prompt.submit");
   if (mockGateway.recorded.approvals.length < 1) issues.push("Mock gateway did not receive approval.respond");
+  issues.push(...evaluateE2eTransitions([...observedStates], { hasPet: Boolean(petCdp) }));
 
   await charCdp.evaluate("window.agentClient.setCompanionDetached(false)");
   await sleep(400);
@@ -1577,9 +1719,11 @@ async function measureIframeFps(cdpPort, charCdp, durationMs = 2500) {
   return charCdp.evaluate(expr, attachedSessionId);
 }
 
-async function runGpuSoakModule(exePath, cdpPort, charCdp, soakSeconds, packSwitches, collectDiagnostics) {
+async function runGpuSoakModule(rootPid, userDataDir, cdpPort, charCdp, soakSeconds, packSwitches, collectDiagnostics) {
+  const isReadyOk = (state) => Boolean(state?.hasFrame && !state.loading && state.canvasReady?.ok !== false);
   await charCdp.evaluate("window.agentClient.selectAvatarPack(undefined)");
-  await waitForKeshinReady(charCdp, cdpPort, "builtin%3Acharlotte-chibi", 12_000);
+  const initialReady = await waitForKeshinReady(charCdp, cdpPort, "builtin%3Acharlotte-chibi", 12_000);
+  let builtinReady = isReadyOk(initialReady);
   await sleep(400);
 
   // Measure idle FPS.
@@ -1631,12 +1775,12 @@ async function runGpuSoakModule(exePath, cdpPort, charCdp, soakSeconds, packSwit
   const samples = [];
   const soakEnd = Date.now() + soakSeconds * 1000;
   while (Date.now() < soakEnd) {
-    samples.push(await sampleProcessGpuMetrics(exePath));
+    samples.push(await sampleProcessGpuMetrics(rootPid, userDataDir));
     await sleep(2000);
   }
 
   // Repeated avatar pack switching leak check.
-  const preSwitch = await sampleProcessGpuMetrics(exePath);
+  const preSwitch = await sampleProcessGpuMetrics(rootPid, userDataDir);
   const switchCycle = ["builtin:charlotte-chibi", "builtin:classic-2d", "compat-upstream-test", undefined];
   let webglContextLostCount = 0;
   for (let i = 0; i < packSwitches; i += 1) {
@@ -1646,21 +1790,28 @@ async function runGpuSoakModule(exePath, cdpPort, charCdp, soakSeconds, packSwit
       await sleep(300);
     } else {
       const hint = targetPack === "compat-upstream-test" ? "compat-upstream-test" : "builtin%3Acharlotte-chibi";
-      await waitForKeshinReady(charCdp, cdpPort, hint, 12_000);
+      const ready = await waitForKeshinReady(charCdp, cdpPort, hint, 12_000);
+      if (targetPack !== "compat-upstream-test" && !isReadyOk(ready)) {
+        builtinReady = false;
+      }
       await sleep(200);
     }
   }
   await charCdp.evaluate("window.agentClient.selectAvatarPack(undefined)");
-  await waitForKeshinReady(charCdp, cdpPort, "builtin%3Acharlotte-chibi", 12_000);
+  const finalReady = await waitForKeshinReady(charCdp, cdpPort, "builtin%3Acharlotte-chibi", 12_000);
+  if (!isReadyOk(finalReady)) builtinReady = false;
   await sleep(500);
-  const postSwitch = await sampleProcessGpuMetrics(exePath);
+  const postSwitch = await sampleProcessGpuMetrics(rootPid, userDataDir);
 
   const diag = collectDiagnostics();
   webglContextLostCount = diag.consoleErrors.filter((e) => /webgl.*lost|context lost/i.test(e.text)).length;
 
   const evaluation = evaluateSoakThresholds({
-    idleFps: idleFps ?? undefined,
-    pausedFps: pausedHiddenFps ?? undefined,
+    idleFps,
+    activeFps,
+    pausedFps: pausedHiddenFps,
+    builtinReady,
+    requireFps: true,
     ramSeriesMb: samples.map((s) => s.ramMb),
     gpuDedicatedSeriesMb: samples.map((s) => s.gpuDedicatedMb),
     switchRamDeltaMb: Number((postSwitch.ramMb - preSwitch.ramMb).toFixed(2)),
@@ -1673,6 +1824,7 @@ async function runGpuSoakModule(exePath, cdpPort, charCdp, soakSeconds, packSwit
 
   return {
     passed: evaluation.passed,
+    builtinReady,
     fps: { idle: idleFps, active: activeFps, pausedHidden: pausedHiddenFps },
     soakSeconds,
     sampleCount: samples.length,
@@ -1782,7 +1934,8 @@ export async function runVerificationSuite(opts) {
 
       if (!opts.skip.has("gpuSoak")) {
         report.modules.gpuSoak = await runGpuSoakModule(
-          opts.exe,
+          appProc.child.pid,
+          userDataDir,
           appProc.cdpPort,
           charCdp,
           opts.soakSeconds,
@@ -1796,7 +1949,7 @@ export async function runVerificationSuite(opts) {
       petCdp?.close();
       charCdp?.close();
       try { appProc?.child?.kill(); } catch { /* ignore */ }
-      await stopProcessesByExePath(opts.exe);
+      await stopSpawnedProcessTree(appProc?.child?.pid, userDataDir);
       await mockGateway.close();
       rmSync(tempRoot, { recursive: true, force: true });
     }
