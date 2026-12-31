@@ -127,6 +127,43 @@ describe("PetSurface pointer input", () => {
     );
     expect(surface.getAttribute("aria-label")).toContain("작업 중");
   });
+
+  it("does not replay an older external reaction after typing or landing ends", async () => {
+    let typingListener: ((signal: UserTypingSignal) => void) | undefined;
+    const agentClient = agentClientMock();
+    (agentClient as unknown as { onUserTyping: AgentClientApi["onUserTyping"] }).onUserTyping = (listener) => {
+      typingListener = listener;
+      return () => { typingListener = undefined; };
+    };
+    Object.defineProperty(window, "agentClient", { configurable: true, value: agentClient });
+    const { container } = render(
+      <PetSurface
+        connection={connection}
+        pendingActions={[]}
+        activeRuns={[]}
+        characterState="idle"
+        reaction={{ name: "wave", seq: 1 }}
+        settings={settings}
+      />,
+    );
+    await waitFor(() => expect(container.querySelector(".avatar")?.getAttribute("data-reaction")).toBe("wave"));
+    act(() => typingListener?.({ active: true, seq: 1, caretRatio: 0.5 }));
+    await waitFor(() => expect(container.querySelector(".avatar")?.getAttribute("data-reaction")).toBe("typing-nod"));
+    act(() => typingListener?.({ active: false, seq: 2, caretRatio: 0.5 }));
+    await waitFor(() => expect(container.querySelector(".pet-surface")?.getAttribute("aria-label")).toContain("대기 중"));
+    expect(container.querySelector(".avatar")?.getAttribute("data-reaction")).toBe("typing-nod");
+  });
+
+  it("clears lifted state on lostpointercapture", async () => {
+    const { container } = renderPet();
+    const surface = container.querySelector(".pet-surface")!;
+    fireEvent.pointerDown(surface, { button: 0, pointerId: 3, clientX: 50, clientY: 50, screenX: 100, screenY: 100 });
+    fireEvent.pointerMove(surface, { pointerId: 3, clientX: 80, clientY: 90, screenX: 130, screenY: 140 });
+    expect(surface.classList.contains("pet-lifted")).toBe(true);
+    fireEvent(surface, new Event("lostpointercapture", { bubbles: true }));
+    expect(surface.classList.contains("pet-lifted")).toBe(false);
+    expect(surface.classList.contains("pet-landing")).toBe(true);
+  });
 });
 
 describe("PetSurface context menu", () => {

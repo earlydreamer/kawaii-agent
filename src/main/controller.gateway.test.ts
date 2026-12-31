@@ -4195,6 +4195,23 @@ it("lists avatar packs with the pack root and persists only validated selections
   expect(mocks.avatarManifest).not.toHaveBeenCalled();
   expect(mocks.save).toHaveBeenLastCalledWith(expect.objectContaining({ avatarPack: "builtin:classic-2d" }));
   expect(emit.mock.calls.filter(([event]) => event.type === "settings.changed").length).toBe(emitCountBefore + 1);
+
+  // 느린 팩 검증 중 빠른 폴백 선택이 먼저 끝나면 오래된 요청은 무시된다.
+  let resolveSlow!: (value: unknown) => void;
+  mocks.avatarManifest.mockImplementationOnce(() => new Promise((resolve) => { resolveSlow = resolve; }));
+  const slowSelect = controller.selectAvatarPack("slow-pack");
+  const fastFallback = await controller.selectAvatarPack("builtin:classic-2d");
+  expect(fastFallback.avatarPack).toBe("builtin:classic-2d");
+  resolveSlow({ version: 1, name: "느린 팩", states: { idle: ["a.png"] } });
+  const slowResult = await slowSelect;
+  expect(slowResult.avatarPack).toBe("builtin:classic-2d");
+  expect(controller.getSettings().avatarPack).toBe("builtin:classic-2d");
+
+  // 저장 실패 시 메모리 설정이 실패한 선택으로 덮이지 않는다.
+  mocks.avatarManifest.mockResolvedValueOnce({ version: 1, name: "실패 팩", states: { idle: ["a.png"] } });
+  mocks.save.mockRejectedValueOnce(new Error("disk full"));
+  await expect(controller.selectAvatarPack("fail-save")).rejects.toThrow("disk full");
+  expect(controller.getSettings().avatarPack).toBe("builtin:classic-2d");
 });
 
 it("broadcasts settings.changed after window toggles persist", async () => {

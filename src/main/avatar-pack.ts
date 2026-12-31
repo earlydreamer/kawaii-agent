@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, realpath, stat } from "node:fs/promises";
+import { mkdir, open, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import {
   AVATAR_LAYER_MAX_BYTES,
@@ -14,6 +14,8 @@ import {
   type KeshinAvatarPackManifest,
 } from "../shared/avatar-pack";
 import {
+  KESHIN_MAX_LAYER_DIMENSION,
+  KESHIN_MAX_TOTAL_PIXELS,
   KESHIN_MODEL_FILE,
   KESHIN_MODEL_MAX_BYTES,
   KESHIN_PART_MAX_BYTES,
@@ -25,6 +27,30 @@ import {
 
 const KESHIN_PREVIEW_CANDIDATES = ["preview.png", "thumb.png"] as const;
 const BUILTIN_KESHIN_DIR_NAME = "charlotte-chibi";
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const PNG_IHDR_TYPE = Buffer.from("IHDR", "ascii");
+
+async function readPngDimensions(filePath: string): Promise<{ width: number; height: number } | undefined> {
+  let handle;
+  try {
+    handle = await open(filePath, "r");
+    const header = Buffer.alloc(24);
+    const { bytesRead } = await handle.read(header, 0, 24, 0);
+    if (bytesRead < 24) return undefined;
+    if (!header.subarray(0, 8).equals(PNG_SIGNATURE)) return undefined;
+    if (!header.subarray(12, 16).equals(PNG_IHDR_TYPE)) return undefined;
+    const width = header.readUInt32BE(16);
+    const height = header.readUInt32BE(20);
+    if (width < 1 || height < 1 || width > KESHIN_MAX_LAYER_DIMENSION || height > KESHIN_MAX_LAYER_DIMENSION) {
+      return undefined;
+    }
+    return { width, height };
+  } catch {
+    return undefined;
+  } finally {
+    await handle?.close().catch(() => undefined);
+  }
+}
 
 interface PackLocation {
   baseRoot: string;
@@ -192,6 +218,7 @@ export class AvatarPackStore {
   private async buildKeshinManifest(location: PackLocation, raw: unknown): Promise<KeshinAvatarPackManifest> {
     const inspection = inspectKeshinModel(raw);
     let totalBytes = 0;
+    const partDims = new Map<string, { width: number; height: number }>();
     for (const partSrc of inspection.partPaths) {
       const rel = `parts/${partSrc}`;
       const resolved = await this.resolveContainedFile(location, rel, KESHIN_PART_MAX_BYTES);
@@ -202,6 +229,25 @@ export class AvatarPackStore {
       totalBytes += info.size;
       if (totalBytes > KESHIN_TOTAL_PARTS_MAX_BYTES) {
         throw new Error("Keshin2D 파츠 총 용량이 허용 한도(100MB)를 넘었어요.");
+      }
+      const dims = await readPngDimensions(resolved);
+      if (!dims) {
+        throw new Error(`유효하지 않거나 허용 해상도를 넘은 PNG 파일이에요: ${rel}`);
+      }
+      partDims.set(partSrc, dims);
+    }
+    let totalPixels = 0;
+    for (const ref of inspection.layerRefs) {
+      const dims = partDims.get(ref.src);
+      if (!dims) {
+        throw new Error(`레이어 파일이 없거나 읽을 수 없어요: parts/${ref.src}`);
+      }
+      if ((ref.w !== undefined && ref.w !== dims.width) || (ref.h !== undefined && ref.h !== dims.height)) {
+        throw new Error(`레이어 치수가 PNG 실제 크기와 달라요: parts/${ref.src}`);
+      }
+      totalPixels += dims.width * dims.height;
+      if (totalPixels > KESHIN_MAX_TOTAL_PIXELS) {
+        throw new Error("Keshin2D 레이어 총 픽셀 수가 허용 한도를 넘었어요.");
       }
     }
     let preview: string | undefined;
@@ -224,15 +270,22 @@ export class AvatarPackStore {
   }
 
   private async resolveContainedFile(location: PackLocation, rel: string, maxBytes: number): Promise<string | undefined> {
-    const packRoot = resolve(location.baseRoot, location.dirName);
+    const baseRoot = resolve(location.baseRoot);
+    const packRoot = resolve(baseRoot, location.dirName);
+    if (!packRoot.startsWith(baseRoot + sep)) return undefined;
     const target = resolve(packRoot, rel);
     if (target !== packRoot && !target.startsWith(packRoot + sep)) return undefined;
     try {
-      const [rootReal, targetReal] = await Promise.all([realpath(packRoot), realpath(target)]);
+      const [baseRootReal, rootReal, targetReal] = await Promise.all([
+        realpath(baseRoot),
+        realpath(packRoot),
+        realpath(target),
+      ]);
+      if (!rootReal.startsWith(baseRootReal + sep)) return undefined;
       if (targetReal !== rootReal && !targetReal.startsWith(rootReal + sep)) return undefined;
       const info = await stat(targetReal);
       if (!info.isFile() || info.size > maxBytes) return undefined;
-      return target;
+      return targetReal;
     } catch {
       return undefined;
     }

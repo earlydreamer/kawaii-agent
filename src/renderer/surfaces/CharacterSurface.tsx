@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ActivityWindowState, SteerResult } from "../../shared/ipc";
+import type { ActivityWindowState, SteerResult, UserTypingSignal } from "../../shared/ipc";
 import type { ApprovalChoice, ConnectionSummary, FileAttachment, ImageAttachment, StoredSettings } from "../../shared/protocol";
 import { resolveEffectiveAvatarPack } from "../../shared/avatar-pack";
 import { actionKey, type ActionReference } from "../../shared/surface-state";
@@ -93,13 +93,28 @@ export function CharacterSurface({
   const [plusOpen, setPlusOpen] = useState(false);
   const [composerCommand, setComposerCommand] = useState<{ target: string; value: ComposerCommand }>();
   const [composerState, setComposerState] = useState({ hasDraft: false, sending: false });
-  const [typingSignal, setTypingSignal] = useState<{ active: boolean; seq: number; caretRatio: number }>();
-  const [typingReaction, setTypingReaction] = useState<{ name: string; seq: number }>();
-  const lastTypingNodAtRef = useRef(0);
-  const typingNodSeqRef = useRef(0);
+  const typingListenersRef = useRef(new Set<(signal: UserTypingSignal) => void>());
+  const [isNarrow, setIsNarrow] = useState(() => (
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(max-width: 839px)").matches
+      : false
+  ));
   const [lastSubmitted, setLastSubmitted] = useState<{ runId: string; text: string; image?: ImageAttachment | ImageAttachment[]; file?: FileAttachment | FileAttachment[] }>();
   const [activityWindowState, setActivityWindowState] = useState<ActivityWindowState>("closed");
   const composerCommandNonce = useRef(0);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(max-width: 839px)");
+    const update = () => setIsNarrow(mq.matches);
+    update();
+    if (typeof mq.addEventListener === "function") {
+      mq.addEventListener("change", update);
+      return () => mq.removeEventListener("change", update);
+    }
+    mq.addListener?.(update);
+    return () => mq.removeListener?.(update);
+  }, []);
 
   useEffect(() => {
     let mounted = true;
@@ -175,26 +190,19 @@ export function CharacterSurface({
     setComposerState((prev) => (prev.hasDraft === next.hasDraft && prev.sending === next.sending ? prev : next));
   }, []);
 
-  const onTypingActivity = useCallback((signal: { active: boolean; seq: number; caretRatio: number }) => {
-    setTypingSignal(signal);
+  const subscribeTyping = useCallback((listener: (signal: UserTypingSignal) => void) => {
+    typingListenersRef.current.add(listener);
+    return () => { typingListenersRef.current.delete(listener); };
+  }, []);
+
+  const onTypingActivity = useCallback((signal: UserTypingSignal) => {
     window.agentClient.notifyUserTyping?.(signal);
-    if (signal.active) {
-      const now = Date.now();
-      if (now - lastTypingNodAtRef.current >= 550) {
-        lastTypingNodAtRef.current = now;
-        setTypingReaction({ name: "typing-nod", seq: ++typingNodSeqRef.current });
-      }
+    for (const listener of typingListenersRef.current) {
+      listener(signal);
     }
   }, []);
 
-  const canShowTyping = !detached
-    && Boolean(typingSignal?.active)
-    && (characterState === "idle" || characterState === "sleepy" || characterState === "greeting");
-  const effectiveAvatarState = canShowTyping ? "typing" : characterState;
-  const effectiveReaction = canShowTyping && typingReaction ? typingReaction : reaction;
-  const effectiveGazeHint = canShowTyping && typingSignal
-    ? { nx: (typingSignal.caretRatio - 0.5) * 0.55, ny: 0.34 }
-    : undefined;
+  const stagePaused = isNarrow && effectiveSnap === "full";
 
   const emitComposerCommand = useCallback((command: ComposerCommandBody) => {
     setComposerCommand({ target: targetKeyRef.current, value: { ...command, n: ++composerCommandNonce.current } });
@@ -247,9 +255,9 @@ export function CharacterSurface({
         <div className={hasConversation ? "backstage" : "backstage backstage-empty"}>
           <CharacterStage
             characterState={characterState}
-            avatarState={effectiveAvatarState}
-            reaction={effectiveReaction}
-            gazeHint={effectiveGazeHint}
+            reaction={reaction}
+            subscribeTyping={subscribeTyping}
+            stagePaused={stagePaused}
             connection={connection}
             settings={settings}
             companionName={companionName}

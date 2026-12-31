@@ -11,6 +11,7 @@ const DRAG_THRESHOLD_PX = 4;
 const LANDING_DURATION_MS = 440;
 const TILT_SETTLE_MS = 140;
 const TYPING_NOD_COOLDOWN_MS = 550;
+const TYPING_EXPIRY_MS = 2200;
 
 export function PetSurface({
   connection,
@@ -39,7 +40,7 @@ export function PetSurface({
   const [notice, setNotice] = useState<string>();
   const [dragPhase, setDragPhase] = useState<"idle" | "lifted" | "landing">("idle");
   const [dragTilt, setDragTilt] = useState(0);
-  const [localReaction, setLocalReaction] = useState<{ name: string; seq: number }>();
+  const [mergedReaction, setMergedReaction] = useState<{ name: string; seq: number }>();
   const [typingSignal, setTypingSignal] = useState<UserTypingSignal>();
   const status = derivePetStatus({
     connection, pendingActions, activeRuns, characterState, error, petFailure, lastDoneAt, now,
@@ -49,7 +50,9 @@ export function PetSurface({
   const frame = useRef(0);
   const landingTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const tiltTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const localReactionSeq = useRef(0);
+  const typingExpiryTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const reactionSeq = useRef(0);
+  const lastExternalReaction = useRef<{ name: string; seq: number } | undefined>(undefined);
   const lastTypingNodAt = useRef(0);
 
   useEffect(() => () => {
@@ -59,22 +62,48 @@ export function PetSurface({
     }
     if (landingTimer.current) clearTimeout(landingTimer.current);
     if (tiltTimer.current) clearTimeout(tiltTimer.current);
+    if (typingExpiryTimer.current) clearTimeout(typingExpiryTimer.current);
     drag.current = undefined;
     latestPos.current = undefined;
   }, []);
 
   useEffect(() => {
+    if (!reaction) {
+      lastExternalReaction.current = undefined;
+      return;
+    }
+    const prev = lastExternalReaction.current;
+    if (prev && prev.name === reaction.name && prev.seq === reaction.seq) return;
+    lastExternalReaction.current = { name: reaction.name, seq: reaction.seq };
+    setMergedReaction({ name: reaction.name, seq: ++reactionSeq.current });
+  }, [reaction?.name, reaction?.seq]);
+
+  useEffect(() => {
     const unsubscribe = window.agentClient.onUserTyping?.((signal) => {
       setTypingSignal(signal);
+      if (typingExpiryTimer.current) {
+        clearTimeout(typingExpiryTimer.current);
+        typingExpiryTimer.current = undefined;
+      }
       if (signal.active) {
+        typingExpiryTimer.current = setTimeout(() => {
+          typingExpiryTimer.current = undefined;
+          setTypingSignal((current) => (current?.active ? { ...current, active: false } : current));
+        }, TYPING_EXPIRY_MS);
         const currentTime = Date.now();
         if (currentTime - lastTypingNodAt.current >= TYPING_NOD_COOLDOWN_MS) {
           lastTypingNodAt.current = currentTime;
-          setLocalReaction({ name: "typing-nod", seq: ++localReactionSeq.current });
+          setMergedReaction({ name: "typing-nod", seq: ++reactionSeq.current });
         }
       }
     });
-    return () => { unsubscribe?.(); };
+    return () => {
+      if (typingExpiryTimer.current) {
+        clearTimeout(typingExpiryTimer.current);
+        typingExpiryTimer.current = undefined;
+      }
+      unsubscribe?.();
+    };
   }, []);
 
   // 완료 버블이 끝나는 시점에 다시 계산해 조용한 상태로 돌아간다.
@@ -117,8 +146,12 @@ export function PetSurface({
       moved: false,
     };
     latestPos.current = undefined;
-    // jsdom 등 capture를 지원하지 않는 환경에서는 건너뛴다 — 드래그 자체는 move 이벤트로 충분하다.
-    (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
+    // jsdom 등 capture를 지원하지 않는 환경 및 비활성 합성 pointerId 예외를 건너뛴다.
+    try {
+      (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
+    } catch {
+      // Ignore inactive pointer capture errors.
+    }
   }
 
   function finishDragLanding() {
@@ -129,7 +162,7 @@ export function PetSurface({
     if (landingTimer.current) clearTimeout(landingTimer.current);
     setDragTilt(0);
     setDragPhase("landing");
-    setLocalReaction({ name: "land", seq: ++localReactionSeq.current });
+    setMergedReaction({ name: "land", seq: ++reactionSeq.current });
     landingTimer.current = setTimeout(() => {
       landingTimer.current = undefined;
       setDragPhase("idle");
@@ -239,11 +272,6 @@ export function PetSurface({
 
   const showTyping = dragPhase === "idle" && status.status === "idle" && Boolean(typingSignal?.active);
   const effectiveFace = dragPhase === "lifted" ? "dragging" : showTyping ? "typing" : status.face;
-  const effectiveReaction = dragPhase === "landing"
-    ? localReaction
-    : showTyping && localReaction?.name === "typing-nod"
-      ? localReaction
-      : reaction;
   const effectiveGazeHint = showTyping
     ? { nx: ((typingSignal?.caretRatio ?? 0.5) - 0.5) * 0.55, ny: 0.34 }
     : undefined;
@@ -259,6 +287,7 @@ export function PetSurface({
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerCancel}
+      onLostPointerCapture={() => { if (drag.current) onPointerCancel(); }}
       onContextMenu={onContextMenu}
       onDragOver={(event) => { event.preventDefault(); setDropActive(true); }}
       onDragLeave={(event) => {
@@ -285,7 +314,7 @@ export function PetSurface({
         <Avatar
           state={effectiveFace}
           pack={effectivePack}
-          reaction={effectiveReaction}
+          reaction={mergedReaction}
           gazeHint={effectiveGazeHint}
           lifted={dragPhase === "lifted"}
         />

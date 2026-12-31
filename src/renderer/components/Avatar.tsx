@@ -11,6 +11,7 @@ import okArt from "../assets/char/ok.png";
 import greetingArt from "../assets/char/greeting.png";
 import sleepyArt from "../assets/char/sleepy.png";
 import {
+  BUILTIN_KESHIN_AVATAR_PACK,
   avatarAssetUrl,
   isKeshinAvatarManifest,
   resolveStateLayers,
@@ -55,27 +56,46 @@ function useAvatarManifest(pack: string | undefined): AvatarPackManifest | undef
 }
 
 /** 팩마다 별도 수명으로 레이어 조회와 실패를 보관한다. */
-function AvatarArt({ state, pack, mini, paused, gazeHint }: {
+function AvatarArt({ state, pack, mini, paused, reducedMotion, gazeHint }: {
   state: string;
   pack?: string;
   mini: boolean;
   paused: boolean;
+  reducedMotion: boolean;
   gazeHint?: { nx: number; ny: number };
 }) {
   const manifest = useAvatarManifest(pack);
   const [layerError, setLayerError] = useState(false);
+  const [keshinReady, setKeshinReady] = useState(false);
   if (pack && manifest && !layerError && isKeshinAvatarManifest(manifest)) {
     if (mini) {
-      const src = manifest.preview ? avatarAssetUrl(pack, manifest.preview) : EMOTES[state] ?? idleArt;
+      const useEmotes = pack === BUILTIN_KESHIN_AVATAR_PACK || !manifest.preview;
+      const src = useEmotes ? EMOTES[state] ?? idleArt : avatarAssetUrl(pack, manifest.preview!);
       return <img
         className="avatar-mini-image"
         src={src}
         alt=""
         draggable={false}
-        onError={manifest.preview ? () => setLayerError(true) : undefined}
+        onError={!useEmotes ? () => setLayerError(true) : undefined}
       />;
     }
-    return <KeshinAvatar pack={pack} state={state} paused={paused} gazeHint={gazeHint} onError={() => setLayerError(true)} />;
+    if (reducedMotion) {
+      return <img className="avatar-image" src={EMOTES[state] ?? idleArt} alt="" draggable={false} />;
+    }
+    return (
+      <>
+        {!keshinReady ? <img className="avatar-image" src={EMOTES[state] ?? idleArt} alt="" draggable={false} /> : null}
+        <KeshinAvatar
+          pack={pack}
+          state={state}
+          paused={paused}
+          gazeHint={gazeHint}
+          hidden={!keshinReady}
+          onReady={() => setKeshinReady(true)}
+          onError={() => setLayerError(true)}
+        />
+      </>
+    );
   }
   const layers = pack && manifest && !layerError && !isKeshinAvatarManifest(manifest)
     ? resolveStateLayers(manifest, state)
@@ -102,13 +122,15 @@ function AvatarArt({ state, pack, mini, paused, gazeHint }: {
     : <img className="avatar-image" src={EMOTES[state] ?? idleArt} alt="" draggable={false} />;
 }
 
-export function Avatar({ state, pack, size, reaction, gazeHint, lifted }: {
+export function Avatar({ state, ariaState, pack, size, reaction, gazeHint, lifted, paused: pausedProp = false }: {
   state: string;
+  ariaState?: string;
   pack?: string;
   size?: "mini";
   reaction?: { name: string; seq: number };
   gazeHint?: { nx: number; ny: number };
   lifted?: boolean;
+  paused?: boolean;
 }) {
   // 한 번만 재생되는 몸 움직임 — seq가 바뀌면 속성을 비웠다 다시 채워 같은 반응도 재생한다.
   const [liveReaction, setLiveReaction] = useState<string>();
@@ -119,17 +141,35 @@ export function Avatar({ state, pack, size, reaction, gazeHint, lifted }: {
     return () => cancelAnimationFrame(frame);
   }, [reaction?.name, reaction?.seq]);
   // 창이 숨겨지면 애니메이션을 멈춘다 — data-paused가 animation-play-state를 잠근다.
-  const [paused, setPaused] = useState(() => typeof document !== "undefined" && document.hidden);
+  const [docHidden, setDocHidden] = useState(() => typeof document !== "undefined" && document.hidden);
   useEffect(() => {
-    const onVisibility = () => setPaused(document.hidden);
+    const onVisibility = () => setDocHidden(document.hidden);
     document.addEventListener("visibilitychange", onVisibility);
     return () => document.removeEventListener("visibilitychange", onVisibility);
   }, []);
+  const [reducedMotion, setReducedMotion] = useState(() => (
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      : false
+  ));
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const update = () => setReducedMotion(mq.matches);
+    update();
+    if (typeof mq.addEventListener === "function") {
+      mq.addEventListener("change", update);
+      return () => mq.removeEventListener("change", update);
+    }
+    mq.addListener?.(update);
+    return () => mq.removeListener?.(update);
+  }, []);
+  const paused = docHidden || pausedProp;
   if (size === "mini") {
     return (
       <span className={`avatar-mini avatar-${state}`} aria-hidden="true">
         <span className="avatar-mini-clip">
-          <AvatarArt key={pack ?? ""} state={state} pack={pack} mini paused={paused} />
+          <AvatarArt key={pack ?? ""} state={state} pack={pack} mini paused={paused} reducedMotion={reducedMotion} />
         </span>
       </span>
     );
@@ -137,7 +177,7 @@ export function Avatar({ state, pack, size, reaction, gazeHint, lifted }: {
   return (
     <section
       className={`avatar avatar-${state}`}
-      aria-label={`캐릭터 상태: ${characterStateLabel(state)}`}
+      aria-label={`캐릭터 상태: ${characterStateLabel(ariaState ?? state)}`}
       data-reaction={liveReaction}
       data-lifted={lifted || undefined}
       data-paused={paused || undefined}
@@ -151,7 +191,7 @@ export function Avatar({ state, pack, size, reaction, gazeHint, lifted }: {
       </div>
       <div className="avatar-glow" aria-hidden="true" />
       <div className="avatar-image-frame" aria-hidden="true">
-        <AvatarArt key={pack ?? ""} state={state} pack={pack} mini={false} paused={paused} gazeHint={gazeHint} />
+        <AvatarArt key={pack ?? ""} state={state} pack={pack} mini={false} paused={paused} reducedMotion={reducedMotion} gazeHint={gazeHint} />
       </div>
       <div className="avatar-orbit" aria-hidden="true">
         <span className="avatar-particle" />

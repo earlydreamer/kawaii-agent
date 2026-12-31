@@ -143,6 +143,7 @@ export class AgentController {
   private scheduleSelectionScope?: string;
   /** `<userData>/avatars`의 사용자 소유 팩과 번들된 내장 팩 저장소. */
   private readonly avatarPacks = new AvatarPackStore(join(app.getPath("userData"), "avatars"), getBuiltinAvatarsRoot());
+  private avatarSelectVersion = 0;
 
   /** 관리 도메인이 공유하는 대상·세대·잠금 context. 세션 내부 상태는 host 콜백으로만 노출한다. */
   readonly management = new ManagementContext({
@@ -218,20 +219,24 @@ export class AgentController {
    * 기본값 해제(undefined)와 내장 2D 폴백(BUILTIN_CLASSIC_2D_AVATAR_PACK)은 파일 검증 없이 언제나 허용된다.
    */
   async selectAvatarPack(name?: string): Promise<StoredSettings> {
+    const version = ++this.avatarSelectVersion;
     if (name !== undefined && name !== BUILTIN_CLASSIC_2D_AVATAR_PACK) {
       try {
         const manifest = await this.avatarPacks.manifest(name);
         if (!manifest) throw new Error("avatar.json 또는 model.json을 읽지 못했어요.");
       } catch (error) {
+        if (version !== this.avatarSelectVersion) return structuredClone(this.settings);
         const detail = error instanceof Error ? error.message : "알 수 없는 오류";
         throw new Error(`아바타 팩을 적용하지 못했어요. ${detail}`);
       }
     }
+    if (version !== this.avatarSelectVersion) return structuredClone(this.settings);
     const next = structuredClone(this.settings);
     if (name === undefined || name === BUILTIN_KESHIN_AVATAR_PACK) delete next.avatarPack;
     else next.avatarPack = name;
-    this.settings = next;
     await this.settingsStore.save(next);
+    if (version !== this.avatarSelectVersion) return structuredClone(this.settings);
+    this.settings = next;
     this.broadcast({ type: "settings.changed" });
     return structuredClone(next);
   }

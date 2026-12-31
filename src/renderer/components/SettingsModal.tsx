@@ -16,6 +16,7 @@ function AvatarPackField({ selected }: { selected?: string }) {
   const [error, setError] = useState<string>();
   const normalizeSelected = (raw?: string) => (raw === BUILTIN_KESHIN_AVATAR_PACK ? "" : (raw ?? ""));
   const [value, setValue] = useState(() => normalizeSelected(selected));
+  const selectRequestRef = useRef(0);
   useEffect(() => { setValue(normalizeSelected(selected)); }, [selected]);
   useEffect(() => {
     let mounted = true;
@@ -40,8 +41,10 @@ function AvatarPackField({ selected }: { selected?: string }) {
           value={value}
           onChange={(event) => {
             const name = event.target.value || undefined;
+            const requestId = ++selectRequestRef.current;
             setValue(event.target.value);
             void window.agentClient.selectAvatarPack(name).catch((reason) => {
+              if (requestId !== selectRequestRef.current) return;
               setValue(normalizeSelected(selected));
               setError(toErrorMessage(reason));
             });

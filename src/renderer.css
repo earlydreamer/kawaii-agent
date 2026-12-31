@@ -446,9 +446,10 @@ button { cursor: pointer; }
     justify-content: center;
   }
   .character-surface[data-snap="half"] .avatar { min-height: 0; }
+  .character-surface[data-snap="half"] .avatar:has(.avatar-keshin-frame) { min-height: 0; }
   .character-surface[data-snap="half"] .avatar-image,
   .character-surface[data-snap="half"] .avatar-layer { height: min(112px, calc(33vh - 62px)); }
-  .character-surface[data-snap="half"] .avatar-keshin-frame { width: min(168px, calc(40vh - 54px)); height: min(168px, calc(40vh - 54px)); }
+  .character-surface[data-snap="half"] .avatar-keshin-frame { width: min(156px, calc(34vh - 58px)); height: min(156px, calc(34vh - 58px)); }
   .character-surface[data-snap="half"] .avatar-glow,
   .character-surface[data-snap="half"] .avatar-ring { width: 140px; height: 140px; }
 }
@@ -610,17 +611,9 @@ button { cursor: pointer; }
   inset: 0;
   margin: auto;
 }
-:where(.avatar:has(.avatar-keshin-frame)) { min-height: 276px; }
 :where(.avatar:has(.avatar-keshin-frame)) .avatar-image-frame {
   animation: none;
   filter: none;
-}
-:where(.avatar:has(.avatar-keshin-frame)) .avatar-shadow {
-  bottom: 8px;
-  width: 120px;
-  height: 14px;
-  margin-left: -60px;
-  filter: blur(4px);
 }
 .avatar-keshin-frame {
   display: block;
@@ -630,6 +623,11 @@ button { cursor: pointer; }
   border: 0;
   background: transparent;
   pointer-events: none;
+}
+.avatar-keshin-frame-loading {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
 }
 @keyframes avatar-float {
   0%, 100% { transform: translateY(0); }
@@ -684,6 +682,14 @@ button { cursor: pointer; }
 }
 :root[data-theme="dark"] .avatar-shadow {
   background: radial-gradient(ellipse, rgba(0, 0, 0, 0.45), transparent 70%);
+}
+.avatar:has(.avatar-keshin-frame) { min-height: 276px; }
+.avatar:has(.avatar-keshin-frame) .avatar-shadow {
+  bottom: 8px;
+  width: 120px;
+  height: 14px;
+  margin-left: -60px;
+  filter: blur(4px);
 }
 @keyframes avatar-shadow-breathe {
   0%, 100% { transform: scaleX(1); opacity: 1; }
@@ -2983,7 +2989,7 @@ button { cursor: pointer; }
 /* ── 짧은 창 대응: 캐릭터 스케일 축소 ──────────────────────────────── */
 @media (max-height: 560px) {
   .character-surface .avatar { min-height: 176px; }
-  .character-surface .avatar:has(.avatar-keshin-frame) { min-height: 196px; }
+  .character-surface:not([data-snap="half"]) .avatar:has(.avatar-keshin-frame) { min-height: 196px; }
   .character-surface .avatar-image,
   .character-surface .avatar-layer { height: 148px; }
   .character-surface .avatar-keshin-frame { width: 184px; height: 184px; }

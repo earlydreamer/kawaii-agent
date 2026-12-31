@@ -12,12 +12,16 @@ export function KeshinAvatar({
   state,
   paused,
   gazeHint,
+  hidden = false,
+  onReady,
   onError,
 }: {
   pack: string;
   state: string;
   paused: boolean;
   gazeHint?: { nx: number; ny: number };
+  hidden?: boolean;
+  onReady?: () => void;
   onError: () => void;
 }) {
   const frameRef = useRef<HTMLIFrameElement>(null);
@@ -25,11 +29,13 @@ export function KeshinAvatar({
   const latestStateRef = useRef(state);
   const latestPausedRef = useRef(paused);
   const latestGazeHintRef = useRef(gazeHint);
+  const onReadyRef = useRef(onReady);
   const onErrorRef = useRef(onError);
 
   latestStateRef.current = state;
   latestPausedRef.current = paused;
   latestGazeHintRef.current = gazeHint;
+  onReadyRef.current = onReady;
   onErrorRef.current = onError;
 
   const post = (message: Record<string, unknown>) => {
@@ -57,6 +63,7 @@ export function KeshinAvatar({
       if (data.type === "kawaii:keshin:ready") {
         window.clearTimeout(timeout);
         readyRef.current = true;
+        onReadyRef.current?.();
         const directive = mapCharacterStateToKeshin(latestStateRef.current);
         post({ type: "kawaii:keshin:pause", paused: latestPausedRef.current });
         post({
@@ -140,7 +147,7 @@ export function KeshinAvatar({
   return (
     <iframe
       ref={frameRef}
-      className="avatar-keshin-frame"
+      className={hidden ? "avatar-keshin-frame avatar-keshin-frame-loading" : "avatar-keshin-frame"}
       src={keshinHostUrl(pack)}
       sandbox="allow-scripts allow-same-origin"
       title=""

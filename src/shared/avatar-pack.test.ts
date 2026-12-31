@@ -19,6 +19,8 @@ describe("sanitizePackName", () => {
     expect(sanitizePackName(".")).toBeUndefined();
     expect(sanitizePackName("a/b")).toBeUndefined();
     expect(sanitizePackName("a\\b")).toBeUndefined();
+    expect(sanitizePackName("C:foo")).toBeUndefined();
+    expect(sanitizePackName("builtin:x")).toBeUndefined();
     expect(sanitizePackName(42)).toBeUndefined();
   });
 });

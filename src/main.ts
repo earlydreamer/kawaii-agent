@@ -134,7 +134,7 @@ void app.whenReady().then(async () => {
         if (!asset) return new Response("not found", { status: 404 });
         const headers: Record<string, string> = { "Content-Type": asset.contentType };
         if (rest === "host.html") {
-          headers["Content-Security-Policy"] = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self';";
+          headers["Content-Security-Policy"] = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none';";
         }
         return new Response(new Uint8Array(asset.body), { headers });
       }
@@ -398,8 +398,18 @@ function registerIpcHandlers(): void {
     windows.showCharacterWindow();
     window.webContents.send("pet:attach", attachment);
   });
-  ipcMain.on("companion:user-typing", (_event, payload: { active?: unknown; seq?: unknown; caretRatio?: unknown }) => {
-    if (!payload || typeof payload !== "object" || typeof payload.active !== "boolean" || typeof payload.seq !== "number") return;
+  ipcMain.on("companion:user-typing", (event, payload: { active?: unknown; seq?: unknown; caretRatio?: unknown }) => {
+    const characterWindow = windows.getCharacterWindow();
+    if (!characterWindow || characterWindow.isDestroyed() || event.sender !== characterWindow.webContents) return;
+    if (event.senderFrame && event.senderFrame !== characterWindow.webContents.mainFrame) return;
+    if (
+      !payload
+      || typeof payload !== "object"
+      || typeof payload.active !== "boolean"
+      || typeof payload.seq !== "number"
+      || !Number.isSafeInteger(payload.seq)
+      || payload.seq <= 0
+    ) return;
     const petWindow = windows.getPetWindow();
     if (!petWindow || petWindow.isDestroyed()) return;
     const caretRatio = typeof payload.caretRatio === "number" && Number.isFinite(payload.caretRatio)

@@ -77,6 +77,30 @@ describe("inspectKeshinModel", () => {
     ).toThrow("curves.eyeL");
     expect(() => inspectKeshinModel({ ...baseModel(), keyEye: undefined })).toThrow("keyEye·keyMouth");
     expect(() => inspectKeshinModel({ ...baseModel(), keyMouth: undefined })).toThrow("keyEye·keyMouth");
+    expect(() => inspectKeshinModel({
+      ...baseModel(),
+      layers: [{ src: "L000.png", w: 9999, h: 10 }],
+    })).toThrow("w");
+    expect(() => inspectKeshinModel({
+      ...baseModel(),
+      layers: [{ src: "L000.png", x: Number.NaN, y: 0 }],
+    })).toThrow("x");
+    expect(() => inspectKeshinModel({
+      ...baseModel(),
+      physics: [{ id: "bad", label: "<b>x</b>", cell: 32 }],
+    })).toThrow("physics.label");
+    expect(() => inspectKeshinModel({
+      ...baseModel(),
+      physics: [{ id: "bad", label: "ok", cell: 4 }],
+    })).toThrow("physics.cell");
+    expect(() => inspectKeshinModel({
+      ...baseModel(),
+      expr: JSON.parse('{"__proto__":{"eyeMul":1}}'),
+    })).toThrow("__proto__");
+    expect(() => inspectKeshinModel({
+      ...baseModel(),
+      faceExprs: JSON.parse('{"__proto__":{"mouth":"笑顔"}}'),
+    })).toThrow("__proto__");
   });
 });
 
@@ -124,6 +148,23 @@ describe("normalizeKeshinModel", () => {
       mouth: { round: 1 },
       diffs: ["汗"],
     });
+  });
+
+  it("URL-encodes layer src segments and omits prototype keys without mutating Object.prototype", () => {
+    const normalized = normalizeKeshinModel({
+      ...baseModel(),
+      layers: [
+        { src: "face#1.png" },
+        { src: "sub dir/100% red hair.png" },
+      ],
+      faceExprs: JSON.parse('{"__proto__":{"mouth":"笑顔"},"正常":{"mouth":"toString"}}'),
+    });
+    const layers = normalized.layers as Array<{ src: string }>;
+    expect(layers.map((l) => l.src)).toEqual(["face%231.png", "sub%20dir/100%25%20red%20hair.png"]);
+    const expr = normalized.expr as Record<string, unknown>;
+    expect(Object.getPrototypeOf(expr)).toBeNull();
+    expect(expr.正常).toEqual({ mouth: { a: 1 } });
+    expect(({} as Record<string, unknown>).mouth).toBeUndefined();
   });
 });
 

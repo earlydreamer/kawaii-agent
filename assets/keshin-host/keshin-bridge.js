@@ -35,11 +35,22 @@
 })();
 
 let capturedGl = null;
+const contextLostTargets = new WeakSet();
 const originalGetContext = HTMLCanvasElement.prototype.getContext;
 HTMLCanvasElement.prototype.getContext = function wrappedGetContext(type, attributes) {
   const ctx = originalGetContext.call(this, type, attributes);
   if (type === "webgl2" && ctx && this.id === "view") {
     capturedGl = ctx;
+    if (!contextLostTargets.has(this)) {
+      contextLostTargets.add(this);
+      this.addEventListener("webglcontextlost", (event) => {
+        event.preventDefault();
+        if (!disposed) {
+          postError("WebGL2 context lost");
+          disposeEngine();
+        }
+      });
+    }
   }
   return ctx;
 };
@@ -218,6 +229,7 @@ function applyState(payload) {
   const nextAmbient = typeof payload.ambient === "string" && payload.ambient.length > 0
     ? payload.ambient
     : null;
+  const prevAmbient = currentAmbient;
   if (nextAmbient !== currentAmbient) {
     currentAmbient = nextAmbient;
     lastAmbientDispatchAt = 0;
@@ -250,11 +262,13 @@ function applyState(payload) {
       }
       dispatchNormalizedPointer(hx, hy);
     }
+  } else if (prevAmbient !== null && nextAmbient === null && performance.now() - lastManualPointerAt >= 1200) {
+    dispatchNormalizedPointer(0, 0);
   }
 }
 
 function applyPointer(payload) {
-  if (disposed || paused || document.hidden) return;
+  if (disposed || paused || document.hidden || currentAmbient === "dragging") return;
   const nx = Number(payload.nx);
   const ny = Number(payload.ny);
   if (!Number.isFinite(nx) || !Number.isFinite(ny)) return;
@@ -262,9 +276,7 @@ function applyPointer(payload) {
     if (currentAmbient === "typing") {
       typingCaretRatio = Math.max(0, Math.min(1, nx / 0.55 + 0.5));
     }
-    if (currentAmbient !== "dragging") {
-      dispatchNormalizedPointer(nx, ny);
-    }
+    dispatchNormalizedPointer(nx, ny);
     return;
   }
   lastManualPointerAt = performance.now();

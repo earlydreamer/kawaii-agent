@@ -130,6 +130,7 @@ export function ComposerCard({
     if (typingTimerRef.current) {
       clearTimeout(typingTimerRef.current);
       typingTimerRef.current = undefined;
+      onTypingActivityRef.current?.({ active: false, seq: ++typingSeqRef.current, caretRatio: 0.5 });
     }
   }, []);
   const skillsRequestVersionRef = useRef(0);

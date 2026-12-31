@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -13,7 +13,10 @@ async function makeRoot() {
 }
 afterAll(async () => { for (const root of roots) await rm(root, { recursive: true, force: true }); });
 
-const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+  "base64",
+);
 async function makePack(root: string, name: string, manifest: object | string, layers: Record<string, Buffer> = {}) {
   const dir = join(root, name);
   await mkdir(dir, { recursive: true });
@@ -192,5 +195,77 @@ describe("AvatarPackStore", () => {
       dialect: "unlimited",
       preview: "preview.png",
     });
+  });
+
+  it("rejects corrupted PNG headers, mismatched layer dimensions, excessive total pixels, colon names, and escaped junctions", async () => {
+    const store = new AvatarPackStore(await makeRoot());
+    const outsideRoot = await makeRoot();
+    const base = {
+      name: "검증 팩",
+      layers: [{ src: "L000.png", w: 1, h: 1 }],
+      curves: { face: {}, mouth: {}, eyeR: {}, eyeL: {} },
+      keyEye: { R: {}, L: {} },
+      keyMouth: { keys: {} },
+    };
+    const makeKeshin = async (name: string, model: object, parts: Record<string, Buffer>) => {
+      const dir = join(store.root, name);
+      await mkdir(join(dir, "parts"), { recursive: true });
+      await writeFile(join(dir, "model.json"), JSON.stringify(model));
+      for (const [rel, bytes] of Object.entries(parts)) {
+        await writeFile(join(dir, "parts", rel), bytes);
+      }
+    };
+
+    await makeKeshin("bad-png", { ...base, format: 2 }, { "L000.png": Buffer.from([0x89, 0x50, 0x4e, 0x47]) });
+    await expect(store.manifest("bad-png")).rejects.toThrow("PNG");
+
+    await makeKeshin("dim-mismatch", {
+      ...base,
+      format: 2,
+      layers: [{ src: "L000.png", w: 2, h: 1 }],
+    }, { "L000.png": PNG });
+    await expect(store.manifest("dim-mismatch")).rejects.toThrow("치수");
+
+    // Fake 4096x4096 IHDR (passes single-file dimension limit, fails total pixel budget when duplicated 25x).
+    const bigHeaderPng = Buffer.from(PNG);
+    bigHeaderPng.writeUInt32BE(4096, 16);
+    bigHeaderPng.writeUInt32BE(4096, 20);
+    await makeKeshin("pixel-bomb", {
+      ...base,
+      format: 2,
+      layers: Array.from({ length: 25 }, () => ({ src: "L000.png", w: 4096, h: 4096 })),
+    }, { "L000.png": bigHeaderPng });
+    await expect(store.manifest("pixel-bomb")).rejects.toThrow("픽셀");
+
+    expect(await store.manifest("C:evil")).toBeUndefined();
+    expect(await store.resolveAsset("C:evil", "avatar.json")).toBeUndefined();
+
+    // Pack directory pointing outside baseRoot via symlink/junction must be rejected.
+    const extPack = join(outsideRoot, "ext-pack");
+    await mkdir(extPack, { recursive: true });
+    await writeFile(join(extPack, "avatar.json"), JSON.stringify({ version: 1, name: "외부", states: { idle: ["a.png"] } }));
+    await writeFile(join(extPack, "a.png"), PNG);
+    await symlink(extPack, join(store.root, "linked-out"), process.platform === "win32" ? "junction" : "dir");
+    expect(await store.manifest("linked-out")).toBeUndefined();
+    expect(await store.resolveAsset("linked-out", "a.png")).toBeUndefined();
+  });
+
+  it("URL-encodes special layer filenames in normalized Keshin2D model.json", async () => {
+    const store = new AvatarPackStore(await makeRoot());
+    const dir = join(store.root, "special-name");
+    await mkdir(join(dir, "parts"), { recursive: true });
+    await writeFile(join(dir, "parts", "face#1.png"), PNG);
+    await writeFile(join(dir, "model.json"), JSON.stringify({
+      format: 2,
+      name: "특수 문자",
+      layers: [{ src: "face#1.png", w: 1, h: 1 }],
+      curves: { face: {}, mouth: {}, eyeR: {}, eyeL: {} },
+      keyEye: { R: {}, L: {} },
+      keyMouth: { keys: {} },
+    }));
+    const raw = await store.readNormalizedKeshinModel("special-name");
+    expect(raw).toBeDefined();
+    const parsed = JSON.parse(raw!) as { layers: Array<{ src: string }> };
+    expect(parsed.layers[0].src).toBe("face%231.png");
   });
 });

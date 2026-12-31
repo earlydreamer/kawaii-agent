@@ -287,8 +287,20 @@ describe("Keshin2D avatar pack", () => {
     expect(iframe.getAttribute("src")).toBe(
       "avatar://keshin/run/builtin%3Acharlotte-chibi/host.html?model=m&ui=0&bg=transparent&mode=mouse",
     );
+    // Keep classic 2D visible while loading until kawaii:keshin:ready arrives.
+    expect(iframe.classList.contains("avatar-keshin-frame-loading")).toBe(true);
+    expect(document.querySelector(".avatar-image")).not.toBeNull();
     const source = { postMessage: vi.fn() };
     Object.defineProperty(iframe, "contentWindow", { configurable: true, value: source });
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", {
+        source: iframe.contentWindow,
+        data: { type: "kawaii:keshin:ready", expressions: ["通常"] },
+      }));
+    });
+    await waitFor(() => expect(iframe.classList.contains("avatar-keshin-frame-loading")).toBe(false));
+    expect(document.querySelector(".avatar-image")).toBeNull();
+
     act(() => {
       window.dispatchEvent(new MessageEvent("message", {
         source: iframe.contentWindow,
@@ -297,5 +309,45 @@ describe("Keshin2D avatar pack", () => {
     });
     await waitFor(() => expect(document.querySelector(".avatar-image")).not.toBeNull());
     expect(document.querySelector("iframe.avatar-keshin-frame")).toBeNull();
+  });
+
+  it("uses classic 2D PNG when prefers-reduced-motion is reduce and keeps EMOTES for built-in mini", async () => {
+    stubManifest(keshinManifest);
+    const origMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query.includes("prefers-reduced-motion"),
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    try {
+      const { unmount } = render(<Avatar state="idle" pack={BUILTIN_KESHIN_AVATAR_PACK} />);
+      await waitFor(() => expect(document.querySelector(".avatar-image")).not.toBeNull());
+      expect(document.querySelector("iframe.avatar-keshin-frame")).toBeNull();
+      unmount();
+
+      render(<Avatar state="working" pack={BUILTIN_KESHIN_AVATAR_PACK} size="mini" />);
+      await waitFor(() => expect(document.querySelector(".avatar-mini-image")).not.toBeNull());
+      expect(document.querySelector(".avatar-mini-image")?.getAttribute("src")).not.toContain("avatar://");
+    } finally {
+      window.matchMedia = origMatchMedia;
+    }
+  });
+
+  it("forwards paused prop to Keshin2D iframe and supports ariaState label override", async () => {
+    stubManifest(keshinManifest);
+    render(<Avatar state="typing" ariaState="idle" pack="k-pause" paused />);
+    expect(screen.getByLabelText("캐릭터 상태: 대기 중")).toBeTruthy();
+    await waitFor(() => expect(document.querySelector("iframe.avatar-keshin-frame")).not.toBeNull());
+    const iframe = document.querySelector<HTMLIFrameElement>("iframe.avatar-keshin-frame")!;
+    const postMessage = vi.fn();
+    Object.defineProperty(iframe, "contentWindow", { configurable: true, value: { postMessage } });
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", {
+        source: iframe.contentWindow,
+        data: { type: "kawaii:keshin:ready", expressions: ["通常"] },
+      }));
+    });
+    expect(postMessage).toHaveBeenCalledWith({ type: "kawaii:keshin:pause", paused: true }, "*");
   });
 });

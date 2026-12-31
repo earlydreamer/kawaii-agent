@@ -66,11 +66,11 @@ export interface AvatarPackInfo {
   dialect?: KeshinDialect;
 }
 
-/** 팩 디렉터리 이름 — 단일 경로 세그먼트만 허용한다. */
+/** 팩 디렉터리 이름 — 단일 경로 세그먼트만 허용한다. Windows 드라이브 상대 경로(`:`)도 차단한다. */
 export function sanitizePackName(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const name = value.trim();
-  if (!name || name === "." || name === ".." || /[/\\]/.test(name)) return undefined;
+  if (!name || name === "." || name === ".." || /[/\\:]/.test(name)) return undefined;
   return name;
 }
 
