@@ -13,6 +13,7 @@ module.exports = {
       "./ASSET_LICENSE.md",
       "./THIRD_PARTY_NOTICES.md",
       "./vendor/keshin2d-unlimited",
+      "./vendor/keshin2d-upstream",
       "./assets/keshin-host",
       "./assets/builtin-avatars",
     ],

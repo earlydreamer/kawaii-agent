@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   KESHIN_MAX_MESH_VERTICES,
+  inspectKeshinHandsConfig,
   inspectKeshinModel,
   keshinGridMeshVertexCount,
   keshinHostUrl,
   mapCharacterStateToKeshin,
+  normalizeKeshinHandsConfig,
   normalizeKeshinModel,
   validateKeshinPartPath,
 } from "./keshin-compat";
@@ -45,15 +47,44 @@ describe("inspectKeshinModel", () => {
     expect(byKey.dialect).toBe("unlimited");
   });
 
-  it("detects upstream rotejin/Keshin2D dialect and collects compat notes", () => {
+  it("detects upstream rotejin/Keshin2D dialect, routes hands/twin packs to upstream runtime, and validates compat notes", () => {
     const result = inspectKeshinModel({
       ...baseModel(),
-      hands: { enabled: true },
-      twin: { target: "chibi" },
+      hands: true,
+      twin: { model: "chibi_kurage" },
       faceExprs: { 仰天: { mouth: "仰天", irisK: -0.7 } },
     });
     expect(result.dialect).toBe("upstream");
-    expect(result.compatNotes.length).toBe(3);
+    expect(result.runtime).toBe("upstream");
+    expect(result.hasHandsField).toBe(true);
+    expect(result.twinModelName).toBe("chibi_kurage");
+    expect(result.compatNotes).toEqual([]);
+
+    const invalidTwin = inspectKeshinModel({
+      ...baseModel(),
+      twin: { model: "../escape" },
+    });
+    expect(invalidTwin.runtime).toBe("upstream");
+    expect(invalidTwin.twinModelName).toBeUndefined();
+    expect(invalidTwin.compatNotes).toHaveLength(1);
+
+    const simpleUpstream = inspectKeshinModel({
+      ...baseModel(),
+      faceExprs: { 仰天: { mouth: "仰天" } },
+    });
+    expect(simpleUpstream.dialect).toBe("upstream");
+    expect(simpleUpstream.runtime).toBe("unlimited");
+    expect(simpleUpstream.compatNotes).toHaveLength(1);
+
+    const unlimitedWithHands = inspectKeshinModel({
+      ...baseModel(),
+      format: 2,
+      hands: true,
+      twin: { model: "chibi" },
+    });
+    expect(unlimitedWithHands.dialect).toBe("unlimited");
+    expect(unlimitedWithHands.runtime).toBe("unlimited");
+    expect(unlimitedWithHands.compatNotes).toHaveLength(2);
   });
 
   it("rejects models without keyEye or keyMouth, invalid layers, or missing curves", () => {
@@ -131,6 +162,46 @@ describe("inspectKeshinModel", () => {
       physics: [{ id: "p0", type: "cloth", cell: 16, layers: ["body"] }],
     }).layerCount).toBe(1);
   });
+
+  it("validates upstream-specific fine mesh cells against the 16-bit index limit", () => {
+    const baseUpstream = {
+      ...baseModel(),
+      hands: true,
+    };
+    // Upstream classifies 涙流*, 顔口_*, 涙玉*, 瞳3D地 with finer cells than Unlimited.
+    expect(() => inspectKeshinModel({
+      ...baseUpstream,
+      layers: [{ name: "涙流1", path: "表情差分/涙", src: "L000.png", w: 3000, h: 3000 }],
+    })).toThrow("16비트 인덱스");
+    expect(() => inspectKeshinModel({
+      ...baseUpstream,
+      layers: [{ name: "顔口_叫び", path: "表情差分/口", src: "L000.png", w: 3000, h: 3000 }],
+    })).toThrow("16비트 인덱스");
+    expect(() => inspectKeshinModel({
+      ...baseUpstream,
+      layers: [{ name: "涙玉1", path: "表情差分/涙", src: "L000.png", w: 3200, h: 3200 }],
+    })).toThrow("16비트 인덱스");
+    expect(() => inspectKeshinModel({
+      ...baseUpstream,
+      layers: [{ name: "瞳3D地", path: "表情差分/瞳", src: "L000.png", w: 3000, h: 3000 }],
+    })).toThrow("16비트 인덱스");
+    expect(() => inspectKeshinModel({
+      ...baseUpstream,
+      bodyTwist: { cell: 8 },
+      layers: [{ name: "body", path: "上半身", src: "L000.png", w: 3000, h: 3000 }],
+    })).toThrow("16비트 인덱스");
+    expect(() => inspectKeshinModel({
+      ...baseUpstream,
+      bodyTwist: { cell: 4 },
+    })).toThrow("bodyTwist.cell");
+
+    // The same 3000x3000 涙流1 layer uses cell 28 on Unlimited and stays within the 16-bit limit.
+    expect(inspectKeshinModel({
+      ...baseModel(),
+      format: 2,
+      layers: [{ name: "涙流1", path: "表情差分/涙", src: "L000.png", w: 3000, h: 3000 }],
+    }).runtime).toBe("unlimited");
+  });
 });
 
 describe("normalizeKeshinModel", () => {
@@ -195,10 +266,89 @@ describe("normalizeKeshinModel", () => {
     expect(expr.正常).toEqual({ mouth: { a: 1 } });
     expect(({} as Record<string, unknown>).mouth).toBeUndefined();
   });
+  it("preserves upstream faceExprs, normalizes twin target, and strips recursive fields for twin children", () => {
+    const raw: Record<string, unknown> = {
+      ...baseModel(),
+      hands: true,
+      twin: { model: "chibi_kurage" },
+      faceExprs: { 仰天: { mouth: "仰天", irisK: -0.7 } },
+    };
+    const parentNormalized = normalizeKeshinModel(raw, {
+      runtime: "upstream",
+      handsEnabled: true,
+      twinEnabled: true,
+    });
+    expect(parentNormalized.faceExprs).toEqual(raw.faceExprs);
+    expect(parentNormalized.expr).toBeUndefined();
+    expect(parentNormalized.twin).toEqual({ model: "twin" });
+
+    const disabledNormalized = normalizeKeshinModel(raw, {
+      runtime: "upstream",
+      handsEnabled: false,
+      twinEnabled: false,
+    });
+    expect(disabledNormalized.hands).toBe(false);
+    expect(disabledNormalized.twin).toBeUndefined();
+
+    const childNormalized = normalizeKeshinModel(raw, {
+      runtime: "upstream",
+      stripRecursive: true,
+    });
+    expect(childNormalized.hands).toBeUndefined();
+    expect(childNormalized.twin).toBeUndefined();
+  });
+});
+
+describe("inspectKeshinHandsConfig & normalizeKeshinHandsConfig", () => {
+  const validHands = {
+    arms: {
+      L: {
+        size: [1030, 1854],
+        elbow: [544.6, 1638.7],
+        wrist: [481, 605.8],
+        img: { back: "L_back.png", front: "L_front.png", hand: "L_hand_open.png" },
+        hands: { open: "L_hand_open.png", peace: "L_hand #1.png" },
+        long: {
+          size: [1030, 2276],
+          elbow: [544.6, 1964],
+          img: { back: "L_back_long.png", front: "L_front_long.png" },
+        },
+      },
+    },
+  };
+
+  it("validates hands.json and URL-encodes asset paths without mutating source", () => {
+    const info = inspectKeshinHandsConfig(validHands);
+    expect(info.armSides).toEqual(["L"]);
+    expect(info.assetPaths).toEqual([
+      "L_back.png",
+      "L_front.png",
+      "L_hand_open.png",
+      "L_hand #1.png",
+      "L_back_long.png",
+      "L_front_long.png",
+    ]);
+
+    const normalized = normalizeKeshinHandsConfig(validHands as unknown as Record<string, unknown>);
+    const arms = normalized.arms as Record<string, { hands: Record<string, string> }>;
+    expect(arms.L.hands.peace).toBe("L_hand%20%231.png");
+    expect(validHands.arms.L.hands.peace).toBe("L_hand #1.png");
+  });
+
+  it("rejects traversal paths, prototype pollution keys, and out-of-bounds dimensions", () => {
+    expect(() => inspectKeshinHandsConfig({
+      arms: { L: { ...validHands.arms.L, img: { back: "../escape.png", front: "f.png" } } },
+    })).toThrow("Invalid hands.json asset path");
+    expect(() => inspectKeshinHandsConfig(JSON.parse('{"__proto__":{"polluted":true},"arms":{}}'))).toThrow("forbidden key");
+    expect(() => inspectKeshinHandsConfig({
+      arms: { L: { ...validHands.arms.L, size: [9999, 100] } },
+    })).toThrow("finite numbers");
+    expect(() => inspectKeshinHandsConfig({ arms: {} })).toThrow("at least one arm");
+  });
 });
 
 describe("mapCharacterStateToKeshin", () => {
-  it("maps Hermes states to expressions, lip-sync flag, and fps mode", () => {
+  it("maps Hermes states to expressions, lip-sync flag, fps mode, and hands directives", () => {
     expect(mapCharacterStateToKeshin("idle")).toEqual({
       expressions: ["通常"],
       speaking: false,
@@ -207,12 +357,20 @@ describe("mapCharacterStateToKeshin", () => {
     expect(mapCharacterStateToKeshin("sleepy").fpsMode).toBe("idle");
     expect(mapCharacterStateToKeshin("speaking").speaking).toBe(true);
     expect(mapCharacterStateToKeshin("speaking").fpsMode).toBe("active");
+    expect(mapCharacterStateToKeshin("greeting").hands).toEqual(["wave", "both"]);
     expect(mapCharacterStateToKeshin("awaiting-action").expressions[0]).toBe("びっくり");
+    expect(mapCharacterStateToKeshin("awaiting-action").hands).toEqual(["hai"]);
     expect(mapCharacterStateToKeshin("done").expressions[0]).toBe("キラキラ");
+    expect(mapCharacterStateToKeshin("done").hands).toEqual(["pata", "peace2", "peace", "wave"]);
     expect(mapCharacterStateToKeshin("celebrating").expressions[0]).toBe("キラキラ");
+    expect(mapCharacterStateToKeshin("celebrating").hands).toEqual(["pata", "peace2", "peace", "wave"]);
+    expect(mapCharacterStateToKeshin("ok").hands).toEqual(["peace", "thumb"]);
     expect(mapCharacterStateToKeshin("error").expressions[0]).toBe("青ざめ");
+    expect(mapCharacterStateToKeshin("error").hands).toEqual(["yare"]);
     expect(mapCharacterStateToKeshin("connection-error").expressions[0]).toBe("青ざめ");
+    expect(mapCharacterStateToKeshin("connection-error").hands).toEqual(["yare"]);
     expect(mapCharacterStateToKeshin("tool-error").expressions[0]).toBe("困り");
+    expect(mapCharacterStateToKeshin("tool-error").hands).toEqual(["yare"]);
     expect(mapCharacterStateToKeshin("typing")).toEqual({
       expressions: ["にこ", "通常"],
       speaking: false,
@@ -239,9 +397,12 @@ describe("mapCharacterStateToKeshin", () => {
 });
 
 describe("keshinHostUrl", () => {
-  it("encodes non-ASCII and space pack names safely with model=m", () => {
+  it("encodes non-ASCII and space pack names safely with model=m and optional chibi=1", () => {
     expect(keshinHostUrl("한글 팩")).toBe(
       `avatar://keshin/run/${encodeURIComponent("한글 팩")}/host.html?model=m&ui=0&bg=transparent&mode=mouse`,
+    );
+    expect(keshinHostUrl("kurage02", { chibi: true })).toBe(
+      "avatar://keshin/run/kurage02/host.html?model=m&ui=0&bg=transparent&mode=mouse&chibi=1",
     );
   });
 });

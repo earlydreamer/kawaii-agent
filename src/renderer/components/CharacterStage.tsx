@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import type { UserTypingSignal } from "../../shared/ipc";
 import type { ConnectionSummary, StoredSettings } from "../../shared/protocol";
 import type { SessionListItem } from "../../shared/session-list";
-import { resolveEffectiveAvatarPack } from "../../shared/avatar-pack";
+import { resolveEffectiveAvatarPack, type AvatarPackManifest } from "../../shared/avatar-pack";
 import { Avatar } from "./Avatar";
+import type { KeshinTwinState } from "./KeshinAvatar";
 import { characterStateLabel } from "../lib/format";
 
 const TYPING_NOD_COOLDOWN_MS = 550;
@@ -15,6 +16,9 @@ export function CharacterStage({
   gazeHint,
   subscribeTyping,
   stagePaused = false,
+  avatarManifest,
+  twinChibi,
+  onTwinStateChange,
   connection,
   settings,
   companionName,
@@ -33,6 +37,9 @@ export function CharacterStage({
   gazeHint?: { nx: number; ny: number };
   subscribeTyping?: (listener: (signal: UserTypingSignal) => void) => () => void;
   stagePaused?: boolean;
+  avatarManifest?: AvatarPackManifest;
+  twinChibi?: boolean;
+  onTwinStateChange?: (state: KeshinTwinState) => void;
   connection: ConnectionSummary;
   settings?: StoredSettings;
   companionName: string;
@@ -95,9 +102,12 @@ export function CharacterStage({
         state={effectiveAvatarState}
         ariaState={characterState}
         pack={effectivePack}
+        manifest={avatarManifest}
         reaction={mergedReaction}
         gazeHint={effectiveGazeHint}
         paused={stagePaused}
+        twinChibi={twinChibi}
+        onTwinStateChange={onTwinStateChange}
       />
       <div className="hero-meta">
         <span className={`state-pill state-${characterState}`} role="status">

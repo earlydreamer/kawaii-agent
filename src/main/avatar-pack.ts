@@ -14,6 +14,8 @@ import {
   type KeshinAvatarPackManifest,
 } from "../shared/avatar-pack";
 import {
+  KESHIN_HANDS_FILE,
+  KESHIN_HANDS_MAX_BYTES,
   KESHIN_MAX_LAYER_DIMENSION,
   KESHIN_MAX_MESH_VERTICES,
   KESHIN_MAX_TOTAL_PIXELS,
@@ -21,10 +23,13 @@ import {
   KESHIN_MODEL_MAX_BYTES,
   KESHIN_PART_MAX_BYTES,
   KESHIN_TOTAL_PARTS_MAX_BYTES,
+  inspectKeshinHandsConfig,
   inspectKeshinModel,
   keshinGridMeshVertexCount,
+  normalizeKeshinHandsConfig,
   normalizeKeshinModel,
   validateKeshinPartPath,
+  type KeshinRuntime,
 } from "../shared/keshin-compat";
 
 const KESHIN_PREVIEW_CANDIDATES = ["preview.png", "thumb.png"] as const;
@@ -99,6 +104,9 @@ export class AvatarPackStore {
             valid: true,
             kind: "keshin2d",
             dialect: manifest.dialect,
+            ...(manifest.runtime ? { runtime: manifest.runtime } : {}),
+            ...(manifest.hasHands ? { hasHands: true } : {}),
+            ...(manifest.hasTwin ? { hasTwin: true } : {}),
           });
         } else {
           packs.push({
@@ -144,6 +152,24 @@ export class AvatarPackStore {
   }
 
   /**
+   * Resolves which vendored runtime should serve a valid Keshin2D pack.
+   * Performs only a lightweight `model.json` inspection so parallel asset requests stay fast.
+   */
+  async resolveKeshinRuntime(pack: string): Promise<KeshinRuntime | undefined> {
+    const location = this.resolvePackLocation(pack);
+    if (!location) return undefined;
+    try {
+      const layeredRaw = await this.readJsonIfPresent(location, AVATAR_MANIFEST_FILE, AVATAR_LAYER_MAX_BYTES);
+      if (layeredRaw !== undefined) return undefined;
+      const raw = await this.readKeshinModelRaw(location);
+      if (raw === undefined) return undefined;
+      return inspectKeshinModel(raw).runtime;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
    * Returns a normalized JSON string for a verified Keshin2D pack's `model.json`.
    * Returns `undefined` if the pack or model is missing or invalid.
    */
@@ -153,8 +179,13 @@ export class AvatarPackStore {
     try {
       const raw = await this.readKeshinModelRaw(location);
       if (raw === undefined) return undefined;
-      await this.buildKeshinManifest(location, raw);
-      return JSON.stringify(normalizeKeshinModel(raw as Record<string, unknown>));
+      const manifest = await this.buildKeshinManifest(location, raw);
+      const runtime = manifest.runtime ?? "unlimited";
+      return JSON.stringify(normalizeKeshinModel(raw as Record<string, unknown>, {
+        runtime,
+        handsEnabled: Boolean(manifest.hasHands),
+        twinEnabled: Boolean(manifest.hasTwin),
+      }));
     } catch {
       return undefined;
     }
@@ -167,6 +198,82 @@ export class AvatarPackStore {
     const partSrc = rel.slice("parts/".length);
     if (!validateKeshinPartPath(partSrc)) return undefined;
     return this.resolveContainedFile(location, rel, KESHIN_PART_MAX_BYTES);
+  }
+
+  /** Returns normalized `hands/hands.json` for a verified upstream Keshin2D pack with valid hands. */
+  async readNormalizedKeshinHands(pack: string): Promise<string | undefined> {
+    const location = this.resolvePackLocation(pack);
+    if (!location) return undefined;
+    try {
+      const raw = await this.readKeshinModelRaw(location);
+      if (raw === undefined) return undefined;
+      const manifest = await this.buildKeshinManifest(location, raw);
+      if (manifest.runtime !== "upstream" || !manifest.hasHands) return undefined;
+      const handsRaw = await this.readJsonIfPresent(location, `hands/${KESHIN_HANDS_FILE}`, KESHIN_HANDS_MAX_BYTES);
+      if (handsRaw === undefined) return undefined;
+      inspectKeshinHandsConfig(handsRaw);
+      return JSON.stringify(normalizeKeshinHandsConfig(handsRaw as Record<string, unknown>));
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Resolves `hands/<validPng>` inside an upstream Keshin2D pack with lightweight checks. */
+  async resolveKeshinHandsAsset(pack: string, rel: string): Promise<string | undefined> {
+    const location = this.resolvePackLocation(pack);
+    if (!location || !validateKeshinPartPath(rel)) return undefined;
+    try {
+      const raw = await this.readKeshinModelRaw(location);
+      if (raw === undefined) return undefined;
+      const inspection = inspectKeshinModel(raw);
+      if (inspection.runtime !== "upstream" || !inspection.hasHandsField) return undefined;
+      return this.resolveContainedFile(location, `hands/${rel}`, KESHIN_PART_MAX_BYTES);
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Returns normalized `model.json` for the validated child twin model of an upstream pack. */
+  async readNormalizedKeshinTwinModel(pack: string): Promise<string | undefined> {
+    const location = this.resolvePackLocation(pack);
+    if (!location) return undefined;
+    try {
+      const raw = await this.readKeshinModelRaw(location);
+      if (raw === undefined) return undefined;
+      const inspection = inspectKeshinModel(raw);
+      if (inspection.runtime !== "upstream" || !inspection.twinModelName) return undefined;
+      const manifest = await this.buildKeshinManifest(location, raw);
+      if (!manifest.hasTwin) return undefined;
+      const twinLocation = await this.resolveTwinLocation(location, inspection.twinModelName);
+      if (!twinLocation) return undefined;
+      const twinRaw = await this.readKeshinModelRaw(twinLocation);
+      if (twinRaw === undefined) return undefined;
+      return JSON.stringify(normalizeKeshinModel(twinRaw as Record<string, unknown>, {
+        runtime: "upstream",
+        stripRecursive: true,
+      }));
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Resolves `parts/<validPng>` from the child twin model declared by an upstream pack. */
+  async resolveKeshinTwinPart(pack: string, rel: string): Promise<string | undefined> {
+    const location = this.resolvePackLocation(pack);
+    if (!location || !rel.startsWith("parts/")) return undefined;
+    const partSrc = rel.slice("parts/".length);
+    if (!validateKeshinPartPath(partSrc)) return undefined;
+    try {
+      const raw = await this.readKeshinModelRaw(location);
+      if (raw === undefined) return undefined;
+      const inspection = inspectKeshinModel(raw);
+      if (inspection.runtime !== "upstream" || !inspection.twinModelName) return undefined;
+      const twinLocation = await this.resolveTwinLocation(location, inspection.twinModelName);
+      if (!twinLocation) return undefined;
+      return this.resolveContainedFile(twinLocation, rel, KESHIN_PART_MAX_BYTES);
+    } catch {
+      return undefined;
+    }
   }
 
   /** avatar:// 요청용 — 팩 안의 PNG 또는 avatar.json의 안전한 절대 경로만 돌려준다. */
@@ -217,9 +324,39 @@ export class AvatarPackStore {
     return this.readJsonIfPresent(location, KESHIN_MODEL_FILE, KESHIN_MODEL_MAX_BYTES);
   }
 
-  private async buildKeshinManifest(location: PackLocation, raw: unknown): Promise<KeshinAvatarPackManifest> {
-    const inspection = inspectKeshinModel(raw);
-    let totalBytes = 0;
+  private async resolveTwinLocation(parent: PackLocation, twinModelName: string): Promise<PackLocation | undefined> {
+    const safeName = sanitizePackName(twinModelName);
+    if (!safeName || safeName.startsWith("builtin:")) return undefined;
+    const baseRoot = resolve(parent.baseRoot);
+    const parentRoot = resolve(baseRoot, parent.dirName);
+    const nestedLocation: PackLocation = { baseRoot: parentRoot, dirName: "twin" };
+    try {
+      const nestedModel = await this.readKeshinModelRaw(nestedLocation);
+      if (nestedModel !== undefined) return nestedLocation;
+    } catch {
+      // Fall through to sibling lookup only when nested twin is absent or unreadable.
+    }
+    const userRoot = resolve(this.root);
+    if (baseRoot === userRoot && parent.dirName === safeName) {
+      return undefined;
+    }
+    const siblingLocation: PackLocation = { baseRoot: this.root, dirName: safeName };
+    try {
+      const siblingModel = await this.readKeshinModelRaw(siblingLocation);
+      if (siblingModel !== undefined) return siblingLocation;
+    } catch {
+      return undefined;
+    }
+    return undefined;
+  }
+
+  private async buildKeshinManifest(
+    location: PackLocation,
+    raw: unknown,
+    options?: { allowTwin?: boolean; forceRuntime?: KeshinRuntime; budget?: { totalBytes: number; totalPixels: number } },
+  ): Promise<KeshinAvatarPackManifest> {
+    const inspection = inspectKeshinModel(raw, options?.forceRuntime ? { forceRuntime: options.forceRuntime } : undefined);
+    const budget = options?.budget ?? { totalBytes: 0, totalPixels: 0 };
     const partDims = new Map<string, { width: number; height: number }>();
     for (const partSrc of inspection.partPaths) {
       const rel = `parts/${partSrc}`;
@@ -228,8 +365,8 @@ export class AvatarPackStore {
         throw new Error(`레이어 파일이 없거나 읽을 수 없어요: ${rel}`);
       }
       const info = await stat(resolved);
-      totalBytes += info.size;
-      if (totalBytes > KESHIN_TOTAL_PARTS_MAX_BYTES) {
+      budget.totalBytes += info.size;
+      if (budget.totalBytes > KESHIN_TOTAL_PARTS_MAX_BYTES) {
         throw new Error("Keshin2D 파츠 총 용량이 허용 한도(100MB)를 넘었어요.");
       }
       const dims = await readPngDimensions(resolved);
@@ -238,7 +375,6 @@ export class AvatarPackStore {
       }
       partDims.set(partSrc, dims);
     }
-    let totalPixels = 0;
     for (const ref of inspection.layerRefs) {
       const dims = partDims.get(ref.src);
       if (!dims) {
@@ -250,11 +386,74 @@ export class AvatarPackStore {
       if (ref.cell !== undefined && keshinGridMeshVertexCount(dims.width, dims.height, ref.cell) > KESHIN_MAX_MESH_VERTICES) {
         throw new Error(`Keshin2D 메시 정점 수가 16비트 인덱스 한도(${KESHIN_MAX_MESH_VERTICES})를 넘어요: ${ref.src}`);
       }
-      totalPixels += dims.width * dims.height;
-      if (totalPixels > KESHIN_MAX_TOTAL_PIXELS) {
+      budget.totalPixels += dims.width * dims.height;
+      if (budget.totalPixels > KESHIN_MAX_TOTAL_PIXELS) {
         throw new Error("Keshin2D 레이어 총 픽셀 수가 허용 한도를 넘었어요.");
       }
     }
+
+    const compatNotes = [...inspection.compatNotes];
+    let hasHands = false;
+    let hasTwin = false;
+    const allowExtras = options?.allowTwin !== false;
+    if (allowExtras && inspection.runtime === "upstream") {
+      if (inspection.hasHandsField) {
+        try {
+          const handsRaw = await this.readJsonIfPresent(location, `hands/${KESHIN_HANDS_FILE}`, KESHIN_HANDS_MAX_BYTES);
+          if (handsRaw === undefined) {
+            throw new Error("hands/hands.json is missing.");
+          }
+          const handsInfo = inspectKeshinHandsConfig(handsRaw);
+          let addedBytes = 0;
+          let addedPixels = 0;
+          for (const assetSrc of handsInfo.assetPaths) {
+            const rel = `hands/${assetSrc}`;
+            const resolved = await this.resolveContainedFile(location, rel, KESHIN_PART_MAX_BYTES);
+            if (!resolved) {
+              throw new Error(`Missing hand asset: ${rel}`);
+            }
+            const info = await stat(resolved);
+            addedBytes += info.size;
+            if (budget.totalBytes + addedBytes > KESHIN_TOTAL_PARTS_MAX_BYTES) {
+              throw new Error("Hand assets exceed total byte budget.");
+            }
+            const dims = await readPngDimensions(resolved);
+            if (!dims) {
+              throw new Error(`Invalid hand PNG: ${rel}`);
+            }
+            addedPixels += dims.width * dims.height;
+            if (budget.totalPixels + addedPixels > KESHIN_MAX_TOTAL_PIXELS) {
+              throw new Error("Hand assets exceed total pixel budget.");
+            }
+          }
+          budget.totalBytes += addedBytes;
+          budget.totalPixels += addedPixels;
+          hasHands = true;
+        } catch {
+          compatNotes.push("hands/hands.json이 없거나 손 파츠가 유효하지 않아 손 제스처 없이 표시돼요.");
+        }
+      }
+      if (inspection.twinModelName) {
+        try {
+          const twinLocation = await this.resolveTwinLocation(location, inspection.twinModelName);
+          if (!twinLocation) {
+            throw new Error("Twin target model not found.");
+          }
+          const twinRaw = await this.readKeshinModelRaw(twinLocation);
+          if (twinRaw === undefined) {
+            throw new Error("Twin model.json missing.");
+          }
+          const twinBudget = { totalBytes: budget.totalBytes, totalPixels: budget.totalPixels };
+          await this.buildKeshinManifest(twinLocation, twinRaw, { allowTwin: false, forceRuntime: "upstream", budget: twinBudget });
+          budget.totalBytes = twinBudget.totalBytes;
+          budget.totalPixels = twinBudget.totalPixels;
+          hasTwin = true;
+        } catch {
+          compatNotes.push(`치비 변신 대상(${inspection.twinModelName})을 찾지 못했거나 유효하지 않아 기본 모델로 표시돼요.`);
+        }
+      }
+    }
+
     let preview: string | undefined;
     for (const candidate of KESHIN_PREVIEW_CANDIDATES) {
       if (await this.resolveContainedFile(location, candidate, KESHIN_PART_MAX_BYTES)) {
@@ -268,9 +467,12 @@ export class AvatarPackStore {
       kind: "keshin2d",
       name: displayName,
       dialect: inspection.dialect,
+      runtime: inspection.runtime,
+      ...(hasHands ? { hasHands: true } : {}),
+      ...(hasTwin ? { hasTwin: true } : {}),
       layerCount: inspection.layerCount,
       ...(preview ? { preview } : {}),
-      ...(inspection.compatNotes.length ? { compatNotes: inspection.compatNotes } : {}),
+      ...(compatNotes.length ? { compatNotes } : {}),
     };
   }
 

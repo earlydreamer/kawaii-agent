@@ -7,6 +7,9 @@ export function MoreMenu({
   alwaysOnTop,
   clickThrough,
   companionDetached,
+  twinAvailable,
+  twinChibi,
+  onToggleTwin,
   onOpenSettings,
   onCompress,
 }: {
@@ -15,6 +18,9 @@ export function MoreMenu({
   alwaysOnTop?: boolean;
   clickThrough?: boolean;
   companionDetached?: boolean;
+  twinAvailable?: boolean;
+  twinChibi?: boolean;
+  onToggleTwin?: () => void;
   onOpenSettings: () => void;
   onCompress?: () => void;
 }) {
@@ -30,8 +36,11 @@ export function MoreMenu({
     popoverRef,
     id: "more-menu",
   });
+  function getMenuItems(): HTMLButtonElement[] {
+    return Array.from(popoverRef.current?.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]') ?? []);
+  }
   useEffect(() => {
-    if (open) itemRefs.current[0]?.focus();
+    if (open) getMenuItems()[0]?.focus();
   }, [open]);
 
   function onMenuKeyDown(event: KeyboardEvent<HTMLDivElement>) {
@@ -48,7 +57,7 @@ export function MoreMenu({
       triggerRef.current?.focus();
       return;
     }
-    const items = itemRefs.current.filter((item): item is HTMLButtonElement => Boolean(item));
+    const items = getMenuItems();
     const index = items.indexOf(event.target as HTMLButtonElement);
     if (index < 0) return;
     let next = index;
@@ -147,6 +156,25 @@ export function MoreMenu({
             <span className="menu-item-label"><span>{companionDetached ? "컴패니언 합치기" : "컴패니언 분리"}</span><small>캐릭터를 작은 펫 창으로 띄워요</small></span>
             <span className={`menu-toggle${companionDetached === true ? " on" : ""}`} aria-hidden="true" />
           </button>
+          {twinAvailable && onToggleTwin ? (
+            <button
+              ref={item(8)}
+              type="button"
+              role="menuitemcheckbox"
+              className="menu-item"
+              aria-checked={twinChibi === true}
+              onClick={() => {
+                closeMenu();
+                onToggleTwin();
+              }}
+            >
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M8 2l1.4 3.4L13 6.8l-3.6 1.4L8 12l-1.4-3.8L3 6.8l3.6-1.4L8 2z" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
+              </svg>
+              <span className="menu-item-label"><span>{twinChibi ? "원래 모습으로" : "치비로 변신"}</span><small>본가 Keshin2D 치비 변신 전환</small></span>
+              <span className={`menu-toggle${twinChibi === true ? " on" : ""}`} aria-hidden="true" />
+            </button>
+          ) : null}
           <button
             ref={item(3)}
             type="button"

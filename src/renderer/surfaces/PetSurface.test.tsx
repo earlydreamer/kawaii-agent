@@ -188,6 +188,76 @@ describe("PetSurface context menu", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: "숨기기" }));
     expect(agentClient.hidePetWindow).toHaveBeenCalledOnce();
   });
+
+  it("auto-enables chibi in pet mode and exposes manual twin toggle only for twin-capable packs", async () => {
+    const twinManifest = {
+      version: 2 as const,
+      kind: "keshin2d" as const,
+      name: "쿠라게",
+      dialect: "upstream" as const,
+      runtime: "upstream" as const,
+      hasTwin: true,
+      layerCount: 10,
+    };
+    const agentClient = agentClientMock();
+    (agentClient as unknown as { getAvatarManifest: ReturnType<typeof vi.fn> }).getAvatarManifest = vi.fn(async () => twinManifest);
+    Object.defineProperty(window, "agentClient", { configurable: true, value: agentClient });
+    const { container } = render(
+      <PetSurface
+        connection={connection}
+        pendingActions={[]}
+        activeRuns={[]}
+        characterState="idle"
+        settings={{ ...settings, avatarPack: "kurage02" }}
+      />,
+    );
+    await waitFor(() => expect(container.querySelector("iframe.avatar-keshin-frame")).not.toBeNull());
+    await act(async () => {});
+    const iframe = container.querySelector<HTMLIFrameElement>("iframe.avatar-keshin-frame")!;
+    expect(iframe.getAttribute("src")).toContain("&chibi=1");
+
+    const postMessage = vi.fn();
+    Object.defineProperty(iframe, "contentWindow", { configurable: true, value: { postMessage } });
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", {
+        source: iframe.contentWindow,
+        data: { type: "kawaii:keshin:ready", expressions: ["通常"], hasTwin: true, chibi: true },
+      }));
+    });
+
+    fireEvent.contextMenu(container.querySelector(".pet-surface")!);
+    const toggleItem = screen.getByRole("menuitemcheckbox", { name: "원래 모습으로" });
+    expect(toggleItem.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(toggleItem);
+    await waitFor(() => expect(postMessage).toHaveBeenCalledWith({ type: "kawaii:keshin:twin", chibi: false }, "*"));
+
+    // Ignore initial unready twin-state report so manual pet toggle is preserved while loading.
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", {
+        source: iframe.contentWindow,
+        data: { type: "kawaii:keshin:twin-state", chibi: true, moving: false, ready: false, failed: false },
+      }));
+    });
+
+    fireEvent.contextMenu(container.querySelector(".pet-surface")!);
+    expect(screen.getByRole("menuitemcheckbox", { name: "치비로 변신" }).getAttribute("aria-checked")).toBe("false");
+
+    // Hide the twin toggle after the child reports a fatal failure.
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", {
+        source: iframe.contentWindow,
+        data: { type: "kawaii:keshin:twin-state", chibi: false, moving: false, ready: false, failed: true },
+      }));
+    });
+    fireEvent.contextMenu(container.querySelector(".pet-surface")!);
+    expect(screen.queryByRole("menuitemcheckbox", { name: /치비로 변신|원래 모습으로/ })).toBeNull();
+  });
+
+  it("omits the twin toggle when the pack does not support twin", () => {
+    const { container } = renderPet();
+    fireEvent.contextMenu(container.querySelector(".pet-surface")!);
+    expect(screen.queryByRole("menuitemcheckbox", { name: /치비로 변신|원래 모습으로/ })).toBeNull();
+  });
 });
 
 describe("PetSurface status bubbles", () => {

@@ -127,12 +127,15 @@ describe("AvatarPackStore", () => {
     expect(unlManifest).toMatchObject({ version: 2, kind: "keshin2d", dialect: "unlimited", layerCount: 1, preview: "preview.png" });
 
     const origManifest = await store.manifest("orig");
-    expect(origManifest).toMatchObject({ version: 2, kind: "keshin2d", dialect: "upstream" });
+    expect(origManifest).toMatchObject({ version: 2, kind: "keshin2d", dialect: "upstream", runtime: "upstream" });
 
     const normalizedRaw = await store.readNormalizedKeshinModel("orig");
     expect(normalizedRaw).toBeDefined();
-    const normalized = JSON.parse(normalizedRaw!) as { expr: Record<string, unknown> };
-    expect(normalized.expr.仰天).toEqual({ mouth: { round: 1 }, irisSize: -0.7 });
+    const normalized = JSON.parse(normalizedRaw!) as { faceExprs: Record<string, unknown>; hands?: unknown; twin?: unknown; expr?: unknown };
+    expect(normalized.faceExprs.仰天).toEqual({ mouth: "仰天", irisK: -0.7 });
+    expect(normalized.expr).toBeUndefined();
+    expect(normalized.hands).toBe(false);
+    expect(normalized.twin).toBeUndefined();
 
     expect(await store.resolveKeshinPart("orig", "parts/L000.png")).toBe(join(upstreamDir, "parts", "L000.png"));
     expect(await store.resolveKeshinPart("orig", "parts/../model.json")).toBeUndefined();
@@ -287,5 +290,112 @@ describe("AvatarPackStore", () => {
       keyMouth: { keys: {} },
     }));
     await expect(store.manifest("mesh-overflow")).rejects.toThrow("16비트 인덱스");
+  });
+
+  it("validates upstream hands and nested/sibling twin models with safe fallbacks", async () => {
+    const store = new AvatarPackStore(await makeRoot());
+    const base = {
+      name: "본가 기믹",
+      layers: [{ src: "L000.png", w: 1, h: 1 }],
+      curves: { face: {}, mouth: {}, eyeR: {}, eyeL: {} },
+      keyEye: { R: {}, L: {} },
+      keyMouth: { keys: {} },
+    };
+    const handsConfig = {
+      arms: {
+        L: {
+          size: [1, 1],
+          elbow: [0, 0],
+          wrist: [0, 0],
+          img: { back: "L_back.png", front: "L_front.png", hand: "L_open.png" },
+          hands: { open: "L_open.png" },
+        },
+      },
+    };
+
+    // Valid nested twin + hands pack.
+    const nestedDir = join(store.root, "kurage");
+    await mkdir(join(nestedDir, "parts"), { recursive: true });
+    await mkdir(join(nestedDir, "hands"), { recursive: true });
+    await mkdir(join(nestedDir, "twin", "parts"), { recursive: true });
+    await writeFile(join(nestedDir, "model.json"), JSON.stringify({ ...base, hands: true, twin: { model: "chibi_kurage" } }));
+    await writeFile(join(nestedDir, "parts", "L000.png"), PNG);
+    await writeFile(join(nestedDir, "hands", "hands.json"), JSON.stringify(handsConfig));
+    await writeFile(join(nestedDir, "hands", "L_back.png"), PNG);
+    await writeFile(join(nestedDir, "hands", "L_front.png"), PNG);
+    await writeFile(join(nestedDir, "hands", "L_open.png"), PNG);
+    await writeFile(join(nestedDir, "twin", "model.json"), JSON.stringify({ ...base, name: "치비", hands: true, twin: { model: "loop" } }));
+    await writeFile(join(nestedDir, "twin", "parts", "L000.png"), PNG);
+
+    expect(await store.resolveKeshinRuntime("kurage")).toBe("upstream");
+    const manifest = await store.manifest("kurage");
+    expect(manifest).toMatchObject({
+      version: 2,
+      kind: "keshin2d",
+      dialect: "upstream",
+      runtime: "upstream",
+      hasHands: true,
+      hasTwin: true,
+    });
+    const normalizedParent = JSON.parse((await store.readNormalizedKeshinModel("kurage"))!) as { hands: boolean; twin: { model: string } };
+    expect(normalizedParent.hands).toBe(true);
+    expect(normalizedParent.twin).toEqual({ model: "twin" });
+    expect(await store.readNormalizedKeshinHands("kurage")).toContain("L_back.png");
+    expect(await store.resolveKeshinHandsAsset("kurage", "L_open.png")).toBe(join(nestedDir, "hands", "L_open.png"));
+    expect(await store.resolveKeshinHandsAsset("kurage", "../model.json")).toBeUndefined();
+    const normalizedTwin = JSON.parse((await store.readNormalizedKeshinTwinModel("kurage"))!) as { name: string; hands?: unknown; twin?: unknown };
+    expect(normalizedTwin.name).toBe("치비");
+    expect(normalizedTwin.hands).toBeUndefined();
+    expect(normalizedTwin.twin).toBeUndefined();
+    expect(await store.resolveKeshinTwinPart("kurage", "parts/L000.png")).toBe(join(nestedDir, "twin", "parts", "L000.png"));
+
+    // Valid sibling twin lookup.
+    const sibDir = join(store.root, "chiwa");
+    const sibTwinDir = join(store.root, "chibi_chiwa");
+    await mkdir(join(sibDir, "parts"), { recursive: true });
+    await mkdir(join(sibTwinDir, "parts"), { recursive: true });
+    await writeFile(join(sibDir, "model.json"), JSON.stringify({ ...base, name: "치와", twin: { model: "chibi_chiwa" } }));
+    await writeFile(join(sibDir, "parts", "L000.png"), PNG);
+    await writeFile(join(sibTwinDir, "model.json"), JSON.stringify({ ...base, name: "치비 치와" }));
+    await writeFile(join(sibTwinDir, "parts", "L000.png"), PNG);
+    expect(await store.manifest("chiwa")).toMatchObject({ runtime: "upstream", hasTwin: true });
+    expect(await store.resolveKeshinTwinPart("chiwa", "parts/L000.png")).toBe(join(sibTwinDir, "parts", "L000.png"));
+
+    // Missing hands asset and self-referential twin fall back safely without breaking the pack.
+    const fallbackDir = join(store.root, "fallback-up");
+    await mkdir(join(fallbackDir, "parts"), { recursive: true });
+    await mkdir(join(fallbackDir, "hands"), { recursive: true });
+    await writeFile(join(fallbackDir, "model.json"), JSON.stringify({ ...base, name: "폴백", hands: true, twin: { model: "fallback-up" } }));
+    await writeFile(join(fallbackDir, "parts", "L000.png"), PNG);
+    await writeFile(join(fallbackDir, "hands", "hands.json"), JSON.stringify(handsConfig));
+    const fallbackManifest = await store.manifest("fallback-up");
+    expect(fallbackManifest).toMatchObject({ runtime: "upstream" });
+    expect((fallbackManifest as { hasHands?: boolean }).hasHands).toBeUndefined();
+    expect((fallbackManifest as { hasTwin?: boolean }).hasTwin).toBeUndefined();
+    expect((fallbackManifest as { compatNotes?: string[] }).compatNotes?.length).toBe(2);
+    const fbModel = JSON.parse((await store.readNormalizedKeshinModel("fallback-up"))!) as { hands?: unknown; twin?: unknown };
+    expect(fbModel.hands).toBe(false);
+    expect(fbModel.twin).toBeUndefined();
+    expect(await store.readNormalizedKeshinHands("fallback-up")).toBeUndefined();
+    expect(await store.readNormalizedKeshinTwinModel("fallback-up")).toBeUndefined();
+
+    // Child twin model without hands/twin flags is still checked using upstream mesh rules.
+    const twinOverflowDir = join(store.root, "twin-overflow");
+    await mkdir(join(twinOverflowDir, "parts"), { recursive: true });
+    await mkdir(join(twinOverflowDir, "twin", "parts"), { recursive: true });
+    const hugePng = Buffer.from(PNG);
+    hugePng.writeUInt32BE(3000, 16);
+    hugePng.writeUInt32BE(3000, 20);
+    await writeFile(join(twinOverflowDir, "model.json"), JSON.stringify({ ...base, name: "오버플로", twin: { model: "child" } }));
+    await writeFile(join(twinOverflowDir, "parts", "L000.png"), PNG);
+    await writeFile(join(twinOverflowDir, "twin", "model.json"), JSON.stringify({
+      ...base,
+      name: "과대 치비",
+      layers: [{ name: "涙流1", path: "表情差分/涙", src: "L000.png", w: 3000, h: 3000 }],
+    }));
+    await writeFile(join(twinOverflowDir, "twin", "parts", "L000.png"), hugePng);
+    const twinOverflowManifest = await store.manifest("twin-overflow");
+    expect((twinOverflowManifest as { hasTwin?: boolean }).hasTwin).toBeUndefined();
+    expect((twinOverflowManifest as { compatNotes?: string[] }).compatNotes?.join(" ")).toContain("치비 변신 대상");
   });
 });

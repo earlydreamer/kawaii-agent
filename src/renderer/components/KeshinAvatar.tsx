@@ -3,6 +3,13 @@ import { keshinHostUrl, mapCharacterStateToKeshin } from "../../shared/keshin-co
 
 const KESHIN_LOAD_TIMEOUT_MS = 12_000;
 
+export interface KeshinTwinState {
+  chibi: boolean;
+  moving: boolean;
+  ready: boolean;
+  failed: boolean;
+}
+
 function clampUnit(value: number): number {
   return Math.max(-1, Math.min(1, value));
 }
@@ -13,6 +20,9 @@ export function KeshinAvatar({
   paused,
   gazeHint,
   hidden = false,
+  initialTwinChibi = false,
+  twinChibi,
+  onTwinStateChange,
   onReady,
   onError,
 }: {
@@ -21,6 +31,9 @@ export function KeshinAvatar({
   paused: boolean;
   gazeHint?: { nx: number; ny: number };
   hidden?: boolean;
+  initialTwinChibi?: boolean;
+  twinChibi?: boolean;
+  onTwinStateChange?: (state: KeshinTwinState) => void;
   onReady?: () => void;
   onError: () => void;
 }) {
@@ -29,12 +42,25 @@ export function KeshinAvatar({
   const latestStateRef = useRef(state);
   const latestPausedRef = useRef(paused);
   const latestGazeHintRef = useRef(gazeHint);
+  const latestTwinChibiRef = useRef(twinChibi);
+  const onTwinStateChangeRef = useRef(onTwinStateChange);
   const onReadyRef = useRef(onReady);
   const onErrorRef = useRef(onError);
+  // Lock initial `?chibi=1` per pack so toggling twinChibi never reloads the iframe.
+  const initialChibiByPackRef = useRef<{ pack: string; chibi: boolean }>({
+    pack,
+    chibi: initialTwinChibi,
+  });
+  if (initialChibiByPackRef.current.pack !== pack) {
+    initialChibiByPackRef.current = { pack, chibi: initialTwinChibi };
+  }
+  const initialChibi = initialChibiByPackRef.current.chibi;
 
   latestStateRef.current = state;
   latestPausedRef.current = paused;
   latestGazeHintRef.current = gazeHint;
+  latestTwinChibiRef.current = twinChibi;
+  onTwinStateChangeRef.current = onTwinStateChange;
   onReadyRef.current = onReady;
   onErrorRef.current = onError;
 
@@ -58,7 +84,7 @@ export function KeshinAvatar({
       const currentWindow = frameRef.current?.contentWindow;
       if (!currentWindow || event.source !== currentWindow) return;
       frameWindow = currentWindow;
-      const data = event.data as { type?: unknown } | null;
+      const data = event.data as Record<string, unknown> | null;
       if (!data || typeof data !== "object") return;
       if (data.type === "kawaii:keshin:ready") {
         window.clearTimeout(timeout);
@@ -68,8 +94,19 @@ export function KeshinAvatar({
         post({ type: "kawaii:keshin:pause", paused: latestPausedRef.current });
         post({
           type: "kawaii:keshin:state",
+          stateKey: latestStateRef.current,
           ...directive,
           ...(latestGazeHintRef.current ? { pointerHint: latestGazeHintRef.current } : {}),
+        });
+        if (latestTwinChibiRef.current !== undefined && latestTwinChibiRef.current !== initialChibiByPackRef.current.chibi) {
+          post({ type: "kawaii:keshin:twin", chibi: latestTwinChibiRef.current });
+        }
+      } else if (data.type === "kawaii:keshin:twin-state") {
+        onTwinStateChangeRef.current?.({
+          chibi: data.chibi === true,
+          moving: data.moving === true,
+          ready: data.ready === true,
+          failed: data.failed === true,
         });
       } else if (data.type === "kawaii:keshin:error") {
         window.clearTimeout(timeout);
@@ -94,10 +131,16 @@ export function KeshinAvatar({
     if (!readyRef.current) return;
     post({
       type: "kawaii:keshin:state",
+      stateKey: state,
       ...mapCharacterStateToKeshin(state),
       ...(latestGazeHintRef.current ? { pointerHint: latestGazeHintRef.current } : {}),
     });
   }, [state]);
+
+  useEffect(() => {
+    if (!readyRef.current || twinChibi === undefined) return;
+    post({ type: "kawaii:keshin:twin", chibi: twinChibi });
+  }, [twinChibi]);
 
   useEffect(() => {
     if (!readyRef.current || !gazeHint) return;
@@ -148,7 +191,7 @@ export function KeshinAvatar({
     <iframe
       ref={frameRef}
       className={hidden ? "avatar-keshin-frame avatar-keshin-frame-loading" : "avatar-keshin-frame"}
-      src={keshinHostUrl(pack)}
+      src={keshinHostUrl(pack, { chibi: initialChibi })}
       sandbox="allow-scripts allow-same-origin"
       title=""
       aria-hidden="true"

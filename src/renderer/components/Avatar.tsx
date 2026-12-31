@@ -18,7 +18,7 @@ import {
   type AvatarPackManifest,
 } from "../../shared/avatar-pack";
 import { characterStateLabel } from "../lib/format";
-import { KeshinAvatar } from "./KeshinAvatar";
+import { KeshinAvatar, type KeshinTwinState } from "./KeshinAvatar";
 
 const EMOTES: Record<string, string> = {
   idle: idleArt,
@@ -41,7 +41,7 @@ const EMOTES: Record<string, string> = {
 };
 
 /** 선택된 팩의 avatar.json을 IPC로 읽는다. 실패·미선택이면 undefined → 내장 PNG 폴백. */
-function useAvatarManifest(pack: string | undefined): AvatarPackManifest | undefined {
+export function useAvatarManifest(pack: string | undefined): AvatarPackManifest | undefined {
   const [manifest, setManifest] = useState<AvatarPackManifest>();
   useEffect(() => {
     setManifest(undefined);
@@ -56,15 +56,20 @@ function useAvatarManifest(pack: string | undefined): AvatarPackManifest | undef
 }
 
 /** 팩마다 별도 수명으로 레이어 조회와 실패를 보관한다. */
-function AvatarArt({ state, pack, mini, paused, reducedMotion, gazeHint }: {
+function AvatarArt({ state, pack, manifestProp, mini, paused, reducedMotion, gazeHint, initialTwinChibi, twinChibi, onTwinStateChange }: {
   state: string;
   pack?: string;
+  manifestProp?: AvatarPackManifest;
   mini: boolean;
   paused: boolean;
   reducedMotion: boolean;
   gazeHint?: { nx: number; ny: number };
+  initialTwinChibi?: boolean;
+  twinChibi?: boolean;
+  onTwinStateChange?: (state: KeshinTwinState) => void;
 }) {
-  const manifest = useAvatarManifest(pack);
+  const fetchedManifest = useAvatarManifest(manifestProp ? undefined : pack);
+  const manifest = manifestProp ?? fetchedManifest;
   const [layerError, setLayerError] = useState(false);
   const [keshinReady, setKeshinReady] = useState(false);
   if (pack && manifest && !layerError && isKeshinAvatarManifest(manifest)) {
@@ -91,6 +96,9 @@ function AvatarArt({ state, pack, mini, paused, reducedMotion, gazeHint }: {
           paused={paused}
           gazeHint={gazeHint}
           hidden={!keshinReady}
+          initialTwinChibi={initialTwinChibi}
+          twinChibi={twinChibi}
+          onTwinStateChange={onTwinStateChange}
           onReady={() => setKeshinReady(true)}
           onError={() => setLayerError(true)}
         />
@@ -122,15 +130,32 @@ function AvatarArt({ state, pack, mini, paused, reducedMotion, gazeHint }: {
     : <img className="avatar-image" src={EMOTES[state] ?? idleArt} alt="" draggable={false} />;
 }
 
-export function Avatar({ state, ariaState, pack, size, reaction, gazeHint, lifted, paused: pausedProp = false }: {
+export function Avatar({
+  state,
+  ariaState,
+  pack,
+  manifest,
+  size,
+  reaction,
+  gazeHint,
+  lifted,
+  paused: pausedProp = false,
+  initialTwinChibi,
+  twinChibi,
+  onTwinStateChange,
+}: {
   state: string;
   ariaState?: string;
   pack?: string;
+  manifest?: AvatarPackManifest;
   size?: "mini";
   reaction?: { name: string; seq: number };
   gazeHint?: { nx: number; ny: number };
   lifted?: boolean;
   paused?: boolean;
+  initialTwinChibi?: boolean;
+  twinChibi?: boolean;
+  onTwinStateChange?: (state: KeshinTwinState) => void;
 }) {
   // 한 번만 재생되는 몸 움직임 — seq가 바뀌면 속성을 비웠다 다시 채워 같은 반응도 재생한다.
   const [liveReaction, setLiveReaction] = useState<string>();
@@ -169,7 +194,7 @@ export function Avatar({ state, ariaState, pack, size, reaction, gazeHint, lifte
     return (
       <span className={`avatar-mini avatar-${state}`} aria-hidden="true">
         <span className="avatar-mini-clip">
-          <AvatarArt key={pack ?? ""} state={state} pack={pack} mini paused={paused} reducedMotion={reducedMotion} />
+          <AvatarArt key={pack ?? ""} state={state} pack={pack} manifestProp={manifest} mini paused={paused} reducedMotion={reducedMotion} />
         </span>
       </span>
     );
@@ -191,7 +216,19 @@ export function Avatar({ state, ariaState, pack, size, reaction, gazeHint, lifte
       </div>
       <div className="avatar-glow" aria-hidden="true" />
       <div className="avatar-image-frame" aria-hidden="true">
-        <AvatarArt key={pack ?? ""} state={state} pack={pack} mini={false} paused={paused} reducedMotion={reducedMotion} gazeHint={gazeHint} />
+        <AvatarArt
+          key={pack ?? ""}
+          state={state}
+          pack={pack}
+          manifestProp={manifest}
+          mini={false}
+          paused={paused}
+          reducedMotion={reducedMotion}
+          gazeHint={gazeHint}
+          initialTwinChibi={initialTwinChibi}
+          twinChibi={twinChibi}
+          onTwinStateChange={onTwinStateChange}
+        />
       </div>
       <div className="avatar-orbit" aria-hidden="true">
         <span className="avatar-particle" />

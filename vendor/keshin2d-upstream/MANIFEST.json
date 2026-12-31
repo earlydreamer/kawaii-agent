@@ -1,0 +1,74 @@
+{
+  "repository": "https://github.com/rotejin/Keshin2D",
+  "tag": "v0.2.0",
+  "sourceSha": "ff2cfd99816e11b31e4f81f14c95241a310e6765",
+  "byteSource": "raw.githubusercontent.com/SHA/path (raw bytes, no checkout conversion)",
+  "files": [
+    {
+      "upstreamPath": "LICENSE",
+      "path": "LICENSE",
+      "sha256": "31589b8bf677e699cba9e646ae4b88dd76fb502dccf47cfa9482d0aad1ad2f4a",
+      "bytes": 1069
+    },
+    {
+      "upstreamPath": "LICENSES/Apache-2.0.txt",
+      "path": "LICENSES/Apache-2.0.txt",
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "bytes": 11357
+    },
+    {
+      "upstreamPath": "THIRD_PARTY_NOTICES.md",
+      "path": "THIRD_PARTY_NOTICES.md",
+      "sha256": "bf605cfa91c8bdae1c8684faead171f3cbe3b966278a45a5be8741804be9b28f",
+      "bytes": 4187
+    },
+    {
+      "upstreamPath": "js/avatar.js",
+      "path": "js/avatar.js",
+      "sha256": "ad5b1ae6a1c70a1af5d4dd809fac8b2d9b42040b48e445c9a80d85ec223dd577",
+      "bytes": 471129
+    },
+    {
+      "upstreamPath": "js/clip.js",
+      "path": "js/clip.js",
+      "sha256": "490314d15907226fcda65a26c6cb7ac13e3fbe764221c3db6f26a5bb411a4451",
+      "bytes": 8147
+    },
+    {
+      "upstreamPath": "js/hands.js",
+      "path": "js/hands.js",
+      "sha256": "1b342ebf6f564b38a940407bd932b5a8612eec55eb891dea51f80ee4840628dd",
+      "bytes": 43836
+    },
+    {
+      "upstreamPath": "js/keyshape.js",
+      "path": "js/keyshape.js",
+      "sha256": "10b60c7d3fa0f83cd177c2b3b9f861ac4ce5f641dc5445ed338887098fc5c02f",
+      "bytes": 31822
+    },
+    {
+      "upstreamPath": "js/liplook.js",
+      "path": "js/liplook.js",
+      "sha256": "2bc9a0e239f886d2c5c045e0d6ff91b40b1529153f9a6d9296e544900df8e8a1",
+      "bytes": 11338
+    },
+    {
+      "upstreamPath": "js/lipsync.js",
+      "path": "js/lipsync.js",
+      "sha256": "9ef7dd4c0f0c1f82619246a5fab235c1d238237e1ca00139122259c6f8f73d89",
+      "bytes": 11662
+    },
+    {
+      "upstreamPath": "js/toon.js",
+      "path": "js/toon.js",
+      "sha256": "60347390cea953dfa2cb4148c1561f31452421b5a32003cb25dc495cc41e56c7",
+      "bytes": 12862
+    },
+    {
+      "upstreamPath": "js/twin.js",
+      "path": "js/twin.js",
+      "sha256": "5f454b8ae1b1c51c77971c2cb17a0c67e0ee120f3ab3a5c89b18d68237972321",
+      "bytes": 11252
+    }
+  ]
+}

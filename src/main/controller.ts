@@ -278,6 +278,11 @@ export class AgentController {
     return this.avatarPacks.resolveAsset(pack, rel);
   }
 
+  /** Keshin2D 호환 프로토콜용 — 팩에 매칭되는 벤더 런타임 종류를 돌려준다. */
+  resolveKeshinRuntime(pack: string) {
+    return this.avatarPacks.resolveKeshinRuntime(pack);
+  }
+
   /** Keshin2D 호환 프로토콜용 — 정규화된 model.json 문자열을 돌려준다. */
   readNormalizedKeshinModel(pack: string): Promise<string | undefined> {
     return this.avatarPacks.readNormalizedKeshinModel(pack);
@@ -286,6 +291,26 @@ export class AgentController {
   /** Keshin2D 호환 프로토콜용 — 팩의 parts/*.png만 안전한 절대 경로로 해석한다. */
   resolveKeshinPart(pack: string, rel: string): Promise<string | undefined> {
     return this.avatarPacks.resolveKeshinPart(pack, rel);
+  }
+
+  /** 본가 Keshin2D 프로토콜용 — 정규화된 hands/hands.json 문자열을 돌려준다. */
+  readNormalizedKeshinHands(pack: string): Promise<string | undefined> {
+    return this.avatarPacks.readNormalizedKeshinHands(pack);
+  }
+
+  /** 본가 Keshin2D 프로토콜용 — 팩의 hands/*.png만 안전한 절대 경로로 해석한다. */
+  resolveKeshinHandsAsset(pack: string, rel: string): Promise<string | undefined> {
+    return this.avatarPacks.resolveKeshinHandsAsset(pack, rel);
+  }
+
+  /** 본가 Keshin2D 프로토콜용 — 검증된 twin 자식 model.json 문자열을 돌려준다. */
+  readNormalizedKeshinTwinModel(pack: string): Promise<string | undefined> {
+    return this.avatarPacks.readNormalizedKeshinTwinModel(pack);
+  }
+
+  /** 본가 Keshin2D 프로토콜용 — twin 자식 모델의 parts/*.png만 안전한 절대 경로로 해석한다. */
+  resolveKeshinTwinPart(pack: string, rel: string): Promise<string | undefined> {
+    return this.avatarPacks.resolveKeshinTwinPart(pack, rel);
   }
 
   /** renderer의 팩 매니페스트 조회 — 실패는 undefined로 내려 내장 PNG 폴백을 유도한다. */

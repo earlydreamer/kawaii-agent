@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import type { UserTypingSignal } from "../../shared/ipc";
 import type { ConnectionSummary, StoredSettings } from "../../shared/protocol";
-import { resolveEffectiveAvatarPack } from "../../shared/avatar-pack";
+import { isKeshinAvatarManifest, resolveEffectiveAvatarPack } from "../../shared/avatar-pack";
 import type { PendingAction } from "../types";
-import { Avatar } from "../components/Avatar";
+import { Avatar, useAvatarManifest } from "../components/Avatar";
 import { characterStateLabel } from "../lib/format";
 import { PET_DONE_BUBBLE_MS, derivePetStatus, droppedFilesToAttachments } from "../lib/pet";
 
@@ -276,6 +276,15 @@ export function PetSurface({
     ? { nx: ((typingSignal?.caretRatio ?? 0.5) - 0.5) * 0.55, ny: 0.34 }
     : undefined;
   const effectivePack = settings ? resolveEffectiveAvatarPack(settings.avatarPack) : undefined;
+  const avatarManifest = useAvatarManifest(effectivePack);
+  const [twinFailed, setTwinFailed] = useState(false);
+  const hasTwin = isKeshinAvatarManifest(avatarManifest) && avatarManifest.hasTwin === true && !twinFailed;
+  const [twinChibi, setTwinChibi] = useState(true);
+  useEffect(() => {
+    setTwinChibi(true);
+    setTwinFailed(false);
+  }, [effectivePack]);
+  const waitForManifest = Boolean(effectivePack) && avatarManifest === undefined;
   const dragPhaseClass = dragPhase === "lifted" ? " pet-lifted" : dragPhase === "landing" ? " pet-landing" : "";
   const frameStyle = { "--pet-drag-tilt": `${dragTilt.toFixed(2)}deg` } as CSSProperties;
 
@@ -313,10 +322,21 @@ export function PetSurface({
       <div className="pet-avatar-frame" style={frameStyle}>
         <Avatar
           state={effectiveFace}
-          pack={effectivePack}
+          pack={waitForManifest ? undefined : effectivePack}
+          manifest={avatarManifest}
           reaction={mergedReaction}
           gazeHint={effectiveGazeHint}
           lifted={dragPhase === "lifted"}
+          initialTwinChibi={hasTwin}
+          twinChibi={hasTwin ? twinChibi : undefined}
+          onTwinStateChange={(state) => {
+            if (state.failed) {
+              setTwinFailed(true);
+              setTwinChibi(false);
+              return;
+            }
+            if (!state.moving && state.ready) setTwinChibi(state.chibi);
+          }}
         />
       </div>
       {status.badge ? <span className="pet-badge" aria-label={`대기 ${status.badge}건`}>{status.badge}</span> : null}
@@ -328,6 +348,16 @@ export function PetSurface({
           <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); void window.agentClient.setCompanionDetached(false); }}>
             다시 합치기
           </button>
+          {hasTwin ? (
+            <button
+              type="button"
+              role="menuitemcheckbox"
+              aria-checked={twinChibi}
+              onClick={() => { setMenuOpen(false); setTwinChibi((value) => !value); }}
+            >
+              {twinChibi ? "원래 모습으로" : "치비로 변신"}
+            </button>
+          ) : null}
           <button
             type="button"
             role="menuitemcheckbox"

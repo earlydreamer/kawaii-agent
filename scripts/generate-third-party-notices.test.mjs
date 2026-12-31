@@ -228,3 +228,31 @@ test('buildThirdPartyNotices includes Keshin2D-Unlimited section when vendor man
     rmSync(fixture, { recursive: true, force: true });
   }
 });
+
+test('buildThirdPartyNotices includes upstream Keshin2D section when vendor manifest exists', () => {
+  const fixture = createFixtureRepo();
+  try {
+    writeJson(join(fixture, 'vendor', 'keshin2d-upstream', 'MANIFEST.json'), {
+      repository: 'https://github.com/rotejin/Keshin2D',
+      tag: 'v0.2.0',
+      sourceSha: 'feedface5678',
+      files: [{ path: 'js/avatar.js' }, { path: 'js/hands.js' }, { path: 'js/twin.js' }, { path: 'LICENSE' }],
+    });
+    writeText(
+      join(fixture, 'vendor', 'keshin2d-upstream', 'LICENSE'),
+      'MIT License\n\nCopyright (c) 2026 rotejin\n',
+    );
+    const content = buildThirdPartyNotices(fixture);
+    assert.ok(content.includes('feedface5678'));
+    assert.ok(content.includes('rotejin/Keshin2D'));
+    assert.ok(content.includes('PuruPuru PNGTuber'));
+    assert.ok(content.includes('Copyright (c) 2026 rotejin'));
+    verifyThirdPartyNoticesStatic(fixture, content);
+    assert.throws(
+      () => verifyThirdPartyNoticesStatic(fixture, content.replace('feedface5678', 'missing')),
+      /ERR_NOTICES_STATIC_CHECK_FAILED/,
+    );
+  } finally {
+    rmSync(fixture, { recursive: true, force: true });
+  }
+});
