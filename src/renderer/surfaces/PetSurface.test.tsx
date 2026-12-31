@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AgentClientApi } from "../../shared/ipc";
+import type { AgentClientApi, UserTypingSignal } from "../../shared/ipc";
 import type { ConnectionSummary, StoredSettings } from "../../shared/protocol";
 import { PetSurface } from "./PetSurface";
 
@@ -76,6 +76,93 @@ describe("PetSurface pointer input", () => {
       { screenX: 300, screenY: 400, offsetX: 50, offsetY: 50 },
     ));
     expect(agentClient.toggleCharacterWindow).not.toHaveBeenCalled();
+  });
+  it("lifts while dragging and lands with a reaction on drop", async () => {
+    const { agentClient, container } = renderPet();
+    const surface = container.querySelector(".pet-surface")!;
+
+    fireEvent.pointerDown(surface, { button: 0, pointerId: 2, clientX: 50, clientY: 50, screenX: 200, screenY: 300 });
+    fireEvent.pointerMove(surface, { pointerId: 2, clientX: 80, clientY: 90, screenX: 240, screenY: 330 });
+    expect(surface.classList.contains("pet-lifted")).toBe(true);
+    expect(container.querySelector(".avatar")?.hasAttribute("data-lifted")).toBe(true);
+    expect(surface.getAttribute("aria-label")).toContain("이동 중");
+
+    fireEvent.pointerUp(surface, { pointerId: 2, clientX: 80, clientY: 90, screenX: 240, screenY: 330 });
+    expect(surface.classList.contains("pet-lifted")).toBe(false);
+    expect(surface.classList.contains("pet-landing")).toBe(true);
+    await waitFor(() => expect(container.querySelector(".avatar")?.getAttribute("data-reaction")).toBe("land"));
+    expect(agentClient.toggleCharacterWindow).not.toHaveBeenCalled();
+  });
+
+  it("reacts to user typing only while idle", async () => {
+    let typingListener: ((signal: UserTypingSignal) => void) | undefined;
+    const agentClient = agentClientMock();
+    (agentClient as unknown as { onUserTyping: AgentClientApi["onUserTyping"] }).onUserTyping = (listener) => {
+      typingListener = listener;
+      return () => { typingListener = undefined; };
+    };
+    Object.defineProperty(window, "agentClient", { configurable: true, value: agentClient });
+    const { container, rerender } = render(
+      <PetSurface
+        connection={connection}
+        pendingActions={[]}
+        activeRuns={[]}
+        characterState="idle"
+        settings={settings}
+      />,
+    );
+    act(() => typingListener?.({ active: true, seq: 1, caretRatio: 0.7 }));
+    const surface = container.querySelector(".pet-surface")!;
+    expect(surface.getAttribute("aria-label")).toContain("입력 중");
+    await waitFor(() => expect(container.querySelector(".avatar")?.getAttribute("data-reaction")).toBe("typing-nod"));
+
+    rerender(
+      <PetSurface
+        connection={connection}
+        pendingActions={[]}
+        activeRuns={[{ runId: "r1", sessionId: "s1" }]}
+        characterState="working"
+        settings={settings}
+      />,
+    );
+    expect(surface.getAttribute("aria-label")).toContain("작업 중");
+  });
+
+  it("does not replay an older external reaction after typing or landing ends", async () => {
+    let typingListener: ((signal: UserTypingSignal) => void) | undefined;
+    const agentClient = agentClientMock();
+    (agentClient as unknown as { onUserTyping: AgentClientApi["onUserTyping"] }).onUserTyping = (listener) => {
+      typingListener = listener;
+      return () => { typingListener = undefined; };
+    };
+    Object.defineProperty(window, "agentClient", { configurable: true, value: agentClient });
+    const { container } = render(
+      <PetSurface
+        connection={connection}
+        pendingActions={[]}
+        activeRuns={[]}
+        characterState="idle"
+        reaction={{ name: "wave", seq: 1 }}
+        settings={settings}
+      />,
+    );
+    await waitFor(() => expect(container.querySelector(".avatar")?.getAttribute("data-reaction")).toBe("wave"));
+    act(() => typingListener?.({ active: true, seq: 1, caretRatio: 0.5 }));
+    await waitFor(() => expect(container.querySelector(".avatar")?.getAttribute("data-reaction")).toBe("typing-nod"));
+    act(() => typingListener?.({ active: false, seq: 2, caretRatio: 0.5 }));
+    await waitFor(() => expect(container.querySelector(".pet-surface")?.getAttribute("aria-label")).toContain("대기 중"));
+    expect(container.querySelector(".avatar")?.getAttribute("data-reaction")).toBe("typing-nod");
+  });
+
+  it("clears lifted state on lostpointercapture", async () => {
+    const { container } = renderPet();
+    const surface = container.querySelector(".pet-surface")!;
+    fireEvent.pointerDown(surface, { button: 0, pointerId: 3, clientX: 50, clientY: 50, screenX: 100, screenY: 100 });
+    fireEvent.pointerMove(surface, { pointerId: 3, clientX: 80, clientY: 90, screenX: 130, screenY: 140 });
+    expect(surface.classList.contains("pet-lifted")).toBe(true);
+    fireEvent(surface, new Event("lostpointercapture", { bubbles: true }));
+    expect(surface.classList.contains("pet-lifted")).toBe(false);
+    expect(surface.classList.contains("pet-landing")).toBe(true);
   });
 });
 

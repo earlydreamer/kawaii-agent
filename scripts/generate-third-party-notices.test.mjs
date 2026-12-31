@@ -200,3 +200,31 @@ test('checked-in THIRD_PARTY_NOTICES.md passes static checks, exact check when i
     assert.equal(actual, expected);
   }
 });
+
+test('buildThirdPartyNotices includes Keshin2D-Unlimited section when vendor manifest exists', () => {
+  const fixture = createFixtureRepo();
+  try {
+    writeJson(join(fixture, 'vendor', 'keshin2d-unlimited', 'MANIFEST.json'), {
+      repository: 'https://github.com/sa2kiryo/Keshin2D-Unlimited',
+      tag: 'v2.0.0',
+      sourceSha: 'cafebabe1234',
+      files: [{ path: 'js/avatar.js' }, { path: 'LICENSE' }],
+    });
+    writeText(
+      join(fixture, 'vendor', 'keshin2d-unlimited', 'LICENSE'),
+      'MIT License\n\nCopyright (c) 2026 Kakko\n',
+    );
+    const content = buildThirdPartyNotices(fixture);
+    assert.ok(content.includes('cafebabe1234'));
+    assert.ok(content.includes('Keshin2D-Unlimited'));
+    assert.ok(content.includes('PuruPuru PNGTuber'));
+    assert.ok(content.includes('Copyright (c) 2026 Kakko'));
+    verifyThirdPartyNoticesStatic(fixture, content);
+    assert.throws(
+      () => verifyThirdPartyNoticesStatic(fixture, content.replace('cafebabe1234', 'missing')),
+      /ERR_NOTICES_STATIC_CHECK_FAILED/,
+    );
+  } finally {
+    rmSync(fixture, { recursive: true, force: true });
+  }
+});

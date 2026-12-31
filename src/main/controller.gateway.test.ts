@@ -6,7 +6,7 @@ import { GatewayRpcError } from "./transport/gateway-rpc";
 import { GatewayAuthError, GatewayLoginError } from "./transport/gateway-auth";
 
 const mocks = vi.hoisted(() => ({
-  connect: vi.fn(), disconnect: vi.fn(), closeSocket: vi.fn(), load: vi.fn(), save: vi.fn(),
+  connect: vi.fn(), disconnect: vi.fn(), closeSocket: vi.fn(), load: vi.fn(), save: vi.fn(), saveWindowBounds: vi.fn(async () => undefined),
   request: vi.fn(), respondToServerRequest: vi.fn(), readImage: vi.fn(), readFile: vi.fn(), downloadFile: vi.fn(), listProfiles: vi.fn(), createProfile: vi.fn(),
   renameProfile: vi.fn(), deleteProfile: vi.fn(), listToolsets: vi.fn(), setToolsetEnabled: vi.fn(),
   getToolsetConfig: vi.fn(), getToolsetModels: vi.fn(), selectToolsetProvider: vi.fn(),
@@ -36,7 +36,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("electron", () => ({ app: { getPath: () => "C:/temp/controller-gateway" }, nativeImage: { createFromBuffer: () => ({ isEmpty: () => false, getSize: () => ({ width: 1, height: 1 }), resize: () => ({ toJPEG: () => Buffer.from("thumbnail") }) }) } }));
 vi.mock("./settings", async (original) => ({ ...await original<object>(), SettingsStore: class {
-  load = mocks.load; save = mocks.save;
+  load = mocks.load; save = mocks.save; saveWindowBounds = mocks.saveWindowBounds;
 } }));
 vi.mock("./profile-resolver", async (original) => ({ ...await original<object>(), HermesProfileResolver: class {
   resolveLocalProfile = mocks.profile;
@@ -4186,6 +4186,55 @@ it("lists avatar packs with the pack root and persists only validated selections
   const cleared = await controller.selectAvatarPack(undefined);
   expect(cleared.avatarPack).toBeUndefined();
   expect(mocks.save).toHaveBeenLastCalledWith(expect.not.objectContaining({ avatarPack: "good" }));
+
+  // 내장 2D 폴백 선택도 파일 검증 없이 저장되고 settings.changed를 브로드캐스트한다.
+  mocks.avatarManifest.mockClear();
+  const emitCountBefore = emit.mock.calls.filter(([event]) => event.type === "settings.changed").length;
+  const fallback = await controller.selectAvatarPack("builtin:classic-2d");
+  expect(fallback.avatarPack).toBe("builtin:classic-2d");
+  expect(mocks.avatarManifest).not.toHaveBeenCalled();
+  expect(mocks.save).toHaveBeenLastCalledWith(expect.objectContaining({ avatarPack: "builtin:classic-2d" }));
+  expect(emit.mock.calls.filter(([event]) => event.type === "settings.changed").length).toBe(emitCountBefore + 1);
+
+  // 느린 팩 검증 중 빠른 폴백 선택이 먼저 끝나면 오래된 요청은 무시된다.
+  let resolveSlow!: (value: unknown) => void;
+  mocks.avatarManifest.mockImplementationOnce(() => new Promise((resolve) => { resolveSlow = resolve; }));
+  const slowSelect = controller.selectAvatarPack("slow-pack");
+  const fastFallback = await controller.selectAvatarPack("builtin:classic-2d");
+  expect(fastFallback.avatarPack).toBe("builtin:classic-2d");
+  resolveSlow({ version: 1, name: "느린 팩", states: { idle: ["a.png"] } });
+  const slowResult = await slowSelect;
+  expect(slowResult.avatarPack).toBe("builtin:classic-2d");
+  expect(controller.getSettings().avatarPack).toBe("builtin:classic-2d");
+
+  // 저장 실패 시 메모리 설정이 실패한 선택으로 덮이지 않는다.
+  mocks.avatarManifest.mockResolvedValueOnce({ version: 1, name: "실패 팩", states: { idle: ["a.png"] } });
+  mocks.save.mockRejectedValueOnce(new Error("disk full"));
+  await expect(controller.selectAvatarPack("fail-save")).rejects.toThrow("disk full");
+  expect(controller.getSettings().avatarPack).toBe("builtin:classic-2d");
+});
+
+it("reconciles a completed avatar save even when a newer selection fails validation", async () => {
+  const emit = vi.fn();
+  const controller = new AgentController(emit); await controller.initialize();
+  mocks.avatarManifest.mockResolvedValueOnce({ version: 1, name: "유효 팩", states: { idle: ["a.png"] } });
+
+  let resolveValidSave!: () => void;
+  mocks.save.mockImplementationOnce(() => new Promise<void>((resolve) => { resolveValidSave = resolve; }));
+
+  const validTask = controller.selectAvatarPack("valid-pack");
+  await vi.waitFor(() => expect(resolveValidSave).toBeTypeOf("function"));
+
+  mocks.avatarManifest.mockRejectedValueOnce(new Error("missing png"));
+  await expect(controller.selectAvatarPack("broken-pack")).rejects.toThrow("missing png");
+
+  resolveValidSave();
+  const saved = await validTask;
+
+  expect(saved.avatarPack).toBe("valid-pack");
+  expect(controller.getSettings().avatarPack).toBe("valid-pack");
+  expect(mocks.save).toHaveBeenLastCalledWith(expect.objectContaining({ avatarPack: "valid-pack" }));
+  expect(emit.mock.calls.filter(([event]) => event.type === "settings.changed")).toHaveLength(1);
 });
 
 it("broadcasts settings.changed after window toggles persist", async () => {
@@ -4198,6 +4247,141 @@ it("broadcasts settings.changed after window toggles persist", async () => {
   expect(controller.getSettings().alwaysOnTop).toBe(true);
   expect(controller.getSettings().clickThrough).toBe(true);
   expect(emit.mock.calls.filter(([event]) => event.type === "settings.changed")).toHaveLength(2);
+});
+
+it("preserves concurrent window toggles while selectAvatarPack is persisting", async () => {
+  const emit = vi.fn();
+  const controller = new AgentController(emit); await controller.initialize();
+  mocks.avatarManifest.mockResolvedValueOnce({ version: 1, name: "느린 저장", states: { idle: ["a.png"] } });
+
+  let resolveAvatarSave!: () => void;
+  mocks.save.mockImplementationOnce(() => new Promise<void>((resolve) => { resolveAvatarSave = resolve; }));
+
+  const avatarTask = controller.selectAvatarPack("slow-save");
+  await vi.waitFor(() => expect(resolveAvatarSave).toBeTypeOf("function"));
+  const topTask = controller.setAlwaysOnTop(false);
+  const detachTask = controller.setCompanionDetached(true);
+
+  resolveAvatarSave();
+  await Promise.all([avatarTask, topTask, detachTask]);
+
+  expect(controller.getSettings()).toMatchObject({
+    avatarPack: "slow-save",
+    alwaysOnTop: false,
+    companionDetached: true,
+  });
+  expect(mocks.save).toHaveBeenLastCalledWith(expect.objectContaining({
+    avatarPack: "slow-save",
+    alwaysOnTop: false,
+    companionDetached: true,
+  }));
+});
+
+it("preserves concurrent windowBounds updates while selectAvatarPack is persisting", async () => {
+  const emit = vi.fn();
+  const controller = new AgentController(emit); await controller.initialize();
+  mocks.avatarManifest.mockResolvedValueOnce({ version: 1, name: "느린 저장", states: { idle: ["a.png"] } });
+
+  let resolveAvatarSave!: () => void;
+  mocks.save.mockImplementationOnce(() => new Promise<void>((resolve) => { resolveAvatarSave = resolve; }));
+
+  const avatarTask = controller.selectAvatarPack("slow-bounds");
+  await vi.waitFor(() => expect(resolveAvatarSave).toBeTypeOf("function"));
+  const nextBounds = { x: 120, y: 140, width: 520, height: 680 };
+  await controller.persistWindowState("character", nextBounds);
+
+  resolveAvatarSave();
+  await avatarTask;
+
+  expect(controller.getSettings()).toMatchObject({
+    avatarPack: "slow-bounds",
+    windowBounds: nextBounds,
+  });
+  expect(mocks.saveWindowBounds).toHaveBeenCalledWith("character", nextBounds);
+});
+
+it("serializes saveConnection behind pending window toggles without losing them", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize();
+  let resolveToggleSave!: () => void;
+  mocks.save.mockImplementationOnce(() => new Promise<void>((resolve) => { resolveToggleSave = resolve; }));
+
+  const topTask = controller.setAlwaysOnTop(false);
+  await vi.waitFor(() => expect(resolveToggleSave).toBeTypeOf("function"));
+  const detachTask = controller.setCompanionDetached(true);
+  const draft = {
+    mode: "remote" as const,
+    routing: "pinned" as const,
+    baseUrl: "https://serial.example",
+    profileId: "serial",
+    closeBehavior: "quit" as const,
+  };
+  const connectionTask = controller.saveConnection(draft);
+
+  resolveToggleSave();
+  await Promise.all([topTask, detachTask, connectionTask]);
+
+  expect(controller.getSettings()).toMatchObject({
+    alwaysOnTop: false,
+    companionDetached: true,
+    closeBehavior: "quit",
+    connection: expect.objectContaining({
+      mode: "remote",
+      routing: "pinned",
+      baseUrl: "https://serial.example",
+      profileId: "serial",
+    }),
+  });
+  expect(mocks.save).toHaveBeenLastCalledWith(expect.objectContaining({
+    alwaysOnTop: false,
+    companionDetached: true,
+    closeBehavior: "quit",
+    connection: expect.objectContaining({
+      mode: "remote",
+      routing: "pinned",
+      baseUrl: "https://serial.example",
+      profileId: "serial",
+    }),
+  }));
+});
+
+it("serializes saveConnection behind selectAvatarPack without deadlock", async () => {
+  const controller = new AgentController(vi.fn()); await controller.initialize();
+  mocks.avatarManifest.mockResolvedValueOnce({ version: 1, name: "느린 저장", states: { idle: ["a.png"] } });
+
+  let resolveAvatarSave!: () => void;
+  mocks.save.mockImplementationOnce(() => new Promise<void>((resolve) => { resolveAvatarSave = resolve; }));
+
+  const avatarTask = controller.selectAvatarPack("slow-save");
+  await vi.waitFor(() => expect(resolveAvatarSave).toBeTypeOf("function"));
+  const draft = {
+    mode: "remote" as const,
+    routing: "pinned" as const,
+    baseUrl: "https://avatar-serial.example",
+    profileId: "avatar-serial",
+  };
+  const connectionTask = controller.saveConnection(draft);
+
+  resolveAvatarSave();
+  await Promise.all([avatarTask, connectionTask]);
+
+  expect(controller.getSettings()).toMatchObject({
+    avatarPack: "slow-save",
+    connection: expect.objectContaining({
+      mode: "remote",
+      routing: "pinned",
+      baseUrl: "https://avatar-serial.example",
+      profileId: "avatar-serial",
+    }),
+  });
+  expect(mocks.save).toHaveBeenLastCalledWith(expect.objectContaining({
+    avatarPack: "slow-save",
+    connection: expect.objectContaining({
+      mode: "remote",
+      routing: "pinned",
+      baseUrl: "https://avatar-serial.example",
+      profileId: "avatar-serial",
+    }),
+  }));
 });
 
 it("delegates avatar:// asset resolution to the pack store untouched", async () => {

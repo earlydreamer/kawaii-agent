@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ActivityWindowState, SteerResult } from "../../shared/ipc";
+import type { ActivityWindowState, SteerResult, UserTypingSignal } from "../../shared/ipc";
 import type { ApprovalChoice, ConnectionSummary, FileAttachment, ImageAttachment, StoredSettings } from "../../shared/protocol";
+import { resolveEffectiveAvatarPack } from "../../shared/avatar-pack";
 import { actionKey, type ActionReference } from "../../shared/surface-state";
 import type { ActivityItem, ChatMessage, PendingAction } from "../types";
 import { profileDisplayName, serverProfileSuffix, toErrorMessage } from "../lib/format";
@@ -92,9 +93,28 @@ export function CharacterSurface({
   const [plusOpen, setPlusOpen] = useState(false);
   const [composerCommand, setComposerCommand] = useState<{ target: string; value: ComposerCommand }>();
   const [composerState, setComposerState] = useState({ hasDraft: false, sending: false });
+  const typingListenersRef = useRef(new Set<(signal: UserTypingSignal) => void>());
+  const [isNarrow, setIsNarrow] = useState(() => (
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(max-width: 839px)").matches
+      : false
+  ));
   const [lastSubmitted, setLastSubmitted] = useState<{ runId: string; text: string; image?: ImageAttachment | ImageAttachment[]; file?: FileAttachment | FileAttachment[] }>();
   const [activityWindowState, setActivityWindowState] = useState<ActivityWindowState>("closed");
   const composerCommandNonce = useRef(0);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(max-width: 839px)");
+    const update = () => setIsNarrow(mq.matches);
+    update();
+    if (typeof mq.addEventListener === "function") {
+      mq.addEventListener("change", update);
+      return () => mq.removeEventListener("change", update);
+    }
+    mq.addListener?.(update);
+    return () => mq.removeListener?.(update);
+  }, []);
 
   useEffect(() => {
     let mounted = true;
@@ -170,6 +190,20 @@ export function CharacterSurface({
     setComposerState((prev) => (prev.hasDraft === next.hasDraft && prev.sending === next.sending ? prev : next));
   }, []);
 
+  const subscribeTyping = useCallback((listener: (signal: UserTypingSignal) => void) => {
+    typingListenersRef.current.add(listener);
+    return () => { typingListenersRef.current.delete(listener); };
+  }, []);
+
+  const onTypingActivity = useCallback((signal: UserTypingSignal) => {
+    window.agentClient.notifyUserTyping?.(signal);
+    for (const listener of typingListenersRef.current) {
+      listener(signal);
+    }
+  }, []);
+
+  const stagePaused = isNarrow && effectiveSnap === "full";
+
   const emitComposerCommand = useCallback((command: ComposerCommandBody) => {
     setComposerCommand({ target: targetKeyRef.current, value: { ...command, n: ++composerCommandNonce.current } });
   }, []);
@@ -192,6 +226,8 @@ export function CharacterSurface({
       .catch((reason) => setLocalError(toErrorMessage(reason)));
   }, [connection]);
 
+  const effectivePack = settings ? resolveEffectiveAvatarPack(settings.avatarPack) : undefined;
+
   return (
     <main className={`character-surface${detached ? " detached" : ""}`} data-snap={detached ? "full" : effectiveSnap}>
       <CharacterHeader
@@ -203,7 +239,7 @@ export function CharacterSurface({
         alwaysOnTop={settings?.alwaysOnTop}
         clickThrough={settings?.clickThrough}
         companionDetached={detached}
-        miniAvatar={detached || effectiveSnap === "full" ? { state: characterState, pack: settings?.avatarPack } : undefined}
+        miniAvatar={detached || effectiveSnap === "full" ? { state: characterState, pack: effectivePack } : undefined}
         onCreateSession={() => {
           setSessionCreating(true);
           setLocalError(undefined);
@@ -220,6 +256,8 @@ export function CharacterSurface({
           <CharacterStage
             characterState={characterState}
             reaction={reaction}
+            subscribeTyping={subscribeTyping}
+            stagePaused={stagePaused}
             connection={connection}
             settings={settings}
             companionName={companionName}
@@ -342,6 +380,7 @@ export function CharacterSurface({
             plusOpen={plusOpen}
             onPlusOpenChange={setPlusOpen}
             onDraftState={onDraftState}
+            onTypingActivity={onTypingActivity}
             onSubmitted={setLastSubmitted}
             onLocalError={setLocalError}
             onSend={onSend}

@@ -41,6 +41,7 @@ export function ComposerCard({
   plusOpen,
   onPlusOpenChange,
   onDraftState,
+  onTypingActivity,
   onSubmitted,
   onLocalError,
   onSend,
@@ -56,6 +57,7 @@ export function ComposerCard({
   plusOpen: boolean;
   onPlusOpenChange: (open: boolean) => void;
   onDraftState?: (state: { hasDraft: boolean; sending: boolean }) => void;
+  onTypingActivity?: (signal: { active: boolean; seq: number; caretRatio: number }) => void;
   onSubmitted?: (receipt: { runId: string; text: string; image?: ImageAttachment | ImageAttachment[]; file?: FileAttachment | FileAttachment[] }) => void;
   onLocalError: (message?: string) => void;
   onSend: (text: string, image?: ImageAttachment | ImageAttachment[], file?: FileAttachment | FileAttachment[]) => Promise<{ runId: string } | void>;
@@ -109,6 +111,28 @@ export function ComposerCard({
   const activeSkillOptionRef = useRef<HTMLButtonElement>(null);
   const pendingCaretRef = useRef<number | undefined>(undefined);
   const isComposingRef = useRef(false);
+  const typingTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const typingSeqRef = useRef(0);
+  const onTypingActivityRef = useRef(onTypingActivity);
+  onTypingActivityRef.current = onTypingActivity;
+
+  const stopTypingSignal = () => {
+    if (typingTimerRef.current) {
+      clearTimeout(typingTimerRef.current);
+      typingTimerRef.current = undefined;
+    }
+    if (typingSeqRef.current > 0) {
+      onTypingActivityRef.current?.({ active: false, seq: ++typingSeqRef.current, caretRatio: 0.5 });
+    }
+  };
+
+  useEffect(() => () => {
+    if (typingTimerRef.current) {
+      clearTimeout(typingTimerRef.current);
+      typingTimerRef.current = undefined;
+      onTypingActivityRef.current?.({ active: false, seq: ++typingSeqRef.current, caretRatio: 0.5 });
+    }
+  }, []);
   const skillsRequestVersionRef = useRef(0);
   const skillsInteractionKeyRef = useRef<string | undefined>(undefined);
   const skillsSelectionValidationKeyRef = useRef<string | undefined>(undefined);
@@ -314,6 +338,7 @@ export function ComposerCard({
     sendingRef.current = true;
     setSending(true);
     setAutocompleteOpen(false);
+    stopTypingSignal();
     onLocalError(undefined);
     try {
       const builtin = parseSessionCommand(value);
@@ -681,8 +706,21 @@ export function ComposerCard({
           }}
           value={input}
           onChange={(event) => {
-            setInput(event.currentTarget.value);
-            setCaretPosition(event.currentTarget.selectionStart);
+            const nextValue = event.currentTarget.value;
+            const nextCaret = event.currentTarget.selectionStart;
+            setInput(nextValue);
+            setCaretPosition(nextCaret);
+            if (nextValue.length > 0 && onTypingActivityRef.current) {
+              const ratio = Math.max(0, Math.min(1, nextCaret / Math.max(24, nextValue.length, 40)));
+              onTypingActivityRef.current({ active: true, seq: ++typingSeqRef.current, caretRatio: ratio });
+              if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
+              typingTimerRef.current = setTimeout(() => {
+                typingTimerRef.current = undefined;
+                onTypingActivityRef.current?.({ active: false, seq: ++typingSeqRef.current, caretRatio: ratio });
+              }, 1400);
+            } else if (nextValue.length === 0) {
+              stopTypingSignal();
+            }
           }}
           onSelect={(event) => setCaretPosition(event.currentTarget.selectionStart)}
           onClick={(event) => setCaretPosition(event.currentTarget.selectionStart)}

@@ -20,20 +20,22 @@ import { ActivityLogStore, buildActivityRecord } from "./main/activity-log";
 import { hasUndockableAction, needsActionWindow } from "./main/action-window-policy";
 import { createTrayIcon, createWindowIcon } from "./main/app-icon";
 import { isAllowedExternalUrl } from "./main/external-url";
+import { resolveKeshinStaticAsset } from "./main/keshin-runtime";
 import { discoverTailnetServers } from "./main/transport/tailnet-discovery";
 import { normalizeExtraPorts } from "./shared/tailnet-discovery";
 import { installStdioGuard } from "./main/stdio-guard";
 import { WindowManager } from "./main/windows";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 // stdio 파이프 사망 시 console.*의 EPIPE가 uncaught까지 가는 것을 막는다(legacy#250).
 installStdioGuard();
 
-// avatar:// — renderer가 <img>로 팩 레이어를 읽는 전용 scheme.
-// 매니페스트는 IPC로 읽으므로 fetch 권한은 주지 않는다. app ready 전에 privileged 등록이 필요하다.
+// avatar:// — 팩 레이어(<img>)와 격리된 Keshin2D WebGL2 호스트(iframe/ES Module/fetch)를 제공하는 전용 scheme.
+// app ready 전에 privileged 등록이 필요하다.
 protocol.registerSchemesAsPrivileged([
-  { scheme: "avatar", privileges: { standard: true, secure: true, stream: true } },
+  { scheme: "avatar", privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true, corsEnabled: true } },
 ]);
 
 let controller: AgentController;
@@ -89,17 +91,54 @@ void app.whenReady().then(async () => {
   await controller.initialize();
 
   // `avatar://pack/<인코딩된 팩명>/<레이어>` → `<userData>/avatars/<팩>/<레이어>`.
-  // 경로 검증은 AvatarPackStore가 소유 — 탈출·비PNG·초대형은 404로 거절한다.
+  // `avatar://keshin/run/<인코딩된 팩명>/<리소스>` → 격리 호스트/벤더 엔진/정규화된 model.json/parts/*.png.
+  // 경로 검증은 AvatarPackStore와 keshin-runtime이 소유한다.
   protocol.handle("avatar", async (request) => {
     try {
       const url = new URL(request.url);
-      if (url.hostname !== "pack") return new Response("unknown avatar host", { status: 400 });
-      const segments = url.pathname.split("/").filter(Boolean);
-      const pack = decodeURIComponent(segments.shift() ?? "");
-      const rel = segments.map(decodeURIComponent).join("/");
-      const file = await controller.resolveAvatarAsset(pack, rel);
-      if (!file) return new Response("not found", { status: 404 });
-      return net.fetch(pathToFileURL(file).toString());
+      if (url.hostname === "pack") {
+        const segments = url.pathname.split("/").filter(Boolean);
+        const pack = decodeURIComponent(segments.shift() ?? "");
+        const rel = segments.map(decodeURIComponent).join("/");
+        const file = await controller.resolveAvatarAsset(pack, rel);
+        if (!file) return new Response("not found", { status: 404 });
+        return net.fetch(pathToFileURL(file).toString());
+      }
+      if (url.hostname === "keshin") {
+        const segments = url.pathname.split("/").filter(Boolean);
+        if (segments.shift() !== "run") return new Response("not found", { status: 404 });
+        const pack = decodeURIComponent(segments.shift() ?? "");
+        if (!pack || segments.length === 0) return new Response("not found", { status: 404 });
+        const rest = segments.map(decodeURIComponent).join("/");
+        if (rest === "models/index.json") {
+          return new Response("{\"models\":[]}", {
+            headers: { "Content-Type": "application/json; charset=utf-8" },
+          });
+        }
+        if (rest === "models/m/model.json") {
+          const json = await controller.readNormalizedKeshinModel(pack);
+          if (!json) return new Response("not found", { status: 404 });
+          return new Response(json, {
+            headers: { "Content-Type": "application/json; charset=utf-8" },
+          });
+        }
+        if (rest.startsWith("models/m/parts/")) {
+          const file = await controller.resolveKeshinPart(pack, rest.slice("models/m/".length));
+          if (!file) return new Response("not found", { status: 404 });
+          const body = await readFile(file);
+          return new Response(body, {
+            headers: { "Content-Type": "image/png" },
+          });
+        }
+        const asset = await resolveKeshinStaticAsset(rest);
+        if (!asset) return new Response("not found", { status: 404 });
+        const headers: Record<string, string> = { "Content-Type": asset.contentType };
+        if (rest === "host.html") {
+          headers["Content-Security-Policy"] = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none';";
+        }
+        return new Response(new Uint8Array(asset.body), { headers });
+      }
+      return new Response("unknown avatar host", { status: 400 });
     } catch {
       return new Response("bad request", { status: 400 });
     }
@@ -358,6 +397,29 @@ function registerIpcHandlers(): void {
     if (!window || window.isDestroyed()) return;
     windows.showCharacterWindow();
     window.webContents.send("pet:attach", attachment);
+  });
+  ipcMain.on("companion:user-typing", (event, payload: { active?: unknown; seq?: unknown; caretRatio?: unknown }) => {
+    const characterWindow = windows.getCharacterWindow();
+    if (!characterWindow || characterWindow.isDestroyed() || event.sender !== characterWindow.webContents) return;
+    if (event.senderFrame && event.senderFrame !== characterWindow.webContents.mainFrame) return;
+    if (
+      !payload
+      || typeof payload !== "object"
+      || typeof payload.active !== "boolean"
+      || typeof payload.seq !== "number"
+      || !Number.isSafeInteger(payload.seq)
+      || payload.seq <= 0
+    ) return;
+    const petWindow = windows.getPetWindow();
+    if (!petWindow || petWindow.isDestroyed()) return;
+    const caretRatio = typeof payload.caretRatio === "number" && Number.isFinite(payload.caretRatio)
+      ? Math.max(0, Math.min(1, payload.caretRatio))
+      : undefined;
+    petWindow.webContents.send("companion:user-typing", {
+      active: payload.active,
+      seq: payload.seq,
+      ...(caretRatio !== undefined ? { caretRatio } : {}),
+    });
   });
   ipcMain.handle("window:close-current", (event) => {
     const window = BrowserWindow.fromWebContents(event.sender);

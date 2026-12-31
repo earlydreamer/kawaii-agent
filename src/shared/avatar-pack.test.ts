@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  BUILTIN_CLASSIC_2D_AVATAR_PACK,
+  BUILTIN_KESHIN_AVATAR_PACK,
   avatarAssetUrl,
   parseAvatarPackManifest,
+  resolveEffectiveAvatarPack,
   resolveStateLayers,
   sanitizePackName,
   validateLayerPath,
@@ -16,6 +19,8 @@ describe("sanitizePackName", () => {
     expect(sanitizePackName(".")).toBeUndefined();
     expect(sanitizePackName("a/b")).toBeUndefined();
     expect(sanitizePackName("a\\b")).toBeUndefined();
+    expect(sanitizePackName("C:foo")).toBeUndefined();
+    expect(sanitizePackName("builtin:x")).toBeUndefined();
     expect(sanitizePackName(42)).toBeUndefined();
   });
 });
@@ -102,5 +107,14 @@ describe("avatarAssetUrl", () => {
   it("encodes pack name and path segments", () => {
     expect(avatarAssetUrl("my pack", "expr/idle.png")).toBe("avatar://pack/my%20pack/expr/idle.png");
     expect(avatarAssetUrl("한글팩", "avatar.json")).toBe(`avatar://pack/${encodeURIComponent("한글팩")}/avatar.json`);
+  });
+});
+
+describe("resolveEffectiveAvatarPack", () => {
+  it("maps undefined to built-in Keshin2D pack, classic-2d to undefined, and preserves user packs", () => {
+    expect(resolveEffectiveAvatarPack(undefined)).toBe(BUILTIN_KESHIN_AVATAR_PACK);
+    expect(resolveEffectiveAvatarPack(BUILTIN_CLASSIC_2D_AVATAR_PACK)).toBeUndefined();
+    expect(resolveEffectiveAvatarPack("custom-pack")).toBe("custom-pack");
+    expect(resolveEffectiveAvatarPack(BUILTIN_KESHIN_AVATAR_PACK)).toBe(BUILTIN_KESHIN_AVATAR_PACK);
   });
 });

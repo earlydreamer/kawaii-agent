@@ -2,7 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import type { ConnectionDraft, ConnectionSummary, StoredSettings } from "../../shared/protocol";
 import { toErrorMessage } from "../lib/format";
 import { getTheme, storeTheme, type Theme } from "../theme";
-import type { AvatarPackInfo } from "../../shared/avatar-pack";
+import {
+  BUILTIN_CLASSIC_2D_AVATAR_PACK,
+  BUILTIN_KESHIN_AVATAR_PACK,
+  type AvatarPackInfo,
+} from "../../shared/avatar-pack";
 import { parseExtraPortsInput, type TailnetDiscoveryResult } from "../../shared/tailnet-discovery";
 
 /** 아바타 팩 선택 — 선택 즉시 저장되며 목록은 `<userData>/avatars`를 열거한 결과다. */
@@ -10,8 +14,10 @@ function AvatarPackField({ selected }: { selected?: string }) {
   const [packs, setPacks] = useState<AvatarPackInfo[]>();
   const [directory, setDirectory] = useState<string>();
   const [error, setError] = useState<string>();
-  const [value, setValue] = useState(selected ?? "");
-  useEffect(() => { setValue(selected ?? ""); }, [selected]);
+  const normalizeSelected = (raw?: string) => (raw === BUILTIN_KESHIN_AVATAR_PACK ? "" : (raw ?? ""));
+  const [value, setValue] = useState(() => normalizeSelected(selected));
+  const selectRequestRef = useRef(0);
+  useEffect(() => { setValue(normalizeSelected(selected)); }, [selected]);
   useEffect(() => {
     let mounted = true;
     void Promise.resolve().then(() => window.agentClient.listAvatarPacks())
@@ -24,6 +30,8 @@ function AvatarPackField({ selected }: { selected?: string }) {
     return () => { mounted = false; };
   }, []);
   const selectedMissing = packs !== undefined && selected !== undefined
+    && selected !== BUILTIN_CLASSIC_2D_AVATAR_PACK
+    && selected !== BUILTIN_KESHIN_AVATAR_PACK
     && !packs.some((pack) => pack.name === selected && pack.valid);
   return (
     <>
@@ -33,24 +41,32 @@ function AvatarPackField({ selected }: { selected?: string }) {
           value={value}
           onChange={(event) => {
             const name = event.target.value || undefined;
+            const requestId = ++selectRequestRef.current;
             setValue(event.target.value);
             void window.agentClient.selectAvatarPack(name).catch((reason) => {
-              setValue(selected ?? "");
+              if (requestId !== selectRequestRef.current) return;
+              setValue(normalizeSelected(selected));
               setError(toErrorMessage(reason));
             });
           }}
         >
-          <option value="">기본 캐릭터</option>
-          {packs?.map((pack) => (
-            <option key={pack.name} value={pack.name} disabled={!pack.valid}>
-              {pack.displayName}{pack.valid ? "" : " (오류)"}
-            </option>
-          ))}
+          <option value="">기본 캐릭터 (Keshin2D)</option>
+          <option value={BUILTIN_CLASSIC_2D_AVATAR_PACK}>기존 2D 아바타 (폴백)</option>
+          {packs?.map((pack) => {
+            const kindLabel = pack.kind === "keshin2d"
+              ? (pack.dialect === "upstream" ? " (Keshin2D · 본가 호환)" : " (Keshin2D)")
+              : "";
+            return (
+              <option key={pack.name} value={pack.name} disabled={!pack.valid}>
+                {pack.displayName}{pack.valid ? kindLabel : " (오류)"}
+              </option>
+            );
+          })}
           {selectedMissing ? <option value={selected}>{selected} (없어짐)</option> : null}
         </select>
       </label>
       <p className="muted">
-        사용 권리가 있는 자산만 선택해주세요. <code>{directory}</code> 아래 폴더에 avatar.json과 PNG 레이어를 두면 목록에 나타나요.
+        기본으로 내장 Keshin2D 치비 샬럿을 사용하며, 문제가 생기면 기존 2D 아바타로 자동 폴백돼요. 사용 권리가 있는 자산만 <code>{directory}</code> 아래 폴더에 avatar.json(레이어 팩) 또는 model.json(Keshin2D / Keshin2D Unlimited)과 PNG 자산으로 두면 목록에 나타나요.
       </p>
       {error ? <p className="error-banner" role="alert">아바타 팩을 불러오지 못했어요. {error}</p> : null}
     </>

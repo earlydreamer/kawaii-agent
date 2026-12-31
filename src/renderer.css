@@ -423,6 +423,8 @@ button { cursor: pointer; }
   .backstage-empty .avatar { min-height: 140px; flex: 0 0 auto; }
   .backstage-empty .avatar-image,
   .backstage-empty .avatar-layer { height: 132px; }
+  .backstage-empty .avatar:has(.avatar-keshin-frame) { min-height: 240px; }
+  .backstage-empty .avatar-keshin-frame { width: 228px; height: 228px; }
 }
 .char-stage {
   display: flex;
@@ -444,8 +446,10 @@ button { cursor: pointer; }
     justify-content: center;
   }
   .character-surface[data-snap="half"] .avatar { min-height: 0; }
+  .character-surface[data-snap="half"] .avatar:has(.avatar-keshin-frame) { min-height: 0; }
   .character-surface[data-snap="half"] .avatar-image,
   .character-surface[data-snap="half"] .avatar-layer { height: min(112px, calc(33vh - 62px)); }
+  .character-surface[data-snap="half"] .avatar-keshin-frame { width: min(156px, calc(34vh - 58px)); height: min(156px, calc(34vh - 58px)); }
   .character-surface[data-snap="half"] .avatar-glow,
   .character-surface[data-snap="half"] .avatar-ring { width: 140px; height: 140px; }
 }
@@ -581,6 +585,7 @@ button { cursor: pointer; }
 .avatar-image-frame {
   position: relative;
   z-index: 2;
+  transform-origin: 50% 96%;
   animation: avatar-float 6s var(--ease-inout) infinite;
   filter: drop-shadow(0 16px 22px rgba(40, 40, 80, 0.22));
 }
@@ -605,6 +610,24 @@ button { cursor: pointer; }
   position: absolute;
   inset: 0;
   margin: auto;
+}
+:where(.avatar:has(.avatar-keshin-frame)) .avatar-image-frame {
+  animation: none;
+  filter: none;
+}
+.avatar-keshin-frame {
+  display: block;
+  width: 268px;
+  height: 268px;
+  max-width: 100%;
+  border: 0;
+  background: transparent;
+  pointer-events: none;
+}
+.avatar-keshin-frame-loading {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
 }
 @keyframes avatar-float {
   0%, 100% { transform: translateY(0); }
@@ -660,6 +683,14 @@ button { cursor: pointer; }
 :root[data-theme="dark"] .avatar-shadow {
   background: radial-gradient(ellipse, rgba(0, 0, 0, 0.45), transparent 70%);
 }
+.avatar:has(.avatar-keshin-frame) { min-height: 276px; }
+.avatar:has(.avatar-keshin-frame) .avatar-shadow {
+  bottom: 8px;
+  width: 120px;
+  height: 14px;
+  margin-left: -60px;
+  filter: blur(4px);
+}
 @keyframes avatar-shadow-breathe {
   0%, 100% { transform: scaleX(1); opacity: 1; }
   50% { transform: scaleX(0.92); opacity: 0.7; }
@@ -667,6 +698,13 @@ button { cursor: pointer; }
 
 /* 상태별 연출 */
 .avatar-thinking .avatar-image { transform: rotate(-2deg); opacity: 0.94; }
+.avatar-thinking:has(.avatar-keshin-frame) .avatar-image-frame {
+  animation: avatar-think-sway 3.4s var(--ease-inout) infinite;
+}
+@keyframes avatar-think-sway {
+  0%, 100% { transform: rotate(-1.8deg); }
+  50% { transform: rotate(1.8deg); }
+}
 .avatar-speaking .avatar-image-frame { animation: avatar-speak 1.2s var(--ease-inout) infinite; }
 @keyframes avatar-speak {
   0%, 100% { transform: translateY(0) scale(1); }
@@ -677,11 +715,17 @@ button { cursor: pointer; }
   animation: avatar-celebrate-glow 0.9s var(--ease-out) 1 both;
 }
 .avatar-celebrating .avatar-image-frame { animation: avatar-celebrate 0.9s var(--ease-spring) 1 both; }
+.avatar-celebrating .avatar-shadow { animation: avatar-shadow-jump 0.9s var(--ease-spring) 1 both; }
 @keyframes avatar-celebrate {
   0% { transform: translateY(0) scale(1); }
   45% { transform: translateY(-12px) scale(1.06) rotate(-2deg); }
   75% { transform: translateY(2px) scale(0.98) rotate(2deg); }
   100% { transform: translateY(0) scale(1); }
+}
+@keyframes avatar-shadow-jump {
+  0%, 100% { transform: scaleX(1); opacity: 1; }
+  40% { transform: scaleX(0.68); opacity: 0.48; }
+  74% { transform: scaleX(1.12); opacity: 1; }
 }
 @keyframes avatar-celebrate-glow {
   0%, 100% { opacity: 0.7; transform: scale(1); }
@@ -758,11 +802,32 @@ button { cursor: pointer; }
   100% { transform: translateY(0) scale(1); }
 }
 .avatar[data-reaction="jump"] .avatar-image-frame { animation: avatar-react-jump 0.75s var(--ease-spring) 1; }
+.avatar[data-reaction="jump"] .avatar-shadow { animation: avatar-shadow-jump 0.75s var(--ease-spring) 1; }
 @keyframes avatar-react-jump {
   0% { transform: translateY(0) scale(1); }
   35% { transform: translateY(-18px) scale(1.05, 0.95); }
   70% { transform: translateY(3px) scale(0.97, 1.04); }
   100% { transform: translateY(0) scale(1); }
+}
+.avatar[data-reaction="typing-nod"] .avatar-image-frame { animation: avatar-react-typing-nod 0.26s var(--ease-out) 1; }
+@keyframes avatar-react-typing-nod {
+  0%, 100% { transform: translateY(0) scale(1, 1); }
+  45% { transform: translateY(2px) scale(1.018, 0.984); }
+}
+.avatar[data-reaction="land"] .avatar-image-frame,
+.pet-landing .avatar-image-frame { animation: avatar-react-land 0.42s cubic-bezier(0.22, 1, 0.36, 1) 1; }
+.avatar[data-reaction="land"] .avatar-shadow,
+.pet-landing .avatar-shadow { animation: avatar-shadow-land 0.42s cubic-bezier(0.22, 1, 0.36, 1) 1; }
+@keyframes avatar-react-land {
+  0% { transform: translateY(-14px) scale(1.02, 0.98); }
+  45% { transform: translateY(2px) scale(1.07, 0.92); }
+  74% { transform: translateY(-4px) scale(0.97, 1.04); }
+  100% { transform: translateY(0) scale(1, 1); }
+}
+@keyframes avatar-shadow-land {
+  0% { transform: scaleX(0.7); opacity: 0.45; }
+  45% { transform: scaleX(1.14); opacity: 1; }
+  100% { transform: scaleX(1); opacity: 1; }
 }
 .avatar[data-reaction="droop"] .avatar-image-frame { animation: avatar-react-droop 0.9s var(--ease-inout) 1; }
 @keyframes avatar-react-droop {
@@ -2924,8 +2989,10 @@ button { cursor: pointer; }
 /* ── 짧은 창 대응: 캐릭터 스케일 축소 ──────────────────────────────── */
 @media (max-height: 560px) {
   .character-surface .avatar { min-height: 176px; }
+  .character-surface:not([data-snap="half"]) .avatar:has(.avatar-keshin-frame) { min-height: 196px; }
   .character-surface .avatar-image,
   .character-surface .avatar-layer { height: 148px; }
+  .character-surface .avatar-keshin-frame { width: 184px; height: 184px; }
   .character-surface .avatar-glow,
   .character-surface .avatar-ring { width: 168px; height: 168px; }
   .character-surface .avatar-shadow { bottom: 10px; width: 100px; margin-left: -50px; }
@@ -2965,6 +3032,19 @@ button { cursor: pointer; }
 }
 .pet-surface:active { cursor: grabbing; }
 .pet-surface button { cursor: pointer; }
+.pet-lifted .avatar-image-frame,
+.avatar[data-lifted] .avatar-image-frame {
+  animation: none;
+  transform: translateY(-14px) rotate(var(--pet-drag-tilt, 0deg)) scale(1.03);
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.pet-lifted .avatar-shadow,
+.avatar[data-lifted] .avatar-shadow {
+  animation: none;
+  transform: scaleX(0.68) scaleY(0.75);
+  opacity: 0.42;
+  transition: transform 160ms var(--ease-out), opacity 160ms var(--ease-out);
+}
 
 /* Avatar는 무대 크기(196px 이미지)를 그대로 그리므로 래퍼에서 축소한다.
    반응 애니메이션이 .avatar의 transform을 쓰므로 스케일은 래퍼에만 둔다. */
@@ -2978,6 +3058,35 @@ button { cursor: pointer; }
   transform-origin: 50% 100%;
 }
 .pet-avatar-frame .avatar { min-height: 260px; }
+.pet-avatar-frame:has(.avatar-keshin-frame) {
+  bottom: 10px;
+  width: 176px;
+  margin-left: -88px;
+  transform: none;
+}
+.pet-avatar-frame:has(.avatar-keshin-frame) .avatar { min-height: 204px; }
+.pet-avatar-frame:has(.avatar-keshin-frame) .avatar-keshin-frame { width: 176px; height: 194px; }
+.pet-avatar-frame:has(.avatar-keshin-frame) .avatar-shadow {
+  bottom: 6px;
+  width: 104px;
+  height: 12px;
+  margin-left: -52px;
+  filter: blur(4px);
+}
+.pet-avatar-frame:has(.avatar-keshin-frame) .avatar-aura { inset: 0; }
+.pet-avatar-frame:has(.avatar-keshin-frame) .aura-blob-a {
+  width: 146px;
+  height: 146px;
+  margin: -73px;
+  filter: blur(22px);
+}
+.pet-avatar-frame:has(.avatar-keshin-frame) .aura-blob-b {
+  width: 124px;
+  height: 124px;
+  margin: -62px;
+  filter: blur(22px);
+}
+.pet-avatar-frame:has(.avatar-keshin-frame) .avatar-glow { width: 148px; height: 148px; }
 .pet-avatar-frame .avatar-aura { inset: -18px; }
 .pet-avatar-frame .avatar-ring { display: none; }
 .pet-aura-none .avatar-aura { display: none; }
@@ -3002,7 +3111,7 @@ button { cursor: pointer; }
 
 .pet-bubble {
   position: absolute;
-  top: 6px;
+  top: 2px;
   left: 50%;
   translate: -50% 0;
   z-index: 7;
@@ -3011,13 +3120,13 @@ button { cursor: pointer; }
   gap: 6px;
   width: max-content;
   max-width: 168px;
-  padding: 9px 12px;
+  padding: 6px 10px;
   background: var(--surface-3);
   border: 1px solid var(--hairline);
   border-radius: 14px 14px 14px 4px;
   box-shadow: var(--shadow-panel);
-  font-size: var(--text-sm);
-  line-height: 1.5;
+  font-size: var(--text-xs);
+  line-height: 1.35;
   color: var(--ink-1);
   animation: pet-pop 0.24s var(--ease-spring);
   transform-origin: 50% 100%;

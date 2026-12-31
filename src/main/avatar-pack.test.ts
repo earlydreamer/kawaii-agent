@@ -1,18 +1,22 @@
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { BUILTIN_KESHIN_AVATAR_PACK } from "../shared/avatar-pack";
 import { AvatarPackStore } from "./avatar-pack";
 
 const roots: string[] = [];
 async function makeRoot() {
-  const root = await mkdtemp(join(tmpdir(), "avatar-pack-"));
+  const root = await realpath(await mkdtemp(join(tmpdir(), "avatar-pack-")));
   roots.push(root);
   return root;
 }
 afterAll(async () => { for (const root of roots) await rm(root, { recursive: true, force: true }); });
 
-const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+  "base64",
+);
 async function makePack(root: string, name: string, manifest: object | string, layers: Record<string, Buffer> = {}) {
   const dir = join(root, name);
   await mkdir(dir, { recursive: true });
@@ -67,5 +71,221 @@ describe("AvatarPackStore", () => {
     const big = join(store.root, "p", "big.png");
     await writeFile(big, Buffer.alloc(20 * 1024 * 1024 + 1));
     expect(await store.resolveAsset("p", "big.png")).toBeUndefined();
+  });
+
+  it("loads Unlimited and upstream Keshin2D packs, normalizes faceExprs, and validates parts", async () => {
+    const store = new AvatarPackStore(await makeRoot());
+    const makeKeshin = async (name: string, model: object, parts: Record<string, Buffer>, extras: Record<string, Buffer> = {}) => {
+      const dir = join(store.root, name);
+      await mkdir(join(dir, "parts"), { recursive: true });
+      await writeFile(join(dir, "model.json"), JSON.stringify(model));
+      for (const [rel, bytes] of Object.entries(parts)) {
+        const target = join(dir, "parts", rel);
+        await mkdir(dirname(target), { recursive: true });
+        await writeFile(target, bytes);
+      }
+      for (const [rel, bytes] of Object.entries(extras)) {
+        await writeFile(join(dir, rel), bytes);
+      }
+      return dir;
+    };
+
+    const base = {
+      name: "유니 모델",
+      layers: [{ src: "L000.png" }],
+      curves: { face: {}, mouth: {}, eyeR: {}, eyeL: {} },
+      keyEye: { R: {}, L: {} },
+      keyMouth: { keys: {} },
+    };
+    await makeKeshin("unl", { ...base, format: 2 }, { "L000.png": PNG }, { "preview.png": PNG });
+    const upstreamDir = await makeKeshin("orig", {
+      ...base,
+      name: "본가 모델",
+      faceExprs: { 仰天: { mouth: "仰天", irisK: -0.7 } },
+      hands: {},
+      twin: {},
+    }, { "L000.png": PNG });
+    await makeKeshin("missing-part", { ...base, format: 2 }, {});
+    await makeKeshin("legacy-no-keys", { ...base, keyEye: undefined, keyMouth: undefined }, { "L000.png": PNG });
+    await makeKeshin("escape-part", { ...base, layers: [{ src: "../outside.png" }] }, { "L000.png": PNG });
+
+    // v1 avatar.json takes priority over model.json when both exist.
+    await makePack(store.root, "both", {
+      version: 1, name: "레이어 우선", states: { idle: ["a.png"] },
+    }, { "a.png": PNG });
+    await writeFile(join(store.root, "both", "model.json"), JSON.stringify({ ...base, format: 2 }));
+
+    const packs = await store.list();
+    expect(packs.find((p) => p.name === "unl")).toMatchObject({ valid: true, kind: "keshin2d", dialect: "unlimited", displayName: "유니 모델" });
+    expect(packs.find((p) => p.name === "orig")).toMatchObject({ valid: true, kind: "keshin2d", dialect: "upstream", displayName: "본가 모델" });
+    expect(packs.find((p) => p.name === "both")).toMatchObject({ valid: true, kind: "layered", displayName: "레이어 우선" });
+    expect(packs.find((p) => p.name === "missing-part")?.valid).toBe(false);
+    expect(packs.find((p) => p.name === "legacy-no-keys")?.valid).toBe(false);
+    expect(packs.find((p) => p.name === "escape-part")?.valid).toBe(false);
+
+    const unlManifest = await store.manifest("unl");
+    expect(unlManifest).toMatchObject({ version: 2, kind: "keshin2d", dialect: "unlimited", layerCount: 1, preview: "preview.png" });
+
+    const origManifest = await store.manifest("orig");
+    expect(origManifest).toMatchObject({ version: 2, kind: "keshin2d", dialect: "upstream" });
+
+    const normalizedRaw = await store.readNormalizedKeshinModel("orig");
+    expect(normalizedRaw).toBeDefined();
+    const normalized = JSON.parse(normalizedRaw!) as { expr: Record<string, unknown> };
+    expect(normalized.expr.仰天).toEqual({ mouth: { round: 1 }, irisSize: -0.7 });
+
+    expect(await store.resolveKeshinPart("orig", "parts/L000.png")).toBe(join(upstreamDir, "parts", "L000.png"));
+    expect(await store.resolveKeshinPart("orig", "parts/../model.json")).toBeUndefined();
+    expect(await store.resolveKeshinPart("orig", "model.json")).toBeUndefined();
+    expect(await store.resolveKeshinPart("orig", "parts/missing.png")).toBeUndefined();
+
+    // Oversize part rejected.
+    await makeKeshin("oversize-part", { ...base, format: 2 }, { "L000.png": Buffer.alloc(20 * 1024 * 1024 + 1) });
+    await expect(store.manifest("oversize-part")).rejects.toThrow("L000.png");
+    expect(await store.resolveKeshinPart("oversize-part", "parts/L000.png")).toBeUndefined();
+  });
+
+  it("resolves built-in Keshin2D pack separately from user packs without listing or collisions", async () => {
+    const userRoot = await makeRoot();
+    const builtinRoot = await makeRoot();
+    const base = {
+      name: "내장 샬럿",
+      layers: [{ src: "L000.png" }],
+      curves: { face: {}, mouth: {}, eyeR: {}, eyeL: {} },
+      keyEye: { R: {}, L: {} },
+      keyMouth: { keys: {} },
+    };
+    const builtinDir = join(builtinRoot, "charlotte-chibi");
+    await mkdir(join(builtinDir, "parts"), { recursive: true });
+    await writeFile(join(builtinDir, "model.json"), JSON.stringify({ ...base, format: 2 }));
+    await writeFile(join(builtinDir, "preview.png"), PNG);
+    await writeFile(join(builtinDir, "parts", "L000.png"), PNG);
+
+    const userDir = join(userRoot, "charlotte-chibi");
+    await mkdir(join(userDir, "parts"), { recursive: true });
+    await writeFile(join(userDir, "model.json"), JSON.stringify({ ...base, name: "사용자 샬럿", format: 2 }));
+    await writeFile(join(userDir, "parts", "L000.png"), PNG);
+
+    const store = new AvatarPackStore(userRoot, builtinRoot);
+    const listed = await store.list();
+    expect(listed.map((p) => [p.name, p.displayName])).toEqual([["charlotte-chibi", "사용자 샬럿"]]);
+
+    expect(await store.manifest(BUILTIN_KESHIN_AVATAR_PACK)).toMatchObject({
+      version: 2,
+      kind: "keshin2d",
+      dialect: "unlimited",
+      name: "내장 샬럿",
+      preview: "preview.png",
+    });
+    expect(await store.manifest("charlotte-chibi")).toMatchObject({ name: "사용자 샬럿" });
+    expect(await store.readNormalizedKeshinModel(BUILTIN_KESHIN_AVATAR_PACK)).toContain("내장 샬럿");
+    expect(await store.resolveKeshinPart(BUILTIN_KESHIN_AVATAR_PACK, "parts/L000.png")).toBe(join(builtinDir, "parts", "L000.png"));
+    expect(await store.resolveAsset(BUILTIN_KESHIN_AVATAR_PACK, "preview.png")).toBe(join(builtinDir, "preview.png"));
+    expect(await store.manifest("builtin:other")).toBeUndefined();
+    expect(await store.resolveAsset("builtin:other", "preview.png")).toBeUndefined();
+  });
+
+  it("loads the bundled assets/builtin-avatars charlotte-chibi manifest cleanly", async () => {
+    const repoBuiltinRoot = resolve(process.cwd(), "assets", "builtin-avatars");
+    const store = new AvatarPackStore(await makeRoot(), repoBuiltinRoot);
+    const manifest = await store.manifest(BUILTIN_KESHIN_AVATAR_PACK);
+    expect(manifest).toMatchObject({
+      version: 2,
+      kind: "keshin2d",
+      dialect: "unlimited",
+      preview: "preview.png",
+    });
+  });
+
+  it("rejects corrupted PNG headers, mismatched layer dimensions, excessive total pixels, colon names, and escaped junctions", async () => {
+    const store = new AvatarPackStore(await makeRoot());
+    const outsideRoot = await makeRoot();
+    const base = {
+      name: "검증 팩",
+      layers: [{ src: "L000.png", w: 1, h: 1 }],
+      curves: { face: {}, mouth: {}, eyeR: {}, eyeL: {} },
+      keyEye: { R: {}, L: {} },
+      keyMouth: { keys: {} },
+    };
+    const makeKeshin = async (name: string, model: object, parts: Record<string, Buffer>) => {
+      const dir = join(store.root, name);
+      await mkdir(join(dir, "parts"), { recursive: true });
+      await writeFile(join(dir, "model.json"), JSON.stringify(model));
+      for (const [rel, bytes] of Object.entries(parts)) {
+        await writeFile(join(dir, "parts", rel), bytes);
+      }
+    };
+
+    await makeKeshin("bad-png", { ...base, format: 2 }, { "L000.png": Buffer.from([0x89, 0x50, 0x4e, 0x47]) });
+    await expect(store.manifest("bad-png")).rejects.toThrow("PNG");
+
+    await makeKeshin("dim-mismatch", {
+      ...base,
+      format: 2,
+      layers: [{ src: "L000.png", w: 2, h: 1 }],
+    }, { "L000.png": PNG });
+    await expect(store.manifest("dim-mismatch")).rejects.toThrow("치수");
+
+    // Fake 4096x4096 IHDR (passes single-file dimension limit, fails total pixel budget when duplicated 25x).
+    const bigHeaderPng = Buffer.from(PNG);
+    bigHeaderPng.writeUInt32BE(4096, 16);
+    bigHeaderPng.writeUInt32BE(4096, 20);
+    await makeKeshin("pixel-bomb", {
+      ...base,
+      format: 2,
+      layers: Array.from({ length: 25 }, () => ({ src: "L000.png", w: 4096, h: 4096 })),
+    }, { "L000.png": bigHeaderPng });
+    await expect(store.manifest("pixel-bomb")).rejects.toThrow("픽셀");
+
+    expect(await store.manifest("C:evil")).toBeUndefined();
+    expect(await store.resolveAsset("C:evil", "avatar.json")).toBeUndefined();
+
+    // Pack directory pointing outside baseRoot via symlink/junction must be rejected.
+    const extPack = join(outsideRoot, "ext-pack");
+    await mkdir(extPack, { recursive: true });
+    await writeFile(join(extPack, "avatar.json"), JSON.stringify({ version: 1, name: "외부", states: { idle: ["a.png"] } }));
+    await writeFile(join(extPack, "a.png"), PNG);
+    await symlink(extPack, join(store.root, "linked-out"), process.platform === "win32" ? "junction" : "dir");
+    expect(await store.manifest("linked-out")).toBeUndefined();
+    expect(await store.resolveAsset("linked-out", "a.png")).toBeUndefined();
+  });
+
+  it("URL-encodes special layer filenames in normalized Keshin2D model.json", async () => {
+    const store = new AvatarPackStore(await makeRoot());
+    const dir = join(store.root, "special-name");
+    await mkdir(join(dir, "parts"), { recursive: true });
+    await writeFile(join(dir, "parts", "face#1.png"), PNG);
+    await writeFile(join(dir, "model.json"), JSON.stringify({
+      format: 2,
+      name: "특수 문자",
+      layers: [{ src: "face#1.png", w: 1, h: 1 }],
+      curves: { face: {}, mouth: {}, eyeR: {}, eyeL: {} },
+      keyEye: { R: {}, L: {} },
+      keyMouth: { keys: {} },
+    }));
+    const raw = await store.readNormalizedKeshinModel("special-name");
+    expect(raw).toBeDefined();
+    const parsed = JSON.parse(raw!) as { layers: Array<{ src: string }> };
+    expect(parsed.layers[0].src).toBe("face%231.png");
+  });
+
+  it("rejects meshes exceeding the 16-bit index limit even when model.json omits layer dimensions", async () => {
+    const store = new AvatarPackStore(await makeRoot());
+    const dir = join(store.root, "mesh-overflow");
+    await mkdir(join(dir, "parts"), { recursive: true });
+    const hugeHeaderPng = Buffer.from(PNG);
+    hugeHeaderPng.writeUInt32BE(3000, 16);
+    hugeHeaderPng.writeUInt32BE(3000, 20);
+    await writeFile(join(dir, "parts", "L000.png"), hugeHeaderPng);
+    await writeFile(join(dir, "model.json"), JSON.stringify({
+      format: 2,
+      name: "과대 메시",
+      layers: [{ name: "L000", path: "上半身", src: "L000.png" }],
+      physics: [{ id: "p0", type: "cloth", cell: 8, layers: ["L000"] }],
+      curves: { face: {}, mouth: {}, eyeR: {}, eyeL: {} },
+      keyEye: { R: {}, L: {} },
+      keyMouth: { keys: {} },
+    }));
+    await expect(store.manifest("mesh-overflow")).rejects.toThrow("16비트 인덱스");
   });
 });

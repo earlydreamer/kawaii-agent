@@ -1,11 +1,20 @@
+import { useEffect, useRef, useState } from "react";
+import type { UserTypingSignal } from "../../shared/ipc";
 import type { ConnectionSummary, StoredSettings } from "../../shared/protocol";
 import type { SessionListItem } from "../../shared/session-list";
+import { resolveEffectiveAvatarPack } from "../../shared/avatar-pack";
 import { Avatar } from "./Avatar";
 import { characterStateLabel } from "../lib/format";
 
+const TYPING_NOD_COOLDOWN_MS = 550;
+
 export function CharacterStage({
   characterState,
+  avatarState,
   reaction,
+  gazeHint,
+  subscribeTyping,
+  stagePaused = false,
   connection,
   settings,
   companionName,
@@ -19,7 +28,11 @@ export function CharacterStage({
   onOpenSettings,
 }: {
   characterState: string;
+  avatarState?: string;
   reaction?: { name: string; seq: number };
+  gazeHint?: { nx: number; ny: number };
+  subscribeTyping?: (listener: (signal: UserTypingSignal) => void) => () => void;
+  stagePaused?: boolean;
   connection: ConnectionSummary;
   settings?: StoredSettings;
   companionName: string;
@@ -34,9 +47,58 @@ export function CharacterStage({
 }) {
   const connected = connection.state === "connected";
   const connecting = connection.state === "connecting" || connection.state === "reconnecting";
+  const effectivePack = settings ? resolveEffectiveAvatarPack(settings.avatarPack) : undefined;
+  const [typingSignal, setTypingSignal] = useState<UserTypingSignal>();
+  const [mergedReaction, setMergedReaction] = useState<{ name: string; seq: number }>();
+  const reactionSeqRef = useRef(0);
+  const lastExternalReactionRef = useRef<{ name: string; seq: number } | undefined>(undefined);
+  const lastTypingNodAtRef = useRef(0);
+  const characterStateRef = useRef(characterState);
+  characterStateRef.current = characterState;
+
+  useEffect(() => {
+    if (!reaction) {
+      lastExternalReactionRef.current = undefined;
+      return;
+    }
+    const prev = lastExternalReactionRef.current;
+    if (prev && prev.name === reaction.name && prev.seq === reaction.seq) return;
+    lastExternalReactionRef.current = { name: reaction.name, seq: reaction.seq };
+    setMergedReaction({ name: reaction.name, seq: ++reactionSeqRef.current });
+  }, [reaction?.name, reaction?.seq]);
+
+  useEffect(() => {
+    if (!subscribeTyping) return;
+    return subscribeTyping((signal) => {
+      setTypingSignal(signal);
+      if (!signal.active) return;
+      const state = characterStateRef.current;
+      if (state !== "idle" && state !== "sleepy" && state !== "greeting") return;
+      const now = Date.now();
+      if (now - lastTypingNodAtRef.current >= TYPING_NOD_COOLDOWN_MS) {
+        lastTypingNodAtRef.current = now;
+        setMergedReaction({ name: "typing-nod", seq: ++reactionSeqRef.current });
+      }
+    });
+  }, [subscribeTyping]);
+
+  const canShowTyping = Boolean(typingSignal?.active)
+    && (characterState === "idle" || characterState === "sleepy" || characterState === "greeting");
+  const effectiveAvatarState = canShowTyping ? "typing" : (avatarState ?? characterState);
+  const effectiveGazeHint = canShowTyping && typingSignal
+    ? { nx: ((typingSignal.caretRatio ?? 0.5) - 0.5) * 0.55, ny: 0.34 }
+    : gazeHint;
+
   return (
     <section className="char-stage" aria-label="캐릭터">
-      <Avatar state={characterState} pack={settings?.avatarPack} reaction={reaction} />
+      <Avatar
+        state={effectiveAvatarState}
+        ariaState={characterState}
+        pack={effectivePack}
+        reaction={mergedReaction}
+        gazeHint={effectiveGazeHint}
+        paused={stagePaused}
+      />
       <div className="hero-meta">
         <span className={`state-pill state-${characterState}`} role="status">
           <i className="state-dot" aria-hidden="true" />

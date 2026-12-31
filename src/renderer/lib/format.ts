@@ -43,6 +43,8 @@ export function characterStateLabel(state: string): string {
   return (
     {
       idle: "대기 중",
+      typing: "입력 중",
+      dragging: "이동 중",
       thinking: "생각 중",
       speaking: "응답 중",
       working: "작업 중",

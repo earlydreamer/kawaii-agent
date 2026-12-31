@@ -1,0 +1,284 @@
+{
+    "repository":  "https://github.com/sa2kiryo/Keshin2D-Unlimited",
+    "tag":  "v2.0.0",
+    "sourceSha":  "aacd91142088e898675b79478b60804688384cb2",
+    "byteSource":  "raw.githubusercontent.com/SHA/path (raw bytes, no checkout conversion)",
+    "files":  [
+                  {
+                      "upstreamPath":  "LICENSE",
+                      "path":  "LICENSE",
+                      "sha256":  "821ed56a044cc265a13b29bdccb514dc94700797d874fc2662c3097f0a43990b",
+                      "bytes":  1094
+                  },
+                  {
+                      "upstreamPath":  "LICENSES/Apache-2.0.txt",
+                      "path":  "LICENSES/Apache-2.0.txt",
+                      "sha256":  "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+                      "bytes":  11357
+                  },
+                  {
+                      "upstreamPath":  "THIRD_PARTY_NOTICES.md",
+                      "path":  "THIRD_PARTY_NOTICES.md",
+                      "sha256":  "28e1cf38a5fc2baa1817b5797407b83150bf98344a2e9bb09a02572976da6ba4",
+                      "bytes":  5709
+                  },
+                  {
+                      "upstreamPath":  "js/avatar.js",
+                      "path":  "js/avatar.js",
+                      "sha256":  "f3e76e40cc0165dcd28653578cff60538705b53d60f97a03e4abb6a31fe018da",
+                      "bytes":  41259
+                  },
+                  {
+                      "upstreamPath":  "js/bodypose.js",
+                      "path":  "js/bodypose.js",
+                      "sha256":  "af3b01fbc4ed8422f99e1fb000bfc8270b4e73f1886567525f40ba54db4ba7b1",
+                      "bytes":  5904
+                  },
+                  {
+                      "upstreamPath":  "js/eyes.js",
+                      "path":  "js/eyes.js",
+                      "sha256":  "3ee0909ff7f86b6257241e8e1d9d5504c4b0b94556c68339027a46e37f4464d0",
+                      "bytes":  5824
+                  },
+                  {
+                      "upstreamPath":  "js/gl.js",
+                      "path":  "js/gl.js",
+                      "sha256":  "ac93aea9f71f9939d4b0deb8a2939bd42e35897684202f1d65398b603d54eee1",
+                      "bytes":  5785
+                  },
+                  {
+                      "upstreamPath":  "js/hair.js",
+                      "path":  "js/hair.js",
+                      "sha256":  "02ca4dde7625646e2cb40be2208a5aab2ba2a9b8d454922f897441c559a2fb5e",
+                      "bytes":  9606
+                  },
+                  {
+                      "upstreamPath":  "js/input/auto.js",
+                      "path":  "js/input/auto.js",
+                      "sha256":  "b593570fa724a6e9a71eb3e9f41067dec634989d5d6be5fb4be95114795e4cda",
+                      "bytes":  3937
+                  },
+                  {
+                      "upstreamPath":  "js/input/camera.js",
+                      "path":  "js/input/camera.js",
+                      "sha256":  "34b20a140b665c89d5656cba36421075e8fb705ccc0b4a4bc3cbf3e32546e3f5",
+                      "bytes":  17240
+                  },
+                  {
+                      "upstreamPath":  "js/input/demo.js",
+                      "path":  "js/input/demo.js",
+                      "sha256":  "ca965f238f9c58d4948534478e0e649f7d2aa1262a129e7fcaa0eed807990728",
+                      "bytes":  14232
+                  },
+                  {
+                      "upstreamPath":  "js/input/index.js",
+                      "path":  "js/input/index.js",
+                      "sha256":  "b1090a80a32761ddc07b71f8d9cf3c3c657b50fecfacdbca58bac855b857f999",
+                      "bytes":  6948
+                  },
+                  {
+                      "upstreamPath":  "js/input/mic.js",
+                      "path":  "js/input/mic.js",
+                      "sha256":  "981204110d759efbfe395c4cf0b520f3d653e74b48bc194cb9abff612a2c2eda",
+                      "bytes":  9559
+                  },
+                  {
+                      "upstreamPath":  "js/input/partner.js",
+                      "path":  "js/input/partner.js",
+                      "sha256":  "88b882e281f751ea6f39693ea20da59e232dbc897fc67d35a38f7497b32f399f",
+                      "bytes":  7602
+                  },
+                  {
+                      "upstreamPath":  "js/keyshape.js",
+                      "path":  "js/keyshape.js",
+                      "sha256":  "a45d2ae036488ef5347efbcae6e06fb4a68578039285c2e96107def7f2018a51",
+                      "bytes":  25445
+                  },
+                  {
+                      "upstreamPath":  "js/lipsync.js",
+                      "path":  "js/lipsync.js",
+                      "sha256":  "d0699bdb2d058abd4ef20fc0d46dae147e2605019a5c20d8ba0131d1b02cd692",
+                      "bytes":  7362
+                  },
+                  {
+                      "upstreamPath":  "js/mouth.js",
+                      "path":  "js/mouth.js",
+                      "sha256":  "9842afa0e591f06d4c326ac732f2f56831287cdca3a2b2bc49d9b852f93b04b8",
+                      "bytes":  1032
+                  },
+                  {
+                      "upstreamPath":  "js/pair/brain.js",
+                      "path":  "js/pair/brain.js",
+                      "sha256":  "07ae367929d87d6e803c717283dfdd81dfdc039bc4a30aad0c6b3e9db885c658",
+                      "bytes":  14330
+                  },
+                  {
+                      "upstreamPath":  "js/pair/host.js",
+                      "path":  "js/pair/host.js",
+                      "sha256":  "1cf8e4e12e716bedf7deb17c7376f54446e76785a1717a171f338ce298f0653b",
+                      "bytes":  10166
+                  },
+                  {
+                      "upstreamPath":  "js/pair/layout.js",
+                      "path":  "js/pair/layout.js",
+                      "sha256":  "c95257d8f6033e2d9a5cb7f03e02e1d3bd911252fb887d12679064667edb770b",
+                      "bytes":  4816
+                  },
+                  {
+                      "upstreamPath":  "js/pair/panel.js",
+                      "path":  "js/pair/panel.js",
+                      "sha256":  "14b3b60b68a3e1e7aba727679505a04ef1f518bd5cecaf1280fd1323fd191a13",
+                      "bytes":  3134
+                  },
+                  {
+                      "upstreamPath":  "js/pair/remote.js",
+                      "path":  "js/pair/remote.js",
+                      "sha256":  "195bb2e9c51521466552d0cf26b0400334cb728bbb5e8b73deb5bcb2e8d746f4",
+                      "bytes":  4225
+                  },
+                  {
+                      "upstreamPath":  "js/pair/room.js",
+                      "path":  "js/pair/room.js",
+                      "sha256":  "807cce0a21f45ff456abd6d16b065f15ed69ee65e22a6de38f7df7fc6db7b865",
+                      "bytes":  8474
+                  },
+                  {
+                      "upstreamPath":  "js/parts.js",
+                      "path":  "js/parts.js",
+                      "sha256":  "1726ac889b38178fcc9b213b3f925697549d7f30073752a71f13324ea33c0c17",
+                      "bytes":  25765
+                  },
+                  {
+                      "upstreamPath":  "js/physics/arm.js",
+                      "path":  "js/physics/arm.js",
+                      "sha256":  "90857349eb9892a0c551c83b1c0b62902723e5eaf6a5fb76e0832bf5b03e5b65",
+                      "bytes":  2168
+                  },
+                  {
+                      "upstreamPath":  "js/physics/cloth.js",
+                      "path":  "js/physics/cloth.js",
+                      "sha256":  "bcb7b922941e75b5997dae7ba2b9df6ca9ef24bcdc4a08d34b1f008437e20018",
+                      "bytes":  1117
+                  },
+                  {
+                      "upstreamPath":  "js/physics/common.js",
+                      "path":  "js/physics/common.js",
+                      "sha256":  "5f1bd770664370d50fa87db3aa01e5a07ef817b13294886fb24eccad2daddc77",
+                      "bytes":  5142
+                  },
+                  {
+                      "upstreamPath":  "js/physics/index.js",
+                      "path":  "js/physics/index.js",
+                      "sha256":  "4f62f9c7456364fef4698b5117baf5f922579093a1badfbe8d2a9ca98f915c52",
+                      "bytes":  13787
+                  },
+                  {
+                      "upstreamPath":  "js/physics/jelly.js",
+                      "path":  "js/physics/jelly.js",
+                      "sha256":  "81ad3d00e5207694e95c6c281b69ab8d48dcf1ef144be252a7acfbf8dbca1070",
+                      "bytes":  1743
+                  },
+                  {
+                      "upstreamPath":  "js/physics/pendulum.js",
+                      "path":  "js/physics/pendulum.js",
+                      "sha256":  "93bacabcb3c7820caceb5f46dc3326ee5434b8d45d4ffaaba9b8e7fd561e16f1",
+                      "bytes":  1658
+                  },
+                  {
+                      "upstreamPath":  "js/physics/rigid.js",
+                      "path":  "js/physics/rigid.js",
+                      "sha256":  "fc774d650425a67f201f1b8ddcbbb24dfe0845640d380578d259caf03121f0aa",
+                      "bytes":  1200
+                  },
+                  {
+                      "upstreamPath":  "js/physics/skirt.js",
+                      "path":  "js/physics/skirt.js",
+                      "sha256":  "c1ed342541511505fdadb60fb81afbd69feeaf0a0a428c3d5a5705611273d545",
+                      "bytes":  5140
+                  },
+                  {
+                      "upstreamPath":  "js/physics/sprout.js",
+                      "path":  "js/physics/sprout.js",
+                      "sha256":  "4240b5ad2b75c565cac5bce2e6255a2926da159a756f132d9758c053d914c6cf",
+                      "bytes":  2808
+                  },
+                  {
+                      "upstreamPath":  "js/physics/tail.js",
+                      "path":  "js/physics/tail.js",
+                      "sha256":  "4cdf96963256730660aadd416b8a75b6271ab547f5d94907a2a71adcf8111d35",
+                      "bytes":  9939
+                  },
+                  {
+                      "upstreamPath":  "js/pin_eyes.js",
+                      "path":  "js/pin_eyes.js",
+                      "sha256":  "f8565a1c32694dbb9bee1aa50fea1191af70e500c3bd1a44c04712cfc3a10b38",
+                      "bytes":  8864
+                  },
+                  {
+                      "upstreamPath":  "js/pose.js",
+                      "path":  "js/pose.js",
+                      "sha256":  "91c45152397f41fc2bebb042eb3455d8abd2ca0bccb2f47c54db9394ce147ddb",
+                      "bytes":  4227
+                  },
+                  {
+                      "upstreamPath":  "js/presets.js",
+                      "path":  "js/presets.js",
+                      "sha256":  "0c99a5369f2c9cf2a5c9781f2a0449adf072ad302fd9e13cf27f7c068cc06faa",
+                      "bytes":  12182
+                  },
+                  {
+                      "upstreamPath":  "js/render.js",
+                      "path":  "js/render.js",
+                      "sha256":  "190099140b3746fc18723d28d621732bea4ac495557315c3f68eea7896590b3d",
+                      "bytes":  23352
+                  },
+                  {
+                      "upstreamPath":  "js/rig.js",
+                      "path":  "js/rig.js",
+                      "sha256":  "578881f3cc8ed8bb7fe235978f71eb99a4022b2089c59239451676c3983cd920",
+                      "bytes":  42554
+                  },
+                  {
+                      "upstreamPath":  "js/rig_leg.js",
+                      "path":  "js/rig_leg.js",
+                      "sha256":  "2ec6104b5f0ec2c33a25726a73fd7e01f7222cf30225c4fb745e1a45097263ac",
+                      "bytes":  2877
+                  },
+                  {
+                      "upstreamPath":  "js/rng.js",
+                      "path":  "js/rng.js",
+                      "sha256":  "dd2112f7b44bb7a5039f886731a5336f8a3119d0441725c996cd7ebb704641fa",
+                      "bytes":  1012
+                  },
+                  {
+                      "upstreamPath":  "js/state.js",
+                      "path":  "js/state.js",
+                      "sha256":  "a1d8f5149b464c5465a5e8fc5d93d36333332155ad0b0299b404e0b49a096010",
+                      "bytes":  5572
+                  },
+                  {
+                      "upstreamPath":  "js/sway.js",
+                      "path":  "js/sway.js",
+                      "sha256":  "b58fedd4f0e1a8224cb4a6514ebaf2081eea0d0847855ffdea77e581cb714847",
+                      "bytes":  14125
+                  },
+                  {
+                      "upstreamPath":  "js/testhooks.js",
+                      "path":  "js/testhooks.js",
+                      "sha256":  "ed62b8e363f8fea557383c6735e2472710e9a75684bb0d55606e096d1d248a15",
+                      "bytes":  6730
+                  },
+                  {
+                      "upstreamPath":  "js/ui.js",
+                      "path":  "js/ui.js",
+                      "sha256":  "8fe8e502c1e3894ee3c3a2d7eb54130a944f49614707d263c4c528c692e97abc",
+                      "bytes":  46183
+                  },
+                  {
+                      "upstreamPath":  "js/urlopts.js",
+                      "path":  "js/urlopts.js",
+                      "sha256":  "bc20c982d5b4b7dbf6c7bc41028e9e986b7cf8987ec1ff4467fc047fec8e511f",
+                      "bytes":  7925
+                  }
+              ]
+}
