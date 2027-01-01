@@ -3,7 +3,7 @@ import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { useFonts } from 'expo-font';
 import * as Notifications from 'expo-notifications';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ComponentType } from 'react';
 import { Platform, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fontAssets } from './fonts';
@@ -17,7 +17,8 @@ import { ConversationScreen } from './screens/ConversationScreen';
 import { HomeScreen } from './screens/HomeScreen';
 import { InboxScreen } from './screens/InboxScreen';
 import { SettingsScreen } from './screens/SettingsScreen';
-import { typography, type Palette } from './theme';
+import { ActivityIcon, CharlotteIcon, InboxIcon, type IconProps } from './components/Icons';
+import { fonts, radii, typography, type Palette } from './theme';
 import { useAppTheme } from './theme-context';
 
 export type RootStackParamList = { Tabs: NavigatorScreenParams<TabParamList> | undefined; Settings: undefined; Conversation: { storedId: string } };
@@ -35,35 +36,52 @@ function navigationTheme(palette: Palette, dark: boolean): Theme {
       ...base.colors,
       primary: palette.accentText,
       background: palette.canvas,
-      card: palette.surface3,
+      card: dark ? palette.surface1 : palette.surface3,
       text: palette.ink1,
-      border: palette.surface2,
+      border: palette.hairline,
       notification: palette.error,
     },
   };
 }
+
+/** 고른 탭은 데스크톱 탐색 항목처럼 accentTint 알약으로 표시한다. */
+const tabIcon = (Icon: ComponentType<IconProps>, palette: Palette) => ({ focused }: { focused: boolean }) =>
+  <View style={[styles.tabPill, { backgroundColor: focused ? palette.accentTint : 'transparent' }]}>
+    <Icon size={20} color={focused ? palette.accentText : palette.ink3} />
+  </View>;
 
 // 탭 바 배경은 데스크톱 기준으로 라이트는 surface3, 다크는 surface1을 쓴다.
 function TabNavigator({ palette, dark }: { palette: Palette; dark: boolean }) {
   const { stage } = useHermes();
   const insets = useSafeAreaInsets();
   const { fontScale } = useWindowDimensions();
+  // 숫자 배지는 아이콘을 가리지 않게 130%까지만 커진다. 건수는 접근성 이름으로도 전한다.
+  const badgeScale = Math.min(Math.max(1, fontScale), 1.3);
+  const badgeSize = 18 * badgeScale;
   return <Tab.Navigator
     screenOptions={{
       headerShown: false,
       tabBarActiveTintColor: palette.accentText,
       tabBarInactiveTintColor: palette.ink3,
-      tabBarStyle: { height: Math.max(56, 20 * fontScale + 20) + insets.bottom, backgroundColor: dark ? palette.surface1 : palette.surface3, borderTopColor: palette.surface2 },
+      tabBarStyle: { height: Math.max(64, 22 * fontScale + 32) + insets.bottom, backgroundColor: dark ? palette.surface1 : palette.surface3, borderTopColor: palette.hairline, borderTopWidth: 1 },
       tabBarHideOnKeyboard: true,
-      tabBarIcon: () => null,
-      tabBarIconStyle: { display: 'none' },
-      tabBarItemStyle: { minHeight: 44, justifyContent: 'center', overflow: 'hidden' },
-      tabBarLabelStyle: { ...typography.secondary, marginTop: 'auto', marginBottom: 'auto' },
+      // 넓은 창에서 라벨이 아이콘 옆으로 가면 숫자 배지가 라벨을 덮는다.
+      tabBarLabelPosition: 'below-icon',
+      tabBarItemStyle: { minHeight: 44, justifyContent: 'center' },
+      tabBarIconStyle: styles.tabPill,
+      tabBarLabelStyle: typography.captionStrong,
     }}>
-    <Tab.Screen name="Charlotte" component={HomeScreen} options={{ tabBarLabel: '샬럿' }} />
-    <Tab.Screen name="Inbox" component={InboxScreen} options={{ tabBarLabel: '대화함' }} />
+    <Tab.Screen name="Charlotte" component={HomeScreen} options={{ tabBarLabel: '샬럿', tabBarIcon: tabIcon(CharlotteIcon, palette) }} />
+    <Tab.Screen name="Inbox" component={InboxScreen} options={{ tabBarLabel: '대화함', tabBarIcon: tabIcon(InboxIcon, palette) }} />
     <Tab.Screen name="Activity" component={ActivityScreen} options={{
-      tabBarLabel: stage.waitingCount > 0 ? `활동 · ${stage.waitingCount}` : '활동',
+      tabBarLabel: '활동',
+      tabBarIcon: tabIcon(ActivityIcon, palette),
+      tabBarBadge: stage.waitingCount > 0 ? stage.waitingCount : undefined,
+      tabBarBadgeStyle: { backgroundColor: palette.warn, color: palette.onWarn, ...typography.badge, ...typography.tabularNums,
+        // 글자 확대가 다시 곱해지므로 크기와 줄 높이를 미리 나눠 배지 안에 맞춘다.
+        fontSize: 11 * badgeScale / fontScale, lineHeight: badgeSize / fontScale, height: badgeSize, minWidth: badgeSize, borderRadius: badgeSize / 2,
+        // 52 폭 알약에서 아이콘은 34에서 끝난다. 왼쪽을 고정해 확대하거나 두 자리가 돼도 바깥으로만 자라게 한다.
+        top: -4, start: 35, end: undefined },
       tabBarAccessibilityLabel: stage.waitingCount > 0 ? `활동, 대기 중인 요청 ${stage.waitingCount}건` : '활동',
     }} />
   </Tab.Navigator>;
@@ -115,9 +133,10 @@ export function AppNavigator() {
     <NavigationContainer ref={navigationRef} onReady={() => setNavReady(true)} theme={navigationTheme(palette, dark)}>
       <Stack.Navigator screenOptions={{
         animation: reduceMotion ? 'none' : 'default',
-        headerStyle: { backgroundColor: palette.surface3 },
+        headerStyle: { backgroundColor: dark ? palette.surface1 : palette.surface3 },
+        headerShadowVisible: false,
         headerTintColor: palette.ink1,
-        headerTitleStyle: { fontFamily: typography.title.fontFamily, fontSize: 17 },
+        headerTitleStyle: { fontFamily: fonts.SEMIBOLD, fontSize: 17 },
         contentStyle: { backgroundColor: palette.canvas },
       }}>
         <Stack.Screen name="Tabs" options={{ headerShown: false }}>
@@ -131,5 +150,6 @@ export function AppNavigator() {
 }
 
 const styles = StyleSheet.create({
+  tabPill: { minWidth: 52, height: 30, paddingHorizontal: 14, borderRadius: radii.full, alignItems: 'center', justifyContent: 'center' },
   placeholder: { flex: 1, alignItems: 'center', justifyContent: 'center' },
 });

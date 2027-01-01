@@ -42,6 +42,16 @@ describe('ActivityLog', () => {
     expect(changed).toHaveBeenCalledTimes(1);
   });
 
+  it('같은 key의 tool.start에 다른 turn 번호가 와도 기존 turn·at·기록 수를 바꾸지 않는다', () => {
+    const { log, changed, tick } = setup();
+    log.add({ key: 'live:old:start', kind: 'tool.start', runtimeSessionId: 'live', tool: 'shell', turn: 1 });
+    tick(50);
+    log.add({ key: 'live:old:start', kind: 'tool.start', runtimeSessionId: 'live', tool: 'shell', turn: 3 });
+    expect(log.list()).toHaveLength(1);
+    expect(log.list()[0]).toMatchObject({ key: 'live:old:start', turn: 1, at: 1_000 });
+    expect(changed).toHaveBeenCalledTimes(1);
+  });
+
   it('상한으로 밀려난 key도 다시 들어오면 무시한다', () => {
     const { log } = setup(1);
     log.add({ key: 'old', kind: 'turn' });

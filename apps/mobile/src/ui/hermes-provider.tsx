@@ -15,6 +15,7 @@ import type { SendResult, SessionHints } from '../core/sessions/session-state';
 import { toUserMessage } from './error-message';
 import { makeHermesActions } from './hermes-actions';
 import { InflightDrafts } from './inflight-drafts';
+import type { RequestIdentity } from './request-lifecycle';
 import { deriveStage } from './stage-status';
 
 export interface ListState {
@@ -81,8 +82,8 @@ export interface HermesApi {
   interrupt(storedId: string): Promise<void>;
   leave(storedId: string): void;
   // 거절하면 Korean Error를 던진다. 자동 재시도는 하지 않는다.
-  respondApproval(wireId: string, choice: ApprovalChoice, include?: number[]): Promise<void>;
-  respondClarify(wireId: string, answers: Record<string, string>): Promise<void>;
+  respondApproval(wireId: string, choice: ApprovalChoice, include?: number[], identity?: RequestIdentity): Promise<void>;
+  respondClarify(wireId: string, answers: Record<string, string>, identity?: RequestIdentity): Promise<void>;
   list: ListState;
   refreshList(): Promise<void>;
   refreshData(): Promise<void>;
@@ -451,7 +452,7 @@ export function HermesProvider({ children }: { children: ReactNode }) {
   const pins = useMemo(() => mergePinsWithList(rawPins, list.sessions.map(item => ({ id: item.id, title: item.title ?? undefined, preview: item.preview }))), [rawPins, list.sessions]);
 
   // 레지스트리 메서드는 스냅샷과 무관하게 정체성을 유지한다.
-  const actions = useMemo(() => makeHermesActions(current), [current]);
+  const actions = useMemo(() => makeHermesActions(current, () => scopeRef.current), [current]);
 
   const api = useMemo<HermesApi>(() => ({
     snap, connectionCycle: renderedConnectionCycle, getConnectionCycle, stage, stageTick: tick, busy, error,

@@ -42,6 +42,12 @@ export interface RequestView extends PendingRequest {
   title?: string;
 }
 
+/** 응답 시점에 기대하는 요청 수명과 소유자. */
+export interface ExpectedRequestTarget {
+  seq?: number;
+  owner?: string;
+}
+
 export interface RegistrySnapshot {
   auth: { phase: string; signingIn: boolean; authenticated: boolean; notice: string };
   connection: LinkState;
@@ -174,7 +180,9 @@ export class SessionRegistry {
       sleep: ms => (this.deps.sleep ?? (wait => new Promise<void>(resolve => setTimeout(resolve, wait))))(ms),
       changed: () => this.publish(),
       activity: entry => this.activityLog.add(entry),
+      rebindActivityTurn: (key, turn) => this.activityLog.rebindTurn(key, turn),
       ended: state => this.onEnded(state),
+      completeNotice: (state, status) => { if (state.wantsResume) this.notice({ kind: status, storedId: state.storedId }); },
       focused: () => this.focused,
       authenticated: () => this.authState.authenticated,
       visible: () => this.visible,
@@ -686,7 +694,7 @@ export class SessionRegistry {
     if (event.type === 'message.complete') {
       const owner = [...this.states.values()].find(state => state.runtimeId === event.session_id && state.wantsResume);
       const status = typeof payload.status === 'string' && payload.status ? payload.status : 'complete';
-      if (owner && !owner.opening && owner.snapshot.running && (status === 'complete' || status === 'error')) {
+      if (owner?.isCurrentCompleteEvent(event) && (status === 'complete' || status === 'error')) {
         this.notice({ kind: status, storedId: owner.storedId });
       }
     }
@@ -921,10 +929,22 @@ export class SessionRegistry {
     this.publish();
   }
 
+  private currentRequestOwner(runtimeSessionId: string): string {
+    const ownerState = [...this.states.values()].find(candidate => candidate.runtimeId === runtimeSessionId);
+    return ownerState ? ownerState.storedId : `runtime:${runtimeSessionId}`;
+  }
+
+  private matchRequestTarget(entry: PendingRequest, expected?: ExpectedRequestTarget): boolean {
+    if (!expected) return true;
+    if (expected.seq !== undefined && entry.seq !== expected.seq) return false;
+    if (expected.owner !== undefined && this.currentRequestOwner(entry.runtimeSessionId) !== expected.owner) return false;
+    return true;
+  }
+
   /** 허용·질문 요청에 답한다. 전송 전 검사와 거절 문구는 RequestBook이 정한다. */
-  async respondApproval(wireId: string, choice: ApprovalChoice, include?: number[]): Promise<void> {
+  async respondApproval(wireId: string, choice: ApprovalChoice, include?: number[], expected?: ExpectedRequestTarget): Promise<void> {
     const entry = this.requests.list().find(candidate => candidate.wireId === wireId);
-    if (!entry || entry.kind !== 'approval') throw new Error('이미 처리된 요청이에요.');
+    if (!entry || entry.kind !== 'approval' || !this.matchRequestTarget(entry, expected)) throw new Error('이미 처리된 요청이에요.');
     const normalizedInclude = normalizeApprovalInclude(entry.jobs, choice, include);
     const linkOpen = this.authState.authenticated && this.link?.state === 'open';
     if (entry.source === 'canonical-prompt') {
@@ -941,17 +961,17 @@ export class SessionRegistry {
           choice,
           ...(normalizedInclude ? { include: normalizedInclude } : {}),
         }, APPROVAL_RESPOND_TIMEOUT_MS);
-      });
+      }, expected?.seq);
       this.logAnswered(entry);
       return;
     }
-    await this.requests.respond(wireId, approvalResult(choice, normalizedInclude), this.generation, linkOpen);
+    await this.requests.respond(wireId, approvalResult(choice, normalizedInclude), this.generation, linkOpen, undefined, expected?.seq);
     this.logAnswered(entry);
   }
 
-  async respondClarify(wireId: string, answers: Record<string, string>): Promise<void> {
+  async respondClarify(wireId: string, answers: Record<string, string>, expected?: ExpectedRequestTarget): Promise<void> {
     const entry = this.requests.list().find(candidate => candidate.wireId === wireId);
-    if (!entry || entry.kind !== 'clarify') throw new Error('이미 처리된 요청이에요.');
+    if (!entry || entry.kind !== 'clarify' || !this.matchRequestTarget(entry, expected)) throw new Error('이미 처리된 요청이에요.');
     const linkOpen = this.authState.authenticated && this.link?.state === 'open';
     if (entry.source === 'canonical-prompt') {
       const answer = canonicalClarifyAnswer(entry.questions, answers);
@@ -967,11 +987,11 @@ export class SessionRegistry {
           prompt_id: promptId,
           answer,
         }, APPROVAL_RESPOND_TIMEOUT_MS);
-      });
+      }, expected?.seq);
       this.logAnswered(entry);
       return;
     }
-    await this.requests.respond(wireId, clarifyResult(entry.questions, answers), this.generation, linkOpen);
+    await this.requests.respond(wireId, clarifyResult(entry.questions, answers), this.generation, linkOpen, undefined, expected?.seq);
     this.logAnswered(entry);
   }
 
