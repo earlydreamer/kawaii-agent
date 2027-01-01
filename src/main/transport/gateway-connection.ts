@@ -540,9 +540,9 @@ export class GatewayConnection {
   }
 
   /** 설치된 스킬의 SKILL.md 원문을 읽는다. 읽기 전용 — 본문을 실행하거나 쓰지 않는다. */
-  async getSkillContent(name: string, profileId?: string): Promise<unknown> {
+  async getSkillContent(name: string, profileId?: string, path?: string): Promise<unknown> {
     if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해요.");
-    const query = `?name=${encodeURIComponent(name)}${profileId ? `&profile=${encodeURIComponent(profileId)}` : ""}`;
+    const query = `?name=${encodeURIComponent(name)}${profileId ? `&profile=${encodeURIComponent(profileId)}` : ""}${path ? `&path=${encodeURIComponent(path)}` : ""}`;
     return this.auth.requestJson(`/api/skills/content${query}`, "GET", true);
   }
 
@@ -603,10 +603,10 @@ export class GatewayConnection {
   }
 
   /** 기존 스킬의 SKILL.md 전체 교체. 대상 존재 여부·검증·스캔은 서버 권한이다. */
-  async updateSkillContent(name: string, content: string, profileId?: string): Promise<unknown> {
+  async updateSkillContent(name: string, content: string, profileId?: string, path?: string): Promise<unknown> {
     if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해요.");
     return this.auth.requestJson("/api/skills/content", "PUT", true,
-      { name, content, ...(profileId ? { profile: profileId } : {}) });
+      { name, content, ...(profileId ? { profile: profileId } : {}), ...(path ? { path } : {}) });
   }
 
   /**
@@ -619,10 +619,10 @@ export class GatewayConnection {
       { id: name, ...(profileId ? { profile: profileId } : {}) });
   }
 
-  async setProfileSkillEnabled(name: string, enabled: boolean, profileId?: string): Promise<unknown> {
+  async setProfileSkillEnabled(name: string, enabled: boolean, profileId?: string, path?: string): Promise<unknown> {
     if (!this.rpc || !this.auth) throw new Error("Gateway 연결이 필요해요.");
     const query = profileId ? `?profile=${encodeURIComponent(profileId)}` : "";
-    return this.auth.requestJson(`/api/skills/toggle${query}`, "PUT", true, { name, enabled });
+    return this.auth.requestJson(`/api/skills/toggle${query}`, "PUT", true, { name, enabled, ...(path ? { path } : {}) });
   }
 
   async listMcpServers(profileId?: string): Promise<unknown> {

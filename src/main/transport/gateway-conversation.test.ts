@@ -1845,4 +1845,114 @@ describe("canonical conversation wire", () => {
     await legacy.respondApproval("srv-req-2", "deny", [2]);
     expect(answerServerRequest).toHaveBeenLastCalledWith("srv-2", "live-leg", { choice: "deny", all: false });
   });
+
+  it("maps extended approval context and blocks allowing malformed jobs across all paths", async () => {
+    const f = canonicalSetup();
+    await f.conversation.open();
+    await f.conversation.submit("check");
+    const boundary = {
+      host: "device",
+      availability: "verified",
+      mounts: { scope: "listed", source: "configured", paths: ["/work"] },
+      network: { policy: "off", source: "verified" },
+    };
+    const effect = { action: "send", recipients: ["ops@example.com"], reversible: null };
+    const malformedJobs = [{ index: 0, name: "invalid" }];
+    f.conversation.event({
+      type: "approval.request",
+      session_id: "s1",
+      execution_generation: 4,
+      payload: {
+        prompt_id: "bad-canon",
+        execution_generation: 4,
+        approval_kind: "schedule",
+        runs_on: "user device",
+        boundary,
+        effect,
+        jobs: malformedJobs,
+        choices: ["once", "deny"],
+      },
+    } as never);
+    expect(f.conversation.getPendingActions()[0]).toMatchObject({
+      actionId: "bad-canon",
+      runsOn: "user device",
+      boundary,
+      effect: { action: "send", recipients: ["ops@example.com"], reversible: null, unreadable: [] },
+    });
+    await expect(f.conversation.respondApproval("bad-canon", "once")).rejects.toThrow("거부만 할 수 있어요");
+    await f.conversation.respondApproval("bad-canon", "deny");
+    expect(f.request).toHaveBeenLastCalledWith("approval.respond", {
+      session_id: "s1",
+      prompt_id: "bad-canon",
+      choice: "deny",
+      execution_generation: 4,
+      profile: "profile",
+    });
+
+    const answerServerRequest = vi.fn(async () => undefined);
+    const req = vi.fn(async (method: string) => {
+      if (method === "session.create") return { session_id: "live-bad", stored_session_id: "stored-bad", messages: [], info: {} };
+      if (method === "approval.respond") return { resolved: true };
+      return { status: "streaming" };
+    });
+    const legacy = new GatewayConversation(req as GatewayRequest, () => undefined, async () => undefined, "charlotte", undefined, undefined, undefined, answerServerRequest);
+    await legacy.open();
+    await legacy.submit("hi");
+    legacy.event({ type: "approval.request", session_id: "live-bad", payload: { request_id: "leg-bad", kind: "schedule", jobs: malformedJobs, choices: ["once", "deny"] } } as never);
+    await expect(legacy.respondApproval("leg-bad", "once")).rejects.toThrow("거부만 할 수 있어요");
+    await legacy.respondApproval("leg-bad", "deny");
+    expect(req).toHaveBeenLastCalledWith("approval.respond", { session_id: "live-bad", request_id: "leg-bad", choice: "deny", all: false });
+
+    legacy.event({ type: "approval.request", session_id: "live-bad", serverRequestId: "srv-bad", payload: { request_id: "srv-req-bad", kind: "schedule", jobs: malformedJobs, choices: ["once", "deny"] } } as never);
+    await expect(legacy.respondApproval("srv-req-bad", "once")).rejects.toThrow("거부만 할 수 있어요");
+    await legacy.respondApproval("srv-req-bad", "deny");
+    expect(answerServerRequest).toHaveBeenLastCalledWith("srv-bad", "live-bad", { choice: "deny", all: false });
+  });
+
+  it("emits run.connection-gap for unnamed canonical approval targets without locking idle sessions", async () => {
+    const f = canonicalSetup();
+    f.request.mockImplementation(async (method: string) => {
+      if (method === "session.create" || method === "session.resume") {
+        return {
+          session_id: "s1",
+          stored_session_id: "stored",
+          messages: [],
+          info: {},
+          revision: 2,
+          execution_generation: 4,
+          subscription_id: "sub1",
+          prompts: [{ kind: "approval", prompt_id: "snap-unnamed", execution_generation: 4, approval_kind: "access", choices: ["once", "deny"] }],
+        };
+      }
+      if (method === "prompt.submit") return { status: "started", execution_generation: 5 };
+      return {};
+    });
+    await f.conversation.open();
+    const snapGap = f.events.find((event) => event.type === "run.connection-gap");
+    expect(snapGap).toMatchObject({
+      type: "run.connection-gap",
+      message: "서버가 대상 경로·호스트 없는 권한 승인 요청을 보내 카드를 표시하지 못했어요.",
+    });
+    expect(f.events.findIndex((event) => event.type === "session.ready")).toBeLessThan(f.events.findIndex((event) => event.type === "run.connection-gap"));
+    expect(f.conversation.getPendingActions()).toEqual([]);
+    expect(f.conversation.busy).toBe(false);
+
+    await f.conversation.submit("next turn");
+    expect(f.request).toHaveBeenCalledWith("prompt.submit", expect.objectContaining({ session_id: "s1", text: "next turn" }));
+
+    f.conversation.event({
+      type: "approval.request",
+      session_id: "s1",
+      execution_generation: 5,
+      payload: { prompt_id: "live-unnamed", execution_generation: 5, approval_kind: "network", choices: ["once", "deny"] },
+    } as never);
+    f.conversation.event({
+      type: "approval.request",
+      session_id: "s1",
+      execution_generation: 5,
+      payload: { prompt_id: "live-unnamed", execution_generation: 5, approval_kind: "network", choices: ["once", "deny"] },
+    } as never);
+    expect(f.events.filter((event) => event.type === "run.connection-gap")).toHaveLength(2);
+    expect(f.conversation.getPendingActions()).toEqual([]);
+  });
 });

@@ -241,11 +241,19 @@ it("remote disconnect closes only the socket, never starts or stops a NAS proces
   expect(mocks.requestJson).toHaveBeenCalledWith(
     "/api/skills/toggle?profile=profile%2Fa%20%26%20b", "PUT", true, { name: "web/search", enabled: false },
   );
+  await connection.setProfileSkillEnabled("web/search", true, "profile/a & b", "/skills/alpha/web-search");
+  expect(mocks.requestJson).toHaveBeenCalledWith(
+    "/api/skills/toggle?profile=profile%2Fa%20%26%20b", "PUT", true, { name: "web/search", enabled: true, path: "/skills/alpha/web-search" },
+  );
   await connection.listProfileSkills();
   expect(mocks.requestJson).toHaveBeenCalledWith("/api/skills", "GET", true);
   await connection.getSkillContent("web/search", "profile/a & b");
   expect(mocks.requestJson).toHaveBeenCalledWith(
     "/api/skills/content?name=web%2Fsearch&profile=profile%2Fa%20%26%20b", "GET", true,
+  );
+  await connection.getSkillContent("web/search", "profile/a & b", "/skills/alpha/web-search");
+  expect(mocks.requestJson).toHaveBeenCalledWith(
+    "/api/skills/content?name=web%2Fsearch&profile=profile%2Fa%20%26%20b&path=%2Fskills%2Falpha%2Fweb-search", "GET", true,
   );
   await connection.getSkillContent("plain");
   expect(mocks.requestJson).toHaveBeenCalledWith("/api/skills/content?name=plain", "GET", true);
@@ -259,6 +267,10 @@ it("remote disconnect closes only the socket, never starts or stops a NAS proces
   await connection.updateSkillContent("skill/one", "new body", "profile/c");
   expect(mocks.requestJson).toHaveBeenCalledWith(
     "/api/skills/content", "PUT", true, { name: "skill/one", content: "new body", profile: "profile/c" },
+  );
+  await connection.updateSkillContent("skill/one", "new body", "profile/c", "/skills/alpha/skill-one");
+  expect(mocks.requestJson).toHaveBeenCalledWith(
+    "/api/skills/content", "PUT", true, { name: "skill/one", content: "new body", profile: "profile/c", path: "/skills/alpha/skill-one" },
   );
   await connection.deleteSkillNode("skill/one", "profile/c");
   expect(mocks.requestJson).toHaveBeenCalledWith(

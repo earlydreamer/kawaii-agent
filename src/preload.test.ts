@@ -204,6 +204,25 @@ describe("skills hub preload IPC", () => {
   });
 });
 
+describe("profile skills path preload IPC", () => {
+  it("omits undefined path arguments and forwards explicit skill paths last", async () => {
+    const target = { baseUrl: "https://hermes.example", profileId: "charlotte" };
+    electronMock.ipcRenderer.invoke.mockClear();
+    await electronMock.exposed.api?.setProfileSkillEnabled("dup-skill", false, target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenLastCalledWith("profile-skills:set-enabled", "dup-skill", false, target);
+    await electronMock.exposed.api?.setProfileSkillEnabled("dup-skill", false, target, "/skills/alpha/dup-skill");
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenLastCalledWith("profile-skills:set-enabled", "dup-skill", false, target, "/skills/alpha/dup-skill");
+    await electronMock.exposed.api?.getSkillContent("dup-skill", target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenLastCalledWith("profile-skills:content", "dup-skill", target);
+    await electronMock.exposed.api?.getSkillContent("dup-skill", target, "/skills/alpha/dup-skill");
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenLastCalledWith("profile-skills:content", "dup-skill", target, "/skills/alpha/dup-skill");
+    await electronMock.exposed.api?.updateProfileSkillContent("dup-skill", "body", target);
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenLastCalledWith("profile-skills:update-content", "dup-skill", "body", target);
+    await electronMock.exposed.api?.updateProfileSkillContent("dup-skill", "body", target, "/skills/alpha/dup-skill");
+    expect(electronMock.ipcRenderer.invoke).toHaveBeenLastCalledWith("profile-skills:update-content", "dup-skill", "body", target, "/skills/alpha/dup-skill");
+  });
+});
+
 describe("credential and oauth preload IPC", () => {
   it("forwards env list/set/delete/reveal, validation, toolset env, and oauth channels", async () => {
     const target = { baseUrl: "https://nas.example", profileId: "charlotte" };

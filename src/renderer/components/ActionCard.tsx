@@ -17,7 +17,13 @@ import {
   setScheduleSelection,
   subscribeScheduleSelections,
 } from "../lib/schedule-selection";
-import type { ApprovalTarget } from "../../shared/approval-target";
+import {
+  formatApprovalBoundaryRows,
+  formatApprovalEffectRows,
+  type ApprovalBoundary,
+  type ApprovalEffect,
+  type ApprovalTarget,
+} from "../../shared/approval-target";
 
 function hasCoveringModalDialog(...ownRoots: Array<HTMLElement | null>): boolean {
   const modals = document.querySelectorAll<HTMLElement>('[aria-modal="true"]');
@@ -373,6 +379,11 @@ export function ActionCard({
           : isScheduleCard && action?.description ? <p className="approval-description">{action.description}</p>
           : <pre>{action?.command || "세부 명령은 Hermes가 제공하지 않았어요."}</pre>}
         {action?.why ? <p className="approval-why">{action.why}</p> : null}
+        {action ? <ApprovalContextView
+          runsOn={action.runsOn}
+          boundary={action.boundary}
+          effect={action.effect}
+        /> : null}
         {action?.optional ? <p className="approval-optional">대화를 이어서 보내면 이 제안은 닫혀요.</p> : null}
         </>}
       </div>
@@ -510,6 +521,33 @@ export function ActionCard({
       </div>
       </>}
     </>
+  );
+}
+
+/** 승인 카드 확장 맥락(실행 위치·샌드박스 경계·외부 영향). 설명과 요청 이유는 위에서 이미 표시한다. */
+function ApprovalContextView({
+  runsOn,
+  boundary,
+  effect,
+}: {
+  runsOn?: string;
+  boundary?: ApprovalBoundary;
+  effect?: ApprovalEffect;
+}) {
+  const rows: Array<{ label: string; value: string }> = [];
+  if (runsOn) rows.push({ label: "실행 위치", value: runsOn });
+  if (boundary) rows.push(...formatApprovalBoundaryRows(boundary));
+  if (effect) rows.push(...formatApprovalEffectRows(effect));
+  if (rows.length === 0) return null;
+  return (
+    <dl className="approval-context">
+      {rows.map((row) => (
+        <div key={row.label} className="approval-context-row">
+          <dt>{row.label}</dt>
+          <dd>{row.value}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 

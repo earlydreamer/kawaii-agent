@@ -5,11 +5,15 @@
  */
 import { type CanonicalPrompt } from '../../../../../src/shared/canonical-protocol';
 import {
+  approvalContext,
   approvalNamesNothing,
   approvalTarget,
   escapeMultilineWireText,
+  hasMalformedApprovalJobs,
   parseApprovalJobs,
   parseApprovalKind,
+  type ApprovalBoundary,
+  type ApprovalEffect,
   type ApprovalJob,
   type ApprovalKind,
   type ApprovalTarget,
@@ -38,8 +42,12 @@ export interface ParsedRequest {
   target?: ApprovalTarget;
   approvalKind?: ApprovalKind;
   jobs?: ApprovalJob[];
+  malformedJobs?: boolean;
   why?: string;
   optional?: boolean;
+  runsOn?: string;
+  boundary?: ApprovalBoundary;
+  effect?: ApprovalEffect;
   /** approval만. 알려진 값만, 서버 순서 유지. clarify는 []. */
   choices: ApprovalChoice[];
   /** clarify만. approval은 []. */
@@ -108,8 +116,10 @@ export function parseServerRequest(id: string, method: string, params: Record<st
     if (approvalNamesNothing(kindCheck)) return undefined;
     const target = approvalTarget(kindCheck);
     const jobs = parseApprovalJobs(params.jobs);
+    const malformedJobs = hasMalformedApprovalJobs(params.jobs);
     const why = escapeMultilineWireText(params.why);
     const optional = params.optional === true;
+    const { runsOn, boundary, effect } = approvalContext(params);
     return {
       wireId: id,
       kind: 'approval',
@@ -120,8 +130,12 @@ export function parseServerRequest(id: string, method: string, params: Record<st
       ...(target ? { target } : {}),
       ...(approvalKind ? { approvalKind } : {}),
       ...(jobs ? { jobs } : {}),
+      ...(malformedJobs ? { malformedJobs: true } : {}),
       ...(why ? { why } : {}),
       ...(optional ? { optional: true } : {}),
+      ...(runsOn ? { runsOn } : {}),
+      ...(boundary ? { boundary } : {}),
+      ...(effect ? { effect } : {}),
       choices,
       questions: [],
     };

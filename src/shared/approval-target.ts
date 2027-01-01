@@ -11,6 +11,42 @@ export interface ApprovalJob {
   summary: string;
 }
 
+export interface ApprovalBoundaryMounts {
+  scope: "host" | "device" | "listed" | "unknown";
+  source: "verified" | "configured" | "unknown";
+  paths?: string[];
+  hostAccess?: boolean;
+}
+
+export interface ApprovalBoundaryNetwork {
+  policy: "unrestricted" | "on" | "off" | "unknown";
+  source: "verified" | "configured" | "unknown";
+}
+
+export interface ApprovalBoundary {
+  host: "tool_host" | "device";
+  availability: "verified" | "configured" | "unavailable" | "unknown";
+  mounts: ApprovalBoundaryMounts;
+  network: ApprovalBoundaryNetwork;
+}
+
+export interface ApprovalEffect {
+  action: "send" | "draft" | "delete";
+  recipients: string[];
+  account?: string;
+  reversible?: boolean | null;
+  unreadable: string[];
+}
+
+export interface ApprovalContext {
+  approvalKind?: ApprovalKind;
+  jobs?: ApprovalJob[];
+  why?: string;
+  runsOn?: string;
+  boundary?: ApprovalBoundary;
+  effect?: ApprovalEffect;
+}
+
 /**
  * 승인 요청이 명령이 아니라 폴더(`access`)나 사이트(`network`)를 묻는 경우의 대상.
  * 공식 v0.23.4 `ApprovalRequestParams.kind`와 Desktop `store/prompts.ts`의 `approvalKindFields`를 따른다.
@@ -21,6 +57,16 @@ export type ApprovalTarget =
   | { kind: "network"; host: string; label?: string; risk?: string };
 
 const APPROVAL_KINDS = new Set<ApprovalKind>(["command", "access", "network", "schedule", "schedule_edit"]);
+const BOUNDARY_HOSTS = new Set<string>(["tool_host", "device"]);
+const BOUNDARY_AVAILABILITIES = new Set<string>(["verified", "configured", "unavailable", "unknown"]);
+const MOUNT_SCOPES = new Set<string>(["host", "device", "listed", "unknown"]);
+const BOUNDARY_SOURCES = new Set<string>(["verified", "configured", "unknown"]);
+const NETWORK_POLICIES = new Set<string>(["unrestricted", "on", "off", "unknown"]);
+const EFFECT_ACTIONS = new Set<string>(["send", "draft", "delete"]);
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+}
 
 export function parseApprovalKind(value: unknown): ApprovalKind | undefined {
   return typeof value === "string" && APPROVAL_KINDS.has(value as ApprovalKind)
@@ -138,4 +184,145 @@ export function approvalTarget(payload: Record<string, unknown>): ApprovalTarget
 /** 폴더·사이트 요청인데 대상을 밝히지 않은 경우. 공식 계약상 카드 없이 오류로 거절한다. */
 export function approvalNamesNothing(payload: Record<string, unknown>): boolean {
   return isTargetKind(payload.kind) && !approvalTarget(payload);
+}
+
+/** True when the server sent a non-empty `jobs` array whose entries all failed validation. */
+export function hasMalformedApprovalJobs(value: unknown): boolean {
+  return Array.isArray(value) && value.length > 0 && !parseRawApprovalJobs(value);
+}
+
+export function parseApprovalBoundary(value: unknown): ApprovalBoundary | undefined {
+  const row = asRecord(value);
+  if (!row) return undefined;
+  const mountsRaw = asRecord(row.mounts);
+  const networkRaw = asRecord(row.network);
+  if (!mountsRaw || !networkRaw) return undefined;
+  if (typeof row.host !== "string" || !BOUNDARY_HOSTS.has(row.host)) return undefined;
+  if (typeof row.availability !== "string" || !BOUNDARY_AVAILABILITIES.has(row.availability)) return undefined;
+  if (typeof mountsRaw.scope !== "string" || !MOUNT_SCOPES.has(mountsRaw.scope)) return undefined;
+  if (typeof mountsRaw.source !== "string" || !BOUNDARY_SOURCES.has(mountsRaw.source)) return undefined;
+  if (typeof networkRaw.policy !== "string" || !NETWORK_POLICIES.has(networkRaw.policy)) return undefined;
+  if (typeof networkRaw.source !== "string" || !BOUNDARY_SOURCES.has(networkRaw.source)) return undefined;
+  const paths = Array.isArray(mountsRaw.paths)
+    ? mountsRaw.paths.map((entry) => nameText(entry)).filter((entry): entry is string => Boolean(entry))
+    : undefined;
+  return {
+    host: row.host as ApprovalBoundary["host"],
+    availability: row.availability as ApprovalBoundary["availability"],
+    mounts: {
+      scope: mountsRaw.scope as ApprovalBoundaryMounts["scope"],
+      source: mountsRaw.source as ApprovalBoundaryMounts["source"],
+      ...(paths !== undefined ? { paths } : {}),
+      ...(typeof mountsRaw.host_access === "boolean" ? { hostAccess: mountsRaw.host_access } : {}),
+    },
+    network: {
+      policy: networkRaw.policy as ApprovalBoundaryNetwork["policy"],
+      source: networkRaw.source as ApprovalBoundaryNetwork["source"],
+    },
+  };
+}
+
+export function parseApprovalEffect(value: unknown): ApprovalEffect | undefined {
+  const row = asRecord(value);
+  if (!row || typeof row.action !== "string" || !EFFECT_ACTIONS.has(row.action)) return undefined;
+  const recipients = Array.isArray(row.recipients)
+    ? row.recipients.map((entry) => nameText(entry)).filter((entry): entry is string => Boolean(entry))
+    : [];
+  const unreadable = Array.isArray(row.unreadable)
+    ? row.unreadable.map((entry) => nameText(entry)).filter((entry): entry is string => Boolean(entry))
+    : [];
+  const account = nameText(row.account);
+  const reversible = typeof row.reversible === "boolean" ? row.reversible : row.reversible === null ? null : undefined;
+  return {
+    action: row.action as ApprovalEffect["action"],
+    recipients,
+    ...(account ? { account } : {}),
+    ...(reversible !== undefined ? { reversible } : {}),
+    unreadable,
+  };
+}
+
+export function approvalContext(payload: Record<string, unknown>): ApprovalContext {
+  const approvalKind = parseApprovalKind(payload.approval_kind) ?? parseApprovalKind(payload.kind);
+  const jobs = parseApprovalJobs(payload.jobs);
+  const why = escapeMultilineWireText(payload.why);
+  const runsOn = wireText(payload.runs_on);
+  const boundary = parseApprovalBoundary(payload.boundary);
+  const effect = parseApprovalEffect(payload.effect);
+  return {
+    ...(approvalKind ? { approvalKind } : {}),
+    ...(jobs ? { jobs } : {}),
+    ...(why ? { why } : {}),
+    ...(runsOn ? { runsOn } : {}),
+    ...(boundary ? { boundary } : {}),
+    ...(effect ? { effect } : {}),
+  };
+}
+
+const BOUNDARY_SOURCE_LABEL: Record<ApprovalBoundaryMounts["source"], string> = {
+  verified: "확인됨",
+  configured: "설정 기준",
+  unknown: "확인 불가",
+};
+
+const BOUNDARY_HOST_LABEL: Record<ApprovalBoundary["host"], string> = {
+  tool_host: "도구 실행 호스트",
+  device: "사용자 컴퓨터",
+};
+
+const MOUNT_SCOPE_LABEL: Record<ApprovalBoundaryMounts["scope"], string> = {
+  host: "호스트 전체",
+  device: "사용자 컴퓨터 전체",
+  listed: "지정 경로만",
+  unknown: "확인 불가",
+};
+
+const NETWORK_POLICY_LABEL: Record<ApprovalBoundaryNetwork["policy"], string> = {
+  unrestricted: "제한 없음",
+  on: "허용",
+  off: "차단",
+  unknown: "확인 불가",
+};
+
+const EFFECT_ACTION_LABEL: Record<ApprovalEffect["action"], string> = {
+  send: "전송",
+  draft: "초안 저장",
+  delete: "삭제",
+};
+
+export function formatApprovalBoundaryRows(boundary: ApprovalBoundary): Array<{ label: string; value: string }> {
+  const availability = boundary.availability === "verified" ? "확인됨"
+    : boundary.availability === "configured" ? "설정 기준"
+      : boundary.availability === "unavailable" ? "사용 불가" : "확인 불가";
+  const mountDetail = boundary.mounts.scope === "listed"
+    ? Array.isArray(boundary.mounts.paths)
+      ? boundary.mounts.paths.length > 0
+        ? `${MOUNT_SCOPE_LABEL[boundary.mounts.scope]} (${boundary.mounts.paths.join(", ")})`
+        : `${MOUNT_SCOPE_LABEL[boundary.mounts.scope]} (마운트 없음)`
+      : `${MOUNT_SCOPE_LABEL[boundary.mounts.scope]} (경로 확인 불가)`
+    : MOUNT_SCOPE_LABEL[boundary.mounts.scope];
+  const hostAccess = boundary.mounts.hostAccess === true ? " · 호스트 접근 있음"
+    : boundary.mounts.hostAccess === false ? " · 호스트 접근 없음" : "";
+  return [
+    { label: "실행 환경", value: `${BOUNDARY_HOST_LABEL[boundary.host]} (${availability})` },
+    { label: "파일 범위", value: `${mountDetail}${hostAccess} · ${BOUNDARY_SOURCE_LABEL[boundary.mounts.source]}` },
+    { label: "네트워크", value: `${NETWORK_POLICY_LABEL[boundary.network.policy]} · ${BOUNDARY_SOURCE_LABEL[boundary.network.source]}` },
+  ];
+}
+
+export function formatApprovalEffectRows(effect: ApprovalEffect): Array<{ label: string; value: string }> {
+  const rows: Array<{ label: string; value: string }> = [
+    { label: "동작", value: EFFECT_ACTION_LABEL[effect.action] },
+    { label: "대상", value: effect.recipients.length > 0 ? effect.recipients.join(", ") : "확인 불가" },
+  ];
+  if (effect.account) rows.push({ label: "계정", value: effect.account });
+  if (typeof effect.reversible === "boolean") {
+    rows.push({ label: "되돌리기", value: effect.reversible ? "가능" : "불가" });
+  } else if (effect.reversible === null) {
+    rows.push({ label: "되돌리기", value: "확인 불가" });
+  }
+  if (effect.unreadable.length > 0) {
+    rows.push({ label: "확인 불가 항목", value: effect.unreadable.join(", ") });
+  }
+  return rows;
 }

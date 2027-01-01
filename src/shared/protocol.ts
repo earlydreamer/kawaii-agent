@@ -337,6 +337,10 @@ export interface ProfileSkillSummary {
   enabled: boolean;
   category?: string;
   provenance?: string;
+  /** Hermes v1.1.1+: skill folder path used to disambiguate duplicate skill names. */
+  path?: string;
+  /** Hermes v1.1.1+: revocation notice when blocked from loading or enabling. */
+  revoked?: string;
 }
 
 export interface ProfileSkillList {

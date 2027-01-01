@@ -48,13 +48,19 @@ const api: AgentClientApi = {
   deleteCronJob: (jobId, target) => ipcRenderer.invoke("cron-jobs:delete", jobId, target),
   getCronDeliveryTargets: (target) => ipcRenderer.invoke("cron-jobs:delivery-targets", target),
   getProfileSkills: (target) => ipcRenderer.invoke("profile-skills:list", target),
-  setProfileSkillEnabled: (name, enabled, target) => ipcRenderer.invoke("profile-skills:set-enabled", name, enabled, target),
-  getSkillContent: (name, target) => ipcRenderer.invoke("profile-skills:content", name, target),
+  setProfileSkillEnabled: (name, enabled, target, path) => path !== undefined
+    ? ipcRenderer.invoke("profile-skills:set-enabled", name, enabled, target, path)
+    : ipcRenderer.invoke("profile-skills:set-enabled", name, enabled, target),
+  getSkillContent: (name, target, path) => path !== undefined
+    ? ipcRenderer.invoke("profile-skills:content", name, target, path)
+    : ipcRenderer.invoke("profile-skills:content", name, target),
   createProfile: (name, opts, target) => ipcRenderer.invoke("profiles:create", name, opts, target),
   renameProfile: (name, newName, target) => ipcRenderer.invoke("profiles:rename", name, newName, target),
   deleteProfile: (name, target) => ipcRenderer.invoke("profiles:delete", name, target),
   createProfileSkill: (name, content, category, target) => ipcRenderer.invoke("profile-skills:create", name, content, category, target),
-  updateProfileSkillContent: (name, content, target) => ipcRenderer.invoke("profile-skills:update-content", name, content, target),
+  updateProfileSkillContent: (name, content, target, path) => path !== undefined
+    ? ipcRenderer.invoke("profile-skills:update-content", name, content, target, path)
+    : ipcRenderer.invoke("profile-skills:update-content", name, content, target),
   deleteProfileSkill: (name, target) => ipcRenderer.invoke("profile-skills:delete", name, target),
   listSkillHubSources: (target) => ipcRenderer.invoke("skills-hub:sources", target),
   searchSkillHub: (q, target) => ipcRenderer.invoke("skills-hub:search", q, target),

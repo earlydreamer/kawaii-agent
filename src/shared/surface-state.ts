@@ -1,6 +1,6 @@
 import type { DeliveryStatus, HarnessEvent } from "./events";
 import type { ApprovalChoice, ConnectionSummary, MessageImage } from "./protocol";
-import type { ApprovalJob, ApprovalKind, ApprovalTarget } from "./approval-target";
+import type { ApprovalBoundary, ApprovalEffect, ApprovalJob, ApprovalKind, ApprovalTarget } from "./approval-target";
 import type { GatewayNotice, SessionProgress } from "./session-progress";
 
 /** Stored-session anchor plus main-generated generation/run tokens; live IDs stay in main. */
@@ -27,6 +27,12 @@ export interface PendingAction extends ActionReference {
   why?: string;
   /** 대화를 이어서 보내면 자동으로 닫히는 선택 제안 카드 여부. */
   optional?: boolean;
+  /** 명령/권한이 실행되는 호스트 식별자. */
+  runsOn?: string;
+  /** 샌드박스 실행 환경·마운트·네트워크 경계 요약. */
+  boundary?: ApprovalBoundary;
+  /** 전송·초안 저장·삭제 등 외부 영향 요약. */
+  effect?: ApprovalEffect;
   /** 폴더·사이트 승인 카드의 대상. 없으면 명령/예약 카드다. */
   target?: ApprovalTarget;
   choices: ApprovalChoice[];

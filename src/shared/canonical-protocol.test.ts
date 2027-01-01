@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildCanonicalCreateParams, buildCanonicalResumeParams, buildCanonicalSubmitParams, CanonicalFenceStore,
-  classifyCanonicalAdmission, createWireId, normalizeCanonicalPrompt, parseCanonicalRefusal, synthesizeSnapshotPrompts, wireModeFromReady } from "./canonical-protocol";
+  classifyCanonicalAdmission, createWireId, isUnnamedCanonicalTargetPrompt, normalizeCanonicalPrompt, parseCanonicalRefusal, synthesizeSnapshotPrompts, wireModeFromReady } from "./canonical-protocol";
 import { escapeMultilineWireText, parseApprovalJobs } from "./approval-target";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -93,6 +93,32 @@ describe("canonical protocol", () => {
     expect(badMeta).not.toHaveProperty("remainingS");
     expect(badMeta).not.toHaveProperty("restored");
     expect(synthesizeSnapshotPrompts("s", { prompts: "bad" })).toEqual([]);
+    const boundary = {
+      host: "device",
+      availability: "verified",
+      mounts: { scope: "listed", source: "configured", paths: ["/work"] },
+      network: { policy: "off", source: "verified" },
+    };
+    const effect = { action: "send", recipients: ["ops@example.com"], reversible: null };
+    expect(normalizeCanonicalPrompt("approval", "s", {
+      ...approval,
+      runs_on: "user device",
+      boundary,
+      effect,
+      jobs: [{ index: 0, name: "broken" }],
+    })).toMatchObject({
+      params: {
+        runs_on: "user device",
+        boundary,
+        effect,
+        jobs: [{ index: 0, name: "broken" }],
+      },
+    });
+    expect(isUnnamedCanonicalTargetPrompt("approval", { prompt_id: "p-1", approval_kind: "access" })).toBe(true);
+    expect(isUnnamedCanonicalTargetPrompt("approval", { prompt_id: "p-2", approval_kind: "network", host: "  " })).toBe(true);
+    expect(isUnnamedCanonicalTargetPrompt("approval", { prompt_id: "p-3", approval_kind: "access", path: "/work" })).toBe(false);
+    expect(isUnnamedCanonicalTargetPrompt("approval", { prompt_id: "p-4", approval_kind: "command" })).toBe(false);
+    expect(isUnnamedCanonicalTargetPrompt("clarify", { prompt_id: "p-5", approval_kind: "access" })).toBe(false);
   });
   it("extracts only known structured refusal fields", () => {
     expect(parseCanonicalRefusal(4001, { reason: "revision_conflict", revision: 3, execution_generation: 5, confirm: "token", message: "secret" }))

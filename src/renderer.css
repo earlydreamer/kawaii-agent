@@ -2935,6 +2935,23 @@ button { cursor: pointer; }
 .approval-job-text span { color: var(--ink-2); }
 .docked-action .approval-jobs, .docked-action .approval-description, .docked-action .approval-why, .docked-action .approval-optional { margin: 0 12px; }
 .docked-action .approval-jobs, .docked-action .approval-description { border-radius: var(--radius-sm); background: var(--surface-1); }
+.docked-action .approval-jobs { max-height: 160px; overflow-y: auto; overscroll-behavior: contain; }
+.approval-context {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: var(--space-2) 0 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+  color: var(--ink-2);
+  font-size: var(--text-xs, 12px);
+}
+.docked-action .approval-context { margin: 6px 12px 0; padding: 6px 10px; }
+.approval-context-row { display: grid; grid-template-columns: auto 1fr; gap: 4px var(--space-3); min-width: 0; }
+.approval-context dt { color: var(--ink-3); white-space: nowrap; }
+.approval-context dd { margin: 0; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; color: var(--ink-1); }
 .action-buttons { flex-shrink: 0; margin-top: auto; padding-top: var(--space-4); display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
 .action-buttons-grow { flex: 1; }
 .action-menu-wrap { position: relative; }

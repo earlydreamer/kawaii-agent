@@ -345,12 +345,23 @@ it("reads profile skills, projects only listed fields and rejects a changed conn
   await expect(controller.skills.listProfileSkills({ ...target, profileId: "other" })).rejects.toThrow("서버와 프로필");
   expect(mocks.listProfileSkills).not.toHaveBeenCalled();
   const row = { name: "web-search", description: "검색", enabled: true, category: "research", provenance: "hub" };
-  mocks.listProfileSkills.mockResolvedValueOnce([{ ...row, usage: 7, path: "C:/private/SKILL.md" },
+  mocks.listProfileSkills.mockResolvedValueOnce([{ ...row, usage: 7, path: "/skills/alpha/web-search", revoked: "security advisory" },
     { name: "local", description: "", enabled: false, category: null, provenance: null }]);
   await expect(controller.skills.listProfileSkills(target)).resolves.toEqual({
-    skills: [row, { name: "local", description: "", enabled: false }], skipped: 0,
+    skills: [{ ...row, path: "/skills/alpha/web-search", revoked: "security advisory" }, { name: "local", description: "", enabled: false }], skipped: 0,
   });
   expect(mocks.listProfileSkills).toHaveBeenCalledWith(target.profileId);
+  mocks.listProfileSkills.mockResolvedValueOnce([
+    { ...row, name: "dup-skill", path: "/skills/alpha/dup-skill" },
+    { ...row, name: "dup-skill", path: "/skills/beta/dup-skill" },
+  ]);
+  await expect(controller.skills.listProfileSkills(target)).resolves.toEqual({
+    skills: [
+      { ...row, name: "dup-skill", path: "/skills/alpha/dup-skill" },
+      { ...row, name: "dup-skill", path: "/skills/beta/dup-skill" },
+    ],
+    skipped: 0,
+  });
   mocks.listProfileSkills.mockResolvedValueOnce([]);
   await expect(controller.skills.listProfileSkills(target)).resolves.toEqual({ skills: [], skipped: 0 });
 
@@ -397,10 +408,15 @@ it("changes only the current profile skill and guards stale or duplicate replies
     mocks.setProfileSkillEnabled.mockResolvedValueOnce(invalid);
     await expect(controller.skills.setProfileSkillEnabled("web-search", false, target)).rejects.toThrow("응답 형식");
   }
-  for (const [status, message] of [[405, "지원하지 않아"], [401, "변경할 권한"], [422, "거절했어요"]] as const) {
+  for (const [status, message] of [[405, "지원하지 않아"], [401, "변경할 권한"], [409, "변경할 수 없어요"], [422, "거절했어요"]] as const) {
     mocks.setProfileSkillEnabled.mockRejectedValueOnce(new GatewayAuthError(status));
     await expect(controller.skills.setProfileSkillEnabled("web-search", false, target)).rejects.toThrow(message);
   }
+  mocks.setProfileSkillEnabled.mockResolvedValueOnce({ ok: true, name: "dup-skill", enabled: false });
+  await controller.skills.setProfileSkillEnabled("dup-skill", false, target, "/skills/beta/dup-skill");
+  expect(mocks.setProfileSkillEnabled).toHaveBeenLastCalledWith("dup-skill", false, target.profileId, "/skills/beta/dup-skill");
+  mocks.setProfileSkillEnabled.mockRejectedValueOnce(new GatewayAuthError(409, "skill revoked"));
+  await expect(controller.skills.setProfileSkillEnabled("dup-skill", true, target, "/skills/beta/dup-skill")).rejects.toThrow("skill revoked");
 
   let finish!: (value: unknown) => void;
   mocks.setProfileSkillEnabled.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
@@ -433,10 +449,16 @@ it("returns skill body only when the echoed name matches the requested one", asy
   mocks.getSkillContent.mockResolvedValueOnce({ name: "web-search", content: "" });
   await expect(controller.skills.getSkillContent("web-search", target)).resolves.toEqual({ name: "web-search", content: "" });
 
-  for (const [status, message] of [[404, "찾지 못했어"], [405, "지원하지 않아"], [401, "권한"], [422, "거절했어요"]] as const) {
+  for (const [status, message] of [[404, "찾지 못했어"], [405, "지원하지 않아"], [401, "권한"], [409, "특정하지 못했어요"], [422, "거절했어요"]] as const) {
     mocks.getSkillContent.mockRejectedValueOnce(new GatewayAuthError(status));
     await expect(controller.skills.getSkillContent("web-search", target)).rejects.toThrow(message);
   }
+  mocks.getSkillContent.mockResolvedValueOnce({ name: "dup-skill", content: "# beta", path: "/skills/beta/dup-skill/SKILL.md" });
+  await expect(controller.skills.getSkillContent("dup-skill", target, "/skills/beta/dup-skill"))
+    .resolves.toEqual({ name: "dup-skill", content: "# beta", path: "/skills/beta/dup-skill/SKILL.md" });
+  expect(mocks.getSkillContent).toHaveBeenLastCalledWith("dup-skill", target.profileId, "/skills/beta/dup-skill");
+  mocks.getSkillContent.mockRejectedValueOnce(new GatewayAuthError(409, "multiple matches"));
+  await expect(controller.skills.getSkillContent("dup-skill", target)).rejects.toThrow("multiple matches");
 
   let finish!: (value: unknown) => void;
   mocks.getSkillContent.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
@@ -494,10 +516,15 @@ it("rewrites skill content and maps server validation/not-found errors", async (
     .resolves.toEqual({ ok: true, name: "s", message: "Skill 's' updated (full rewrite).", path: "/srv/skills/s" });
   expect(mocks.updateSkillContent).toHaveBeenCalledWith("s", "body", target.profileId);
 
-  for (const [status, message] of [[404, "찾지 못했어"], [405, "지원하지 않아"], [401, "권한"], [422, "거절했어요"]] as const) {
+  for (const [status, message] of [[404, "찾지 못했어"], [405, "지원하지 않아"], [401, "권한"], [409, "저장할 수 없어요"], [422, "거절했어요"]] as const) {
     mocks.updateSkillContent.mockRejectedValueOnce(new GatewayAuthError(status));
     await expect(controller.skills.updateProfileSkillContent("s", "body", target)).rejects.toThrow(message);
   }
+  mocks.updateSkillContent.mockResolvedValueOnce({ success: true, message: "updated", path: "/skills/beta/dup-skill" });
+  await controller.skills.updateProfileSkillContent("dup-skill", "body", target, "/skills/beta/dup-skill");
+  expect(mocks.updateSkillContent).toHaveBeenLastCalledWith("dup-skill", "body", target.profileId, "/skills/beta/dup-skill");
+  mocks.updateSkillContent.mockRejectedValueOnce(new GatewayAuthError(409, "ambiguous target"));
+  await expect(controller.skills.updateProfileSkillContent("dup-skill", "body", target)).rejects.toThrow("ambiguous target");
 });
 
 it("deletes a skill via the archive path and surfaces refusals", async () => {
@@ -518,10 +545,14 @@ it("deletes a skill via the archive path and surfaces refusals", async () => {
     await expect(controller.skills.deleteProfileSkill("s", target)).rejects.toThrow("응답 형식");
   }
   // pinned·bundled·hub-installed·외부 경로 거부는 서버가 400으로 보낸다.
-  for (const [status, message] of [[404, "찾지 못했어"], [405, "지원하지 않아"], [403, "권한"], [400, "거절했어요"]] as const) {
+  for (const [status, message] of [[404, "찾지 못했어"], [405, "지원하지 않아"], [403, "권한"], [409, "삭제할 수 없어요"], [400, "거절했어요"]] as const) {
     mocks.deleteSkillNode.mockRejectedValueOnce(new GatewayAuthError(status));
     await expect(controller.skills.deleteProfileSkill("s", target)).rejects.toThrow(message);
   }
+  mocks.deleteSkillNode.mockRejectedValueOnce(new GatewayAuthError(409, "multiple skill paths"));
+  await expect(controller.skills.deleteProfileSkill("s", target)).rejects.toThrow("multiple skill paths");
+  mocks.deleteSkillNode.mockRejectedValueOnce(new GatewayAuthError(400, "hub-installed skill"));
+  await expect(controller.skills.deleteProfileSkill("s", target)).rejects.toThrow("hub-installed skill");
 });
 
 it("lists hub sources with featured items and installed markers, and drops stale reads", async () => {
@@ -594,10 +625,12 @@ it("searches the hub without installing and maps counts, timeouts and installed 
   });
   expect(mocks.searchSkillHub).toHaveBeenCalledWith("pdf", target.profileId);
 
-  for (const [status, message] of [[405, "지원하지 않아"], [401, "권한"]] as const) {
+  for (const [status, message] of [[405, "지원하지 않아"], [401, "권한"], [400, "거절했어요"]] as const) {
     mocks.searchSkillHub.mockRejectedValueOnce(new GatewayAuthError(status));
     await expect(controller.skills.searchSkillHub("pdf", target)).rejects.toThrow(message);
   }
+  mocks.searchSkillHub.mockRejectedValueOnce(new GatewayAuthError(400, "unsupported source"));
+  await expect(controller.skills.searchSkillHub("pdf", target)).rejects.toThrow("unsupported source");
   mocks.searchSkillHub.mockRejectedValueOnce(new Error("timeout"));
   await expect(controller.skills.searchSkillHub("pdf", target)).rejects.toThrow("완료하지 못했어");
 });
@@ -625,10 +658,12 @@ it("previews a hub skill read-only and requires the echoed identifier to match",
   mocks.previewSkillHub.mockResolvedValueOnce({ identifier: "official:pdf" });
   await expect(controller.skills.previewSkillHub("official:pdf", target)).rejects.toThrow("응답 형식");
 
-  for (const [status, message] of [[404, "찾지 못했어"], [405, "지원하지 않아"], [403, "권한"], [400, "거절했어요"]] as const) {
+  for (const [status, message] of [[404, "찾지 못했어"], [405, "지원하지 않아"], [403, "권한"], [409, "철회된 스킬"], [400, "거절했어요"]] as const) {
     mocks.previewSkillHub.mockRejectedValueOnce(new GatewayAuthError(status));
     await expect(controller.skills.previewSkillHub("official:pdf", target)).rejects.toThrow(message);
   }
+  mocks.previewSkillHub.mockRejectedValueOnce(new GatewayAuthError(409, "revoked by registry"));
+  await expect(controller.skills.previewSkillHub("official:pdf", target)).rejects.toThrow("revoked by registry");
 });
 
 it("scans a hub skill without installing and maps verdict, policy and findings", async () => {
@@ -657,10 +692,12 @@ it("scans a hub skill without installing and maps verdict, policy and findings",
 
   mocks.scanSkillHub.mockResolvedValueOnce({ identifier: "other", verdict: "clean", policy: "allow" });
   await expect(controller.skills.scanSkillHub("official:pdf", target)).rejects.toThrow("응답 형식");
-  for (const [status, message] of [[404, "찾지 못했어"], [405, "지원하지 않아"], [401, "권한"]] as const) {
+  for (const [status, message] of [[404, "찾지 못했어"], [405, "지원하지 않아"], [401, "권한"], [409, "철회된 스킬"]] as const) {
     mocks.scanSkillHub.mockRejectedValueOnce(new GatewayAuthError(status));
     await expect(controller.skills.scanSkillHub("official:pdf", target)).rejects.toThrow(message);
   }
+  mocks.scanSkillHub.mockRejectedValueOnce(new GatewayAuthError(409, "revoked scan"));
+  await expect(controller.skills.scanSkillHub("official:pdf", target)).rejects.toThrow("revoked scan");
 
   let finish!: (value: unknown) => void;
   mocks.scanSkillHub.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
@@ -699,10 +736,12 @@ it("accepts hub install/uninstall/update as background actions and keeps the tar
     mocks.installSkillHub.mockResolvedValueOnce(bad);
     await expect(controller.skills.installSkillHub("official:pdf", target)).rejects.toThrow("응답 형식");
   }
-  for (const [status, message] of [[404, "지원하지 않아"], [403, "권한"], [400, "거절했어요"]] as const) {
+  for (const [status, message] of [[404, "지원하지 않아"], [403, "권한"], [409, "철회된 스킬"], [400, "거절했어요"]] as const) {
     mocks.installSkillHub.mockRejectedValueOnce(new GatewayAuthError(status));
     await expect(controller.skills.installSkillHub("official:pdf", target)).rejects.toThrow(message);
   }
+  mocks.installSkillHub.mockRejectedValueOnce(new GatewayAuthError(409, "revoked install"));
+  await expect(controller.skills.installSkillHub("official:pdf", target)).rejects.toThrow("revoked install");
 
   let finish!: (value: unknown) => void;
   mocks.installSkillHub.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
