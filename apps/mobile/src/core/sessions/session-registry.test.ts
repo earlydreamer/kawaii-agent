@@ -3427,7 +3427,7 @@ describe('SessionRegistry canonical authority wire (v1.0.6)', () => {
       return (freshOrig as (...a: unknown[]) => Promise<unknown>).apply(this, args);
     } as never);
 
-    const { registry, snap, session } = await setupCanonical();
+    const { registry, auth, snap, session } = await setupCanonical();
     emitReady(socket());
     await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
     await registry.open('s1');
@@ -3459,7 +3459,9 @@ describe('SessionRegistry canonical authority wire (v1.0.6)', () => {
     await frames();
     expect(callsOf('session.detach')[0].params).toEqual({ session_id: 'live-s1', subscription_id: 'sub-7' });
 
+    auth.mintTicket.mockImplementationOnce(() => new Promise(() => undefined));
     socket().dispatchEvent(Object.assign(new Event('close'), { code: 4513, reason: 'starting' }));
+    expect(snap().auth.notice).toContain('Hermes 게이트웨이를 시작하는 중이에요.');
     await frames();
     expect(snap().auth.notice).toContain('Hermes 게이트웨이를 시작하는 중이에요.');
   });
@@ -7033,6 +7035,71 @@ describe('SessionRegistry canonical authority wire (v1.0.6)', () => {
       }
       await frames();
       expect(snap().sessions.s1.streaming).toBe(variant === 'offNo' ? 'a' : 'ab');
+    },
+  );
+
+  it.each(['named-snapshot', 'untagged-snapshot', 'new-epoch-snapshot'] as const)(
+    'PR85-Codex-P2(%s): 완료된 턴이 후퇴 스냅샷이나 새 epoch에서 실행 중으로 복원되면 재전달 delta·complete가 정상 처리된다',
+    async variant => {
+      FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+      FakeSocket.handlers['prompt.submit'] = () => ({ status: 'started', execution_generation: 4 });
+      FakeSocket.handlers['session.resume'] = params => ({
+        session_id: 'live-s1',
+        stored_session_id: params.session_id,
+        messages: [],
+        info: {},
+        running: false,
+        execution_generation: 4,
+        replay_epoch: 'ep',
+        last_sequence: 1,
+      });
+      const { registry, snap, client } = await setupCanonicalWithClient();
+      const notices: string[] = [];
+      registry.onNotice(notice => notices.push(notice.kind));
+      emitReady(socket());
+      await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+      await registry.open('s1');
+
+      emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+      emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 6, payload: { turn_id: 'A', segment: 0, offset: 0, text: 'a', execution_generation: 4 } });
+      emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 8, payload: { turn_id: 'A', status: 'complete', text: 'a', unsaved: 'disk', execution_generation: 4 } });
+      await frames();
+      expect(snap().sessions.s1.running).toBe(false);
+      expect(notices).toEqual(['complete']);
+
+      const nextEpoch = variant === 'new-epoch-snapshot' ? 'ep2' : 'ep';
+      const nextSeq = variant === 'new-epoch-snapshot' ? 1 : 6;
+      FakeSocket.handlers['session.resume'] = params => ({
+        session_id: 'live-s1',
+        stored_session_id: params.session_id,
+        messages: [],
+        info: { running: true },
+        running: true,
+        execution_generation: 4,
+        replay_epoch: nextEpoch,
+        last_sequence: nextSeq,
+        inflight: variant === 'untagged-snapshot'
+          ? { assistant: 'a', streaming: true }
+          : { assistant: 'a', streaming: true, turn_id: 'A' },
+      });
+      const resumesBefore = callsOf('session.resume').length;
+      const replayGen = client.armReplayHold()!;
+      client.applyReplayWindow('live-s1', { snapshot_required: true, replay_epoch: nextEpoch, latest_seq: nextSeq }, replayGen);
+      client.finishSessionReplay('live-s1', replayGen, false);
+      await vi.waitFor(() => expect(callsOf('session.resume').length).toBeGreaterThan(resumesBefore));
+      await frames();
+      expect(snap().sessions.s1.running).toBe(true);
+
+      const deltaSeq = variant === 'new-epoch-snapshot' ? 2 : 7;
+      const completeSeq = variant === 'new-epoch-snapshot' ? 3 : 8;
+      emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: nextEpoch, seq: deltaSeq, payload: { turn_id: 'A', segment: 0, offset: 1, text: 'b', execution_generation: 4 } });
+      emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: nextEpoch, seq: completeSeq, payload: { turn_id: 'A', status: 'complete', text: 'ab', unsaved: 'disk', execution_generation: 4 } });
+      await frames();
+
+      expect(snap().sessions.s1.running).toBe(false);
+      expect(snap().sessions.s1.messages).toEqual([{ role: 'assistant', text: 'ab' }]);
+      expect(notices).toEqual(['complete', 'complete']);
+      expect(await registry.send('s1', 'next')).toBe('sent');
     },
   );
 });

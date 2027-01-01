@@ -234,6 +234,7 @@ export class SessionState {
   private readonly seenStartStamps = new Set<string>();
   private readonly seenTurnIds = new Set<string>();
   private readonly completedTurnIds = new Set<string>();
+  private readonly completedTurnCoords = new Map<string, { key: string; seq: number }>();
   private readonly turnBoundarySeqByEpoch = new Map<string, number>();
   private readonly completedSeqByEpoch = new Map<string, number>();
   private currentTurnStart?: { key: string; seq: number };
@@ -285,6 +286,7 @@ export class SessionState {
     this.seenStartStamps.clear();
     this.seenTurnIds.clear();
     this.completedTurnIds.clear();
+    this.completedTurnCoords.clear();
     this.sealedInterims.length = 0;
     this.turnInterimMessages = [];
     this.pendingFutureCompletes.length = 0;
@@ -308,6 +310,23 @@ export class SessionState {
 
   private turnLedgerKey(turnId: string, execGen = this.activityExecGen): string {
     return this.isCanonical && execGen !== undefined ? `${execGen}:${turnId}` : turnId;
+  }
+
+  private recordCompletedTurn(turnKey: string, coordKey = '', seq?: number) {
+    if (!turnKey) return;
+    addBounded(this.seenTurnIds, turnKey);
+    addBounded(this.completedTurnIds, turnKey);
+    if (coordKey && seq !== undefined) {
+      const prev = this.completedTurnCoords.get(turnKey);
+      if (!prev || prev.key !== coordKey || seq > prev.seq) {
+        this.completedTurnCoords.set(turnKey, { key: coordKey, seq });
+        while (this.completedTurnCoords.size > 512) {
+          const oldest = this.completedTurnCoords.keys().next().value;
+          if (oldest === undefined) break;
+          this.completedTurnCoords.delete(oldest);
+        }
+      }
+    }
   }
 
   private recordTurnBoundarySeq(eventGen: number | undefined, epoch: string, seq: number | undefined) {
@@ -356,8 +375,8 @@ export class SessionState {
   private advanceActivityTurn(nextExecGen = this.activityExecGen) {
     if (this.streamTurnId) {
       const prevKey = this.turnLedgerKey(this.streamTurnId, this.activityExecGen);
-      addBounded(this.seenTurnIds, prevKey);
-      addBounded(this.completedTurnIds, prevKey);
+      const prevCoord = this.verifiedTurnSeq?.turnId === this.streamTurnId ? this.verifiedTurnSeq : this.currentTurnContentSeq;
+      this.recordCompletedTurn(prevKey, prevCoord?.key ?? '', prevCoord?.maxSeq);
     }
     this.activityTurn++;
     this.activityExecGen = nextExecGen;
@@ -1267,8 +1286,7 @@ export class SessionState {
     if (preserveLiveComplete && liveCompletion) {
       if (liveCompletion.turnId) {
         const liveTurnKey = this.turnLedgerKey(liveCompletion.turnId, liveCompletion.execGen);
-        addBounded(this.seenTurnIds, liveTurnKey);
-        addBounded(this.completedTurnIds, liveTurnKey);
+        this.recordCompletedTurn(liveTurnKey, liveCompletion.key, liveCompletion.seq);
       }
       this.recordTurnBoundarySeq(liveCompletion.execGen, liveCompletion.epoch, liveCompletion.seq);
       this.recordCompletedSeq(liveCompletion.execGen, liveCompletion.epoch, liveCompletion.seq);
@@ -1281,21 +1299,30 @@ export class SessionState {
     const turnIdChanged = !!snapshotTurnId && !!this.streamTurnId && snapshotTurnId !== this.streamTurnId;
     if (!effectiveRunning || execGenChanged || turnIdChanged) {
       this.advanceActivityTurn(effectiveExecGen);
-      if (snapshotTurnId && !newerGenLive) {
-        const snapshotTurnKey = this.turnLedgerKey(snapshotTurnId, effectiveExecGen ?? this.activityExecGen);
-        addBounded(this.seenTurnIds, snapshotTurnKey);
-        if (effectiveRunning) {
-          this.streamTurnId = snapshotTurnId;
-        } else {
-          addBounded(this.completedTurnIds, snapshotTurnKey);
+    } else if (effectiveExecGen !== undefined) {
+      this.activityExecGen = effectiveExecGen;
+    }
+    if (rawSnapCursor && !preserveLiveComplete) {
+      // Rewind turn completion entries recorded after the authoritative snapshot cursor.
+      for (const [turnKey, coord] of [...this.completedTurnCoords.entries()]) {
+        if (coord.key === snapCoordKey && coord.seq > rawSnapCursor.sequence) {
+          this.completedTurnCoords.delete(turnKey);
+          this.completedTurnIds.delete(turnKey);
+          this.seenTurnIds.delete(turnKey);
         }
       }
-    } else {
-      if (effectiveExecGen !== undefined) this.activityExecGen = effectiveExecGen;
-      if (snapshotTurnId && !newerGenLive) {
-        const snapshotTurnKey = this.turnLedgerKey(snapshotTurnId, effectiveExecGen ?? this.activityExecGen);
+    }
+    const restoredTurnKey = snapshotTurnId && !newerGenLive
+      ? this.turnLedgerKey(snapshotTurnId, effectiveExecGen ?? this.activityExecGen)
+      : '';
+    if (restoredTurnKey) {
+      addBounded(this.seenTurnIds, restoredTurnKey);
+      if (effectiveRunning) {
         this.streamTurnId = snapshotTurnId;
-        addBounded(this.seenTurnIds, snapshotTurnKey);
+        this.completedTurnIds.delete(restoredTurnKey);
+        this.completedTurnCoords.delete(restoredTurnKey);
+      } else {
+        this.recordCompletedTurn(restoredTurnKey, snapCoordKey, rawSnapCursor?.sequence);
       }
     }
     this.acceptedLocalSubmission = undefined;
@@ -1369,6 +1396,10 @@ export class SessionState {
           continue;
         }
         if (entry.execGen === snapGen && entry.epoch === snapEpoch && entry.seq !== undefined && entry.seq > snapSeq) {
+          this.sealedInterims.splice(i, 1);
+          continue;
+        }
+        if (effectiveRunning && restoredTurnKey && entry.turnKey === restoredTurnKey && entry.seq === undefined) {
           this.sealedInterims.splice(i, 1);
         }
       }
@@ -1589,8 +1620,7 @@ export class SessionState {
             }
           }
           if (!stale && completeTurnKey) {
-            addBounded(this.seenTurnIds, completeTurnKey);
-            addBounded(this.completedTurnIds, completeTurnKey);
+            this.recordCompletedTurn(completeTurnKey, seqKey, seq);
           }
         } else if (!stale && seqKey && seq !== undefined) {
           this.enqueueFutureComplete(event, completeTurnId, seqKey, seq);
@@ -1681,8 +1711,7 @@ export class SessionState {
       }
       if (completedSeq !== undefined && seq !== undefined && seq <= completedSeq) {
         if (turnKey) {
-          addBounded(this.seenTurnIds, turnKey);
-          addBounded(this.completedTurnIds, turnKey);
+          this.recordCompletedTurn(turnKey, seqKey, seq);
         }
         if (startStamp) addBounded(this.seenStartStamps, startStamp);
         return;
@@ -1699,7 +1728,7 @@ export class SessionState {
         if (turnKey) {
           addBounded(this.seenTurnIds, turnKey);
           if (!this.snap.running || (this.streamTurnId && turnId !== this.streamTurnId)) {
-            addBounded(this.completedTurnIds, turnKey);
+            this.recordCompletedTurn(turnKey, seqKey, seq);
           }
         }
         if (startStamp) addBounded(this.seenStartStamps, startStamp);
@@ -1727,8 +1756,7 @@ export class SessionState {
       const pastBoundaryStart = boundarySeq !== undefined && seq !== undefined && seq <= boundarySeq;
       if (pastVerifiedStart || pastCurrentStart || pastBoundaryStart) {
         if (turnKey) {
-          addBounded(this.seenTurnIds, turnKey);
-          addBounded(this.completedTurnIds, turnKey);
+          this.recordCompletedTurn(turnKey, seqKey, seq);
         }
         if (startStamp) addBounded(this.seenStartStamps, startStamp);
         return;
@@ -2149,8 +2177,7 @@ export class SessionState {
       const completedGen = eventGen ?? this.activityExecGen;
       const chunkKey = seq !== undefined && (epoch || eventGen !== undefined) ? `${eventGen ?? ''}:${epoch}` : '';
       if (completeTurnKey) {
-        addBounded(this.seenTurnIds, completeTurnKey);
-        addBounded(this.completedTurnIds, completeTurnKey);
+        this.recordCompletedTurn(completeTurnKey, chunkKey, seq);
       }
       this.serverRunning = false;
       this.snapshotTurnOpen = false;
