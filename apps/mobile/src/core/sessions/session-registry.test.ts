@@ -7102,4 +7102,101 @@ describe('SessionRegistry canonical authority wire (v1.0.6)', () => {
       expect(await registry.send('s1', 'next')).toBe('sent');
     },
   );
+
+  it.each([
+    'b-continuation-after-active-a',
+    'a-continuation-after-active-a',
+    'b-complete-immediately-after-active-a',
+    'b-continuation-without-cursor',
+  ] as const)(
+    'PR85-Codex-R1-P2(%s): turn_id 없는 실행 중 복원 스냅샷이 이전 턴 식별자를 남겨 연속 본문이나 완료를 유실하지 않는다',
+    async variant => {
+      FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+      FakeSocket.handlers['session.resume'] = params => ({
+        session_id: 'live-s1',
+        stored_session_id: params.session_id,
+        messages: [],
+        info: {},
+        running: false,
+        execution_generation: 4,
+        replay_epoch: 'ep',
+        last_sequence: 1,
+      });
+      const { registry, snap, client } = await setupCanonicalWithClient();
+      emitReady(socket());
+      await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+      await registry.open('s1');
+
+      emitCanonical(socket(), { type: 'message.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 4, payload: { turn_id: 'A', execution_generation: 4 } });
+      emitCanonical(socket(), { type: 'tool.start', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 5, payload: { tool_id: 'tA', name: 'shell', turn_id: 'A', execution_generation: 4 } });
+      emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 6, payload: { turn_id: 'A', segment: 0, offset: 0, text: 'old', execution_generation: 4 } });
+      await frames();
+
+      const markerBefore = snap().sessions.s1.turnMarker;
+      const withCursor = variant !== 'b-continuation-without-cursor';
+      FakeSocket.handlers['session.resume'] = params => ({
+        session_id: 'live-s1',
+        stored_session_id: params.session_id,
+        messages: [],
+        info: { running: true },
+        running: true,
+        execution_generation: 4,
+        ...(withCursor ? { replay_epoch: 'ep', last_sequence: 10 } : {}),
+        inflight: { assistant: 'Hello', streaming: true },
+      });
+      const resumesBefore = callsOf('session.resume').length;
+      const replayGen = client.armReplayHold()!;
+      client.applyReplayWindow('live-s1', { snapshot_required: true, replay_epoch: 'ep', latest_seq: 10 }, replayGen);
+      client.finishSessionReplay('live-s1', replayGen, false);
+      await vi.waitFor(() => expect(callsOf('session.resume').length).toBeGreaterThan(resumesBefore));
+      await frames();
+      expect(snap().sessions.s1.streaming).toBe('Hello');
+
+      const currentMarks = () => activityMarks(
+        snap().activity,
+        new Map(Object.values(snap().sessions).flatMap(session => session.running && session.runtimeId ? [[session.runtimeId, session.activityTurn] as const] : [])),
+      );
+
+      if (variant === 'b-complete-immediately-after-active-a') {
+        emitCanonical(socket(), { type: 'message.complete', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 11, payload: { turn_id: 'B', status: 'complete', text: 'Hello', unsaved: 'disk', execution_generation: 4 } });
+        await frames();
+        expect(snap().sessions.s1.running).toBe(false);
+        expect(snap().sessions.s1.messages).toEqual([{ role: 'assistant', text: 'Hello' }]);
+        return;
+      }
+
+      const nextTurnId = variant === 'a-continuation-after-active-a' ? 'A' : 'B';
+      emitCanonical(socket(), {
+        type: 'message.delta',
+        session_id: 'live-s1',
+        execution_generation: 4,
+        ...(withCursor ? { replay_epoch: 'ep', seq: 11 } : {}),
+        payload: { turn_id: nextTurnId, segment: 0, offset: 5, text: ' world', execution_generation: 4 },
+      });
+      await frames();
+      expect(snap().sessions.s1.streaming).toBe('Hello world');
+
+      if (variant === 'b-continuation-after-active-a') {
+        expect(currentMarks().get('live-s1:tA:start')).toBe('neutral');
+        expect(snap().sessions.s1.turnMarker).toBeDefined();
+        expect(snap().sessions.s1.turnMarker).not.toBe(markerBefore);
+        emitCanonical(socket(), { type: 'message.delta', session_id: 'live-s1', execution_generation: 4, replay_epoch: 'ep', seq: 12, payload: { turn_id: 'B', segment: 0, offset: 0, text: 'Hello world', execution_generation: 4 } });
+        await frames();
+        expect(snap().sessions.s1.streaming).toBe('Hello world');
+      } else if (variant === 'a-continuation-after-active-a') {
+        expect(currentMarks().get('live-s1:tA:start')).toBe('running');
+      }
+
+      emitCanonical(socket(), {
+        type: 'message.complete',
+        session_id: 'live-s1',
+        execution_generation: 4,
+        ...(withCursor ? { replay_epoch: 'ep', seq: variant === 'b-continuation-after-active-a' ? 13 : 12 } : {}),
+        payload: { turn_id: nextTurnId, status: 'complete', text: 'Hello world', unsaved: 'disk', execution_generation: 4 },
+      });
+      await frames();
+      expect(snap().sessions.s1.running).toBe(false);
+      expect(snap().sessions.s1.messages).toEqual([{ role: 'assistant', text: 'Hello world' }]);
+    },
+  );
 });

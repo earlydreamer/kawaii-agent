@@ -166,6 +166,8 @@ export class SessionState {
   private promptCursor?: { generation: number; epoch: string; sequence: number };
   private replayGapPending = false;
   private streamTurnId = '';
+  /** Remembers the active turn_id before restoring an untagged running snapshot so a later tagged continuation can reconcile without dropping text. */
+  private untaggedSnapshotPrevTurnId = '';
   private turnSerial = 0;
   private activityTurn = 0;
   /** 현재 activityTurn이 귀속된 canonical 실행 세대(adoptFence의 서버 fence와 분리). */
@@ -287,6 +289,7 @@ export class SessionState {
     this.seenTurnIds.clear();
     this.completedTurnIds.clear();
     this.completedTurnCoords.clear();
+    this.untaggedSnapshotPrevTurnId = '';
     this.sealedInterims.length = 0;
     this.turnInterimMessages = [];
     this.pendingFutureCompletes.length = 0;
@@ -327,6 +330,18 @@ export class SessionState {
         }
       }
     }
+  }
+
+  private reconcileUntaggedSnapshotTurn(observedTurnId: string, eventGen = this.activityExecGen): boolean {
+    const prevTurnId = this.untaggedSnapshotPrevTurnId;
+    if (!prevTurnId) return false;
+    this.untaggedSnapshotPrevTurnId = '';
+    if (!observedTurnId || observedTurnId === prevTurnId) return false;
+    this.recordCompletedTurn(this.turnLedgerKey(prevTurnId, this.activityExecGen));
+    if (eventGen !== undefined) this.activityExecGen = eventGen;
+    this.activityTurn++;
+    this.turnMarkerIssued = false;
+    return true;
   }
 
   private recordTurnBoundarySeq(eventGen: number | undefined, epoch: string, seq: number | undefined) {
@@ -381,6 +396,7 @@ export class SessionState {
     this.activityTurn++;
     this.activityExecGen = nextExecGen;
     this.streamTurnId = '';
+    this.untaggedSnapshotPrevTurnId = '';
     this.snapshotTurnOpen = false;
     this.streamChunks = [];
     this.turnInterimMessages = [];
@@ -1295,12 +1311,23 @@ export class SessionState {
     const snapshotTurnId = typeof inflight.turn_id === 'string' && inflight.turn_id
       ? inflight.turn_id
       : typeof resultRow.turn_id === 'string' && resultRow.turn_id ? resultRow.turn_id : '';
+    const prevStreamTurnId = this.streamTurnId;
     const execGenChanged = effectiveExecGen !== undefined && this.activityExecGen !== undefined && effectiveExecGen !== this.activityExecGen;
     const turnIdChanged = !!snapshotTurnId && !!this.streamTurnId && snapshotTurnId !== this.streamTurnId;
     if (!effectiveRunning || execGenChanged || turnIdChanged) {
       this.advanceActivityTurn(effectiveExecGen);
-    } else if (effectiveExecGen !== undefined) {
-      this.activityExecGen = effectiveExecGen;
+    } else {
+      if (effectiveExecGen !== undefined) this.activityExecGen = effectiveExecGen;
+      this.localSendTurnPending = false;
+      this.pendingSubmissionId = '';
+      if (!snapshotTurnId) {
+        this.untaggedSnapshotPrevTurnId = prevStreamTurnId;
+        this.streamTurnId = '';
+        this.activityTurnSawStart = false;
+        this.currentTurnSubmissionId = '';
+      } else {
+        this.untaggedSnapshotPrevTurnId = '';
+      }
     }
     if (rawSnapCursor && !preserveLiveComplete) {
       // Rewind turn completion entries recorded after the authoritative snapshot cursor.
@@ -1848,6 +1875,10 @@ export class SessionState {
         this.parkedFutureChunks = this.parkedFutureChunks.filter(chunk => chunk.key !== seqKey);
       }
       if (!advancedForNewGen && !attachToRunningTurn) {
+        if (this.untaggedSnapshotPrevTurnId && (!turnId || turnId !== this.untaggedSnapshotPrevTurnId)) {
+          this.recordCompletedTurn(this.turnLedgerKey(this.untaggedSnapshotPrevTurnId, this.activityExecGen));
+          this.untaggedSnapshotPrevTurnId = '';
+        }
         if (this.cursor && (!turnId || this.cursor.turnId !== turnId)) this.cursor = undefined;
         if (!flushedPendingComplete) this.advanceActivityTurn(eventGen);
       }
@@ -1959,14 +1990,33 @@ export class SessionState {
             && (chunk.seq > seq || (chunk.seq > prevFloor && chunk.seq < seq)))
         : [];
       let advancedForDeltaTurn = false;
+      let reconciledSnapshotTurn = false;
       let preservedUntagged: typeof this.streamChunks = [];
       if (deltaTurnId) {
         if (!this.streamTurnId) {
           if (freshFirstSegmentAfterSnapshot) {
+            if (this.untaggedSnapshotPrevTurnId && deltaTurnId !== this.untaggedSnapshotPrevTurnId) {
+              this.recordCompletedTurn(this.turnLedgerKey(this.untaggedSnapshotPrevTurnId, this.activityExecGen));
+            }
             preservedUntagged = collectPreservedUntagged();
             this.cursor = undefined;
             this.advanceActivityTurn(eventGen);
             advancedForDeltaTurn = true;
+          } else {
+            reconciledSnapshotTurn = this.reconcileUntaggedSnapshotTurn(deltaTurnId, eventGen);
+            if (reconciledSnapshotTurn) this.rebindMatchingTools(eventGen, '', undefined, deltaTurnId);
+            // Tag the untagged snapshot prefix with its covered [0, offset) range so later offset-0 replays do not duplicate it.
+            if (this.snapshotTurnOpen
+              && stamp
+              && stamp.segment === 0
+              && (stamp.offset ?? 0) > 0
+              && this.streamChunks.length === 1
+              && !this.streamChunks[0].turnId
+              && this.streamChunks[0].text.length === (stamp.offset ?? 0)) {
+              this.streamChunks[0].turnId = deltaTurnId;
+              this.streamChunks[0].segment = 0;
+              this.streamChunks[0].offset = 0;
+            }
           }
           this.streamTurnId = deltaTurnId;
           addBounded(this.seenTurnIds, deltaTurnKey);
@@ -2036,7 +2086,7 @@ export class SessionState {
         running: true,
         ...this.ensureTurnMarker(),
         watchPhase: 'speaking',
-        ...(advancedForDeltaTurn || advancedForNewGen ? { activityTurn: this.activityTurn } : {}),
+        ...(advancedForDeltaTurn || reconciledSnapshotTurn || advancedForNewGen ? { activityTurn: this.activityTurn } : {}),
       });
     } else if (event.type === 'message.interim') {
       const interimTurnId = typeof payload.turn_id === 'string' ? payload.turn_id : '';
@@ -2079,6 +2129,7 @@ export class SessionState {
       let advancedForInterimTurn = false;
       if (interimTurnId) {
         if (!this.streamTurnId) {
+          if (this.reconcileUntaggedSnapshotTurn(interimTurnId, eventGen)) advancedForInterimTurn = true;
           this.streamTurnId = interimTurnId;
           addBounded(this.seenTurnIds, interimTurnKey);
         } else if (interimTurnId !== this.streamTurnId && !this.seenTurnIds.has(interimTurnKey)) {
@@ -2176,6 +2227,10 @@ export class SessionState {
       const completedSubId = this.extractCompleteSubmissionId(payload);
       const completedGen = eventGen ?? this.activityExecGen;
       const chunkKey = seq !== undefined && (epoch || eventGen !== undefined) ? `${eventGen ?? ''}:${epoch}` : '';
+      if (this.untaggedSnapshotPrevTurnId && completeTurnId && completeTurnId !== this.untaggedSnapshotPrevTurnId) {
+        this.recordCompletedTurn(this.turnLedgerKey(this.untaggedSnapshotPrevTurnId, this.activityExecGen));
+        this.untaggedSnapshotPrevTurnId = '';
+      }
       if (completeTurnKey) {
         this.recordCompletedTurn(completeTurnKey, chunkKey, seq);
       }
@@ -2730,6 +2785,7 @@ export class SessionState {
     this.acceptedLocalSubmission = undefined;
     this.toolStartCoords.clear();
     this.streamTurnId = '';
+    this.untaggedSnapshotPrevTurnId = '';
     this.activityTurnSawStart = false;
     this.localSendTurnPending = false;
     this.pendingSubmissionId = '';
