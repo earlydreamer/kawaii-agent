@@ -230,6 +230,45 @@ describe('RequestCard 상태 전환', () => {
     expect(card.commits.length).toBeGreaterThan(before);
     card.unmount();
   });
+
+  it('승인 요청에 확장 맥락이 있으면 실행 위치·환경·영향 행을 함께 표시한다', () => {
+    const req: RequestView = {
+      ...approval,
+      wireId: 'ctx-1',
+      seq: 10,
+      runsOn: 'user device',
+      boundary: {
+        host: 'device',
+        availability: 'verified',
+        mounts: { scope: 'listed', source: 'configured', paths: ['/work'], hostAccess: false },
+        network: { policy: 'off', source: 'verified' },
+      },
+      effect: {
+        action: 'send',
+        recipients: ['ops@example.com'],
+        account: 'bot',
+        reversible: null,
+        unreadable: ['attachments'],
+      },
+    };
+    const { card } = setup({ request: req, identity: requestIdentity(scope, 's1', req) });
+    const texts = card.find(props => typeof props.children === 'string').map(element => String(element.props.children));
+    expect(texts).toContain('실행 위치');
+    expect(texts).toContain('user device');
+    expect(texts).toContain('실행 환경');
+    expect(texts).toContain('사용자 컴퓨터 (확인됨)');
+    expect(texts).toContain('파일 범위');
+    expect(texts).toContain('지정 경로만 (/work) · 호스트 접근 없음 · 설정 기준');
+    expect(texts).toContain('네트워크');
+    expect(texts).toContain('차단 · 확인됨');
+    expect(texts).toContain('동작');
+    expect(texts).toContain('전송');
+    expect(texts).toContain('ops@example.com');
+    expect(texts).toContain('bot');
+    expect(texts).toContain('확인 불가');
+    expect(texts).toContain('attachments');
+    card.unmount();
+  });
 });
 
 describe('RequestCard 펼친 선택지 위치', () => {

@@ -733,3 +733,48 @@ it("recovers to confirmed v1 selection when an in-flight toggle fails after remo
   expect(screen.getByRole("checkbox", { name: /작업 2/ })).toHaveProperty("checked", true);
   expect(screen.getByRole("checkbox", { name: /작업 3/ })).toHaveProperty("checked", false);
 });
+
+it("renders extended approval context rows and hides them on the confirm-always screen", () => {
+  const action = {
+    generation: 1,
+    sessionId: "stored",
+    runId: "run-ctx",
+    actionId: "sched-ctx",
+    kind: "approval" as const,
+    approvalKind: "schedule" as const,
+    description: "예약 작업 등록",
+    why: "자동 제안",
+    runsOn: "user device",
+    boundary: {
+      host: "device" as const,
+      availability: "verified" as const,
+      mounts: { scope: "listed" as const, source: "configured" as const, paths: ["/work"], hostAccess: false },
+      network: { policy: "off" as const, source: "verified" as const },
+    },
+    effect: {
+      action: "send" as const,
+      recipients: ["ops@example.com"],
+      account: "bot",
+      reversible: null,
+      unreadable: ["attachments"],
+    },
+    choices: ["once", "always", "deny"] as Array<"once" | "always" | "deny">,
+  };
+
+  render(<ActionSurface action={action} onResolve={vi.fn()} onClarify={vi.fn()} />);
+  expect(screen.getByText("실행 위치")).toBeTruthy();
+  expect(screen.getByText("user device")).toBeTruthy();
+  expect(screen.getByText("사용자 컴퓨터 (확인됨)")).toBeTruthy();
+  expect(screen.getByText("지정 경로만 (/work) · 호스트 접근 없음 · 설정 기준")).toBeTruthy();
+  expect(screen.getByText("차단 · 확인됨")).toBeTruthy();
+  expect(screen.getByText("전송")).toBeTruthy();
+  expect(screen.getByText("ops@example.com")).toBeTruthy();
+  expect(screen.getByText("bot")).toBeTruthy();
+  expect(screen.getByText("확인 불가")).toBeTruthy();
+  expect(screen.getByText("attachments")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "다른 선택" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: /항상 허용/ }));
+  expect(screen.queryByText("사용자 컴퓨터 (확인됨)")).toBeNull();
+  expect(screen.queryByText("ops@example.com")).toBeNull();
+});

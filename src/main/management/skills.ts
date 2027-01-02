@@ -41,40 +41,62 @@ export class SkillManagement {
     // 어긋났다고 목록 전체를 버리면 정상 스킬의 켜기·끄기까지 막힌다. 이름이나 활성화 상태를
     // 읽지 못한 항목만 건너뛰고 그 수를 알린다. 설명이 문자열이 아니면 행은 남기고 설명만
     // 비운다. 토글은 이름과 상태만 있으면 되므로 설명 때문에 행을 버리지 않는다.
-    const names = new Set<string>();
+    const seen = new Set<string>();
     const skills: ProfileSkillSummary[] = [];
     let skipped = 0;
     for (const row of value) {
       const item = row && typeof row === "object" ? row as Record<string, unknown> : {};
-      if (typeof item.name !== "string" || !item.name.trim() || names.has(item.name)
+      const skillPath = typeof item.path === "string" && item.path.trim() ? item.path.trim() : undefined;
+      const dedupeKey = JSON.stringify([item.name, skillPath ?? ""]);
+      if (typeof item.name !== "string" || !item.name.trim() || seen.has(dedupeKey)
         || typeof item.enabled !== "boolean") { ++skipped; continue; }
-      names.add(item.name);
+      seen.add(dedupeKey);
+      const revoked = typeof item.revoked === "string" && item.revoked.trim() ? item.revoked.trim() : undefined;
       skills.push({ name: item.name, description: typeof item.description === "string" ? item.description : "",
         enabled: item.enabled,
         ...(typeof item.category === "string" && item.category.trim() ? { category: item.category } : {}),
-        ...(typeof item.provenance === "string" && item.provenance.trim() ? { provenance: item.provenance } : {}) });
+        ...(typeof item.provenance === "string" && item.provenance.trim() ? { provenance: item.provenance } : {}),
+        ...(skillPath ? { path: skillPath } : {}),
+        ...(revoked ? { revoked } : {}) });
     }
     return { skills, skipped };
+  }
+
+  private normalizeSkillPath(path?: string): string | undefined {
+    if (path === undefined) return undefined;
+    if (typeof path !== "string" || !path.trim()) throw new Error("스킬 경로를 확인해주세요.");
+    return path.trim();
   }
 
   async setProfileSkillEnabled(
     name: string,
     enabled: boolean,
     target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+    path?: string,
   ): Promise<SkillToggleResult> {
     this.ctx.requireNoPendingChange();
     if (typeof name !== "string" || !name.trim()) throw new Error("스킬 이름을 확인해주세요.");
     if (typeof enabled !== "boolean") throw new Error("스킬 활성화 상태를 확인해주세요.");
+    const skillPath = this.normalizeSkillPath(path);
     this.ctx.requireIdle();
     this.ctx.locks.profileSkillChanging = true; this.ctx.publish();
     try {
       const { gateway, current } = this.ctx.capture(target);
       if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 스킬 설정을 다시 불러와주세요.");
       let value: unknown;
-      try { value = await gateway!.setProfileSkillEnabled(name, enabled, target.profileId); } catch (error) {
+      try {
+        value = skillPath
+          ? await gateway!.setProfileSkillEnabled(name, enabled, target.profileId, skillPath)
+          : await gateway!.setProfileSkillEnabled(name, enabled, target.profileId);
+      } catch (error) {
         if (error instanceof GatewayAuthError) {
           if (error.status === 404 || error.status === 405) throw new Error("이 서버는 스킬 설정 변경을 지원하지 않아요.");
           if (error.status === 401 || error.status === 403) throw new Error("스킬 설정을 변경할 권한이 없어요. Gateway 로그인을 확인해주세요.");
+          if (error.status === 409) {
+            throw new Error(error.detail
+              ? `스킬 상태를 변경할 수 없어요: ${error.detail}`
+              : "철회됐거나 같은 이름의 스킬이 여러 개 있어 상태를 변경할 수 없어요. 목록을 다시 불러와주세요.");
+          }
           if (error.status === 400 || error.status === 422) throw new Error("스킬 이름이나 변경 형식을 서버가 거절했어요. 현재 서버의 스킬 목록을 다시 확인해주세요.");
         }
         throw new Error("스킬 설정 변경 여부를 확인하지 못했어요. 자동으로 다시 보내지 않았어요. 스킬 설정 조회로 상태를 확인해주세요.");
@@ -95,16 +117,27 @@ export class SkillManagement {
   async getSkillContent(
     name: string,
     target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+    path?: string,
   ): Promise<SkillContent> {
     if (typeof name !== "string" || !name.trim()) throw new Error("스킬 이름을 확인해주세요.");
+    const skillPath = this.normalizeSkillPath(path);
     const { gateway, current } = this.ctx.capture(target);
     if (!current()) throw new Error("연결된 서버와 프로필을 확인하고 스킬 본문을 다시 불러와주세요.");
     let value: unknown;
-    try { value = await gateway!.getSkillContent(name, target.profileId); } catch (error) {
+    try {
+      value = skillPath
+        ? await gateway!.getSkillContent(name, target.profileId, skillPath)
+        : await gateway!.getSkillContent(name, target.profileId);
+    } catch (error) {
       if (error instanceof GatewayAuthError) {
         if (error.status === 404) throw new Error("이 스킬이나 SKILL.md 파일을 서버에서 찾지 못했어요. 목록을 다시 불러와주세요.");
         if (error.status === 405) throw new Error("이 서버는 스킬 본문 조회를 지원하지 않아요.");
         if (error.status === 401 || error.status === 403) throw new Error("스킬 본문을 읽을 권한이 없어요. Gateway 로그인을 확인해주세요.");
+        if (error.status === 409) {
+          throw new Error(error.detail
+            ? `같은 이름의 스킬이 여러 개 있어 본문을 열지 못했어요: ${error.detail}`
+            : "같은 이름의 스킬이 여러 개 있어 대상을 특정하지 못했어요. 목록을 다시 불러와주세요.");
+        }
         if (error.status === 400 || error.status === 422) throw new Error("스킬 이름을 서버가 거절했어요. 현재 목록의 이름을 다시 확인해주세요.");
       }
       throw new Error("서버에서 스킬 본문을 불러오지 못했어요. 다시 시도해주세요.");
@@ -183,17 +216,28 @@ export class SkillManagement {
   async updateProfileSkillContent(
     name: string, content: string,
     target: Pick<ConnectionSummary, "baseUrl" | "profileId">,
+    path?: string,
   ): Promise<SkillWriteResult> {
     if (typeof name !== "string" || !name.trim()) throw new Error("스킬 이름을 확인해주세요.");
     if (typeof content !== "string" || !content.trim()) throw new Error("스킬 본문을 확인해주세요.");
+    const skillPath = this.normalizeSkillPath(path);
     const { gateway, current } = this.beginSkillWrite(target);
     try {
       let value: unknown;
-      try { value = await gateway.updateSkillContent(name, content, target.profileId); } catch (error) {
+      try {
+        value = skillPath
+          ? await gateway.updateSkillContent(name, content, target.profileId, skillPath)
+          : await gateway.updateSkillContent(name, content, target.profileId);
+      } catch (error) {
         if (error instanceof GatewayAuthError) {
           if (error.status === 404) throw new Error("이 스킬을 서버에서 찾지 못했어요. 목록을 다시 불러와주세요.");
           if (error.status === 405) throw new Error("이 서버는 스킬 편집을 지원하지 않아요.");
           if (error.status === 401 || error.status === 403) throw new Error("스킬을 편집할 권한이 없어요. Gateway 로그인을 확인해주세요.");
+          if (error.status === 409) {
+            throw new Error(error.detail
+              ? `스킬을 저장할 수 없어요: ${error.detail}`
+              : "철회됐거나 같은 이름의 스킬이 여러 개 있어 저장할 수 없어요. 목록을 다시 불러와주세요.");
+          }
           if (error.status === 400 || error.status === 422) throw new Error("서버가 스킬 편집을 거절했어요. frontmatter·크기·보안 스캔 결과나 보호 대상 여부를 확인해주세요.");
         }
         throw new Error("스킬 편집 여부를 확인하지 못했어요. 자동으로 다시 보내지 않았어요. 스킬 본문을 다시 불러와 확인해주세요.");
@@ -222,7 +266,16 @@ export class SkillManagement {
           if (error.status === 404) throw new Error("이 스킬을 서버에서 찾지 못했어요. 목록을 다시 불러와주세요.");
           if (error.status === 405) throw new Error("이 서버는 스킬 삭제를 지원하지 않아요.");
           if (error.status === 401 || error.status === 403) throw new Error("스킬을 삭제할 권한이 없어요. Gateway 로그인을 확인해주세요.");
-          if (error.status === 400 || error.status === 422) throw new Error("서버가 스킬 삭제를 거절했어요. pinned·bundled·hub-installed·외부 경로 대상은 삭제할 수 없어요.");
+          if (error.status === 409) {
+            throw new Error(error.detail
+              ? `스킬을 삭제할 수 없어요: ${error.detail}`
+              : "같은 이름의 스킬이 여러 개 있어 삭제할 수 없어요. 목록을 다시 불러와주세요.");
+          }
+          if (error.status === 400 || error.status === 422) {
+            throw new Error(error.detail
+              ? `서버가 스킬 삭제를 거절했어요: ${error.detail}`
+              : "서버가 스킬 삭제를 거절했어요. pinned·bundled·hub-installed·외부 경로 대상은 삭제할 수 없어요.");
+          }
         }
         throw new Error("스킬 삭제 여부를 확인하지 못했어요. 자동으로 다시 보내지 않았어요. 스킬 목록을 다시 조회해 확인해주세요.");
       }
@@ -328,6 +381,11 @@ export class SkillManagement {
       if (error instanceof GatewayAuthError) {
         if (error.status === 404 || error.status === 405) throw new Error("이 서버는 Skills Hub 검색을 지원하지 않아요.");
         if (error.status === 401 || error.status === 403) throw new Error("Skills Hub 검색 권한이 없어요. Gateway 로그인을 확인해주세요.");
+        if (error.status === 400) {
+          throw new Error(error.detail
+            ? `검색 요청을 서버가 거절했어요: ${error.detail}`
+            : "검색 요청을 서버가 거절했어요. 지원되는 출처인지 확인해주세요.");
+        }
       }
       throw new Error("Skills Hub 검색을 완료하지 못했어요. 다시 시도해주세요.");
     }
@@ -369,6 +427,11 @@ export class SkillManagement {
         if (error.status === 404) throw new Error("Hub에서 이 스킬을 찾지 못했어요. 식별자를 확인하고 다시 검색해주세요.");
         if (error.status === 405) throw new Error("이 서버는 Hub 미리보기를 지원하지 않아요.");
         if (error.status === 401 || error.status === 403) throw new Error("Hub 미리보기 권한이 없어요. Gateway 로그인을 확인해주세요.");
+        if (error.status === 409) {
+          throw new Error(error.detail
+            ? `보안상 철회된 스킬이라 진행할 수 없어요: ${error.detail}`
+            : "보안상 철회된 스킬이라 진행할 수 없어요.");
+        }
         if (error.status === 400 || error.status === 422) throw new Error("스킬 식별자를 서버가 거절했어요.");
       }
       throw new Error("Hub 미리보기를 불러오지 못했어요. 다시 시도해주세요.");
@@ -409,6 +472,11 @@ export class SkillManagement {
         if (error.status === 404) throw new Error("Hub에서 이 스킬을 찾지 못했어요. 식별자를 확인하고 다시 검색해주세요.");
         if (error.status === 405) throw new Error("이 서버는 Hub 검사를 지원하지 않아요.");
         if (error.status === 401 || error.status === 403) throw new Error("Hub 검사 권한이 없어요. Gateway 로그인을 확인해주세요.");
+        if (error.status === 409) {
+          throw new Error(error.detail
+            ? `보안상 철회된 스킬이라 진행할 수 없어요: ${error.detail}`
+            : "보안상 철회된 스킬이라 진행할 수 없어요.");
+        }
         if (error.status === 400 || error.status === 422) throw new Error("스킬 식별자를 서버가 거절했어요.");
       }
       throw new Error("Hub 검사를 완료하지 못했어요. 다시 시도해주세요.");
@@ -488,6 +556,11 @@ export class SkillManagement {
       if (error instanceof GatewayAuthError) {
         if (error.status === 404 || error.status === 405) throw new Error("이 서버는 Hub 스킬 설치를 지원하지 않아요.");
         if (error.status === 401 || error.status === 403) throw new Error("Hub 스킬 설치 권한이 없어요. Gateway 로그인을 확인해주세요.");
+        if (error.status === 409) {
+          throw new Error(error.detail
+            ? `보안상 철회된 스킬이라 진행할 수 없어요: ${error.detail}`
+            : "보안상 철회된 스킬이라 진행할 수 없어요.");
+        }
         if (error.status === 400 || error.status === 422) throw new Error("스킬 식별자를 서버가 거절했어요.");
       }
       throw new Error("Hub 스킬 설치를 접수하지 못했어요. 다시 시도해주세요.");

@@ -280,4 +280,48 @@ describe('canonical prompt 변환', () => {
     expect(() => canonicalClarifyAnswer([single, multi], { q1: 'a', q2: 'b' }))
       .toThrow('이 질문 형식은 응답할 수 없어요. 다시 연결해 확인해주세요.');
   });
+
+  it('canonical 프롬프트와 server-request에서 runsOn, boundary, effect, malformedJobs를 보존한다', () => {
+    const boundary = {
+      host: 'device' as const,
+      availability: 'verified' as const,
+      mounts: { scope: 'listed' as const, source: 'configured' as const, paths: ['/work'] },
+      network: { policy: 'off' as const, source: 'verified' as const },
+    };
+    const effect = { action: 'send' as const, recipients: ['ops@example.com'], reversible: null, unreadable: [] };
+    const malformedJobs = [{ index: 0, name: 'bad' }];
+
+    const server = parseServerRequest('wire-ctx', 'approval', approval({
+      kind: 'schedule',
+      runs_on: 'user device',
+      boundary,
+      effect,
+      jobs: malformedJobs,
+    }));
+    expect(server).toMatchObject({
+      runsOn: 'user device',
+      boundary,
+      effect,
+      malformedJobs: true,
+    });
+
+    const prompt = normalizeCanonicalPrompt('approval', 'rt-1', {
+      prompt_id: 'ap-ctx',
+      execution_generation: 4,
+      approval_kind: 'schedule',
+      command: '',
+      runs_on: 'user device',
+      boundary,
+      effect,
+      jobs: malformedJobs,
+      choices: ['once', 'deny'],
+    })!;
+    expect(parsedRequestFromCanonicalPrompt(prompt)).toMatchObject({
+      wireId: 'canonical:approval:ap-ctx',
+      runsOn: 'user device',
+      boundary,
+      effect,
+      malformedJobs: true,
+    });
+  });
 });

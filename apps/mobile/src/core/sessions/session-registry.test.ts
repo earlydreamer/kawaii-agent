@@ -7199,4 +7199,67 @@ describe('SessionRegistry canonical authority wire (v1.0.6)', () => {
       expect(snap().sessions.s1.messages).toEqual([{ role: 'assistant', text: 'Hello world' }]);
     },
   );
+
+  it('손상된 jobs가 담긴 승인 요청은 canonical과 server-request 모두 허용을 차단하고 거부만 보낸다', async () => {
+    FakeSocket.handlers['runtime.describe'] = () => ({ ok: true });
+    FakeSocket.handlers['prompt.respond'] = () => ({ resolved: true });
+    FakeSocket.handlers['session.resume'] = params => ({
+      session_id: 'live-s1',
+      stored_session_id: params.session_id,
+      messages: [],
+      info: {},
+      running: false,
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      last_sequence: 1,
+    });
+    const { registry, snap } = await setupCanonicalWithClient();
+    emitReady(socket());
+    await vi.waitFor(() => expect(snap().auth.phase).toBe('준비'));
+    await registry.open('s1');
+
+    const malformedJobs = [{ index: 0, name: 'broken' }];
+    emitCanonical(socket(), {
+      type: 'approval.request',
+      session_id: 'live-s1',
+      execution_generation: 4,
+      replay_epoch: 'ep',
+      seq: 2,
+      payload: {
+        prompt_id: 'ap-bad',
+        execution_generation: 4,
+        approval_kind: 'schedule',
+        command: '',
+        jobs: malformedJobs,
+        choices: ['once', 'deny'],
+      },
+    });
+    await frames();
+    await expect(registry.respondApproval('canonical:approval:ap-bad', 'once')).rejects.toThrow('거부만 할 수 있어요');
+    await registry.respondApproval('canonical:approval:ap-bad', 'deny');
+    expect(callsOf('approval.respond').at(-1)?.params).toMatchObject({
+      prompt_id: 'ap-bad',
+      choice: 'deny',
+    });
+
+    socket().serverFrame({
+      id: 'sr-bad',
+      method: 'approval',
+      params: {
+        session_id: 'live-s1',
+        request_id: 'sr-bad',
+        kind: 'schedule',
+        command: '',
+        jobs: malformedJobs,
+        choices: ['once', 'deny'],
+      },
+    });
+    await frames();
+    await expect(registry.respondApproval('sr-bad', 'once')).rejects.toThrow('거부만 할 수 있어요');
+    await registry.respondApproval('sr-bad', 'deny');
+    expect(FakeSocket.replies.find(msg => msg.id === 'sr-bad')?.result).toEqual({
+      choice: 'deny',
+      all: false,
+    });
+  });
 });

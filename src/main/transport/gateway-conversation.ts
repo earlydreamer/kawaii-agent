@@ -1,4 +1,4 @@
-import { buildCanonicalCreateParams, buildCanonicalResumeParams, buildCanonicalSubmitParams, classifyCanonicalAdmission, parseCanonicalRefusal, normalizeCanonicalPrompt, synthesizeSnapshotPrompts } from "../../shared/canonical-protocol";
+import { buildCanonicalCreateParams, buildCanonicalResumeParams, buildCanonicalSubmitParams, classifyCanonicalAdmission, isUnnamedCanonicalTargetPrompt, parseCanonicalRefusal, normalizeCanonicalPrompt, synthesizeSnapshotPrompts } from "../../shared/canonical-protocol";
 import { adoptCanonicalFence, canonicalMutate, withProfileEnvelope, type DesktopCanonicalContext } from "./gateway-canonical";
 import type { ConversationDisplay, PendingAction } from "../../shared/surface-state";
 import { applyDisplayEvent } from "../../shared/display-messages";
@@ -10,7 +10,7 @@ import type { ApprovalChoice, HermesMessage, MessageImage } from "../../shared/p
 import type { GatewayImage } from "./gateway-image";
 import type { GatewayFile } from "./gateway-file";
 import { GatewayRpcError, serverRequestEvent, type GatewayEvent } from "./gateway-rpc";
-import { approvalNamesNothing, approvalTarget, escapeMultilineWireText, normalizeApprovalInclude, parseApprovalJobs, parseApprovalKind } from "../../shared/approval-target";
+import { approvalContext, approvalNamesNothing, approvalTarget, escapeMultilineWireText, hasMalformedApprovalJobs, normalizeApprovalInclude, parseApprovalJobs, parseApprovalKind } from "../../shared/approval-target";
 import { sessionFileLinks } from "../../shared/session-file-links";
 import { userMessageDisplayText } from "../../shared/user-message-text";
 import { durableRowId, lastReplyTarget, rebindSurvivors, type LastReplyTarget } from "../../shared/session-rewrite";
@@ -60,6 +60,7 @@ export class GatewayConversation {
   }>();
   private readonly resolvedActions = new Set<string>();
   private readonly cancelledServerRequests = new Set<string>();
+  private readonly unnamedTargetNotified = new Set<string>();
   private display?: ConversationDisplay;
   private progress: SessionProgress = emptySessionProgress();
   private rewritingNow = false;
@@ -716,7 +717,7 @@ export class GatewayConversation {
       const sameLive = this.identity?.liveId === identity.liveId;
       this.promptCursor = this.isCanonical && typeof result.execution_generation === "number" && typeof result.replay_epoch === "string" && typeof result.last_sequence === "number"
         ? { generation: result.execution_generation, epoch: result.replay_epoch, sequence: result.last_sequence } : undefined;
-      if (!sameLive) { this.resolvedActions.clear(); this.cancelledServerRequests.clear(); }
+      if (!sameLive) { this.resolvedActions.clear(); this.cancelledServerRequests.clear(); this.unnamedTargetNotified.clear(); }
       this.identity = identity;
       this.currentImages = [];
       this.imagePaths.clear();
@@ -797,11 +798,19 @@ export class GatewayConversation {
           if (!staged.includes(key)) staged.push(key);
         }
       }
+      const unnamedPromptIds: string[] = [];
       if (this.isCanonical && Array.isArray(result.prompts)) {
         const prompts = synthesizeSnapshotPrompts(liveId, result);
         const keys = new Set(prompts.map(prompt => actionId(prompt.kind, prompt.prompt_id)));
         for (const [key, action] of this.actions) {
           if (action.source === "canonical-prompt" && !keys.has(key)) this.actions.delete(key);
+        }
+        for (const raw of result.prompts) {
+          const item = record(raw);
+          if (!isUnnamedCanonicalTargetPrompt(item.kind, item)) continue;
+          if (this.canonical!.fences.isStaleGeneration(this.profile, liveId, item.execution_generation)) continue;
+          const promptId = string(item.prompt_id) || "unnamed";
+          unnamedPromptIds.push(promptId);
         }
         for (const prompt of prompts) {
           const key = actionId(prompt.kind, prompt.prompt_id);
@@ -848,6 +857,8 @@ export class GatewayConversation {
           for (const key of staged) this.emitAction(key);
         } else this.finish("error", { error: inflight.error });
       }
+      // Emit after session.ready so display.error retains the diagnostic notice.
+      for (const promptId of unnamedPromptIds) this.notifyUnnamedCanonicalTarget(promptId);
       this.opening = false;
       const buffered = this.buffered;
       this.buffered = [];
@@ -1123,6 +1134,9 @@ export class GatewayConversation {
   async respondApproval(requestId: string, choice: ApprovalChoice, include?: number[]): Promise<void> {
     const action = this.requireAction(requestId, "approval");
     if (!approvalChoices(action.payload.choices).includes(choice)) throw new Error("허용되지 않은 승인 선택이에요.");
+    if (choice !== "deny" && hasMalformedApprovalJobs(action.payload.jobs)) {
+      throw new Error("예약 작업 목록 형식을 확인하지 못했어요. 거부만 할 수 있어요.");
+    }
     const normalizedInclude = normalizeApprovalInclude(parseApprovalJobs(action.payload.jobs), choice, include);
     await this.respond(requestId, "approval", async (liveId, current) => {
       if (action.serverRequestId) {
@@ -1390,7 +1404,12 @@ export class GatewayConversation {
       if (this.isCanonical && !event.serverRequestId) {
         const kind = event.type === "approval.request" ? "approval" : "clarify";
         const prompt = normalizeCanonicalPrompt(kind, event.session_id, payload);
-        if (!prompt) return;
+        if (!prompt) {
+          if (isUnnamedCanonicalTargetPrompt(kind, payload)) {
+            this.notifyUnnamedCanonicalTarget(string(payload.prompt_id) || "unnamed");
+          }
+          return;
+        }
         const key = actionId(kind, prompt.prompt_id);
         if (this.actions.has(key) || this.resolvedActions.has(key)) return;
         if (!this.runId) this.beginTurn();
@@ -1645,6 +1664,17 @@ export class GatewayConversation {
     for (const link of sessionFileLinks(text)) this.filePaths.add(link.path);
   }
 
+  private notifyUnnamedCanonicalTarget(promptId: string): void {
+    if (this.unnamedTargetNotified.has(promptId) || this.disposed) return;
+    this.unnamedTargetNotified.add(promptId);
+    // Keep this.runId untouched so an idle session is not locked into busy state.
+    this.emit({
+      type: "run.connection-gap",
+      runId: this.runId ?? randomUUID(),
+      message: "서버가 대상 경로·호스트 없는 권한 승인 요청을 보내 카드를 표시하지 못했어요.",
+    });
+  }
+
   private emitAction(key: string): void {
     const action = this.actions.get(key);
     if (!action || !this.runId) return;
@@ -1722,12 +1752,16 @@ function withApprovalExtras(payload: Row) {
   const jobs = parseApprovalJobs(payload.jobs);
   const why = escapeMultilineWireText(payload.why);
   const optional = payload.optional === true;
+  const { runsOn, boundary, effect } = approvalContext(payload);
   return {
     ...(approvalKind ? { approvalKind } : {}),
     ...(description ? { description } : {}),
     ...(jobs ? { jobs } : {}),
     ...(why ? { why } : {}),
     ...(optional ? { optional: true } : {}),
+    ...(runsOn ? { runsOn } : {}),
+    ...(boundary ? { boundary } : {}),
+    ...(effect ? { effect } : {}),
   };
 }
 function approvalChoices(value: unknown): ApprovalChoice[] {

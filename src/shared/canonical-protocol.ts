@@ -1,4 +1,4 @@
-import { approvalNamesNothing, parseApprovalKind, parseRawApprovalJobs } from "./approval-target";
+import { approvalNamesNothing, hasMalformedApprovalJobs, parseApprovalKind, parseRawApprovalJobs } from "./approval-target";
 
 export type WireMode = "canonical" | "legacy";
 const record = (value: unknown): value is Record<string, unknown> =>
@@ -85,8 +85,12 @@ export function normalizeCanonicalPrompt(kind: unknown, sessionId: string, promp
     for (const key of ["path", "access", "host", "label", "risk"]) if (prompt[key] !== undefined) params[key] = prompt[key];
     if (approvalKind) params.kind = approvalKind;
     if (jobs) params.jobs = jobs;
+    else if (hasMalformedApprovalJobs(prompt.jobs)) params.jobs = prompt.jobs;
     if (typeof prompt.why === "string" && prompt.why.trim()) params.why = prompt.why;
     if (prompt.optional === true) params.optional = true;
+    if (typeof prompt.runs_on === "string" && prompt.runs_on.trim()) params.runs_on = prompt.runs_on;
+    if (record(prompt.boundary)) params.boundary = prompt.boundary;
+    if (record(prompt.effect)) params.effect = prompt.effect;
   } else {
     if (prompt.questions !== undefined && (!Array.isArray(prompt.questions) || !prompt.questions.length ||
         !prompt.questions.every(question => record(question) && nonempty(question.question)))) return;
@@ -101,6 +105,15 @@ export function normalizeCanonicalPrompt(kind: unknown, sessionId: string, promp
     ...(finiteNumber(prompt.remaining_s) ? { remainingS: prompt.remaining_s } : {}),
     ...(typeof prompt.restored === "boolean" ? { restored: prompt.restored } : {}),
   };
+}
+
+/** True when a canonical approval prompt declares access/network without a target path or host. */
+export function isUnnamedCanonicalTargetPrompt(kind: unknown, prompt: unknown): boolean {
+  if (kind !== "approval" || !record(prompt)) return false;
+  const approvalKind = parseApprovalKind(prompt.approval_kind)
+    ?? (prompt.kind !== "approval" ? parseApprovalKind(prompt.kind) : undefined);
+  const kindCheck = approvalKind ? { ...prompt, kind: approvalKind } : prompt;
+  return approvalNamesNothing(kindCheck);
 }
 
 export function synthesizeSnapshotPrompts(sessionId: string, value: unknown): CanonicalPrompt[] {

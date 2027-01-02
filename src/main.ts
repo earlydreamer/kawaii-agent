@@ -315,14 +315,14 @@ function registerIpcHandlers(): void {
   ipcMain.handle("cron-jobs:delete", (_event, jobId: string, target) => controller.cron.deleteCronJob(jobId, target));
   ipcMain.handle("cron-jobs:delivery-targets", (_event, target) => controller.cron.getCronDeliveryTargets(target));
   ipcMain.handle("profile-skills:list", (_event, target) => controller.skills.listProfileSkills(target));
-  ipcMain.handle("profile-skills:set-enabled", (_event, name: string, enabled: boolean, target) =>
-    controller.skills.setProfileSkillEnabled(name, enabled, target));
-  ipcMain.handle("profile-skills:content", (_event, name: string, target) =>
-    controller.skills.getSkillContent(name, target));
+  ipcMain.handle("profile-skills:set-enabled", (_event, name: string, enabled: boolean, target, path?: string) =>
+    controller.skills.setProfileSkillEnabled(name, enabled, target, path));
+  ipcMain.handle("profile-skills:content", (_event, name: string, target, path?: string) =>
+    controller.skills.getSkillContent(name, target, path));
   ipcMain.handle("profile-skills:create", (_event, name: string, content: string, category: string | undefined, target) =>
     controller.skills.createProfileSkill(name, content, category, target));
-  ipcMain.handle("profile-skills:update-content", (_event, name: string, content: string, target) =>
-    controller.skills.updateProfileSkillContent(name, content, target));
+  ipcMain.handle("profile-skills:update-content", (_event, name: string, content: string, target, path?: string) =>
+    controller.skills.updateProfileSkillContent(name, content, target, path));
   ipcMain.handle("profile-skills:delete", (_event, name: string, target) =>
     controller.skills.deleteProfileSkill(name, target));
   ipcMain.handle("skills-hub:sources", (_event, target) => controller.skills.listSkillHubSources(target));

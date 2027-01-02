@@ -709,6 +709,54 @@ describe("ManagementSurface profile skills", () => {
     expect(deleteProfileSkill).toHaveBeenCalledWith("my-skill", connection);
     await waitFor(() => expect(getProfileSkills).toHaveBeenCalledTimes(2));
   });
+
+  it("distinguishes duplicate skill paths, disables revoked toggles, and blocks ambiguous deletes", async () => {
+    const dupAlpha = { name: "dup-skill", description: "첫 번째", enabled: true, provenance: "agent", path: "/skills/alpha/dup-skill" };
+    const dupBeta = { name: "dup-skill", description: "두 번째", enabled: false, provenance: "agent", path: "/skills/beta/dup-skill" };
+    const revokedSkill = { name: "revoked-skill", description: "차단됨", enabled: false, provenance: "hub", revoked: "security advisory" };
+    const slashSkill = { name: "group/slash-skill", description: "슬래시 이름", enabled: true, provenance: "agent", path: "/skills/group/slash-skill" };
+    const getProfileSkills = vi.fn().mockResolvedValue({ skills: [dupAlpha, dupBeta, revokedSkill, slashSkill], skipped: 0 });
+    const setProfileSkillEnabled = vi.fn().mockResolvedValue({ ok: true, name: "dup-skill", enabled: true });
+    const getSkillContent = vi.fn().mockResolvedValue({ name: "dup-skill", content: "# beta", path: "/skills/beta/dup-skill/SKILL.md" });
+    const updateProfileSkillContent = vi.fn().mockResolvedValue({ ok: true, name: "dup-skill", message: "updated", path: "/skills/beta/dup-skill" });
+    const deleteProfileSkill = vi.fn();
+    Object.defineProperty(window, "agentClient", {
+      configurable: true,
+      value: { getProfileSkills, setProfileSkillEnabled, getSkillContent, updateProfileSkillContent, deleteProfileSkill },
+    });
+    render(<ManagementSurface connection={connection} settings={settings} />);
+    selectArea("프로필 스킬");
+    await screen.findByText(/\/skills\/alpha\/dup-skill/);
+    expect(screen.getByText(/\/skills\/beta\/dup-skill/)).toBeTruthy();
+
+    const revokedToggle = screen.getByRole("checkbox", { name: "revoked-skill 스킬 사용" });
+    expect(revokedToggle).toHaveProperty("disabled", true);
+    expect(screen.getByText("철회된 스킬이에요: security advisory")).toBeTruthy();
+
+    const dupToggles = screen.getAllByRole("checkbox", { name: "dup-skill 스킬 사용" });
+    fireEvent.click(dupToggles[1]);
+    await waitFor(() => expect(setProfileSkillEnabled).toHaveBeenCalledWith("dup-skill", true, connection, "/skills/beta/dup-skill"));
+
+    const skillsRegion = screen.getByRole("region", { name: "스킬 설정" });
+    const deleteButtons = within(skillsRegion).getAllByRole("button", { name: "삭제" });
+    expect(deleteButtons).toHaveLength(3);
+    for (const button of deleteButtons) expect(button).toHaveProperty("disabled", true);
+    expect(screen.getAllByText("같은 이름의 스킬이 여러 폴더에 있어 아카이브 삭제를 지원하지 않아요.")).toHaveLength(3);
+    expect(deleteProfileSkill).not.toHaveBeenCalled();
+
+    const viewButtons = within(skillsRegion).getAllByRole("button", { name: "본문 보기" });
+    fireEvent.click(viewButtons[1]);
+    await screen.findByText("# beta");
+    expect(getSkillContent).toHaveBeenCalledWith("dup-skill", connection, "/skills/beta/dup-skill");
+
+    const editButtons = within(skillsRegion).getAllByRole("button", { name: "편집" });
+    fireEvent.click(editButtons[1]);
+    const editor = await screen.findByRole("region", { name: "dup-skill SKILL.md 편집" });
+    expect(getSkillContent).toHaveBeenLastCalledWith("dup-skill", connection, "/skills/beta/dup-skill");
+    fireEvent.change(within(editor).getByLabelText("dup-skill SKILL.md 편집 본문"), { target: { value: "# beta updated" } });
+    fireEvent.click(within(editor).getByRole("button", { name: "저장" }));
+    await waitFor(() => expect(updateProfileSkillContent).toHaveBeenCalledWith("dup-skill", "# beta updated", connection, "/skills/beta/dup-skill"));
+  });
 });
 
 describe("ManagementSurface skills hub", () => {

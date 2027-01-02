@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type ScrollViewInstance } from 'react-native';
 import { approvalLabel, type ApprovalChoice } from '../../core/requests/server-request';
-import { approvalCopy, approvalTargetRows } from '../../core/requests/approval-target';
+import { approvalCopy, approvalTargetRows, formatApprovalBoundaryRows, formatApprovalEffectRows } from '../../core/requests/approval-target';
 import {
   getMobileScheduleSelectionsSnapshot,
   readMobileScheduleSelection,
@@ -179,6 +179,11 @@ export function RequestCard({ request, sessionName, respondApproval, respondClar
   }, [confirmAlways]);
   const allowLocked = locked || (hasJobs && activeSelectedJobs.length === 0);
   const isScheduleCard = isApproval && (request.approvalKind === 'schedule' || request.approvalKind === 'schedule_edit');
+  const contextRows = isApproval ? [
+    ...(request.runsOn ? [{ label: '실행 위치', value: request.runsOn }] : []),
+    ...(request.boundary ? formatApprovalBoundaryRows(request.boundary) : []),
+    ...(request.effect ? formatApprovalEffectRows(request.effect) : []),
+  ] : [];
   const copy = approvalCopy(target, request.approvalKind);
   const compactMore = cardWidth <= Math.ceil(COMPACT_CARD_WIDTH * fontScale);
 
@@ -320,6 +325,12 @@ export function RequestCard({ request, sessionName, respondApproval, respondClar
       : <Text style={[typography.secondary, { color: palette.ink3 }]}>{NO_COMMAND}</Text>}
     {!!request.description && <Text style={[typography.secondary, { color: palette.ink2 }]}>{request.description}</Text>}
     {!!request.why && <Text style={[typography.caption, { color: palette.ink2 }]}>{request.why}</Text>}
+    {contextRows.length > 0 && <View style={[styles.target, inset]}>
+      {contextRows.map(row => <View key={row.label} style={styles.targetRow}>
+        <Text style={[typography.caption, styles.targetLabel, { color: palette.ink3 }]}>{row.label}</Text>
+        <Text selectable style={[typography.caption, styles.targetValue, { color: palette.ink1 }]}>{row.value}</Text>
+      </View>)}
+    </View>}
     {request.optional && <Text style={[typography.caption, { color: palette.ink3 }]}>선택 제안이에요. 원하지 않으면 거부로 닫을 수 있어요.</Text>}
     {more && extras.length > 0 && <View onLayout={event => revealExtras(event.nativeEvent.layout)} style={[styles.extras, { backgroundColor: palette.surface1, borderColor: palette.hairline }]}>{extras.map(choice => <View key={choice} style={styles.extra}>
       {button(

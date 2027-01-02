@@ -945,6 +945,9 @@ export class SessionRegistry {
   async respondApproval(wireId: string, choice: ApprovalChoice, include?: number[], expected?: ExpectedRequestTarget): Promise<void> {
     const entry = this.requests.list().find(candidate => candidate.wireId === wireId);
     if (!entry || entry.kind !== 'approval' || !this.matchRequestTarget(entry, expected)) throw new Error('이미 처리된 요청이에요.');
+    if (choice !== 'deny' && entry.malformedJobs) {
+      throw new Error('예약 작업 목록 형식을 확인하지 못했어요. 거부만 할 수 있어요.');
+    }
     const normalizedInclude = normalizeApprovalInclude(entry.jobs, choice, include);
     const linkOpen = this.authState.authenticated && this.link?.state === 'open';
     if (entry.source === 'canonical-prompt') {

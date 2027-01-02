@@ -144,13 +144,13 @@ export interface AgentClientApi {
   /** deliver 선택지 — `local` + 게이트웨이가 설정한 플랫폼 대상. */
   getCronDeliveryTargets(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<CronDeliveryTarget[]>;
   getProfileSkills(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<ProfileSkillList>;
-  setProfileSkillEnabled(name: string, enabled: boolean, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<SkillToggleResult>;
-  getSkillContent(name: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<SkillContent>;
+  setProfileSkillEnabled(name: string, enabled: boolean, target: Pick<ConnectionSummary, "baseUrl" | "profileId">, path?: string): Promise<SkillToggleResult>;
+  getSkillContent(name: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">, path?: string): Promise<SkillContent>;
   createProfile(name: string, opts: { cloneFrom?: string; description?: string }, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<ProfileCreateResult>;
   renameProfile(name: string, newName: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<ProfileRenameResult>;
   deleteProfile(name: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<ProfileDeleteResult>;
   createProfileSkill(name: string, content: string, category: string | undefined, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<SkillWriteResult>;
-  updateProfileSkillContent(name: string, content: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<SkillWriteResult>;
+  updateProfileSkillContent(name: string, content: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">, path?: string): Promise<SkillWriteResult>;
   deleteProfileSkill(name: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<SkillDeleteResult>;
   listSkillHubSources(target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<SkillHubSources>;
   searchSkillHub(q: string, target: Pick<ConnectionSummary, "baseUrl" | "profileId">): Promise<SkillHubSearchResult>;
