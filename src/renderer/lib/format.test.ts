@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { characterStateLabel, serverProfileSuffix, toChatMessages, toErrorMessage } from "./format";
+import { approvalCopy, characterStateLabel, serverProfileSuffix, toChatMessages, toErrorMessage } from "./format";
 
 describe("toErrorMessage", () => {
   it.each(["session:timeline", "session:request-detail", "session:messages"])("unwraps the Electron invoke error for %s", (channel) => {
@@ -64,5 +64,17 @@ describe("serverProfileSuffix", () => {
     expect(serverProfileSuffix("alice", "  ")).toBe("");
     expect(serverProfileSuffix(undefined, "default")).toBe(" → default");
     expect(serverProfileSuffix(undefined, undefined)).toBe("");
+  });
+});
+
+describe("approvalCopy", () => {
+  it("returns dedicated copy for spend approvals", () => {
+    expect(approvalCopy(undefined, "spend")).toEqual({
+      title: "유료 작업을 시작할까요?",
+      docked: "이 유료 작업을 시작할까요?",
+      group: "유료 작업 시작 요청",
+      subject: "유료 작업 요청",
+      pending: "유료 작업 시작 확인이 필요해요",
+    });
   });
 });

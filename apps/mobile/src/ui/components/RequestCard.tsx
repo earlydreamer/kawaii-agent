@@ -179,6 +179,8 @@ export function RequestCard({ request, sessionName, respondApproval, respondClar
   }, [confirmAlways]);
   const allowLocked = locked || (hasJobs && activeSelectedJobs.length === 0);
   const isScheduleCard = isApproval && (request.approvalKind === 'schedule' || request.approvalKind === 'schedule_edit');
+  const isSpendCard = isApproval && request.approvalKind === 'spend';
+  const isDescriptionCard = isScheduleCard || isSpendCard;
   const contextRows = isApproval ? [
     ...(request.runsOn ? [{ label: '실행 위치', value: request.runsOn }] : []),
     ...(request.boundary ? formatApprovalBoundaryRows(request.boundary) : []),
@@ -263,7 +265,7 @@ export function RequestCard({ request, sessionName, respondApproval, respondClar
     });
   };
   const has = (choice: ApprovalChoice) => request.choices.includes(choice);
-  const extras = (['session', 'always'] as const).filter(has);
+  const extras = isSpendCard ? [] : (['session', 'always'] as const).filter(has);
 
   const shownError = error || sharedError || '';
   const inset = { backgroundColor: surfaces[theme].codeBg, borderColor: palette.hairline };
@@ -316,7 +318,7 @@ export function RequestCard({ request, sessionName, respondApproval, respondClar
           </Pressable>;
         })}
       </View>
-      : isScheduleCard && request.description
+      : isDescriptionCard && request.description
       ? null
       : request.command
       ? <ScrollView nestedScrollEnabled style={[styles.command, inset]} contentContainerStyle={styles.commandContent}>
@@ -399,7 +401,7 @@ export function RequestCard({ request, sessionName, respondApproval, respondClar
         {extras.length > 0 && (compactMore
           ? <IconButton accessibilityLabel="다른 선택" variant="quiet" expanded={more} disabled={allowLocked} onPress={toggleMore} icon={moreIcon} />
           : <AppButton label="다른 선택" expanded={more} disabled={allowLocked} onPress={toggleMore} trailing={moreIcon} />)}
-        {has('once') && button(target || isScheduleCard ? '허용' : approvalLabel.once, () => choose('once'), 'primary', { disabled: allowLocked })}
+        {has('once') && button(target || isDescriptionCard ? '허용' : approvalLabel.once, () => choose('once'), 'primary', { disabled: allowLocked })}
       </View>
     : <View style={styles.row}>
       <View style={styles.spacer} />

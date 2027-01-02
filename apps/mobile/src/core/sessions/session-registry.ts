@@ -70,8 +70,8 @@ export type RegistryNotice = { kind: 'request'; storedId: string; wireId: string
 /** 활동 기록용 요청 문구. 승인은 명령(폴더·사이트는 대상), 질문은 첫 질문을 120자까지 쓴다. */
 function requestDetail(entry: ParsedRequest): string {
   if (entry.kind === 'approval' && entry.target) return approvalCopy(entry.target).detail.slice(0, 120);
-  if (entry.kind === 'approval' && (entry.approvalKind === 'schedule' || entry.approvalKind === 'schedule_edit')) {
-    return (entry.description || approvalCopy(undefined, entry.approvalKind).detail).slice(0, 120);
+  if (entry.kind === 'approval' && (entry.approvalKind === 'schedule' || entry.approvalKind === 'schedule_edit' || entry.approvalKind === 'spend')) {
+    return (entry.description || entry.command || approvalCopy(undefined, entry.approvalKind).detail).slice(0, 120);
   }
   if (entry.kind === 'approval') return entry.command ? entry.command.slice(0, 120) : approvalCopy().detail;
   const first = entry.questions[0]?.question;

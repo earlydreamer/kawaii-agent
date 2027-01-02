@@ -31,7 +31,7 @@ export function ActionSurface({
     ? connection?.sessions?.find((session) => session.id === action.sessionId)?.title?.trim() || action.sessionId
     : undefined;
   const isClarify = action?.kind === "clarify";
-  const isSchedule = action?.approvalKind === "schedule" || action?.approvalKind === "schedule_edit";
+  const isDescriptionApproval = action?.approvalKind === "schedule" || action?.approvalKind === "schedule_edit" || action?.approvalKind === "spend";
   const copy = approvalCopy(action?.target, action?.approvalKind);
 
   async function copyCommand() {
@@ -55,7 +55,7 @@ export function ActionSurface({
             ? (actionSession ? `'${actionSession}' 세션의 질문` : "Hermes의 질문")
             : (actionSession ? `'${actionSession}' 세션의 ${copy.subject}` : `Hermes의 ${copy.subject}`)}</p>
         </div>
-        {!isClarify && !action?.target && !isSchedule && action?.command ? (
+        {!isClarify && !action?.target && !isDescriptionApproval && action?.command ? (
           <button
             type="button"
             className="icon-button no-drag"

@@ -80,6 +80,26 @@ describe('워치 계약과 범위', () => {
     await bridge.command(JSON.stringify({ contractVersion: 1, type: 'approve', seq: 's-once', bridgeEpoch: 'epoch-1', requestId: 'sched-single-req', choice: 'once' }));
     expect(bridgeRegistry.respondApproval).toHaveBeenCalledWith('sched-single', 'once');
     bridge.stop(true);
+
+    const spendSnap = snapshot();
+    spendSnap.requests = [approval({ wireId: 'spend-wire', requestId: 'spend-req', approvalKind: 'spend', command: 'paid_video_placeholder', description: '5초 영상 생성 · 예상 $0.40', choices: ['once', 'session', 'always', 'deny'] })];
+    const spendResult = watchState(spendSnap, 'watch', true, 'epoch');
+    expect(spendResult.approval).toEqual({ requestId: 'spend-req', text: '5초 영상 생성 · 예상 $0.40', choices: ['once', 'deny'] });
+
+    const spendFallbackSnap = snapshot();
+    spendFallbackSnap.requests = [approval({ wireId: 'spend-fb-wire', requestId: 'spend-fallback-req', approvalKind: 'spend', command: 'paid_video_placeholder', description: undefined, choices: ['once', 'session', 'always', 'deny'] })];
+    const spendFallbackResult = watchState(spendFallbackSnap, 'watch', true, 'epoch');
+    expect(spendFallbackResult.approval).toEqual({ requestId: 'spend-fallback-req', text: '유료 작업 시작 확인', command: 'paid_video_placeholder', choices: ['once', 'deny'] });
+
+    bridgeSnap = spendSnap;
+    bridgeRegistry.respondApproval.mockClear();
+    await bridge.setScope(scope); await bridge.start(scope);
+    await bridge.command(JSON.stringify({ contractVersion: 1, type: 'approve', seq: 'sp-always', bridgeEpoch: 'epoch-2', requestId: 'spend-req', choice: 'always' }));
+    await bridge.command(JSON.stringify({ contractVersion: 1, type: 'approve', seq: 'sp-session', bridgeEpoch: 'epoch-2', requestId: 'spend-req', choice: 'session' }));
+    expect(bridgeRegistry.respondApproval).not.toHaveBeenCalled();
+    await bridge.command(JSON.stringify({ contractVersion: 1, type: 'approve', seq: 'sp-once', bridgeEpoch: 'epoch-2', requestId: 'spend-req', choice: 'once' }));
+    expect(bridgeRegistry.respondApproval).toHaveBeenCalledWith('spend-wire', 'once');
+    bridge.stop(true);
   });
   it('대화의 출력 단계에 맞는 표정과 말풍선을 보여 준다', () => {
     const value = snapshot();

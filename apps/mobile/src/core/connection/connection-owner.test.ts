@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { WS_CLOSE_GATEWAY_UNAVAILABLE } from '../../../../../vendor/hermes-shared/src/json-rpc-gateway';
+import { WS_CLOSE_GATEWAY_UNAVAILABLE } from '../../../../../vendor/hermes-shared/src/gateway-failure';
 import { reconnectBackoffDelayMs } from '../../../../../vendor/hermes-shared/src/reconnect-backoff';
 import { GatewayReauthRequiredError } from '../../../../../vendor/hermes-shared/src/websocket-url';
 import { ConnectionOwner, type LinkState } from './connection-owner';
@@ -251,6 +251,16 @@ describe('ConnectionOwner', () => {
 
     expect(owner.unhandledRequests).toBe(1);
     expect(socket.sent.at(-1)).toMatchObject({ id: 'srv-preview-1', error: { code: 4404 } });
+    owner.stop();
+  });
+
+  it('window-owned server request(preview.tab)도 NOT_SHOWN decline으로 4404 frame을 받고 unhandledRequests가 1 늘어난다', async () => {
+    const { owner, socket } = await openDecliningLink();
+
+    socket.serverFrame({ jsonrpc: '2.0', id: 'srv-preview-tab-1', method: 'preview.tab', params: { session_id: 's1' } });
+
+    expect(owner.unhandledRequests).toBe(1);
+    expect(socket.sent.at(-1)).toMatchObject({ id: 'srv-preview-tab-1', error: { code: 4404 } });
     owner.stop();
   });
 

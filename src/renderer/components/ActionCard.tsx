@@ -103,7 +103,9 @@ export function ActionCard({
   const activeSelectedJobs = hasJobs && action ? readScheduleSelection(action, localSelections) : [];
   const allowDisabled = disabled || syncingSelection || !action || (hasJobs && activeSelectedJobs.length === 0);
   const isScheduleCard = action?.approvalKind === "schedule" || action?.approvalKind === "schedule_edit";
-  const menuChoices = (action?.target ? TARGET_DEFERRED_CHOICES : isScheduleCard ? SCHEDULE_DEFERRED_CHOICES : DEFERRED_CHOICES)
+  const isSpendCard = action?.approvalKind === "spend";
+  const isDescriptionCard = isScheduleCard || isSpendCard;
+  const menuChoices = isSpendCard ? [] : (action?.target ? TARGET_DEFERRED_CHOICES : isScheduleCard ? SCHEDULE_DEFERRED_CHOICES : DEFERRED_CHOICES)
     .filter(({ choice }) => action?.choices.includes(choice));
   useEffect(() => {
     setAnswers({});
@@ -376,7 +378,7 @@ export function ActionCard({
               ))}
             </fieldset>
           </>
-          : isScheduleCard && action?.description ? <p className="approval-description">{action.description}</p>
+          : isDescriptionCard && action?.description ? <p className="approval-description">{action.description}</p>
           : <pre>{action?.command || "세부 명령은 Hermes가 제공하지 않았어요."}</pre>}
         {action?.why ? <p className="approval-why">{action.why}</p> : null}
         {action ? <ApprovalContextView
@@ -513,7 +515,7 @@ export function ActionCard({
                 }}
                 title={action?.target ? "샌드박스를 끌 때까지 허용해요" : undefined}
               >
-                {action?.target || isScheduleCard ? "허용" : approvalLabel("once")}
+                {action?.target || isDescriptionCard ? "허용" : approvalLabel("once")}
               </button>
             ) : null}
           </>

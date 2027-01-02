@@ -82,6 +82,24 @@ describe("canonical protocol", () => {
     expect(escapeMultilineWireText(schedulePrompt.params.why)).toBe("auto-suggest\\u200b");
     expect(normalizeCanonicalPrompt("approval", "s", { ...approval, kind: "schedule_edit", description: "시간 변경" }))
       .toMatchObject({ params: { kind: "schedule_edit", description: "시간 변경" } });
+    expect(normalizeCanonicalPrompt("approval", "s", {
+      ...approval,
+      command: "paid_video",
+      approval_kind: "spend",
+      description: "5초 영상 생성 · 예상 $0.40",
+      choices: ["once", "deny"],
+    })).toMatchObject({
+      params: { kind: "spend", command: "paid_video", description: "5초 영상 생성 · 예상 $0.40", choices: ["once", "deny"], allow_permanent: false },
+    });
+    expect(normalizeCanonicalPrompt("approval", "s", {
+      ...approval,
+      command: "paid_video",
+      kind: "spend",
+      description: "5초 영상 생성 · 예상 $0.40",
+      choices: ["once", "deny"],
+    })).toMatchObject({
+      params: { kind: "spend", command: "paid_video", description: "5초 영상 생성 · 예상 $0.40", choices: ["once", "deny"], allow_permanent: false },
+    });
     expect(normalizeCanonicalPrompt("clarify", "s", {
       ...clarify, created_at: 100, deadline_at: 160, remaining_s: 42.5, restored: true,
     })).toMatchObject({ createdAt: 100, deadlineAt: 160, remainingS: 42.5, restored: true });

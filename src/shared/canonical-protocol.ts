@@ -68,7 +68,7 @@ export interface CanonicalPrompt {
 const finiteNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 export function normalizeCanonicalPrompt(kind: unknown, sessionId: string, prompt: unknown): CanonicalPrompt | undefined {
   if ((kind !== "approval" && kind !== "clarify") || !nonempty(sessionId) || !record(prompt) ||
-      (prompt.kind !== undefined && prompt.kind !== kind && !(kind === "approval" && (prompt.kind === "access" || prompt.kind === "network" || prompt.kind === "schedule" || prompt.kind === "schedule_edit"))) ||
+      (prompt.kind !== undefined && prompt.kind !== kind && !(kind === "approval" && parseApprovalKind(prompt.kind) !== undefined)) ||
       !nonempty(prompt.prompt_id) || !integer(prompt.execution_generation)) return;
   if (prompt.choices !== undefined && (!Array.isArray(prompt.choices) || !prompt.choices.every(choice => typeof choice === "string"))) return;
   const choices = (prompt.choices ?? []) as string[];

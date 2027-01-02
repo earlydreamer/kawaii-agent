@@ -778,3 +778,46 @@ it("renders extended approval context rows and hides them on the confirm-always 
   expect(screen.queryByText("사용자 컴퓨터 (확인됨)")).toBeNull();
   expect(screen.queryByText("ops@example.com")).toBeNull();
 });
+
+it("renders spend approvals with description text, hides copy and deferred choices, and falls back to command when description is absent", async () => {
+  const resolve = vi.fn().mockResolvedValue(undefined);
+  const spendAction = {
+    generation: 1,
+    sessionId: "stored",
+    runId: "run-spend",
+    actionId: "spend-1",
+    kind: "approval" as const,
+    approvalKind: "spend" as const,
+    command: "paid_video_placeholder",
+    description: "5초 영상 생성 · 예상 비용 $0.40",
+    // Even if a malformed server frame includes session/always, spend stays once/deny only.
+    choices: ["once", "session", "always", "deny"] as Array<"once" | "session" | "always" | "deny">,
+  };
+
+  const view = render(
+    <div>
+      <ActionSurface action={spendAction} onResolve={resolve} onClarify={vi.fn()} />
+      <DockedAction action={spendAction} onResolve={resolve} onClarify={vi.fn()} />
+    </div>,
+  );
+  expect(screen.getByText("유료 작업을 시작할까요?")).toBeTruthy();
+  expect(screen.getByText("이 유료 작업을 시작할까요?")).toBeTruthy();
+  expect(screen.getByText("'stored' 세션의 유료 작업 요청")).toBeTruthy();
+  expect(screen.getAllByText("5초 영상 생성 · 예상 비용 $0.40")).toHaveLength(2);
+  expect(screen.queryByText("paid_video_placeholder")).toBeNull();
+  expect(screen.queryByRole("button", { name: "명령 복사" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "다른 선택" })).toBeNull();
+  expect(screen.getAllByRole("button", { name: "거부" })).toHaveLength(2);
+  fireEvent.click(screen.getAllByRole("button", { name: "허용" })[0]);
+  await waitFor(() => expect(resolve).toHaveBeenCalledWith("once", spendAction));
+
+  view.rerender(
+    <ActionSurface
+      action={{ ...spendAction, actionId: "spend-2", description: undefined }}
+      onResolve={resolve}
+      onClarify={vi.fn()}
+    />,
+  );
+  expect(screen.getByText("paid_video_placeholder")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "명령 복사" })).toBeNull();
+});

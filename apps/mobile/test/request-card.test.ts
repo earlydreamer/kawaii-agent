@@ -269,6 +269,34 @@ describe('RequestCard 상태 전환', () => {
     expect(texts).toContain('attachments');
     card.unmount();
   });
+
+  it('spend 승인 카드는 설명을 보여 주고 자리표시자 명령과 다른 선택을 숨기며 description이 없으면 command로 폴백한다', () => {
+    const respondApproval = vi.fn(() => Promise.resolve());
+    const spendReq: RequestView = {
+      ...approval,
+      wireId: 'spend-1',
+      seq: 11,
+      approvalKind: 'spend',
+      command: 'paid_video_placeholder',
+      description: '5초 영상 생성 · 예상 비용 $0.40',
+      choices: ['once', 'session', 'always', 'deny'],
+    };
+    const identity = requestIdentity(scope, 's1', spendReq);
+    const { card, props } = setup({ request: spendReq, identity, respondApproval });
+    const texts = card.find(p => typeof p.children === 'string').map(element => String(element.props.children));
+    expect(texts).toContain('유료 작업을 시작할까요?');
+    expect(texts).toContain('5초 영상 생성 · 예상 비용 $0.40');
+    expect(texts).not.toContain('paid_video_placeholder');
+    expect(card.find(p => p.label === '다른 선택' || p.accessibilityLabel === '다른 선택')).toHaveLength(0);
+    press(card, '허용');
+    expect(respondApproval).toHaveBeenCalledWith('spend-1', 'once', undefined, identity);
+
+    const noDescReq: RequestView = { ...spendReq, wireId: 'spend-2', seq: 12, description: undefined };
+    card.update({ ...props, request: noDescReq, identity: requestIdentity(scope, 's1', noDescReq) });
+    const fallbackTexts = card.find(p => typeof p.children === 'string').map(element => String(element.props.children));
+    expect(fallbackTexts).toContain('paid_video_placeholder');
+    card.unmount();
+  });
 });
 
 describe('RequestCard 펼친 선택지 위치', () => {

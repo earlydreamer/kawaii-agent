@@ -29,7 +29,7 @@ export function DockedAction({
   }, [key]);
   useEffect(() => () => { if (copyTimer.current) clearTimeout(copyTimer.current); }, []);
   const isClarify = action.kind === "clarify";
-  const isSchedule = action.approvalKind === "schedule" || action.approvalKind === "schedule_edit";
+  const isDescriptionApproval = action.approvalKind === "schedule" || action.approvalKind === "schedule_edit" || action.approvalKind === "spend";
   const copy = approvalCopy(action.target, action.approvalKind);
 
   async function copyCommand() {
@@ -53,7 +53,7 @@ export function DockedAction({
           <circle cx="8" cy="11.6" r="0.9" fill="currentColor" />
         </svg>
         <b>{isClarify ? "질문에 답해주세요" : copy.docked}</b>
-        {!isClarify && !action.target && !isSchedule && action.command ? (
+        {!isClarify && !action.target && !isDescriptionApproval && action.command ? (
           <button
             type="button"
             className="icon-button docked-action-copy"
