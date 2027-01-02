@@ -1,5 +1,6 @@
 import { Platform } from 'react-native';
-import { JsonRpcGatewayClient, WS_CLOSE_GATEWAY_UNAVAILABLE } from '../../../../../vendor/hermes-shared/src/json-rpc-gateway';
+import { WS_CLOSE_GATEWAY_UNAVAILABLE } from '../../../../../vendor/hermes-shared/src/gateway-failure';
+import { JsonRpcGatewayClient } from '../../../../../vendor/hermes-shared/src/json-rpc-gateway';
 import { isStableOpen, reconnectBackoffDelayMs } from '../../../../../vendor/hermes-shared/src/reconnect-backoff';
 import type { ServerRequest } from '../../../../../vendor/hermes-shared/src/json-rpc-channel';
 import { isGatewayReauthRequired } from '../../../../../vendor/hermes-shared/src/websocket-url';
@@ -22,7 +23,7 @@ const escalateAfterMs = 300_000;
 const defaultReadyTimeoutMs = 15_000;
 const declineMessage = 'This Kawaii mobile client does not show this session.';
 // Desktop server-requests.ts WINDOW_OWNED_REQUESTS: only the window showing the session answers these.
-const windowOwnedRequests = new Set(['preview.act', 'preview.read', 'terminal.read', 'theme.apply', 'window.read', 'tour']);
+const windowOwnedRequests = new Set(['preview.act', 'preview.read', 'preview.tab', 'terminal.read', 'theme.apply', 'window.read', 'tour']);
 
 /** Owns the one official client for a server: a fresh ticket per dial and the reconnect loop the client leaves to its owner. */
 export class ConnectionOwner {

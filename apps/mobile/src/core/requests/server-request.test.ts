@@ -324,4 +324,36 @@ describe('canonical prompt 변환', () => {
       malformedJobs: true,
     });
   });
+
+  it('server-request와 canonical 프롬프트에서 spend 승인 종류를 보존한다', () => {
+    const server = parseServerRequest('wire-spend', 'approval', approval({
+      command: 'paid_video',
+      approval_kind: 'spend',
+      description: '5초 영상 생성 · 예상 $0.40',
+      choices: ['once', 'deny'],
+    }));
+    expect(server).toMatchObject({
+      wireId: 'wire-spend',
+      approvalKind: 'spend',
+      command: 'paid_video',
+      description: '5초 영상 생성 · 예상 $0.40',
+      choices: ['once', 'deny'],
+    });
+
+    const prompt = normalizeCanonicalPrompt('approval', 'rt-1', {
+      prompt_id: 'ap-spend',
+      execution_generation: 5,
+      kind: 'spend',
+      command: 'paid_video',
+      description: '5초 영상 생성 · 예상 $0.40',
+      choices: ['once', 'deny'],
+    })!;
+    expect(parsedRequestFromCanonicalPrompt(prompt)).toMatchObject({
+      wireId: 'canonical:approval:ap-spend',
+      approvalKind: 'spend',
+      command: 'paid_video',
+      description: '5초 영상 생성 · 예상 $0.40',
+      choices: ['once', 'deny'],
+    });
+  });
 });

@@ -51,6 +51,7 @@ it("shows hidden characters and edge spaces in a name instead of drawing them", 
 it("parses schedule kinds, jobs and include selection strictly", () => {
   expect(parseApprovalKind("schedule")).toBe("schedule");
   expect(parseApprovalKind("schedule_edit")).toBe("schedule_edit");
+  expect(parseApprovalKind("spend")).toBe("spend");
   expect(parseApprovalKind("printer")).toBeUndefined();
   const rawJobs = parseRawApprovalJobs([
     { index: 1, name: " 아침\u202e 브리핑 ", summary: "  매일 09:00  " },
@@ -137,6 +138,13 @@ it("parses and formats approval boundary, effect, and extended context", () => {
   ]);
   expect(parseApprovalEffect({ action: "unknown" })).toBeUndefined();
 
+  expect(approvalContext({
+    approval_kind: "spend",
+    why: "예상 비용 $0.40",
+  })).toEqual({
+    approvalKind: "spend",
+    why: "예상 비용 $0.40",
+  });
   expect(approvalContext({
     approval_kind: "command",
     why: "  첫 줄\r\n둘째\u202e  ",

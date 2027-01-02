@@ -1,8 +1,8 @@
 /**
- * 승인 요청 종류(`command`·`access`·`network`·`schedule`·`schedule_edit`).
- * 공식 v1.1.2 `ApprovalKind`와 `gateway/session_pending_controls.py`를 따른다.
+ * 승인 요청 종류(`command`·`access`·`network`·`schedule`·`schedule_edit`·`spend`).
+ * 공식 v1.1.3 `ApprovalKind`와 `gateway/session_pending_controls.py`를 따른다.
  */
-export type ApprovalKind = "command" | "access" | "network" | "schedule" | "schedule_edit";
+export type ApprovalKind = "command" | "access" | "network" | "schedule" | "schedule_edit" | "spend";
 
 /** 배치 예약 승인 카드(`schedule`)의 개별 작업 항목. `index`는 1-based 정수다. */
 export interface ApprovalJob {
@@ -56,7 +56,7 @@ export type ApprovalTarget =
   | { kind: "access"; path: string; access?: "read" | "read_write"; risk?: string }
   | { kind: "network"; host: string; label?: string; risk?: string };
 
-const APPROVAL_KINDS = new Set<ApprovalKind>(["command", "access", "network", "schedule", "schedule_edit"]);
+const APPROVAL_KINDS = new Set<ApprovalKind>(["command", "access", "network", "schedule", "schedule_edit", "spend"]);
 const BOUNDARY_HOSTS = new Set<string>(["tool_host", "device"]);
 const BOUNDARY_AVAILABILITIES = new Set<string>(["verified", "configured", "unavailable", "unknown"]);
 const MOUNT_SCOPES = new Set<string>(["host", "device", "listed", "unknown"]);

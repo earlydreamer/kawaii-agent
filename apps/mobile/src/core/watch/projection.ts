@@ -41,9 +41,9 @@ export function parseWatchCommand(text: string): WatchCommand | undefined {
   return row as unknown as WatchCommand;
 }
 
-/** Choices allowed on the watch; schedule cards omit session/always because the watch cannot explain or confirm them. */
+/** Choices allowed on the watch; schedule and spend cards omit session/always because the watch cannot explain or confirm them. */
 export function watchApprovalChoices(row: Pick<RequestView, 'approvalKind' | 'choices'>): ApprovalChoice[] {
-  if (row.approvalKind === 'schedule' || row.approvalKind === 'schedule_edit') {
+  if (row.approvalKind === 'schedule' || row.approvalKind === 'schedule_edit' || row.approvalKind === 'spend') {
     return row.choices.filter((choice) => choice === 'once' || choice === 'deny');
   }
   return row.choices;
@@ -67,7 +67,7 @@ export function watchState(snapshot: RegistrySnapshot, storedId: string, ready: 
   const hasBatchApproval = !approval && snapshot.requests.some(row => row.kind === 'approval' && row.storedId === storedId
     && row.runtimeSessionId === runtime && row.generation === snapshot.generation && !row.stale && !row.sending
     && Boolean(row.jobs && row.jobs.length > 0));
-  const isScheduleApproval = approval?.approvalKind === 'schedule' || approval?.approvalKind === 'schedule_edit';
+  const hideCommand = approval?.approvalKind === 'schedule' || approval?.approvalKind === 'schedule_edit' || approval?.approvalKind === 'spend';
   const requests = approval ? [approval] : [];
   const stage = deriveStage({ ...snapshot, sessions: { [storedId]: session }, requests }, Date.now());
   const phase = session.running && !approval && !hasBatchApproval && !session.failed ? session.watchPhase : undefined;
@@ -85,6 +85,6 @@ export function watchState(snapshot: RegistrySnapshot, storedId: string, ready: 
     ...(bubble ? { bubble: bubble.slice(0, 2000) } : {}),
     ...(approval ? { approval: { requestId: approval.requestId,
       text: approval.target ? approvalCopy(approval.target).detail : approval.description || approvalCopy(undefined, approval.approvalKind).detail,
-      ...(!isScheduleApproval && approval.command ? { command: approval.command } : {}), choices: watchApprovalChoices(approval) } } : {}),
+      ...(!hideCommand && approval.command ? { command: approval.command } : {}), choices: watchApprovalChoices(approval) } } : {}),
   };
 }
