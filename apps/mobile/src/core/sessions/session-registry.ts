@@ -71,7 +71,7 @@ export type RegistryNotice = { kind: 'request'; storedId: string; wireId: string
 function requestDetail(entry: ParsedRequest): string {
   if (entry.kind === 'approval' && entry.target) return approvalCopy(entry.target).detail.slice(0, 120);
   if (entry.kind === 'approval' && (entry.approvalKind === 'schedule' || entry.approvalKind === 'schedule_edit' || entry.approvalKind === 'spend')) {
-    return (entry.description || approvalCopy(undefined, entry.approvalKind).detail).slice(0, 120);
+    return (entry.description || entry.command || approvalCopy(undefined, entry.approvalKind).detail).slice(0, 120);
   }
   if (entry.kind === 'approval') return entry.command ? entry.command.slice(0, 120) : approvalCopy().detail;
   const first = entry.questions[0]?.question;

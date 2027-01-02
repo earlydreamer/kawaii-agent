@@ -86,6 +86,11 @@ describe('워치 계약과 범위', () => {
     const spendResult = watchState(spendSnap, 'watch', true, 'epoch');
     expect(spendResult.approval).toEqual({ requestId: 'spend-req', text: '5초 영상 생성 · 예상 $0.40', choices: ['once', 'deny'] });
 
+    const spendFallbackSnap = snapshot();
+    spendFallbackSnap.requests = [approval({ wireId: 'spend-fb-wire', requestId: 'spend-fallback-req', approvalKind: 'spend', command: 'paid_video_placeholder', description: undefined, choices: ['once', 'session', 'always', 'deny'] })];
+    const spendFallbackResult = watchState(spendFallbackSnap, 'watch', true, 'epoch');
+    expect(spendFallbackResult.approval).toEqual({ requestId: 'spend-fallback-req', text: '유료 작업 시작 확인', command: 'paid_video_placeholder', choices: ['once', 'deny'] });
+
     bridgeSnap = spendSnap;
     bridgeRegistry.respondApproval.mockClear();
     await bridge.setScope(scope); await bridge.start(scope);

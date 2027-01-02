@@ -67,7 +67,8 @@ export function watchState(snapshot: RegistrySnapshot, storedId: string, ready: 
   const hasBatchApproval = !approval && snapshot.requests.some(row => row.kind === 'approval' && row.storedId === storedId
     && row.runtimeSessionId === runtime && row.generation === snapshot.generation && !row.stale && !row.sending
     && Boolean(row.jobs && row.jobs.length > 0));
-  const hideCommand = approval?.approvalKind === 'schedule' || approval?.approvalKind === 'schedule_edit' || approval?.approvalKind === 'spend';
+  const isDescriptionApproval = approval?.approvalKind === 'schedule' || approval?.approvalKind === 'schedule_edit' || approval?.approvalKind === 'spend';
+  const hideCommand = isDescriptionApproval && Boolean(approval?.description);
   const requests = approval ? [approval] : [];
   const stage = deriveStage({ ...snapshot, sessions: { [storedId]: session }, requests }, Date.now());
   const phase = session.running && !approval && !hasBatchApproval && !session.failed ? session.watchPhase : undefined;
